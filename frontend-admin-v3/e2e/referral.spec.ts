@@ -88,12 +88,10 @@ test('推荐概览：金额千分位与共用表格样式生效', async ({ page 
 test('提现打款失败：APPROVED 行可标记失败并提交原因', async ({ page }) => {
   const errors = collectConsoleErrors(page);
   await mockAuthenticatedSession(page);
-  await page.route(OVERVIEW_PATH, (route) =>
-    route.fulfill({ ...JSON_HEADERS, body: JSON.stringify(envelope(OVERVIEW_RESPONSE)) }),
-  );
-  await page.route('**/v2/admin/referral/rewards*', (route) =>
-    route.fulfill({ ...JSON_HEADERS, body: JSON.stringify(envelope(EMPTY_LIST)) }),
-  );
+  const overviewBody = JSON.stringify(envelope(OVERVIEW_RESPONSE));
+  await page.route(OVERVIEW_PATH, (route) => route.fulfill({ ...JSON_HEADERS, body: overviewBody }));
+  const rewardsBody = JSON.stringify(envelope(EMPTY_LIST));
+  await page.route('**/v2/admin/referral/rewards*', (route) => route.fulfill({ ...JSON_HEADERS, body: rewardsBody }));
 
   let failurePayload: Record<string, unknown> | null = null;
   // 用 ** 跨路径段：列表是 /referral-withdrawals?page=…，动作是 /referral-withdrawals/7/payment-failures
@@ -123,9 +121,7 @@ test('提现打款失败：APPROVED 行可标记失败并提交原因', async ({
   await page.getByRole('button', { name: '标记失败' }).first().click();
   await expect(page.getByText('标记打款失败')).toBeVisible();
 
-  await page
-    .getByPlaceholder('打款失败原因，必填（如账号不存在、被退回）')
-    .fill('支付宝退回：账号不存在');
+  await page.getByPlaceholder('打款失败原因，必填（如账号不存在、被退回）').fill('支付宝退回：账号不存在');
   await page.locator('.t-dialog:visible').getByRole('button', { name: '确定' }).click();
 
   await expect(page.getByText('已标记打款失败，资金已退回可提现余额')).toBeVisible();

@@ -15,12 +15,7 @@
           </div>
 
           <div class="checkout-actions">
-            <t-button
-              v-if="status === 'confirm'"
-              theme="primary"
-              :loading="retrying"
-              @click="resumeCheckout"
-            >
+            <t-button v-if="status === 'confirm'" theme="primary" :loading="retrying" @click="resumeCheckout">
               确认创建账单
             </t-button>
             <t-button v-if="status === 'error'" theme="primary" :loading="retrying" @click="resumeCheckout">

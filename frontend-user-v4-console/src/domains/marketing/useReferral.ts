@@ -1,8 +1,8 @@
 import {
   ACCOUNT_TRANSACTION_EVENT_MAP,
-  WITHDRAWAL_STATUS_MAP,
   getStatusLabel,
   getStatusTagType,
+  WITHDRAWAL_STATUS_MAP,
 } from '@caiwu/shared/statusConfig';
 import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { computed, onActivated, onMounted, reactive, ref } from 'vue';
