@@ -71,7 +71,10 @@ import { computed, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ChevronRightIcon } from "tdesign-icons-vue-next";
 import { useAppStore } from "@/app/stores/app";
-import { buildWebsiteProductPath } from "@/utils/productRoute";
+import {
+  buildWebsiteProductGroupPath,
+  buildWebsiteProductPath,
+} from "@/utils/productRoute";
 import { resolveProductDisplayName } from "@/utils/websiteProductConfig";
 
 const EMPTY_LIST = Object.freeze([]);
@@ -256,26 +259,25 @@ function resolveEnterpriseCategoryDesc(group, summary, primaryProduct) {
 }
 
 function resolveEnterpriseCategoryPath(group, primaryProduct) {
-  if (!primaryProduct?.product) {
-    const typeCode = String(group?.first_product_group_code || "");
-    const groupId = Number(group?.id || 0);
+  // 类型段只输出业务英文代号（cloud_server 等），不再回退旧代号
+  const typeCode = String(group?.product_type || "");
+  const groupId = Number(group?.id || 0);
 
+  if (!primaryProduct?.product) {
     if (typeCode && groupId > 0) {
-      return {
-        path: "/products",
-        query: {
-          type: typeCode,
-          group: String(groupId),
-        },
-      };
+      // 与导航一致：目录入口用路径格式，进页后补齐可用区/商品并收敛为完整深链
+      return buildWebsiteProductGroupPath({
+        typeId: typeCode,
+        groupId,
+      });
     }
 
     return "/products";
   }
 
   return buildWebsiteProductPath({
-    typeId: String(group?.first_product_group_code || ""),
-    groupId: Number(group?.id || 0),
+    typeId: typeCode,
+    groupId,
     childGroupId: Number(primaryProduct.childGroupId || 0),
     productId: Number(primaryProduct.product?.id || 0),
   });

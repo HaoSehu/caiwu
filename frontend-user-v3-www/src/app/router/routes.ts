@@ -77,6 +77,19 @@ export const clientRoutes: RouteRecordRaw[] = [
       },
       ...seoLandingRoutes,
       {
+        // 目录级深链：导航「地区」入口统一用路径格式 /products/{类型}/{分组}，
+        // 进页后再由目录数据补齐可用区与首个商品并改写为完整四段深链。
+        path: 'products/:typeId/:groupId(\\d+)',
+        name: 'WwwProductsPurchaseGroup',
+        component: lazyRouteView(() => import('@/pages/website/products/index.vue')),
+        meta: {
+          title: '产品与服务',
+          description: '确认产品规格与计费周期，进入控制台完成订单创建。',
+          noSitemap: true,
+          robots: 'noindex,nofollow',
+        },
+      },
+      {
         path: 'products/:typeId/:groupId(\\d+)/:childGroupId(\\d+)/:productId(\\d+)',
         name: 'WwwProductsPurchaseWithChild',
         component: lazyRouteView(() => import('@/pages/website/products/index.vue')),

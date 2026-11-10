@@ -708,6 +708,7 @@ import {
 import { useAppStore } from "@/app/stores/app";
 import { useUserStore } from "@/app/stores/user";
 import { buildConsoleUrl, isConsolePath } from "@/utils/consoleUrl";
+import { buildWebsiteProductGroupPath } from "@/utils/productRoute";
 import WebsiteFooter from "./components/WebsiteFooter.vue";
 import { useUserMenu } from "./composables/useUserMenu";
 import { useMegaMenu } from "./composables/useMegaMenu";
@@ -822,12 +823,11 @@ const { isMobile, headerScrolled, handleScroll, handleResize, disposeHeaderScrol
   useHeaderScroll({ closeMobileMenu, closeMegaMenu });
 
 function resolveGroupPath(group) {
-  const typeCode = String(group.first_product_group_code || "");
-  const groupId = Number(group.id || 0);
-  if (!typeCode || !groupId) {
-    return "/products";
-  }
-  return `/products?type=${encodeURIComponent(typeCode)}&group=${groupId}`;
+  return buildWebsiteProductGroupPath({
+    // 类型段只输出业务英文代号（cloud_server 等），不再回退旧代号
+    typeId: group.product_type,
+    groupId: group.id,
+  });
 }
 
 function formatDate(value) {

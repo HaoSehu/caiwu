@@ -9,8 +9,9 @@ function normalizeTypeId(value) {
 }
 
 export function readWebsiteProductRouteParams(route) {
-  const typeId = normalizeTypeId(route?.params?.typeId) || normalizeTypeId(route?.query?.type)
-  const groupId = toPositiveInt(route?.params?.groupId) || toPositiveInt(route?.query?.group)
+  // 只认路径参数：旧版 ?type=&group= 查询串不再解析
+  const typeId = normalizeTypeId(route?.params?.typeId)
+  const groupId = toPositiveInt(route?.params?.groupId)
   return {
     typeId,
     groupId,
@@ -41,6 +42,19 @@ export function buildWebsiteProductPath(payload = {}) {
   return `/products/${typeId}/${groupId}/${productId}`
 }
 
+// 目录级深链（只定位到地区、尚未选出商品）：导航与页面改写共用同一拼法，
+// 避免各处继续手拼出 ?type=&group= 的旧查询串格式。
+export function buildWebsiteProductGroupPath(payload = {}) {
+  const typeId = String(payload.typeId ?? '').trim()
+  const groupId = toPositiveInt(payload.groupId)
+
+  if (!typeId || !groupId) {
+    return '/products'
+  }
+
+  return `/products/${encodeURIComponent(typeId)}/${groupId}`
+}
+
 export function resolveWebsiteProductRoutePayloadByDetail(product) {
   const group = product?.group || {}
   const productId = toPositiveInt(product?.id)
@@ -49,7 +63,8 @@ export function resolveWebsiteProductRoutePayloadByDetail(product) {
   const hasChildGroup = parentGroupId > 0
 
   return {
-    typeId: String(group.first_product_group_code || ''),
+    // 商品链接的类型段只接受业务英文代号（cloud_server 等），不再输出旧代号
+    typeId: String(group.product_type || ''),
     groupId: hasChildGroup ? parentGroupId : currentGroupId,
     childGroupId: hasChildGroup ? currentGroupId : 0,
     productId,

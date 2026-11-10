@@ -20,6 +20,9 @@ class SiteProductTypeResource extends JsonResource
             'id' => (int) ($item['id'] ?? 0),
             'value' => (string) ($item['value'] ?? ''),
             'label' => (string) ($item['label'] ?? ''),
+            // 业务英文代号（cloud_server / cloud_desktop …），官网商品 URL 的类型段使用；
+            // 与 product_type 分组字段、purchase-context 的 types 保持一致。
+            'product_type' => (string) ($item['product_type'] ?? ''),
             'first_product_group_id' => isset($item['first_product_group_id']) ? (int) $item['first_product_group_id'] : null,
             'first_product_group_code' => (string) ($item['first_product_group_code'] ?? ''),
             'first_product_group_name' => (string) ($item['first_product_group_name'] ?? ''),

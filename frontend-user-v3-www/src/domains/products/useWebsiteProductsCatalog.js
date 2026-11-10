@@ -7,6 +7,7 @@ import siteApi, {
 } from "@/api/site";
 import { getPendingWebsiteCouponId } from "@/utils/websiteCoupon";
 import {
+  buildWebsiteProductGroupPath,
   buildWebsiteProductPath,
   hasWebsiteProductRouteParams,
   readWebsiteProductRouteParams,
@@ -47,6 +48,35 @@ function catalogBelongsToGroup(catalog, groupId) {
   return (
     Number(catalog?.effective_product_group_id || 0) === Number(groupId || 0)
   );
+}
+
+// 站点商品 URL 的类型段只接受业务英文代号（cloud_server / cloud_desktop …）；
+// 页面内部仍以 first_product_group_code（vps / domain …）作为类型键，这里做双向换算。
+function resolveProductTypeValue(types = [], urlValue) {
+  const target = String(urlValue || "").trim();
+  if (!target) {
+    return "";
+  }
+
+  const matched = (Array.isArray(types) ? types : []).find(
+    (type) => String(type?.product_type || "").trim() === target,
+  );
+
+  return matched ? String(matched.value || "").trim() : "";
+}
+
+function resolveProductTypeUrlValue(types = [], typeValue) {
+  const target = String(typeValue || "").trim();
+  if (!target) {
+    return "";
+  }
+
+  const matched = (Array.isArray(types) ? types : []).find(
+    (type) => String(type?.value || "").trim() === target,
+  );
+
+  // 只输出业务英文代号；映射缺失时不改写地址，避免退回旧代号
+  return String(matched?.product_type || "").trim();
 }
 
 export function useWebsiteProductsCatalog({
@@ -151,20 +181,43 @@ export function useWebsiteProductsCatalog({
       return;
     }
 
-    const targetPath = buildWebsiteProductPath({
-      typeId: activeTypeValue.value,
-      groupId: activeGroupId.value,
-      childGroupId: activeChildId.value,
-      productId: selectedProductId.value,
-    });
+    // 未选出商品时保留目录级深链（/products/{类型}/{分组}），
+    // 否则空目录会先把地址改写成 /products，页面却仍停在原分组，地址与内容不一致。
+    const urlTypeValue =
+      resolveProductTypeUrlValue(productTypes.value, activeTypeValue.value) ||
+      String(activeGroup.value?.product_type || "");
+    // 类型映射缺失时保持当前地址不动，绝不退回旧代号
+    if (!urlTypeValue) {
+      return;
+    }
 
-    if (route.path === targetPath) {
+    const targetPath =
+      selectedProductId.value > 0
+        ? buildWebsiteProductPath({
+            typeId: urlTypeValue,
+            groupId: activeGroupId.value,
+            childGroupId: activeChildId.value,
+            productId: selectedProductId.value,
+          })
+        : buildWebsiteProductGroupPath({
+            typeId: urlTypeValue,
+            groupId: activeGroupId.value,
+          });
+
+    // 历史查询参数 ?type=&group= 已不再参与解析，同步地址时顺手清掉，
+    // 避免旧链接带着无效参数停留在新地址上；其余查询参数原样保留。
+    const nextQuery = { ...route.query };
+    delete nextQuery.type;
+    delete nextQuery.group;
+    const hasLegacyQuery = "type" in route.query || "group" in route.query;
+
+    if (route.path === targetPath && !hasLegacyQuery) {
       return;
     }
 
     await router.replace({
       path: targetPath,
-      query: route.query,
+      query: nextQuery,
     });
   }
 
@@ -408,14 +461,19 @@ export function useWebsiteProductsCatalog({
 
     try {
       const typeValue = activeTypeValue.value || "";
-      // 优先复用已加载过的类型分组，切换回已访问类型时不重复请求 productGroups
+      // 优先复用已加载过的类型分组，切换回已访问类型时不重复请求 productGroups。
+      // 空数组不算有效缓存：深链初始化可能先在 rootGroupsByType 里写下空列表
+      // （当时的 root_groups 只属于别的类型），若把空数组当作命中，页面会永远
+      // 停在「请选择地区 / 当前分类暂无商品」而不再发请求。
       let groups = rootGroupsByType.get(typeValue);
-      if (!groups) {
+      if (!groups || !groups.length) {
         const res = await siteApi.productGroups({
           first_product_group_code: typeValue || undefined,
         });
         groups = filterGroupsByType(res.data.list || [], typeValue);
-        rootGroupsByType.set(typeValue, groups);
+        if (groups.length) {
+          rootGroupsByType.set(typeValue, groups);
+        }
       }
 
       // 已被更新的切换取代：不写状态，新切换会接管
@@ -586,11 +644,8 @@ export function useWebsiteProductsCatalog({
       return false;
     }
 
-    const targetType = productTypes.value.find(
-      (item) => String(item.value || "") === String(routePayload.typeId),
-    );
     const nextTypeValue =
-      targetType?.value ||
+      resolveProductTypeValue(productTypes.value, routePayload.typeId) ||
       activeTypeValue.value ||
       productTypes.value[0]?.value ||
       "";
@@ -687,31 +742,52 @@ export function useWebsiteProductsCatalog({
     const hasRouteTarget = hasWebsiteProductRouteParams(routePayload);
 
     try {
-      const res = await siteApi.productsInit();
+      // 深链的类型段只认业务英文代号（cloud_server / cloud_desktop …）。先取类型表
+      // 换算成内部类型，再让 purchase-context 按该类型返回地区与目录；旧代号或未知
+      // 类型不再兼容，按无目标处理，回到默认目录。
+      let routeTypeValue = "";
+      let useRouteTarget = hasRouteTarget;
+      if (hasRouteTarget && routePayload.typeId) {
+        const typeRes = await siteApi.productTypes();
+        productTypes.value = typeRes.data.list || [];
+        routeTypeValue = resolveProductTypeValue(
+          productTypes.value,
+          routePayload.typeId,
+        );
+        useRouteTarget = routeTypeValue !== "";
+      }
+
+      const res = await siteApi.productsInit(
+        useRouteTarget && routeTypeValue
+          ? { first_product_group_code: routeTypeValue }
+          : undefined,
+      );
       const data = res.data || {};
-      productTypes.value = data.types || [];
+      if (!productTypes.value.length) {
+        productTypes.value = data.types || [];
+      }
 
       if (!productTypes.value.length) {
         return false;
       }
 
-      if (hasRouteTarget) {
+      if (useRouteTarget) {
         // 先用 productsInit 响应的 root_groups 与 catalog 填充本地状态/缓存，
         // 让 applyRouteSelection 命中本地分组与目录，避免深链「purchase-context →
         // product-groups → 完整目录」重复拉取首组目录。
-        const routePayload = readWebsiteProductRouteParams(route);
-        const targetType = productTypes.value.find(
-          (item) => String(item.value || "") === String(routePayload.typeId),
-        );
         const nextTypeValue =
-          targetType?.value || productTypes.value[0]?.value || "";
+          routeTypeValue || productTypes.value[0]?.value || "";
         if (nextTypeValue) {
           activeTypeValue.value = nextTypeValue;
           const groups = filterGroupsByType(
             data.root_groups || [],
             nextTypeValue,
           );
-          rootGroupsByType.set(nextTypeValue, groups);
+          // 只缓存真正匹配目标类型的非空分组，避免把「不属于该类型的空结果」
+          // 写进 rootGroupsByType，让后续 loadRootGroups 误判为已加载。
+          if (groups.length) {
+            rootGroupsByType.set(nextTypeValue, groups);
+          }
           rootGroups.value = groups;
         }
         if (
@@ -779,8 +855,6 @@ export function useWebsiteProductsCatalog({
         route.params.groupId,
         route.params.childGroupId,
         route.params.productId,
-        route.query.type,
-        route.query.group,
       ].join("|"),
     async () => {
       if (!productTypes.value.length) {
@@ -790,13 +864,23 @@ export function useWebsiteProductsCatalog({
       const routePayload = readWebsiteProductRouteParams(route);
 
       if (hasWebsiteProductRouteParams(routePayload)) {
+        const routeTypeValue = resolveProductTypeValue(
+          productTypes.value,
+          routePayload.typeId,
+        );
+        if (routePayload.typeId && !routeTypeValue) {
+          // 旧代号/未知类型不再兼容：不按旧链接切目录，地址栏改回当前选择的规范路径
+          await syncSelectionRoute();
+          return;
+        }
+
         const currentTypeValue = activeTypeValue.value;
         const currentGroupId = activeGroupId.value;
         const currentChildId = activeChildId.value;
         const currentProductId = selectedProductId.value;
 
         const changed =
-          String(routePayload.typeId) !== String(currentTypeValue) ||
+          routeTypeValue !== String(currentTypeValue) ||
           routePayload.groupId !== currentGroupId ||
           routePayload.childGroupId !== currentChildId ||
           (routePayload.productId > 0 &&
