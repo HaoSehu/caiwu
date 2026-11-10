@@ -172,6 +172,53 @@ test('服务控制台：监控范围切换竞态——慢的旧响应不得覆�
   await expect(page.getByText('CPU 负载（3 小时窗口）')).toHaveCount(0);
 });
 
+test('服务控制台：重置密码弹窗的随机生成必须是强密码——无长串重复字符且四类字符齐全', async ({ page }) => {
+  await mockAuthenticatedSession(page);
+
+  // 「重置密码」菜单项受 actions.password_reset 控制，这里放开该动作
+  await page.route('**/api/v2/client/services/1', (route) => {
+    return route.fulfill(
+      jsonOk({ service: { ...SERVICE_DETAIL, actions: { password_reset: true, reinstall: true, power: true } } }),
+    );
+  });
+  await page.route('**/api/v2/client/services/1/runtime', (route) => {
+    return route.fulfill(jsonOk({ runtime: { power_state: 'running', power_label: '运行中' } }));
+  });
+  await page.route('**/api/v2/client/services/1/connection', (route) => {
+    return route.fulfill(jsonOk({ connection: { dedicated_ip: '203.0.113.10' } }));
+  });
+
+  await openConsole(page);
+
+  // 打开「更多」→「重置密码」
+  await page.getByRole('button', { name: '更多' }).click();
+  await page.locator('.t-dropdown__item', { hasText: '重置密码' }).click();
+
+  const dialog = page.locator('.t-dialog').filter({ hasText: '重置实例密码' });
+  await expect(dialog).toBeVisible();
+
+  // 连续生成 3 次：旧实现 Array.from({length:12}).fill(pick(all)) 只求值一次，
+  // 16 位里有 12~13 位是同一字符（线上曾生成 8X8888r83188888 这类弱密码）。
+  for (let round = 0; round < 3; round += 1) {
+    await dialog.locator('.dice-icon-button').click();
+    const password = await dialog.locator('input').nth(0).inputValue();
+    const confirmation = await dialog.locator('input').nth(1).inputValue();
+
+    expect(password).toBe(confirmation);
+    expect(password).toHaveLength(16);
+    expect(password).toMatch(/[a-z]/);
+    expect(password).toMatch(/[A-Z]/);
+    expect(password).toMatch(/\d/);
+    expect(password).toMatch(/[!@#$%^&*_\-+=]/);
+
+    const counts = new Map<string, number>();
+    for (const char of password) counts.set(char, (counts.get(char) || 0) + 1);
+    // 修复后 20 万次采样：单一字符最多重复 5 次、唯一字符最少 8 个；阈值留足余量仍能拦住旧实现
+    expect(Math.max(...counts.values())).toBeLessThanOrEqual(6);
+    expect(counts.size).toBeGreaterThanOrEqual(6);
+  }
+});
+
 test('服务控制台：安全组首次加载失败展示错误态，切回后自动重试成功', async ({ page }) => {
   await mockAuthenticatedSession(page);
   await mockConsoleBase(page);

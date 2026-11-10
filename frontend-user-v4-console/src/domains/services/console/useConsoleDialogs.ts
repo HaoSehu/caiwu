@@ -95,7 +95,9 @@ export function useConsoleDialogs(options: UseConsoleDialogsOptions) {
     const pools = [lower, upper, digits, symbols];
     const all = pools.join('');
     const pick = (pool: string) => pool[randomInt(pool.length)];
-    const chars = [...pools.map(pick), ...Array.from({ length: 12 }).fill(pick(all))];
+    // 逐位取值：Array.from({ length: 12 }).fill(pick(all)) 只求值一次，会生成 12 个相同字符的弱密码。
+    const chars = [...pools.map(pick)];
+    for (let index = 0; index < 12; index += 1) chars.push(pick(all));
 
     for (let index = chars.length - 1; index > 0; index -= 1) {
       const swapIndex = randomInt(index + 1);
