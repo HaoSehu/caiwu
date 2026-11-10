@@ -91,6 +91,12 @@ export function buildConsoleUrl(path = "/client/dashboard", query = {}) {
     return appendQuery(consolePath, query);
   }
 
+  // 配置成站内相对源站时直接拼路径：new URL 需要绝对 base，
+  // 否则会抛错并静默退化成站内 /client/*，丢掉配置的控制台入口。
+  if (consoleOrigin.startsWith("/") && !consoleOrigin.startsWith("//")) {
+    return appendQuery(`${consoleOrigin.replace(/\/+$/, "")}${consolePath}`, query);
+  }
+
   try {
     return appendQuery(
       new URL(consolePath, `${consoleOrigin}/`).toString(),
