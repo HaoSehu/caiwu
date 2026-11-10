@@ -7,6 +7,7 @@ namespace App\Services\Messaging;
 use App\Models\IntegrationPlugin;
 use App\Services\Integrations\Plugins\IntegrationDriverBindingResolver;
 use App\Services\Integrations\Plugins\PluginDomain;
+use App\Services\Integrations\Plugins\PluginScanner;
 
 /**
  * 插件能力 → 消息场景可用性。
@@ -17,6 +18,10 @@ use App\Services\Integrations\Plugins\PluginDomain;
  *
  * 本服务把「当前绑定插件的能力」翻译成「哪些场景的短信渠道可发送」，供
  * 1) 发送链路跳过不支持的场景；2) 管理端把对应开关锁定为禁用且不可操作。
+ *
+ * 能力来源以磁盘清单为准：integration_plugins.capabilities_json 是安装/升级时的
+ * 快照，存量环境可能落后于插件当前代码（例如早期安装的 MC云短信只记了
+ * verify_code，导致业务通知被错误锁定）。清单不可读时才回退数据库快照。
  */
 final class MessageChannelCapabilityResolver
 {
@@ -29,6 +34,7 @@ final class MessageChannelCapabilityResolver
 
     public function __construct(
         private readonly IntegrationDriverBindingResolver $bindingResolver,
+        private readonly PluginScanner $scanner,
     ) {}
 
     /**
@@ -89,17 +95,29 @@ final class MessageChannelCapabilityResolver
         $plugin = IntegrationPlugin::query()
             ->where('domain', PluginDomain::SMS)
             ->where('plugin_key', $driverKey)
-            ->first(['capabilities_json', 'status']);
+            ->first(['capabilities_json', 'slug']);
 
         if (! $plugin instanceof IntegrationPlugin) {
             return $this->cache['capabilities'] = null;
         }
 
-        $capabilities = $plugin->capabilities_json;
-
-        return $this->cache['capabilities'] = is_array($capabilities)
-            ? array_values(array_filter($capabilities, 'is_string'))
+        $capabilities = is_array($plugin->capabilities_json)
+            ? array_values(array_filter($plugin->capabilities_json, 'is_string'))
             : [];
+
+        // 以磁盘清单为准：安装/升级快照可能落后于当前插件代码。
+        // 清单缺失或读取失败时保留数据库快照，避免误放开或阻断消息配置页。
+        try {
+            $manifest = $this->scanner->find(PluginDomain::SMS, (string) $plugin->slug);
+        } catch (\Throwable) {
+            $manifest = null;
+        }
+
+        if ($manifest !== null) {
+            $capabilities = $manifest->capabilities;
+        }
+
+        return $this->cache['capabilities'] = $capabilities;
     }
 
     /**

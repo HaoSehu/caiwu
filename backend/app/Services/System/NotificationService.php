@@ -6,8 +6,10 @@ use App\Jobs\SendTemplateEmailJob;
 use App\Models\MessageDeliveryAttempt;
 use App\Models\MessageLog;
 use App\Models\Setting;
+use App\Models\User;
 use App\Services\Integrations\Plugins\IntegrationDriverBindingResolver;
 use App\Services\Mail\MailDriverManager;
+use App\Services\Messaging\MessageDispatcher;
 use App\Services\System\Concerns\InteractsWithMessageLogs;
 use App\Support\AccountIdentifier;
 use App\Support\EmailNotificationTemplateDefaults;
@@ -33,6 +35,9 @@ class NotificationService
 
     /** 账号绑定/安全提醒：与密码/手机/邮箱变更提醒共用数据库模板 100004 */
     public const TEMPLATE_ACCOUNT_BINDING_ALERT = '100004';
+
+    /** 账号首次绑定成功（与短信 100048 同号） */
+    public const TEMPLATE_ACCOUNT_BOUND = '100048';
 
     public const TEMPLATE_SERVICE_ACTIVATED = '100005';
 
@@ -91,6 +96,9 @@ class NotificationService
     public const TEMPLATE_SERVICE_UNSUSPEND_FAILED = '100029';
 
     public const TEMPLATE_SERVICE_TRANSFERRED = '100030';
+
+    /** 实名认证通过（与短信 100044 同号） */
+    public const TEMPLATE_REAL_NAME_APPROVED = '100044';
 
     public const TEMPLATE_LOGIN_FAILURE_ALERT = '100003';
 
@@ -251,14 +259,17 @@ class NotificationService
             $displayName = $email;
         }
 
-        $this->sendTemplateEmail($email, self::TEMPLATE_LOGIN_ALERT, [
+        $params = [
             'display_name' => $displayName,
             'email' => $email,
             'login_at' => $loginAt,
             'ip' => $ip,
             'device' => $this->resolveUserAgentSummary($userAgent),
             'previous_ip' => trim((string) $previousIp) !== '' ? $previousIp : self::NO_PREVIOUS_IP_HINT,
-        ]);
+        ];
+
+        $this->sendTemplateEmail($email, self::TEMPLATE_LOGIN_ALERT, $params);
+        $this->sendSceneSms($email, 'login_alert', self::TEMPLATE_LOGIN_ALERT, $params);
     }
 
     public function sendLoginFailureEmailAlertToAddress(
@@ -279,7 +290,7 @@ class NotificationService
             $displayName = $email;
         }
 
-        $this->sendTemplateEmail($email, self::TEMPLATE_LOGIN_FAILURE_ALERT, [
+        $params = [
             'display_name' => $displayName,
             'account' => trim($account),
             'attempt_at' => $attemptAt,
@@ -287,7 +298,10 @@ class NotificationService
             'device' => $this->resolveUserAgentSummary($userAgent),
             // 失败提醒复用模板 100003 的「上次 IP」行，失败场景无法可靠取到历史 IP，显式兜底避免空值
             'previous_ip' => self::NO_PREVIOUS_IP_HINT,
-        ]);
+        ];
+
+        $this->sendTemplateEmail($email, self::TEMPLATE_LOGIN_FAILURE_ALERT, $params);
+        $this->sendSceneSms($email, 'login_alert', self::TEMPLATE_LOGIN_FAILURE_ALERT, $params);
     }
 
     public function sendLoginLocationEmailAlertToAddress(
@@ -308,14 +322,17 @@ class NotificationService
             $displayName = $email;
         }
 
-        $this->sendTemplateEmail($email, self::TEMPLATE_LOGIN_LOCATION_ALERT, [
+        $params = [
             'display_name' => $displayName,
             'email' => $email,
             'login_at' => $loginAt,
             'ip' => $ip,
             'previous_ip' => trim($previousIp) !== '' ? $previousIp : self::NO_PREVIOUS_IP_HINT,
             'device' => $this->resolveUserAgentSummary($userAgent),
-        ]);
+        ];
+
+        $this->sendTemplateEmail($email, self::TEMPLATE_LOGIN_LOCATION_ALERT, $params);
+        $this->sendSceneSms($email, 'login_alert', self::TEMPLATE_LOGIN_LOCATION_ALERT, $params);
     }
 
     /**
@@ -365,14 +382,17 @@ class NotificationService
             $displayName = $email;
         }
 
-        $this->sendTemplateEmail($email, self::TEMPLATE_PASSWORD_CHANGED_ALERT, [
+        $params = [
             'display_name' => $displayName,
             'bind_type' => '登录密码',
             'bind_account' => '已变更',
             'changed_at' => $changedAt,
             'ip' => $ip,
             'device' => $this->resolveUserAgentSummary($userAgent),
-        ]);
+        ];
+
+        $this->sendTemplateEmail($email, self::TEMPLATE_PASSWORD_CHANGED_ALERT, $params);
+        $this->sendSceneSms($email, 'security_changed', self::TEMPLATE_PASSWORD_CHANGED_ALERT, $params);
     }
 
     public function sendPhoneChangedEmailAlertToAddress(
@@ -394,7 +414,7 @@ class NotificationService
             $displayName = $email;
         }
 
-        $this->sendTemplateEmail($email, self::TEMPLATE_PHONE_CHANGED_ALERT, [
+        $params = [
             'display_name' => $displayName,
             'bind_type' => '安全手机号',
             'bind_account' => trim($newPhone) !== '' ? $this->maskPhone($newPhone) : '未设置',
@@ -403,7 +423,10 @@ class NotificationService
             'changed_at' => $changedAt,
             'ip' => $ip,
             'device' => $this->resolveUserAgentSummary($userAgent),
-        ]);
+        ];
+
+        $this->sendTemplateEmail($email, self::TEMPLATE_PHONE_CHANGED_ALERT, $params);
+        $this->sendSceneSms($email, 'security_changed', self::TEMPLATE_PHONE_CHANGED_ALERT, $params);
     }
 
     public function sendEmailChangedEmailAlertToAddress(
@@ -425,16 +448,80 @@ class NotificationService
 
         $resolvedDisplayName = trim($displayName) !== '' ? trim($displayName) : ($recipients[0] ?? '');
 
+        $params = [
+            'display_name' => $resolvedDisplayName,
+            'bind_type' => '安全邮箱',
+            'bind_account' => trim($newEmail) !== '' ? $this->maskEmail($newEmail) : '未设置',
+            'old_email' => trim($oldEmail) !== '' ? $this->maskEmail($oldEmail) : '未设置',
+            'new_email' => trim($newEmail) !== '' ? $this->maskEmail($newEmail) : '未设置',
+            'changed_at' => $changedAt,
+            'ip' => $ip,
+            'device' => $this->resolveUserAgentSummary($userAgent),
+        ];
+
         foreach ($recipients as $recipient) {
-            $this->sendTemplateEmail($recipient, self::TEMPLATE_EMAIL_CHANGED_ALERT, [
-                'display_name' => $resolvedDisplayName,
-                'bind_type' => '安全邮箱',
-                'bind_account' => trim($newEmail) !== '' ? $this->maskEmail($newEmail) : '未设置',
-                'old_email' => trim($oldEmail) !== '' ? $this->maskEmail($oldEmail) : '未设置',
-                'new_email' => trim($newEmail) !== '' ? $this->maskEmail($newEmail) : '未设置',
-                'changed_at' => $changedAt,
-                'ip' => $ip,
-                'device' => $this->resolveUserAgentSummary($userAgent),
+            $this->sendTemplateEmail($recipient, self::TEMPLATE_EMAIL_CHANGED_ALERT, $params);
+        }
+
+        // 邮箱变更后账号主邮箱是新邮箱；找不到用户时回退旧邮箱，短信只发一次。
+        $this->sendSceneSms(
+            trim($newEmail) !== '' ? $newEmail : trim($oldEmail),
+            'security_changed',
+            self::TEMPLATE_EMAIL_CHANGED_ALERT,
+            $params
+        );
+    }
+
+    /**
+     * 邮件提醒已由自身方法发送，这里只补该场景的短信渠道。
+     *
+     * 登录/安全提醒历史上是邮件专用方法，不经过 SendTemplateEmailJob；
+     * 场景短信开关打开后需要同样触达短信。查找用户失败、手机号缺失或短信
+     * 发送失败都只记录日志，不影响已经完成的邮件提醒。
+     *
+     * @param  array<string, mixed>  $params
+     */
+    private function sendSceneSms(string $email, string $scene, string $templateCode, array $params): void
+    {
+        $email = trim($email);
+        if ($email === '') {
+            return;
+        }
+
+        $user = User::query()->where('email', $email)->first(['id', 'phone']);
+        if (! $user instanceof User) {
+            return;
+        }
+
+        $mobile = trim((string) $user->phone);
+        if ($mobile === '') {
+            return;
+        }
+
+        try {
+            app(MessageDispatcher::class)->sendNow(
+                'notification.'.$scene.'.'.hash('sha256', $email.'|'.$scene.'|'.microtime(true).'|'.random_int(1, 999999)),
+                $scene,
+                'notification',
+                0,
+                [[
+                    'audience' => 'customer',
+                    'account_id' => (int) $user->id,
+                    'target_key' => 'email:'.$email,
+                    'email' => $email,
+                    'mobile' => $mobile,
+                    'name' => (string) ($params['display_name'] ?? $email),
+                ]],
+                $params,
+                'customer',
+                $templateCode,
+                ['sms'],
+            );
+        } catch (\Throwable $exception) {
+            Log::warning('[短信] 登录/安全提醒发送失败', [
+                'scene' => $scene,
+                'email' => $email,
+                'message' => $exception->getMessage(),
             ]);
         }
     }

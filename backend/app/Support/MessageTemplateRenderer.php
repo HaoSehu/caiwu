@@ -33,6 +33,13 @@ final class MessageTemplateRenderer
             $template
         );
 
+        // 兼容插件模板语法 ${var}；放在 {{var}} 之前，二者互不冲突。
+        $rendered = (string) preg_replace_callback(
+            '/\$\{\s*([a-zA-Z][a-zA-Z0-9_]*)\s*\}/',
+            static fn (array $match): string => $values[$match[1]] ?? '',
+            $rendered
+        );
+
         return (string) preg_replace_callback(
             '/\{\{([a-zA-Z][a-zA-Z0-9_]*)\}\}/',
             static fn (array $match): string => $values[$match[1]] ?? '',

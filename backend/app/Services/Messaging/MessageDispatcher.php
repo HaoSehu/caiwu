@@ -72,6 +72,7 @@ class MessageDispatcher
      * @param  array<string, scalar|null>  $variables
      * @param  string  $templateCode  场景内的具体模板编号（同一场景多档提醒时用于取对应正文）；
      *                                为空时按渠道取场景关联的第一条启用模板
+     * @param  list<string>  $channels  仅发送指定渠道；为空表示按场景配置发送全部渠道
      * @return bool 是否至少命中一个启用渠道；没有启用渠道时返回 false（不抛异常）
      *
      * @throws BusinessException 场景不存在
@@ -86,6 +87,7 @@ class MessageDispatcher
         array $variables,
         string $audience = 'customer',
         string $templateCode = '',
+        array $channels = [],
     ): bool {
         $type = MessageTypeCatalog::get($audience, $scene);
         $stored = $this->configurations->get($audience, $scene);
@@ -103,6 +105,15 @@ class MessageDispatcher
             $targets = array_values(array_filter(
                 $targets,
                 static fn (array $target): bool => $target['channel'] !== 'sms'
+            ));
+        }
+
+        // 调用方只补发指定渠道（如邮件方法已经发过邮件，这里只补短信）。
+        if ($channels !== []) {
+            $allowedChannels = array_flip($channels);
+            $targets = array_values(array_filter(
+                $targets,
+                static fn (array $target): bool => isset($allowedChannels[$target['channel']])
             ));
         }
 

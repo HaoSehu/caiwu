@@ -149,6 +149,7 @@ class ServiceLifecycleAutomationService
                     [
                         'display_name' => $displayName,
                         'service_name' => (string) $service->name,
+                        'hostname' => (string) ($service->domain ?? ''),
                         'reason' => $suspendedReason === 'expired' ? '服务到期未续费' : $suspendedReason,
                         'expires_at' => $expiryStr,
                         'suspended_at' => $suspendedAt !== '' ? $suspendedAt : '-',

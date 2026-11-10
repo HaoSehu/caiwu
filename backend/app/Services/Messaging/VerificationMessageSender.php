@@ -76,6 +76,7 @@ final class VerificationMessageSender
         $variables = [
             'code' => $code,
             'expires_in' => '5',
+            'min' => '5',
             'site_name' => (string) (SiteConfigPayload::payload()['site_name'] ?? SiteConfigPayload::DEFAULT_SITE_NAME),
             'customer_name' => '会员',
         ];
@@ -112,6 +113,12 @@ final class VerificationMessageSender
     /** @param  array<string, string>  $variables */
     private function render(string $template, array $variables): string
     {
+        $template = (string) preg_replace_callback(
+            '/\$\{\s*([a-zA-Z][a-zA-Z0-9_]*)\s*\}/',
+            static fn (array $match): string => $variables[$match[1]] ?? '',
+            $template
+        );
+
         return (string) preg_replace_callback(
             '/\{\{([a-zA-Z][a-zA-Z0-9_]*)\}\}/',
             static fn (array $match): string => $variables[$match[1]] ?? '',

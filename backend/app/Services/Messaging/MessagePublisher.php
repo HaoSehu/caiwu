@@ -227,6 +227,12 @@ final class MessagePublisher
     /** @param  array<string, string>  $values */
     private function render(string $template, array $values): string
     {
+        $template = (string) preg_replace_callback(
+            '/\$\{\s*([a-zA-Z][a-zA-Z0-9_]*)\s*\}/',
+            static fn (array $match): string => $values[$match[1]] ?? '',
+            $template
+        );
+
         return (string) preg_replace_callback(
             '/\{\{([a-zA-Z][a-zA-Z0-9_]*)\}\}/',
             static fn (array $match): string => $values[$match[1]] ?? '',

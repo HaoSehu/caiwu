@@ -508,6 +508,14 @@ class SmsService
             $rendered ?? $template
         );
 
+        // 插件模板使用 ${var}；必须先于单括号规则处理，否则 {var} 会被替换成
+        // 值而留下一个孤立的 `$`（如 `${time}` → `$2026-01-01`）。
+        $rendered = preg_replace_callback(
+            '/\$\{\s*([a-zA-Z0-9_]+)\s*\}/u',
+            static fn (array $matches): string => (string) ($params[(string) $matches[1]] ?? ''),
+            (string) $rendered
+        );
+
         $rendered = preg_replace_callback(
             '/(?<!\{)\{([a-zA-Z0-9_]+)\}(?!\})/u',
             static fn (array $matches): string => (string) ($params[(string) ($matches[1] ?? '')] ?? ''),

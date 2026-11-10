@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Jobs;
 
+use App\Models\User;
 use App\Services\Messaging\MessageDispatcher;
 use App\Services\System\NotificationService;
 use Illuminate\Bus\Queueable;
@@ -84,6 +85,26 @@ class SendTicketNotificationEmailJob implements ShouldQueue
 
         [$sceneCode, $audience] = $scene;
 
+        // 客户受众补手机号与账号 ID：本任务最初只承载邮件，收件人数组把
+        // mobile 写死为空，导致场景短信渠道即使开启也不会生成投递目标。
+        $accountId = 0;
+        $mobile = '';
+        if ($audience === 'customer') {
+            $userId = (int) ($this->context['recipient_user_id'] ?? 0);
+            $user = $userId > 0
+                ? User::query()->find($userId, ['id', 'phone'])
+                : User::query()->where('email', $this->to)->first(['id', 'phone']);
+
+            if ($user instanceof User) {
+                $accountId = (int) $user->id;
+                $mobile = trim((string) $user->phone);
+            }
+        }
+
+        // target_key 保持原有的 email 键：事件重试时能命中既有收件人与投递记录，
+        // 避免因 key 变化把已成功的邮件再发一次。手机号只用于展开 SMS 渠道。
+        $targetKey = 'email:'.$this->to;
+
         // event_key 必须含业务对象 id：同一邮箱同一模板的不同工单是两个独立事件，
         // 只按邮箱哈希会让它们塌缩成同一条投递记录（payload 永远是第一次的，attempts 累加）。
         $businessId = (int) ($this->context['ticket_id'] ?? 0);
@@ -95,10 +116,10 @@ class SendTicketNotificationEmailJob implements ShouldQueue
             $businessId,
             [[
                 'audience' => $audience,
-                'account_id' => 0,
-                'target_key' => 'email:'.$this->to,
+                'account_id' => $accountId,
+                'target_key' => $targetKey,
                 'email' => $this->to,
-                'mobile' => '',
+                'mobile' => $mobile,
                 'name' => (string) ($this->params['display_name'] ?? $this->to),
             ]],
             $this->params,

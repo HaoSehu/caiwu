@@ -885,6 +885,9 @@ class TicketService
                 'display_name' => $clientName,
                 'ticket_id' => (int) $ticket->id,
                 'ticket_subject' => (string) $ticket->subject,
+                // 短信模板 100023/100024 使用 {subject}，场景白名单已同步补入；
+                // 邮件模板仍使用 {ticket_subject}，两者并存。
+                'subject' => (string) $ticket->subject,
                 'status' => $status,
             ];
 

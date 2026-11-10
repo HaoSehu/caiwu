@@ -17,6 +17,7 @@ use App\Services\Finance\AdminOrderNotificationService;
 use App\Services\Messaging\MessageDispatcher;
 use App\Support\AdminPermissions;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Tests\Fixtures\Messaging\RecordingMessageDispatcher;
 use Tests\TestCase;
 
 /**
@@ -36,39 +37,9 @@ class AdminOrderNotificationFailureTest extends TestCase
      * 并记录发出过的收件人。生产实现依赖场景配置与传输层，
      * 这里只验证通知服务的调度语义，不重复测发送链路。
      */
-    private function makeDispatcher(array $failingEmails = []): MessageDispatcher
+    private function makeDispatcher(array $failingEmails = []): RecordingMessageDispatcher
     {
-        $dispatcher = new class extends MessageDispatcher
-        {
-            /** @var list<array{email: string, scene: string}> */
-            public array $sent = [];
-
-            /** @var list<string> */
-            public array $failingEmails = [];
-
-            public function __construct() {}
-
-            public function sendNow(
-                string $eventKey,
-                string $scene,
-                string $businessType,
-                int $businessId,
-                array $recipients,
-                array $variables,
-                string $audience = 'customer',
-                string $templateCode = '',
-            ): bool {
-                $email = (string) ($recipients[0]['email'] ?? '');
-                if (in_array($email, $this->failingEmails, true)) {
-                    throw new \RuntimeException('邮件通知未启用');
-                }
-
-                $this->sent[] = ['email' => $email, 'scene' => $scene];
-
-                return true;
-            }
-        };
-
+        $dispatcher = new RecordingMessageDispatcher;
         $dispatcher->failingEmails = $failingEmails;
 
         return $dispatcher;
@@ -148,7 +119,7 @@ class AdminOrderNotificationFailureTest extends TestCase
      *
      * @return list<string>
      */
-    private function sentTestEmails(MessageDispatcher $dispatcher): array
+    private function sentTestEmails(RecordingMessageDispatcher $dispatcher): array
     {
         $emails = array_values(array_filter(
             array_column($dispatcher->sent, 'email'),

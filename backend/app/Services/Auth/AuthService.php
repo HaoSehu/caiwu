@@ -509,8 +509,9 @@ class AuthService
     public function updateClientPhone(User $user, string $phone, array $context = []): User
     {
         $normalizedPhone = AccountIdentifier::normalizePhone($phone);
+        $alert = null;
 
-        return DB::transaction(function () use ($user, $normalizedPhone, $context) {
+        $freshUser = DB::transaction(function () use ($user, $normalizedPhone, $context, &$alert) {
             $lockedUser = User::query()->lockForUpdate()->findOrFail((int) $user->id);
             $this->ensureUniqueClientPhone($normalizedPhone, (int) $lockedUser->id);
             $oldPhone = trim((string) ($lockedUser->phone ?? ''));
@@ -536,27 +537,48 @@ class AuthService
 
             $freshUser = $this->refreshClientUser($lockedUser);
 
-            if ($alertEnabled && $notificationEmail !== '') {
-                $this->dispatchPhoneChangedAlert(
-                    email: $notificationEmail,
-                    displayName: $displayName,
-                    oldPhone: $oldPhone,
-                    newPhone: $normalizedPhone,
-                    changedAt: now()->format('Y-m-d H:i:s'),
-                    ip: (string) ($context['ip_address'] ?? ''),
-                    userAgent: $context['user_agent'] ?? null,
-                );
+            if ($alertEnabled) {
+                $alert = [
+                    'oldPhone' => $oldPhone,
+                    'newPhone' => $normalizedPhone,
+                    'email' => $notificationEmail,
+                    'displayName' => $displayName,
+                    'changedAt' => now()->format('Y-m-d H:i:s'),
+                    'ip' => (string) ($context['ip_address'] ?? ''),
+                    'userAgent' => $context['user_agent'] ?? null,
+                ];
             }
 
             return $freshUser;
         });
+
+        // 邮件/短信必须在事务提交后发送：事务内发 HTTP 会长时间持有用户行锁，
+        // 回滚时还会给用户发出一个并未生效的绑定提醒。
+        if (is_array($alert)) {
+            if ((string) $alert['oldPhone'] === '') {
+                $this->dispatchAccountBoundAlert($freshUser, (string) $alert['email'], 'phone');
+            } elseif ((string) $alert['email'] !== '') {
+                $this->dispatchPhoneChangedAlert(
+                    email: (string) $alert['email'],
+                    displayName: (string) $alert['displayName'],
+                    oldPhone: (string) $alert['oldPhone'],
+                    newPhone: (string) $alert['newPhone'],
+                    changedAt: (string) $alert['changedAt'],
+                    ip: (string) $alert['ip'],
+                    userAgent: $alert['userAgent'] ?? null,
+                );
+            }
+        }
+
+        return $freshUser;
     }
 
     public function updateClientEmail(User $user, string $email, array $context = []): User
     {
         $normalizedEmail = AccountIdentifier::normalizeEmail($email);
+        $alert = null;
 
-        return DB::transaction(function () use ($user, $normalizedEmail, $context) {
+        $freshUser = DB::transaction(function () use ($user, $normalizedEmail, $context, &$alert) {
             $lockedUser = User::query()->lockForUpdate()->findOrFail((int) $user->id);
             $this->ensureUniqueClientEmail($normalizedEmail, (int) $lockedUser->id);
             $oldEmail = trim((string) ($lockedUser->email ?? ''));
@@ -584,18 +606,36 @@ class AuthService
             $freshUser = $this->refreshClientUser($lockedUser);
 
             if ($emailChangeAlertEnabled) {
-                $this->dispatchEmailChangedAlert(
-                    oldEmail: $oldEmail,
-                    newEmail: $normalizedEmail,
-                    displayName: $displayName,
-                    changedAt: now()->format('Y-m-d H:i:s'),
-                    ip: (string) ($context['ip_address'] ?? ''),
-                    userAgent: $context['user_agent'] ?? null,
-                );
+                $alert = [
+                    'oldEmail' => $oldEmail,
+                    'newEmail' => $normalizedEmail,
+                    'displayName' => $displayName,
+                    'changedAt' => now()->format('Y-m-d H:i:s'),
+                    'ip' => (string) ($context['ip_address'] ?? ''),
+                    'userAgent' => $context['user_agent'] ?? null,
+                ];
             }
 
             return $freshUser;
         });
+
+        // 同手机号绑定：邮件/短信放到事务提交后，避免锁内发 HTTP 与回滚误发。
+        if (is_array($alert)) {
+            if ((string) $alert['oldEmail'] === '') {
+                $this->dispatchAccountBoundAlert($freshUser, (string) $alert['newEmail'], 'email');
+            } else {
+                $this->dispatchEmailChangedAlert(
+                    oldEmail: (string) $alert['oldEmail'],
+                    newEmail: (string) $alert['newEmail'],
+                    displayName: (string) $alert['displayName'],
+                    changedAt: (string) $alert['changedAt'],
+                    ip: (string) $alert['ip'],
+                    userAgent: $alert['userAgent'] ?? null,
+                );
+            }
+        }
+
+        return $freshUser;
     }
 
     public function updateClientPassword(User $user, string $oldPassword, string $newPassword, array $context = []): void
@@ -1294,6 +1334,40 @@ class AuthService
             Log::warning('发送密码变更提醒失败', [
                 'email' => $email,
                 'ip' => $ip,
+                'message' => $exception->getMessage(),
+            ]);
+        }
+    }
+
+    private function dispatchAccountBoundAlert(User $user, string $email, string $type): void
+    {
+        try {
+            $displayName = (string) ($user->display_name ?? '');
+            $email = trim($email);
+
+            // 复用邮件任务（已支持无邮箱时直接带 mobile 发短信），
+            // 绑定接口不等待邮件/短信服务商。
+            SendTemplateEmailJob::dispatch(
+                $email,
+                NotificationService::TEMPLATE_ACCOUNT_BOUND,
+                ['display_name' => $displayName],
+                (string) ($user->phone ?? ''),
+                (int) $user->id,
+            );
+
+            app(UserNotificationService::class)->createForScene(
+                (int) $user->id,
+                'account_bound',
+                '账号绑定成功',
+                $type === 'phone' ? '您的账号已成功绑定新的手机号。' : '您的账号已成功绑定新的邮箱。',
+                '/client/profile',
+                ['display_name' => $displayName],
+                []
+            );
+        } catch (\Throwable $exception) {
+            Log::warning('发送账号绑定提醒失败', [
+                'user_id' => (int) $user->id,
+                'type' => $type,
                 'message' => $exception->getMessage(),
             ]);
         }

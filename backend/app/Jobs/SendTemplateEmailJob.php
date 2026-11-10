@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Jobs;
 
+use App\Models\User;
 use App\Services\Messaging\MessageDispatcher;
 use App\Services\System\NotificationService;
 use Illuminate\Bus\Queueable;
@@ -54,6 +55,8 @@ class SendTemplateEmailJob implements ShouldQueue
         NotificationService::TEMPLATE_ACCOUNT_BINDING_ALERT => ['security_changed', 'customer'],
         NotificationService::TEMPLATE_CLIENT_ORDER_PENDING => ['order_created', 'customer'],
         NotificationService::TEMPLATE_ADMIN_LOGIN_ALERT => ['admin_login_alert', 'admin'],
+        NotificationService::TEMPLATE_REAL_NAME_APPROVED => ['real_name_approved', 'customer'],
+        NotificationService::TEMPLATE_ACCOUNT_BOUND => ['account_bound', 'customer'],
     ];
 
     /** 跨重试稳定的投递键（任务构造时生成，序列化后保持不变） */
@@ -63,6 +66,8 @@ class SendTemplateEmailJob implements ShouldQueue
         public string $email,
         public string $templateCode,
         public array $payload = [],
+        public ?string $mobile = null,
+        public int $accountId = 0,
     ) {
         $this->deliveryKey = (string) Str::uuid();
         $this->onQueue('notification');
@@ -92,6 +97,24 @@ class SendTemplateEmailJob implements ShouldQueue
             ? (string) $this->payload['display_name']
             : $this->email;
 
+        // 客户受众补手机号与账号 ID：本任务最初只承载邮件，收件人数组把
+        // mobile 写死为空，导致场景短信渠道即使开启也不会生成投递目标。
+        // 实名通过等场景可能没有邮箱，由调用方直接带上 mobile/accountId。
+        $accountId = max(0, $this->accountId);
+        $mobile = trim((string) ($this->mobile ?? ''));
+        if ($audience === 'customer' && ($accountId <= 0 || $mobile === '') && $this->email !== '') {
+            $user = User::query()->where('email', $this->email)->first(['id', 'phone']);
+            if ($user instanceof User) {
+                $accountId = $accountId > 0 ? $accountId : (int) $user->id;
+                $mobile = $mobile !== '' ? $mobile : trim((string) $user->phone);
+            }
+        }
+
+        // target_key 保持 email 键；无邮箱的纯短信任务用 user 键，避免空键碰撞。
+        $targetKey = $accountId > 0 && $this->email === ''
+            ? 'user:'.$accountId
+            : ($audience === 'admin' ? 'admin:email:' : 'email:').$this->email;
+
         $dispatcher->sendNow(
             'template.'.$this->templateCode.'.'.$this->deliveryKey,
             $scene,
@@ -99,10 +122,10 @@ class SendTemplateEmailJob implements ShouldQueue
             0,
             [[
                 'audience' => $audience,
-                'account_id' => 0,
-                'target_key' => ($audience === 'admin' ? 'admin:email:' : 'email:').$this->email,
+                'account_id' => $accountId,
+                'target_key' => $targetKey,
                 'email' => $this->email,
-                'mobile' => '',
+                'mobile' => $mobile,
                 'name' => $name,
             ]],
             $this->payload,

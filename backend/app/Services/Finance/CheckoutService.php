@@ -358,6 +358,7 @@ class CheckoutService
                 'billing_cycle_label' => BillingCycleLabels::label((string) ($invoice->billing_cycle ?? '')),
                 'amount' => number_format((float) ($invoice->amount ?? 0), 2, '.', ''),
                 'due_date' => Carbon::parse($invoice->due_date)->format('Y-m-d'),
+                'order_create_time' => $invoice->created_at?->format('Y-m-d H:i:s') ?? now()->format('Y-m-d H:i:s'),
             ]);
         } catch (\Throwable $exception) {
             Log::warning('[购买链路] 新订单待支付通知派发失败', [

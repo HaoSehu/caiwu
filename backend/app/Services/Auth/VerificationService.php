@@ -4,6 +4,7 @@ namespace App\Services\Auth;
 
 use App\Constants\FinanceLedgerEventType;
 use App\Exceptions\BusinessException;
+use App\Jobs\SendTemplateEmailJob;
 use App\Models\IntegrationPlugin;
 use App\Models\User;
 use App\Models\VerificationHistory;
@@ -12,6 +13,7 @@ use App\Services\Integrations\Plugins\IntegrationDriverBindingResolver;
 use App\Services\Integrations\Plugins\PluginConfigRepository;
 use App\Services\Integrations\Plugins\PluginDomain;
 use App\Services\Notification\UserNotificationService;
+use App\Services\System\NotificationService;
 use App\Services\Verification\Contracts\ProvidesVerificationFeeConfig;
 use App\Services\Verification\Contracts\VerificationDriver;
 use App\Services\Verification\Data\VerificationInitializeRequest;
@@ -266,6 +268,24 @@ class VerificationService
                     ['display_name' => (string) ($updatedUser->display_name ?? '')],
                     []
                 );
+
+                // 实名通过同时有邮件/短信模板；此前只写了站内消息，
+                // 邮件与短信场景没有被调用。纯手机号用户没有邮箱，任务也支持
+                // 直接携带 mobile/accountId 只发短信。
+                $approvalEmail = trim((string) ($updatedUser->email ?? ''));
+                $approvalMobile = trim((string) ($updatedUser->phone ?? ''));
+                if ($approvalEmail !== '' || $approvalMobile !== '') {
+                    SendTemplateEmailJob::dispatch(
+                        $approvalEmail,
+                        NotificationService::TEMPLATE_REAL_NAME_APPROVED,
+                        [
+                            'display_name' => (string) ($updatedUser->display_name ?? ''),
+                            'username' => (string) ($updatedUser->username ?? ''),
+                        ],
+                        $approvalMobile,
+                        (int) $updatedUser->id,
+                    );
+                }
             } elseif ($nextStatus === 3 && $previousStatus !== 3) {
                 $rejectReason = (string) ($updatedUser->verification_message ?? '');
                 $rejectReason = $rejectReason !== '' ? $rejectReason : '资料不符合要求';

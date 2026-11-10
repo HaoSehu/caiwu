@@ -234,6 +234,7 @@ class BillingAutomationService
                     [
                         'display_name' => $displayName,
                         'service_name' => (string) $service->name,
+                        'hostname' => (string) ($service->domain ?? ''),
                         'expires_at' => $expiryStr,
                         'auto_renew_date' => $autoRenewDate,
                         'billing_cycle_label' => $cycleLabel,
@@ -601,6 +602,8 @@ class BillingAutomationService
                     'invoice_no' => (string) $invoice->invoice_no,
                     'order_no' => (string) ($invoice->order?->order_no ?? ''),
                     'product_name' => $productName,
+                    'product_first_time' => $invoice->created_at?->format('Y-m-d H:i:s') ?? '',
+                    'hostname' => (string) (Service::query()->whereKey($invoice->service_id)->value('domain') ?? ''),
                     'amount' => number_format((float) $invoice->amount, 2, '.', ''),
                     'due_date' => $dueDate,
                     'notice_message' => $tailText,

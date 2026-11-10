@@ -77,6 +77,20 @@ class SmsSendProviderMappingTest extends TestCase
         $this->assertStringContainsString('2026-12-31', $request->content);
     }
 
+    public function test_dollar_brace_placeholders_render_without_stray_dollar(): void
+    {
+        $this->makeMapping('aliyun', 'SMS_DOLLAR', 'approved', ['site_name', 'expire_date']);
+
+        app(SmsService::class)->sendTemplateSms('13900000000', self::BUSINESS_CODE, [
+            'expire_date' => '2026-12-31',
+        ]);
+
+        $this->assertCount(1, $this->driver->messages);
+        $content = $this->driver->messages[0]->content;
+        $this->assertSame('【创欧云】您的服务将于2026-12-31到期。', $content);
+        $this->assertStringNotContainsString('$', $content, '${var} 不得残留孤立的 $');
+    }
+
     public function test_missing_declared_variable_fails_fast(): void
     {
         $this->makeMapping('aliyun', 'SMS_MAPPED_2', 'approved', ['site_name', 'expire_date', 'amount']);

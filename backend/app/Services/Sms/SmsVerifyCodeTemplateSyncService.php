@@ -28,6 +28,10 @@ final class SmsVerifyCodeTemplateSyncService
     /**
      * 号码认证场景 purpose => 系统业务模板编码。
      *
+     * 只写真正的验证码模板 100001（登录/注册、找回密码）。100004/100048 是
+     * 安全变更/账号绑定**通知**模板，不是验证码模板；把插件验证码文案写进去
+     * 会让场景短信变成「您的验证码为{code}」的错位内容（2026-11-10 审计发现）。
+     *
      * 第二个值曾用于回填阿里云号码认证赠送模板编号（100001–100005），
      * 但那是阿里云专有编号：插件只是文本通道时（如 MC云短信）根本没有
      * 运营商模板号，写进去会让发送解析命中一个不存在的模板。因此这里
@@ -38,9 +42,6 @@ final class SmsVerifyCodeTemplateSyncService
     private const PURPOSE_BY_TEMPLATE = [
         'generic' => '100001',
         'reset' => '100001',
-        'change_phone' => '100004',
-        'bind_phone' => '100048',
-        'verify_bound_phone' => '100048',
     ];
 
     public function __construct(
