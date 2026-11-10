@@ -84,6 +84,7 @@ class AdminInvoiceSummaryResource extends JsonResource
             'order_no' => (string) ($order['order_no'] ?? ''),
             'status' => (int) ($order['status'] ?? 0),
             'type' => (string) ($order['type'] ?? ''),
+            'type_label' => (string) ($order['type_label'] ?? ''),
         ];
     }
 

@@ -7,6 +7,7 @@ namespace App\Services\Finance;
 use App\Constants\InvoiceStatus;
 use App\Constants\InvoiceType;
 use App\Constants\PaymentStatus;
+use App\Exceptions\BusinessException;
 use App\Models\FinanceRefund;
 use App\Models\Invoice;
 use App\Models\Order;
@@ -18,6 +19,7 @@ use App\Support\Pagination;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 
 class InvoiceV2QueryService
 {
@@ -98,10 +100,14 @@ class InvoiceV2QueryService
 
     public function findClientInvoice(int $userId, int $id): Invoice
     {
-        return Invoice::query()
-            ->with($this->invoiceDetailRelations())
-            ->where('user_id', $userId)
-            ->findOrFail($id);
+        try {
+            return Invoice::query()
+                ->with($this->invoiceDetailRelations())
+                ->where('user_id', $userId)
+                ->findOrFail($id);
+        } catch (ModelNotFoundException) {
+            throw new BusinessException('账单不存在', 40400, 404);
+        }
     }
 
     /**

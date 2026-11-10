@@ -8,6 +8,7 @@ use App\Constants\InvoiceStatus;
 use App\Constants\OrderStatus;
 use App\Constants\OrderType;
 use App\Constants\PaymentStatus;
+use App\Exceptions\BusinessException;
 use App\Http\Resources\Client\V2\ClientOrderListItemResource;
 use App\Models\Coupon;
 use App\Models\Invoice;
@@ -22,6 +23,7 @@ use App\Support\LikeEscape;
 use App\Support\Pagination;
 use App\Support\PaymentChannelLabel;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 
 class ClientOrderQueryService
 {
@@ -98,10 +100,14 @@ class ClientOrderQueryService
 
     private function findForUser(int $userId, int $orderId): Order
     {
-        return Order::query()
-            ->with($this->relations())
-            ->where('user_id', $userId)
-            ->findOrFail($orderId);
+        try {
+            return Order::query()
+                ->with($this->relations())
+                ->where('user_id', $userId)
+                ->findOrFail($orderId);
+        } catch (ModelNotFoundException) {
+            throw new BusinessException('订单不存在', 40400, 404);
+        }
     }
 
     /**
@@ -119,7 +125,7 @@ class ClientOrderQueryService
                     'payments' => self::successfulPaymentQuery(),
                     'ledgerEntries:id,source_type,source_id,event_type,change_amount,operator_type,trace_id,remark',
                 ]),
-            'service:id,name,domain,status,expires_at',
+            'service:id,name,domain,status,expires_at,provision_data',
             'coupon:id,code,name,discount_type,discount_value',
             'product:id,product_type,service_type_code,product_group_id,remark,config_options,purchase_requires',
             'product.productGroup:id,second_product_group_id,name',
@@ -327,8 +333,51 @@ class ClientOrderQueryService
         ] : null;
         $base['config_snapshot'] = (array) ($order->config_snapshot ?? []);
         $base['config_pricing_snapshot'] = (array) ($order->config_pricing_snapshot ?? []);
+        $base['product_config'] = $this->productConfigItems($order);
 
         return $base;
+    }
+
+    /**
+     * 管理端手工开通的订单没有用户下单配置快照，真实配置只在上游实例的
+     * host_config_option（已含中文名称与值）。这里只投影可展示的 label/value，
+     * 严禁把 provision_data 整体（含 connection_secret）下发给客户端。
+     *
+     * @return array<int, array{label: string, value: string}>
+     */
+    private function productConfigItems(Order $order): array
+    {
+        $provision = $order->service?->provision_data;
+        $options = is_array($provision) ? ($provision['host_config_option'] ?? []) : [];
+
+        if (! is_array($options)) {
+            return [];
+        }
+
+        $items = [];
+        foreach ($options as $option) {
+            if (! is_array($option)) {
+                continue;
+            }
+
+            $label = trim((string) ($option['name'] ?? ''));
+            $value = $option['value'] ?? '';
+            if (is_array($value)) {
+                $value = implode('、', array_filter(
+                    array_map(static fn ($item): string => trim((string) $item), $value),
+                    static fn (string $item): bool => $item !== ''
+                ));
+            }
+            $value = trim((string) $value);
+
+            if ($label === '' || $value === '') {
+                continue;
+            }
+
+            $items[] = ['label' => $label, 'value' => $value];
+        }
+
+        return $items;
     }
 
     /**

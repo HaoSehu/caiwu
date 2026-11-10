@@ -235,7 +235,14 @@ const showConfigTab = computed(() => {
 const configSnapshotView = computed(() => {
   const row = detail.value;
   if (!row) return [];
-  return flattenSnapshot(row.config_snapshot as Record<string, unknown> | undefined, configValueLabelMap(row));
+  const items = flattenSnapshot(row.config_snapshot as Record<string, unknown> | undefined, configValueLabelMap(row));
+  if (items.length > 0) return items;
+
+  // 管理端手工开通的订单没有下单配置快照：回退渲染后端从实例配置投影的中文配置项
+  const productConfig = Array.isArray(row.product_config) ? row.product_config : [];
+  return productConfig
+    .map((item) => ({ label: String(item?.label ?? '').trim(), value: String(item?.value ?? '').trim() }))
+    .filter((item) => item.label !== '' && item.value !== '');
 });
 const pricingSnapshotView = computed(() => pricingSnapshotItems(detail.value?.config_pricing_snapshot));
 
@@ -293,8 +300,10 @@ const memberDiscountLabel = computed(() => {
 
 const { loading, canceling, detail, loadError, loadErrorText, loadDetail, cancelOrder } = useOrderDetail();
 
-// 路由参数响应式：同路由换 id（详情↔详情跳转）时组件会被复用，必须靠 watch 重新拉取
-const orderId = computed(() => Number(route.params.id || 0));
+// 路由参数响应式：同路由换 id（详情↔详情跳转）时组件会被复用，必须靠 watch 重新拉取。
+// 必须校验当前路由归属：账单/订单详情共用 `:id` 参数，离开本页时路由 id 会先变成
+// 对方页面的 ID，不加守卫会用账单 ID 误请求订单详情（404 弹窗）。
+const orderId = computed(() => (route.name === 'ClientOrderDetail' ? Number(route.params.id || 0) : 0));
 
 function billingCycleLabel(value?: string) {
   return formatBillingCycle(value);

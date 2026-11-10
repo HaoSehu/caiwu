@@ -72,6 +72,10 @@ const SNAPSHOT_DISPLAY_META_KEYS = new Set([
   'first_product_group_name',
   'second_product_group_name',
   'third_product_group_name',
+  // 管理端手工开通订单的流程元数据，不属于产品配置，不能展示给用户
+  'trace_id',
+  'source_type',
+  'admin_manual',
 ]);
 
 export function formatBillingCycle(value: unknown) {

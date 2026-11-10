@@ -1238,6 +1238,8 @@ export interface OrderRecord {
   coupon?: OrderCouponInfo | null;
   config_snapshot?: Record<string, unknown> | null;
   config_pricing_snapshot?: Record<string, unknown> | null;
+  /** 产品配置展示项（管理端手工开通订单无下单快照时，由后端从实例配置投影） */
+  product_config?: { label: string; value: string }[] | null;
   [key: string]: unknown;
 }
 

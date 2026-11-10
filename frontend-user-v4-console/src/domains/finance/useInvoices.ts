@@ -245,7 +245,9 @@ export function useInvoiceDetail() {
   const pollTimer = ref<number | null>(null);
   let pollFailureCount = 0;
 
-  const invoiceId = computed(() => Number(route.params.id || 0));
+  // 账单/订单/续费页共用 `:id`：离开支付页时路由 id 会先变成其他资源的 ID，
+  // 必须校验路由归属，避免用订单 ID 误请求账单详情（404 弹窗）。
+  const invoiceId = computed(() => (route.name === 'ClientInvoicePay' ? Number(route.params.id || 0) : 0));
   const loadError = ref(false);
   const loadErrorText = ref('');
   const payMethods = computed<InvoicePaymentMethod[]>(() =>

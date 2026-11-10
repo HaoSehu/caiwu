@@ -179,8 +179,10 @@ const loading = ref(false);
 const detail = ref<InvoiceRecord | null>(null);
 const activeTab = ref('basic');
 
-// 路由参数响应式：同路由换 id 时组件会被复用，必须靠 watch 重新拉取
-const invoiceId = computed(() => Number(route.params.id || 0));
+// 路由参数响应式：同路由换 id 时组件会被复用，必须靠 watch 重新拉取。
+// 必须校验当前路由归属：订单/账单详情共用 `:id` 参数，离开本页时路由 id 会先变成
+// 对方页面的 ID，不加守卫会用订单 ID 误请求账单详情（404 弹窗）。
+const invoiceId = computed(() => (route.name === 'ClientInvoiceDetail' ? Number(route.params.id || 0) : 0));
 const loadError = ref(false);
 const loadErrorText = ref('');
 

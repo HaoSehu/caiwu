@@ -578,9 +578,61 @@ class InvoiceService
             'combined_display_name' => $combinedDisplayName,
         ] = $this->resolveDetailContext($invoice);
 
+        $paymentsPayload = $this->channelPayments($invoice->payments)->map(fn ($p) => [
+            'id' => (int) $p->id,
+            'payment_no' => (string) $p->payment_no,
+            'gateway' => $this->paymentGatewayKey($p),
+            'gateway_key' => $this->paymentGatewayKey($p),
+            'gateway_label' => PaymentChannelLabel::channelNameFromPayment($p),
+            'plugin_name' => PaymentChannelLabel::pluginNameFromPayment($p),
+            'channel_name' => PaymentChannelLabel::channelNameFromPayment($p),
+            'amount' => number_format((float) $p->amount, 2, '.', ''),
+            'status' => (int) $p->status,
+            'status_label' => $this->resolvePaymentStatusLabel((int) $p->status),
+            'paid_at' => $p->paid_at?->format('Y-m-d H:i:s'),
+            'trade_no' => (string) ($p->trade_no ?? ''),
+            'refund_method' => (string) data_get((array) ($p->callback_raw ?? []), 'refund.refund_method', ''),
+            'refund_method_label' => (string) data_get((array) ($p->callback_raw ?? []), 'refund.refund_method_label', ''),
+            'refund_reason' => (string) data_get((array) ($p->callback_raw ?? []), 'refund.refund_reason', ''),
+            'refunded_at' => (string) data_get((array) ($p->callback_raw ?? []), 'refund.refunded_at', ''),
+        ])->values()->all();
+
+        // 余额支付按架构约定不产生 Payment（payments 仅记录第三方资金流入），
+        // 账单详情「关联支付」需回落到扣款台账摘要，否则已付账单会显示“暂无支付记录”。
+        if ($paymentsPayload === []
+            && is_array($paymentSummary)
+            && ($paymentSummary['gateway_key'] ?? '') === PaymentGatewayCode::BALANCE) {
+            $paymentsPayload[] = [
+                'id' => 0,
+                'payment_no' => '',
+                'gateway' => PaymentGatewayCode::BALANCE,
+                'gateway_key' => PaymentGatewayCode::BALANCE,
+                'gateway_label' => (string) ($paymentSummary['gateway_label'] ?? '余额支付'),
+                'plugin_name' => '',
+                'channel_name' => (string) ($paymentSummary['channel_name'] ?? '余额支付'),
+                'amount' => (string) ($paymentSummary['amount'] ?? number_format((float) ($invoice->paid_amount ?? 0), 2, '.', '')),
+                'status' => (int) ($paymentSummary['status'] ?? PaymentStatus::SUCCESS),
+                'status_label' => (string) ($paymentSummary['status_label'] ?? '已支付'),
+                'paid_at' => $paymentSummary['paid_at'] ?? null,
+                'trade_no' => '',
+                'refund_method' => '',
+                'refund_method_label' => '',
+                'refund_reason' => '',
+                'refunded_at' => '',
+            ];
+        }
+
         return [
             'id' => (int) $invoice->id,
             'invoice_no' => (string) $invoice->invoice_no,
+            'order_id' => (int) ($invoice->order_id ?? 0),
+            'order' => $invoice->order ? [
+                'id' => (int) $invoice->order->id,
+                'order_no' => (string) $invoice->order->order_no,
+                'status' => (int) $invoice->order->status,
+                'type' => (string) $invoice->order->type,
+                'type_label' => OrderType::label((string) $invoice->order->type),
+            ] : null,
             'product_spec_snapshot' => (string) ($invoice->product_spec_snapshot ?? ''),
             'product_spec_display' => $productSpecDisplay,
             'product_display_name' => $productDisplayName,
@@ -632,24 +684,7 @@ class InvoiceService
             'config_pricing_snapshot' => (array) ($invoice->config_pricing_snapshot ?? ($invoice->order?->config_pricing_snapshot ?? [])),
             'coupon_snapshot' => (array) ($invoice->coupon_snapshot ?? []),
             'payment_summary' => $paymentSummary,
-            'payments' => $this->channelPayments($invoice->payments)->map(fn ($p) => [
-                'id' => (int) $p->id,
-                'payment_no' => (string) $p->payment_no,
-                'gateway' => $this->paymentGatewayKey($p),
-                'gateway_key' => $this->paymentGatewayKey($p),
-                'gateway_label' => PaymentChannelLabel::channelNameFromPayment($p),
-                'plugin_name' => PaymentChannelLabel::pluginNameFromPayment($p),
-                'channel_name' => PaymentChannelLabel::channelNameFromPayment($p),
-                'amount' => number_format((float) $p->amount, 2, '.', ''),
-                'status' => (int) $p->status,
-                'status_label' => $this->resolvePaymentStatusLabel((int) $p->status),
-                'paid_at' => $p->paid_at?->format('Y-m-d H:i:s'),
-                'trade_no' => (string) ($p->trade_no ?? ''),
-                'refund_method' => (string) data_get((array) ($p->callback_raw ?? []), 'refund.refund_method', ''),
-                'refund_method_label' => (string) data_get((array) ($p->callback_raw ?? []), 'refund.refund_method_label', ''),
-                'refund_reason' => (string) data_get((array) ($p->callback_raw ?? []), 'refund.refund_reason', ''),
-                'refunded_at' => (string) data_get((array) ($p->callback_raw ?? []), 'refund.refunded_at', ''),
-            ])->values()->all(),
+            'payments' => $paymentsPayload,
             'items' => $this->buildInvoiceItems($invoice, $scene),
             'logs' => $this->buildInvoiceLogs($invoice, $scene),
         ];
