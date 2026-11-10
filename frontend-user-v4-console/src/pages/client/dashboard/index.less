@@ -43,6 +43,36 @@
   box-shadow: var(--td-shadow-1);
 }
 
+.account-card {
+  position: relative;
+  overflow: hidden;
+}
+
+// 装饰图只做氛围，不参与布局与命中测试；层级压在内容之下
+.account-card__decor {
+  position: absolute;
+  top: -40px;
+  right: -32px;
+  z-index: 0;
+  width: 220px;
+  height: 220px;
+  opacity: 0.5;
+  pointer-events: none;
+  object-fit: contain;
+}
+
+.account-card__user,
+.account-card__actions {
+  position: relative;
+  z-index: 1;
+}
+
+@media (max-width: @screen-mobile-max) {
+  .account-card__decor {
+    display: none;
+  }
+}
+
 .account-card__user {
   display: flex;
   gap: var(--td-comp-margin-m);
@@ -82,6 +112,28 @@
 .chart-summary {
   color: var(--td-text-color-secondary);
   font: var(--td-font-body-small);
+}
+
+.metric-card__head {
+  display: flex;
+  align-items: center;
+  gap: var(--td-comp-margin-s);
+  min-width: 0;
+}
+
+.metric-card__icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+
+  img {
+    width: 30px;
+    height: 30px;
+    object-fit: contain;
+  }
 }
 
 // D-08：原先这里有一份 .chart-load-failed（自绘的失败态容器），模板已统一改用 t-empty，
@@ -202,40 +254,56 @@
   color: var(--td-text-color-secondary);
 }
 
-.product-tile__icon,
-.todo-row__icon {
-  width: 2.5rem;
-  height: 2.5rem;
-  border-radius: var(--td-radius-medium);
-  color: var(--td-text-color-secondary);
-  background: var(--td-bg-color-component);
-
+// 图标统一不铺底板，只用状态色区分类别；产品格与待办共用一份色板
+.icon-status-tones() {
   &.is-brand {
-    color: var(--td-text-color-anti);
-    background: var(--td-brand-color);
+    color: var(--td-brand-color);
   }
 
-  // D-02：info 原先用 brand-7 饱和底 + 反白字，按同一条对比度口径改成浅底深字。
   &.is-info {
     color: var(--td-brand-color-7);
-    background: var(--td-brand-color-light);
   }
 
-  // 状态色只做浅底，文字回到深色：饱和底色配白字的对比度约为 2 比 1，达不到正文可读要求
   &.is-success {
     color: var(--td-success-color-8);
-    background: var(--td-success-color-light);
   }
 
   &.is-warning {
     color: var(--td-warning-color-8);
-    background: var(--td-warning-color-light);
   }
 
   &.is-muted {
     color: var(--td-text-color-secondary);
-    background: var(--td-bg-color-component);
   }
+}
+
+.product-tile__icon {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--td-radius-medium);
+  background: transparent;
+  font-size: 22px;
+
+  .icon-status-tones();
+
+  // 3D 配图统一 30px，占位盒只负责对齐
+  &.has-image img {
+    width: 30px;
+    height: 30px;
+    object-fit: contain;
+  }
+}
+
+// 待办图标尺寸略大于产品格，保持单行文字旁的视觉重量
+.todo-row__icon {
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 0;
+  background: transparent;
+
+  .icon-status-tones();
+
+  font-size: 20px;
 }
 
 .product-tile__content {

@@ -6,6 +6,16 @@
     <template v-else>
       <div class="summary-grid">
         <t-card class="account-card dashboard-card" :bordered="false">
+          <img
+            class="account-card__decor"
+            src="/img/illustrations/decor/cloud-hero.webp"
+            alt=""
+            aria-hidden="true"
+            width="220"
+            height="220"
+            loading="lazy"
+            decoding="async"
+          />
           <div v-if="!profileReady" class="account-card__user" aria-busy="true">
             <t-skeleton theme="avatar" />
             <div class="account-card__main">
@@ -70,7 +80,12 @@
           role="region"
           :aria-label="`${item.label}：${item.value}，${item.note}`"
         >
-          <div class="metric-card__label">{{ item.label }}</div>
+          <div class="metric-card__head">
+            <span class="metric-card__icon">
+              <img :src="item.icon" alt="" width="30" height="30" loading="lazy" decoding="async" />
+            </span>
+            <div class="metric-card__label">{{ item.label }}</div>
+          </div>
           <!--
             D-07：骨架行高按真实排版取值（标题 36 行高、说明 20 行高），行间距在样式表里压到 4，
             与 .metric-card__note 的 margin-top 同值。原先写 1.75rem / 1rem 且沿用 TDesign 默认的
@@ -142,8 +157,17 @@
                 class="product-tile"
                 :to="`/client/services?catalog_type=${item.key}`"
               >
-                <span class="product-tile__icon" :class="item.tone">
-                  <component :is="item.icon" />
+                <span class="product-tile__icon" :class="[item.tone, { 'has-image': item.image }]">
+                  <img
+                    v-if="item.image"
+                    :src="item.image"
+                    alt=""
+                    width="30"
+                    height="30"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <component :is="item.icon" v-else />
                 </span>
                 <span class="product-tile__content">
                   <strong>{{ item.title }}</strong>
@@ -458,6 +482,7 @@ interface ProductCard {
   path: string;
   primaryServiceId: number;
   icon: Component;
+  image?: string;
   tone: string;
 }
 
@@ -539,15 +564,19 @@ function currentMonthRange() {
 // D-12：产品格图标只按后端下发的稳定标识解析，不再拿产品标题做中文 includes 匹配
 // （标题文案一改图标就错配，等于把业务命名耦进视图层）。
 // 标识优先级：product_type / key（一级菜单 code）→ 后端 icon 字符串 → 兜底。
-const PRODUCT_CODE_META: Record<string, { icon: Component; tone: string }> = {
-  cloud_server: { icon: ServerIcon, tone: 'is-brand' },
-  physical_machine: { icon: DashboardIcon, tone: 'is-success' },
-  bare_metal: { icon: DashboardIcon, tone: 'is-success' },
-  game_cloud: { icon: GamepadIcon, tone: 'is-info' },
-  cloud_desktop: { icon: DesktopIcon, tone: 'is-info' },
-  web_hosting: { icon: ServiceIcon, tone: 'is-warning' },
-  cdn: { icon: InternetIcon, tone: 'is-warning' },
-  other_services: { icon: GridViewIcon, tone: 'is-muted' },
+const PRODUCT_CODE_META: Record<string, { icon: Component; image?: string; tone: string }> = {
+  cloud_server: { icon: ServerIcon, image: '/img/illustrations/products/cloud-server.webp', tone: 'is-brand' },
+  physical_machine: {
+    icon: DashboardIcon,
+    image: '/img/illustrations/products/physical-machine.webp',
+    tone: 'is-success',
+  },
+  bare_metal: { icon: DashboardIcon, image: '/img/illustrations/products/physical-machine.webp', tone: 'is-success' },
+  game_cloud: { icon: GamepadIcon, image: '/img/illustrations/products/game-cloud.webp', tone: 'is-info' },
+  cloud_desktop: { icon: DesktopIcon, image: '/img/illustrations/products/cloud-desktop.webp', tone: 'is-info' },
+  web_hosting: { icon: ServiceIcon, image: '/img/illustrations/products/web-hosting.webp', tone: 'is-warning' },
+  cdn: { icon: InternetIcon, image: '/img/illustrations/products/cdn.webp', tone: 'is-warning' },
+  other_services: { icon: GridViewIcon, image: '/img/illustrations/products/other-services.webp', tone: 'is-muted' },
 };
 
 // 后端 ProductType::iconOf() 的取值域（Platform/Gamepad/Desktop/Server/Node/Grid/Monitor）。
@@ -568,7 +597,7 @@ function resolveProductMeta(item: ServiceOverviewGroup, key: string) {
   const codeMeta = PRODUCT_CODE_META[codeKey] ?? PRODUCT_CODE_META[key];
   const backendIcon = BACKEND_ICON_MAP[String(item.icon || '').trim()];
   if (codeMeta) {
-    return { icon: backendIcon ?? codeMeta.icon, tone: codeMeta.tone };
+    return { icon: backendIcon ?? codeMeta.icon, image: codeMeta.image, tone: codeMeta.tone };
   }
   if (backendIcon) {
     return { icon: backendIcon, tone: 'is-muted' };
@@ -601,6 +630,7 @@ const summaryCards = computed(() => [
     label: '账户余额',
     value: formatMoneyText(financeSummary.value.cash_balance),
     note: `ID: ${userIdText.value}`,
+    icon: '/img/illustrations/metrics/balance.webp',
     ready: financeGroupReady.value,
     failed: financeGroupFailed.value,
   },
@@ -609,6 +639,7 @@ const summaryCards = computed(() => [
     label: '本月充值',
     value: formatMoneyText(financeSummary.value.recharge_in),
     note: '财务入账汇总',
+    icon: '/img/illustrations/metrics/recharge.webp',
     ready: financeGroupReady.value,
     failed: financeGroupFailed.value,
   },
@@ -617,6 +648,7 @@ const summaryCards = computed(() => [
     label: '本月消费',
     value: formatMoneyText(financeSummary.value.invoice_payment_out),
     note: '本月账单支出',
+    icon: '/img/illustrations/metrics/consumption.webp',
     warning: true,
     ready: financeGroupReady.value,
     failed: financeGroupFailed.value,
@@ -627,6 +659,7 @@ const summaryCards = computed(() => [
     value: String(Number(couponSummary.value.available || 0)),
     unit: '张',
     note: `总计 ${Number(couponSummary.value.total || 0)} 张`,
+    icon: '/img/illustrations/metrics/coupon.webp',
     ready: couponsGroupReady.value,
     failed: couponsGroupFailed.value,
   },
@@ -684,6 +717,7 @@ const productCards = computed<ProductCard[]>(() => {
         path: '/client/services',
         primaryServiceId: Number(item.primary_service_id || 0),
         icon: meta.icon,
+        image: meta.image,
         tone: meta.tone,
       };
     });
