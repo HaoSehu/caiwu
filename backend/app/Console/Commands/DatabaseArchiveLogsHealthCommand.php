@@ -98,10 +98,9 @@ class DatabaseArchiveLogsHealthCommand extends Command
         }
 
         // 被排除表不参与归档，但它们的超期行同样是库内真实占用。
-        // 历史缺陷：这里只统计 tables 白名单，被排除表即使积压到数十万行也不会
-        // 进入 total_eligible_rows，健康检查照样报 healthy，管理员看不到任何信号。
-        // 现在单独统计并输出，积压会显式降级健康状态，但不会被当成 critical
-        // （排除是刻意的审计/主数据决策，不是故障）。
+        // 排除是刻意的审计/主数据决策（这些表永久在线），因此积压只在输出里
+        // 可见（excluded_eligible_rows / excluded_tables_backlog），不参与 status
+        // 判定；否则健康检查会因审计表永久超期而永远 warning。
         $excludedStats = [];
         $excludedEligible = 0;
 
@@ -220,7 +219,9 @@ class DatabaseArchiveLogsHealthCommand extends Command
             $protocol === 'v1' && $latestReportUnknown => 'warning',
             $v2NeedsRecovery => 'critical',
             $orphanPartCount > 0 => 'warning',
-            $excludedEligible > 0 => 'warning',
+            // 白名单表存在超期行说明归档未跟上，属于可处理的积压；
+            // 被排除表不在此列（见上方 excluded 统计）。
+            $totalEligible > 0 => 'warning',
             $v2InProgress => 'warning',
             $daysSinceSuccess === null => 'unknown',
             $daysSinceSuccess > 14 => 'critical',

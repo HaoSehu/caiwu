@@ -6,8 +6,8 @@ return [
     // 归档协议：v1 = 旧版 pt-archiver --file --purge；v2 = 两阶段（暂存->校验->发布->清除，需生产演练批准后切换）。
     'protocol' => env('LOG_ARCHIVE_PROTOCOL', 'v1'),
 
-    // 数据库日志统一在线 90 天，超期归档成文件（gateway 明细文件 GATEWAY_LOG_DAYS 亦为 90）。
-    'retention_days' => 90,
+    // 数据库日志统一在线 30 天，超期归档成文件（gateway 明细文件由 GATEWAY_LOG_DAYS 单独控制）。
+    'retention_days' => 30,
     'file_retention_days' => 180,
 
     // 归档文件始终落在后端 storage 目录内，不支持 NAS 或外部挂载目录。
@@ -38,7 +38,7 @@ return [
         'message_delivery_attempts' => '消息逐次投递尝试（重试血缘）',
         'schedule_run_logs' => 'Laravel 调度运行日志',
         // 调度运行台账是全库最大日志表，需与其它日志同样支持归档；
-        // 归档按 created_at 保留 90 天、归档文件保留 180 天，人工重跑血缘均在窗口内。
+        // 归档按 created_at 保留 30 天、归档文件保留 180 天，人工重跑血缘均在窗口内。
         'schedule_task_runs' => '调度任务运行台账（心跳/手动重跑，超期归档）',
         // tick 槽位每分钟最多一行（slot_started_at 唯一），读取方只取最新一条或当分钟槽位，
         // 超期行无任何依赖，随日志同窗口归档。
