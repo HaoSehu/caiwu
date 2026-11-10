@@ -61,7 +61,10 @@
             </t-descriptions>
           </aside>
 
-          <section class="ticket-conversation-card">
+          <section
+            class="ticket-conversation-card"
+            :class="{ 'ticket-conversation-card--detail': activeMobileTab === 'detail' }"
+          >
             <t-tabs v-model="activeMobileTab" class="mobile-ticket-tabs">
               <t-tab-panel value="chat" label="交流" />
               <t-tab-panel value="detail" label="详情" />
@@ -702,9 +705,12 @@ async function handleReplyUpload(event: Event) {
     display: flex;
   }
 
-  // 本页只有「交流 / 详情」两个 tab，历史上按 nth-child(3) 判断导致「详情」永不命中，
-  // 移动端切不到详情视图。这里改为第 2 个 tab 激活即展示详情卡。
-  .ticket-conversation-card:has(.t-tabs__nav-item:nth-child(2).t-is-active) {
+  // 面板切换直接跟随 activeMobileTab 状态。
+  // 原实现用 :has(.t-tabs__nav-item:nth-child(n).t-is-active) 猜 TDesign 的 DOM，
+  // 但 .t-tabs__nav-wrap 的首个子节点是滑动指示条 .t-tabs__nav-bar，
+  // 从第 2 个孩子起才是 tab（交流=2、详情=3），按 n=2 恰好命中「交流」，
+  // 导致两个面板整体对调。nth-child 还会随组件库结构变化再次失效，不再使用。
+  .ticket-conversation-card--detail {
     .mobile-detail-card {
       display: grid;
     }

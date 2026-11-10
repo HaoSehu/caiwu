@@ -159,4 +159,56 @@ test.describe('控制台手机端适配', () => {
     await expect(page.locator('.record-mobile-list')).toBeVisible();
     await expect(page.locator('.record-mobile-card')).toHaveCount(1);
   });
+
+  /**
+   * 回归：详情页移动端「交流 / 详情」曾按 :has(.t-tabs__nav-item:nth-child(2))
+   * 判断激活态，把导航条 .t-tabs__nav-bar 也算进了 nth-child，
+   * 实际命中第 1 个 tab，两个面板整体对调。
+   */
+  test('工单详情手机端「交流/详情」切换不串位', async ({ page }) => {
+    const ticket = {
+      id: 1,
+      subject: '移动端 Tab 回归',
+      content: '工单正文内容',
+      status: 1,
+      priority: 2,
+      department: 1,
+      created_at: '2026-11-10 10:00:00',
+      updated_at: '2026-11-10 10:00:00',
+      user: { id: 1, display_name: '测试用户' },
+    };
+    const fulfillTicketDetail = (route: Route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(envelope({ ticket })),
+      });
+    const fulfillTicketReplies = (route: Route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(envelope({ list: [] })),
+      });
+    await page.route(/\/api\/v2\/client\/tickets\/1(\?.*)?$/, fulfillTicketDetail);
+    await page.route(/\/api\/v2\/client\/tickets\/1\/replies(\?.*)?$/, fulfillTicketReplies);
+
+    await page.goto('/client/tickets/1', { waitUntil: 'domcontentloaded' });
+
+    const chatPanel = page.locator('.ticket-chat-panel');
+    const detailCard = page.locator('.mobile-detail-card');
+    const chatTab = page.locator('.mobile-ticket-tabs .t-tabs__nav-item', { hasText: '交流' });
+    const detailTab = page.locator('.mobile-ticket-tabs .t-tabs__nav-item', { hasText: '详情' });
+
+    // 默认停在「交流」：聊天面板可见，详情卡隐藏
+    await expect(chatPanel).toBeVisible();
+    await expect(detailCard).toBeHidden();
+
+    await detailTab.click();
+    await expect(detailCard).toBeVisible();
+    await expect(chatPanel).toBeHidden();
+
+    await chatTab.click();
+    await expect(chatPanel).toBeVisible();
+    await expect(detailCard).toBeHidden();
+  });
 });
