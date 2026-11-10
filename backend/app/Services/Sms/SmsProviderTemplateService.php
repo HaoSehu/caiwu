@@ -27,6 +27,9 @@ use Throwable;
  * → 删除（delete 联动运营商 + 删本地）。另保留 pull（页面级手动同步，
  * 收纳运营商控制台直建的模板，含运营商侧删除探测）。
  *
+ * 本地直发通道（如 MC云短信）由插件直接把 push/update/status 判为 approved，
+ * 不访问运营商模板接口；本服务采纳插件返回的状态，不替插件假设审核流程。
+ *
  * 发送侧不变：仅 approved 且已挂接业务码的模板进入 SmsTemplateResolver。
  * 插件只做协议翻译，不落库、不自建表（项目红线）；所有 action 调用经
  * PluginRuntimeRegistry，runtime log 自动审计。
@@ -186,7 +189,12 @@ class SmsProviderTemplateService
     public function submitForReview(int $mappingId, ?string $pluginKey = null): array
     {
         $row = SmsProviderTemplate::query()->findOrFail($mappingId);
-        $pluginKey = trim((string) ($pluginKey ?? $this->boundDriverKey()));
+        // 映射行自带 plugin_key 是权威来源：切换绑定后仍应操作原插件，
+        // 不能按当前绑定 driver 调错插件。
+        $pluginKey = trim((string) ($pluginKey ?? $row->plugin_key));
+        if ($pluginKey === '') {
+            $pluginKey = $this->boundDriverKey();
+        }
 
         if ($row->status !== SmsProviderTemplate::STATUS_DRAFT) {
             throw new BusinessException('仅未提交的草稿可提审；已驳回模板请编辑后重审');
@@ -256,7 +264,8 @@ class SmsProviderTemplateService
 
     /**
      * 修改模板并重新提审——对齐 ZJMF putCnTemplate（put*Template）。
-     * draft 行仅更新本地内容；已有运营商 ID 的行调插件 update 后回到审核中。
+     * draft 行仅更新本地内容；已有运营商 ID 的行调插件 update 后采纳插件返回的
+     * 审核状态：审核型通道回到 pending，本地直发通道（如 MC云短信）直接 approved。
      */
     public function updateTemplate(int $mappingId, string $title, string $content, string $remark): array
     {
@@ -275,7 +284,7 @@ class SmsProviderTemplateService
         $row->remark = trim($remark);
 
         if ($row->status !== SmsProviderTemplate::STATUS_DRAFT && trim((string) $row->provider_template_id) !== '') {
-            $result = $this->executeTemplateAction($this->boundDriverKey(), 'sms.templates.update', [
+            $result = $this->executeTemplateAction((string) $row->plugin_key, 'sms.templates.update', [
                 'provider_template_id' => $row->provider_template_id,
                 'title' => $title,
                 'content' => $content,
@@ -283,8 +292,13 @@ class SmsProviderTemplateService
             ]);
 
             $data = is_array($result['data'] ?? null) ? $result['data'] : [];
+            $status = (string) ($data['status'] ?? SmsProviderTemplate::STATUS_PENDING);
+            if ($status === '' || ! in_array($status, self::VALID_STATUSES, true)) {
+                $status = SmsProviderTemplate::STATUS_PENDING;
+            }
+
             $row->raw_json = $this->rawSummary($data);
-            $row->status = SmsProviderTemplate::STATUS_PENDING;
+            $row->status = $status;
             $row->reject_reason = '';
         }
 
@@ -309,7 +323,10 @@ class SmsProviderTemplateService
     public function refreshMapping(int $mappingId, ?string $pluginKey = null): array
     {
         $row = SmsProviderTemplate::query()->findOrFail($mappingId);
-        $pluginKey = trim((string) ($pluginKey ?? $this->boundDriverKey()));
+        $pluginKey = trim((string) ($pluginKey ?? $row->plugin_key));
+        if ($pluginKey === '') {
+            $pluginKey = $this->boundDriverKey();
+        }
 
         if (trim((string) $row->provider_template_id) === '' || $row->status === SmsProviderTemplate::STATUS_DRAFT) {
             throw new BusinessException('未提交审核的模板没有可回查的状态');
@@ -347,7 +364,10 @@ class SmsProviderTemplateService
     public function destroy(int $mappingId, ?string $pluginKey = null): array
     {
         $row = SmsProviderTemplate::query()->findOrFail($mappingId);
-        $pluginKey = trim((string) ($pluginKey ?? $this->boundDriverKey()));
+        $pluginKey = trim((string) ($pluginKey ?? $row->plugin_key));
+        if ($pluginKey === '') {
+            $pluginKey = $this->boundDriverKey();
+        }
         $summary = [
             'id' => (int) $row->id,
             'title' => (string) $row->title,

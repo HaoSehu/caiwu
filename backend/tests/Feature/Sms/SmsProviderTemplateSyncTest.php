@@ -7,8 +7,12 @@ namespace Tests\Feature\Sms;
 use App\Exceptions\BusinessException;
 use App\Models\NotificationTemplate;
 use App\Models\SmsProviderTemplate;
+use App\Services\Integrations\Plugins\IntegrationDriverBindingResolver;
+use App\Services\Integrations\Plugins\PluginDomain;
+use App\Services\Integrations\Plugins\PluginRuntimeRegistry;
 use App\Services\Sms\SmsProviderTemplateService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Mockery;
 use ReflectionMethod;
 use Tests\TestCase;
 
@@ -195,6 +199,30 @@ class SmsProviderTemplateSyncTest extends TestCase
         $this->assertSame('新名称', $updated['title']);
         $this->assertSame('新内容{code}', $updated['content']);
         $this->assertSame('draft', $updated['status'], '草稿修改不调运营商，保持 draft');
+    }
+
+    public function test_update_template_adopts_plugin_status_for_local_channels(): void
+    {
+        // 本地直发通道（如 MC云短信）更新后插件返回 approved，平台不得再强制 pending。
+        // 同时锁定「按行内 plugin_key 调插件」：当前绑定切到 aliyun 也不能调错。
+        $row = SmsProviderTemplate::query()->create($this->row('stay33', 'local-abc', 'approved', []));
+
+        $this->mock(IntegrationDriverBindingResolver::class, function ($mock): void {
+            $mock->shouldReceive('smsDriverKey')->andReturn('aliyun');
+        });
+        $this->mock(PluginRuntimeRegistry::class, function ($mock): void {
+            $mock->shouldReceive('execute')
+                ->once()
+                ->with(PluginDomain::SMS, 'stay33', 'sms.templates.update', Mockery::type('array'))
+                ->andReturn([
+                    'success' => true,
+                    'data' => ['provider_template_id' => 'local-abc', 'status' => 'approved'],
+                ]);
+        });
+
+        $updated = app(SmsProviderTemplateService::class)->updateTemplate((int) $row->id, '新名称', '新内容', '');
+
+        $this->assertSame('approved', $updated['status'], '本地直发通道编辑后应保持 approved');
     }
 
     public function test_update_template_rejects_deleted_row(): void

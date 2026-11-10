@@ -20,7 +20,8 @@ require_once __DIR__.'/../lib/Stay33SmsService.php';
  *    `@var()` 语法要翻译成平台既有的 `${var}`，变量清单与文案一致；
  * 2. 参考插件按场景内置的验证码文案要通过 `sms.verify_code_template` 下发，
  *    这是平台「同步验证码模板」的数据来源；
- * 3. 模板动作返回的 content 必须是已翻译的语法，不能把 `@var()` 原样落库。
+ * 3. 模板 action 对齐参考包「本地即过审」语义：不向服务商提交审核，
+ *    返回的 content 必须是已翻译的语法，不能把 `@var()` 原样落库。
  */
 class Stay33SmsServiceTest extends TestCase
 {
@@ -136,84 +137,77 @@ class Stay33SmsServiceTest extends TestCase
         }
     }
 
-    public function test_push_translates_var_syntax_and_uses_official_api(): void
+    public function test_push_registers_template_locally_without_provider_review(): void
     {
-        Http::fake([
-            'api.mcloud.test/api/v1/sms/templates' => Http::response([
-                'code' => 0,
-                'data' => ['id' => 8, 'status' => 0],
-                'message' => '模板已提交，等待审核',
-            ], 200),
-        ]);
+        Http::fake();
 
-        // 管理员可能直接粘贴参考插件的 @var() 原文，提审返回必须是平台语法
+        // 参考插件 createCnTemplate 就是「本地即过审」：不向服务商提交审核。
+        // 管理员可能直接粘贴参考插件的 @var() 原文，登记返回必须是平台语法。
         $result = $this->execute('sms.templates.push', [
             'title' => '验证码',
             'content' => '您的验证码为@var(code)，@var(min)分钟内有效。',
         ]);
 
         $this->assertTrue($result['success']);
-        $this->assertSame('8', $result['data']['provider_template_id']);
-        // 官方模板提交后进入审核，不再是「提交即过审」
-        $this->assertSame('pending', $result['data']['status']);
+        $this->assertSame('approved', $result['data']['status']);
+        $this->assertStringStartsWith('local-', (string) $result['data']['provider_template_id']);
         $this->assertSame('您的验证码为${code}，${min}分钟内有效。', $result['data']['content']);
         $this->assertSame(['code', 'min'], $result['data']['variables']);
 
-        Http::assertSent(function ($request): bool {
-            $body = $request->data();
-
-            return $request->method() === 'POST'
-                && ($body['name'] ?? '') === '验证码'
-                && ($body['scene'] ?? '') === 'verify'
-                && ($body['content'] ?? '') === '您的验证码为${code}，${min}分钟内有效。';
-        });
+        Http::assertNothingSent();
     }
 
-    public function test_template_pull_returns_official_templates(): void
+    public function test_push_template_id_is_stable_for_same_template(): void
     {
-        Http::fake([
-            'api.mcloud.test/api/v1/sms/templates' => Http::response([
-                'code' => 0,
-                'data' => ['list' => [
-                    ['id' => 1, 'name' => '验证码', 'content' => '您的验证码是 ${code}', 'status' => 1],
-                ]],
-            ], 200),
+        Http::fake();
+
+        $first = $this->execute('sms.templates.push', ['title' => '通知', 'content' => '服务 ${name} 已到期']);
+        $second = $this->execute('sms.templates.push', ['title' => '通知', 'content' => '服务 ${name} 已到期']);
+
+        $this->assertSame(
+            $first['data']['provider_template_id'],
+            $second['data']['provider_template_id'],
+        );
+    }
+
+    public function test_update_keeps_existing_template_id_and_marks_approved(): void
+    {
+        Http::fake();
+
+        $result = $this->execute('sms.templates.update', [
+            'provider_template_id' => 'local-existing',
+            'title' => '通知',
+            'content' => '正文 ${code}',
         ]);
 
+        $this->assertTrue($result['success']);
+        $this->assertSame('local-existing', $result['data']['provider_template_id']);
+        $this->assertSame('approved', $result['data']['status']);
+        Http::assertNothingSent();
+    }
+
+    public function test_template_pull_returns_empty_local_library(): void
+    {
+        Http::fake();
+
+        // 本地模板通道没有运营商模板库，pull 只返回空列表，不再请求 GET /sms/templates。
         $result = $this->execute('sms.templates.pull');
 
         $this->assertTrue($result['success']);
-        $this->assertCount(1, $result['data']['templates']);
-        $this->assertSame('1', $result['data']['templates'][0]['provider_template_id']);
-        $this->assertSame('approved', $result['data']['templates'][0]['status']);
+        $this->assertSame([], $result['data']['templates']);
+        Http::assertNothingSent();
     }
 
-    public function test_template_pull_reports_upstream_failure(): void
+    public function test_template_status_is_always_approved_without_provider_call(): void
     {
-        Http::fake([
-            'api.mcloud.test/api/v1/sms/templates' => Http::response(['code' => 1002, 'message' => '鉴权失败'], 200),
-        ]);
+        Http::fake();
 
-        $result = $this->execute('sms.templates.pull');
-
-        $this->assertFalse($result['success']);
-        $this->assertSame('鉴权失败', $result['message']);
-    }
-
-    public function test_template_status_reads_official_state(): void
-    {
-        Http::fake([
-            'api.mcloud.test/api/v1/sms/templates' => Http::response([
-                'code' => 0,
-                'data' => ['list' => [['id' => 8, 'content' => 'x', 'status' => 2, 'reason' => '含敏感词']]],
-            ], 200),
-        ]);
-
-        $result = $this->execute('sms.templates.status', ['provider_template_id' => '8']);
+        $result = $this->execute('sms.templates.status', ['provider_template_id' => 'local-abc']);
 
         $this->assertTrue($result['success']);
-        $this->assertSame('rejected', $result['data']['status']);
-        $this->assertSame('含敏感词', $result['data']['reject_reason']);
+        $this->assertSame('approved', $result['data']['status']);
+        $this->assertSame('', $result['data']['reject_reason']);
+        Http::assertNothingSent();
     }
 
     public function test_fetch_signs_returns_official_list(): void

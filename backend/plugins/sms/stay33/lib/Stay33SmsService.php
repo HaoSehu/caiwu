@@ -11,10 +11,12 @@ use App\Support\NumericCodeNormalizer;
  *
  * 与参考实现的对应关系：
  * - `config/smsTemplate.php` 的 20 条 `@var(名称)` 种子模板 → {@see defaultTemplates()}（文案与变量语法在导入时翻译）；
- * - `templateParam()` 的 `@var()` 变量替换 → {@see translateLocalSyntax()}，在模板提审/导入时统一翻译为平台 `${var}` 语法；
- * - `templateSign()` 的签名包裹 → 客户端 {@see Stay33SmsClient::applySign()}；
+ * - `templateParam()` 的 `@var()` 变量替换 → 客户端 {@see Stay33SmsClient::applyTemplateParams()}，发送时按变量值替换；
+ * - `templateSign()` 的签名包裹 → 客户端 `normalizeSignName()` + 官方 `signature` 参数；
  * - `sendCnSms()` 的 uid / key / phone / content / channel 五元组 → 客户端 v10 GET 请求；
- * - 6 个模板动作沿用平台「提交即过审」文本通道语义（参考实现无模板审核 API）。
+ * - `getCnTemplate()` / `createCnTemplate()` / `putCnTemplate()` / `deleteCnTemplate()`
+ *   在参考包中就是「本地即过审」的占位实现（无运营商审核）。本插件对齐该语义：
+ *   模板动作只在本地返回成功，不向服务商提交审核。
  */
 class Stay33SmsService
 {
@@ -64,16 +66,12 @@ class Stay33SmsService
             ]);
         }
 
-        // 模板管理 action：官方提供 /sms/templates 查询与提交（带 id 即修改），
-        // 因此走真实接口而非占位。官方没有删除模板的接口，delete 仅移除本地挂接。
+        // 模板管理 action：对齐参考插件「本地模板」语义（MCloud 按正文 API 直发，
+        // 模板无需运营商审核）。pull 不再拉运营商列表，push/update 只做本地登记，
+        // status 恒为可用；delete 仅移除本地挂接。20 条预置模板与验证码文案保留。
         if ($action === 'sms.templates.pull') {
-            $result = $this->client($config)->queryTemplates();
-            if ($result['success'] !== true) {
-                return $this->failed($action, (string) ($result['message'] ?? '拉取运营商模板失败'));
-            }
-
             return $this->success($action, [
-                'templates' => $result['templates'] ?? [],
+                'templates' => [],
                 'synced_at' => date('Y-m-d H:i:s'),
             ]);
         }
@@ -86,26 +84,15 @@ class Stay33SmsService
 
             $translated = $this->translateLocalSyntax($content);
             $title = trim((string) ($payload['title'] ?? '')) ?: mb_substr($translated, 0, 20);
-            $providerTemplateId = $action === 'sms.templates.update'
-                ? trim((string) ($payload['provider_template_id'] ?? ''))
-                : null;
-
-            $result = $this->client($config)->submitTemplate(
-                providerTemplateId: $providerTemplateId !== '' ? $providerTemplateId : null,
-                name: $title,
-                scene: trim((string) ($payload['scene'] ?? '')),
-                content: $translated,
-                remark: trim((string) ($payload['remark'] ?? '')),
-                sampleImage: trim((string) ($payload['sample_image'] ?? '')),
-            );
-
-            if ($result['success'] !== true) {
-                return $this->failed($action, (string) ($result['message'] ?? '提交运营商模板失败'));
+            $providerTemplateId = trim((string) ($payload['provider_template_id'] ?? ''));
+            if ($providerTemplateId === '') {
+                // 稳定的本地模板号：同一模板重复登记不会产生多条映射。
+                $providerTemplateId = 'local-'.substr(sha1($title."\n".$translated), 0, 12);
             }
 
             return $this->success($action, [
-                'provider_template_id' => (string) ($result['provider_template_id'] ?? ''),
-                'status' => (string) ($result['status'] ?? 'pending'),
+                'provider_template_id' => $providerTemplateId,
+                'status' => 'approved',
                 'content' => $translated,
                 'variables' => $this->extractVariables($translated),
             ]);
@@ -117,15 +104,11 @@ class Stay33SmsService
                 return $this->failed($action, '缺少必要参数：provider_template_id');
             }
 
-            $result = $this->client($config)->queryTemplateStatus($providerTemplateId);
-            if ($result['success'] !== true) {
-                return $this->failed($action, (string) ($result['message'] ?? '模板状态回查失败'));
-            }
-
+            // 本地模板没有审核流转，登记即可用。
             return $this->success($action, [
                 'provider_template_id' => $providerTemplateId,
-                'status' => (string) ($result['status'] ?? 'pending'),
-                'reject_reason' => (string) ($result['reject_reason'] ?? ''),
+                'status' => 'approved',
+                'reject_reason' => '',
             ]);
         }
 
@@ -211,6 +194,7 @@ class Stay33SmsService
      *
      * 平台下发模板种子、发送侧渲染都使用 `${var}` / `{var}` / `{{var}}`；
      * 参考插件用 `@var(var)`，这里统一翻译，避免同一份文案两套占位语法。
+     * 发送阶段客户端仍会同时识别这四种占位符并替换实际值。
      */
     private function translateLocalSyntax(string $content): string
     {

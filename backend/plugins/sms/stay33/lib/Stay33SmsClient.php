@@ -17,8 +17,10 @@ use Illuminate\Support\Facades\Log;
  * 协议要点（对齐上游 Mcloudsmsv10 v2.0 对接包）：
  * - 端点 `https://api.freescdn.com/api/v1/sms/send`，GET + query string；
  * - 鉴权 `uid` + `api_key`，其中 uid 兼容旧配置的 user_id / username；
- * - 号码参数 `phones`，通道参数 `channel_id`，正文 `content` 需自带【签名】；
- * - 响应 `{"code":0,"message":"...","data":{...}}`，code=0 表示成功。
+ * - 号码参数 `phones`，通道参数 `channel_id`，签名走 `signature` 参数；
+ * - 响应 `{"code":0,"message":"...","data":{...}}`，code=0 表示成功；
+ * - 正文模板参数在本地替换：验证码文案支持 `@var(name)` / `${name}` /
+ *   `{{name}}` / `{name}`，普通正文处理 `@var(name)` 与 `${name}`；不做运营商模板提交与审核。
  */
 class Stay33SmsClient
 {
@@ -28,127 +30,6 @@ class Stay33SmsClient
     public function __construct(
         private readonly array $config,
     ) {}
-
-    /**
-     * 查询运营商模板列表（GET /sms/templates）。
-     *
-     * @return array{success: bool, message?: string, templates?: array<int, array<string, mixed>>}
-     */
-    public function queryTemplates(): array
-    {
-        if ($this->authHeaders() === []) {
-            return ['success' => false, 'message' => '短信接口配置不完整'];
-        }
-
-        $result = $this->callApi($this->apiUrl('templates'), 'get');
-        if (! is_array($result)) {
-            return ['success' => false, 'message' => '短信接口请求失败，请稍后重试'];
-        }
-
-        if ((int) ($result['code'] ?? -1) !== 0) {
-            return ['success' => false, 'message' => $this->resolveFailureMessage($result['message'] ?? '')];
-        }
-
-        $data = is_array($result['data'] ?? null) ? $result['data'] : [];
-        $list = is_array($data['list'] ?? null) ? $data['list'] : [];
-        $templates = [];
-        foreach ($list as $item) {
-            if (! is_array($item)) {
-                continue;
-            }
-
-            $templates[] = [
-                'provider_template_id' => (string) ($item['id'] ?? ''),
-                'provider_sign' => '',
-                'content' => (string) ($item['content'] ?? ''),
-                'variables' => $this->extractVariables((string) ($item['content'] ?? '')),
-                'status' => $this->normalizeTemplateStatus($item['status'] ?? null),
-                'reject_reason' => (string) ($item['reason'] ?? ''),
-            ];
-        }
-
-        return ['success' => true, 'templates' => $templates];
-    }
-
-    /**
-     * 提交或修改运营商模板（POST /sms/templates；带 id 表示修改）。
-     *
-     * @return array{success: bool, message?: string, provider_template_id?: string, status?: string}
-     */
-    public function submitTemplate(?string $providerTemplateId, string $name, string $scene, string $content, string $remark = '', string $sampleImage = ''): array
-    {
-        if ($this->authHeaders() === []) {
-            return ['success' => false, 'message' => '短信接口配置不完整'];
-        }
-
-        if (trim($name) === '' || trim($content) === '') {
-            return ['success' => false, 'message' => '模板名称与内容不能为空'];
-        }
-
-        $payload = [
-            'name' => trim($name),
-            'scene' => $this->normalizeTemplateScene($scene, $content),
-            'content' => trim($content),
-        ];
-        if ($providerTemplateId !== null && $providerTemplateId !== '') {
-            $payload['id'] = (int) $providerTemplateId;
-        }
-        if (trim($remark) !== '') {
-            $payload['remark'] = trim($remark);
-        }
-        if (trim($sampleImage) !== '') {
-            $payload['sample_image'] = trim($sampleImage);
-        }
-
-        $result = $this->callApi($this->apiUrl('templates'), 'post', $payload);
-        if (! is_array($result)) {
-            return ['success' => false, 'message' => '短信接口请求失败，请稍后重试'];
-        }
-
-        $code = (int) ($result['code'] ?? -1);
-        if ($code !== 0) {
-            return ['success' => false, 'message' => $this->resolveFailureMessage($result['message'] ?? '')];
-        }
-
-        $data = is_array($result['data'] ?? null) ? $result['data'] : [];
-
-        return [
-            'success' => true,
-            'provider_template_id' => (string) ($data['id'] ?? $providerTemplateId ?? ''),
-            'status' => $this->normalizeTemplateStatus($data['status'] ?? null),
-            'content' => trim($content),
-            'variables' => $this->extractVariables(trim($content)),
-        ];
-    }
-
-    /**
-     * 查询单个模板的审核状态（GET /sms/templates 后按 id 过滤）。
-     *
-     * @return array{success: bool, message?: string, status?: string, reject_reason?: string}
-     */
-    public function queryTemplateStatus(string $providerTemplateId): array
-    {
-        $result = $this->queryTemplates();
-        if ($result['success'] !== true) {
-            return ['success' => false, 'message' => $result['message'] ?? '模板状态回查失败'];
-        }
-
-        $target = trim($providerTemplateId);
-        foreach ($result['templates'] ?? [] as $template) {
-            if (($template['provider_template_id'] ?? '') !== $target) {
-                continue;
-            }
-
-            return [
-                'success' => true,
-                'status' => (string) ($template['status'] ?? 'pending'),
-                'reject_reason' => (string) ($template['reject_reason'] ?? ''),
-            ];
-        }
-
-        // 运营商侧已不存在该模板：与 pull 的删除探测语义保持一致
-        return ['success' => true, 'status' => 'deleted', 'reject_reason' => ''];
-    }
 
     /**
      * 查询签名列表（GET /sms/signatures）。
@@ -161,7 +42,7 @@ class Stay33SmsClient
             return ['success' => false, 'message' => '短信接口配置不完整'];
         }
 
-        $result = $this->callApi($this->apiUrl('signatures'), 'get');
+        $result = $this->callApi($this->apiUrl('signatures'));
         if (! is_array($result)) {
             return ['success' => false, 'message' => '短信接口请求失败，请稍后重试'];
         }
@@ -191,12 +72,11 @@ class Stay33SmsClient
     }
 
     /**
-     * 通用 GET/POST 调用：复用主备端点、鉴权头与超时。
+     * 通用 GET 调用：复用主备端点、鉴权头与超时。
      *
-     * @param  array<string, mixed>  $payload
      * @return array<string, mixed>|false
      */
-    private function callApi(string $url, string $method, array $payload = []): array|false
+    private function callApi(string $url): array|false
     {
         $request = $this->http()->acceptJson()->timeout($this->timeout());
         foreach ($this->authHeaders() as $name => $value) {
@@ -204,7 +84,7 @@ class Stay33SmsClient
         }
 
         try {
-            $response = $method === 'post' ? $request->post($url, $payload) : $request->get($url);
+            $response = $request->get($url);
         } catch (\Throwable) {
             return false;
         }
@@ -240,35 +120,6 @@ class Stay33SmsClient
             '3' => 'deleted',
             default => 'pending',
         };
-    }
-
-    /**
-     * 模板场景：验证码类内容必须走 verify，否则按通知类提交。
-     */
-    private function normalizeTemplateScene(string $scene, string $content): string
-    {
-        $scene = strtolower(trim($scene));
-        if (in_array($scene, ['verify', 'notify', 'marketing'], true)) {
-            return $scene;
-        }
-
-        return str_contains($content, '验证码') ? 'verify' : 'notify';
-    }
-
-    /**
-     * 从模板正文提取变量名（${var} / {{var}} / {var}）。
-     *
-     * @return array<int, string>
-     */
-    private function extractVariables(string $content): array
-    {
-        preg_match_all('/\$\{([a-zA-Z0-9_]+)\}|\{\{\s*([a-zA-Z0-9_]+)\s*\}\}|(?<![\{@$])\{([a-zA-Z0-9_]+)\}(?![}])/u', $content, $matches);
-
-        /** @var array<int, string> $names */
-        $names = array_merge($matches[1], $matches[2], $matches[3]);
-        $names = array_map('strval', $names);
-
-        return array_values(array_unique(array_filter($names, static fn (string $name): bool => $name !== '')));
     }
 
     /**
@@ -332,7 +183,11 @@ class Stay33SmsClient
         }
 
         $channel = $this->resolveChannel($options);
-        $signedContent = $this->stripCodeMarkers($content);
+        $signedContent = $this->stripCodeMarkers(
+            // 平台已把 {} / {{}} 渲染成最终正文，这里只处理插件侧语法
+            // @var() 与 ${}（插件模板/直发调用），不再二次替换用户数据里的 {}。
+            $this->applyTemplateParams($content, $this->templateVariables($options), false)
+        );
 
         $outcome = $this->performSend($phone, $signedContent, $this->normalizeSignName($signName), $channel);
         if (isset($outcome['failure'])) {
@@ -688,6 +543,9 @@ class Stay33SmsClient
      * 渲染验证码正文。签名不在这里拼接——官方提供 signature 参数，
      * 由 {@see performSend()} 单独下发，正文不会再被本地加【】。
      *
+     * 模板参数替换保留参考包语义：`@var(name)`、`${name}`、`{{name}}`
+     * 与 `{name}` 都会用本次实际值替换。
+     *
      * @param  array<string, mixed>  $options
      */
     private function renderContent(string $code, array $options): string
@@ -698,19 +556,86 @@ class Stay33SmsClient
             $this->configString('template_content', '您的验证码是：{{code}}。')
         );
 
-        $replacements = [
+        $replacements = array_merge($this->templateVariables($options), [
             'code' => $code,
             'min' => '5',
             'expire_minutes' => '5',
-        ];
+        ]);
 
-        foreach ($replacements as $key => $value) {
-            $template = str_replace('{{'.$key.'}}', $value, $template);
-            $template = str_replace('{{ '.$key.' }}', $value, $template);
-            $template = str_replace('{'.$key.'}', $value, $template);
+        return $this->applyTemplateParams($template, $replacements);
+    }
+
+    /**
+     * 平台与插件约定的模板变量统一入口。
+     *
+     * `SmsService` / `MessageTransport` 会把结构化变量放在
+     * `options.template_variables`，插件按模板占位符替换，业务层不必关心中间语法。
+     *
+     * @param  array<string, mixed>  $options
+     * @return array<string, string>
+     */
+    private function templateVariables(array $options): array
+    {
+        $variables = $options['template_variables'] ?? null;
+        if (! is_array($variables)) {
+            return [];
         }
 
-        return $template;
+        $normalized = [];
+        foreach ($variables as $key => $value) {
+            $name = trim((string) $key);
+            if ($name === '' || ! is_scalar($value)) {
+                continue;
+            }
+
+            $normalized[$name] = (string) $value;
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * 替换模板参数（保留参考插件 templateParam 的 `@var()` 语义）。
+     *
+     * - 已知变量：`@var(name)` / `${name}` / `{{name}}` / `{name}` 全部替换；
+     * - 未知 `@var(name)`：按参考实现清空，避免占位语法原样发到用户；
+     * - 未知其它占位：保留原文，避免误改业务正文。
+     *
+     * `$allSyntaxes = false` 用于普通短信正文：平台已渲染 `{}` / `{{}}`，
+     * 插件只处理 `@var()` 与 `${}`，不再二次替换用户数据里的单/双括号占位。
+     *
+     * @param  array<string, string>  $params
+     */
+    private function applyTemplateParams(string $content, array $params, bool $allSyntaxes = true): string
+    {
+        $pattern = $allSyntaxes
+            ? '/@var\(\s*([a-zA-Z0-9_]+)\s*\)|\$\{([a-zA-Z0-9_]+)\}|\{\{\s*([a-zA-Z0-9_]+)\s*\}\}|(?<![@{])\{([a-zA-Z0-9_]+)\}(?![}])/u'
+            : '/@var\(\s*([a-zA-Z0-9_]+)\s*\)|\$\{([a-zA-Z0-9_]+)\}/u';
+
+        return (string) preg_replace_callback(
+            $pattern,
+            static function (array $matches) use ($params): string {
+                $name = '';
+                foreach ([1, 2, 3, 4] as $index) {
+                    if (($matches[$index] ?? '') !== '') {
+                        $name = (string) $matches[$index];
+
+                        break;
+                    }
+                }
+
+                if ($name === '') {
+                    return $matches[0];
+                }
+
+                if (array_key_exists($name, $params)) {
+                    return $params[$name];
+                }
+
+                return str_starts_with($matches[0], '@var') ? '' : $matches[0];
+            },
+            $content
+        );
     }
 
     private function stripCodeMarkers(string $content): string

@@ -18,7 +18,7 @@ require_once __DIR__.'/../lib/Stay33SmsClient.php';
  *
  * 契约依据：官方开发文档 freescdn.com/api-docs?id=99（发送短信 /sms/send）。
  *
- * 关注六件事：
+ * 关注七件事：
  * 1. 配置不全必须在拼报文之前就失败，不能带着空凭据打上游；
  * 2. 鉴权走官方 header（X-Api-Key + X-Uid 或 X-Access-Key + X-Access-Secret），
  *    凭据不得出现在 URL query 里；
@@ -26,7 +26,8 @@ require_once __DIR__.'/../lib/Stay33SmsClient.php';
  *    才是个体投递结果 —— 只看 code 会把「全部被拦截」记成发送成功；
  * 4. signature 走官方参数，正文不再由本地拼【签名】；
  * 5. channel_id 官方声明为 int，留空时不得发送该参数；
- * 6. 号码归一只剥大陆 +86 前缀，国际号码原样保留。
+ * 6. 号码归一只剥大陆 +86 前缀，国际号码原样保留；
+ * 7. 模板参数在本地替换（@var / ${} / {{}} / {}），不提交运营商审核。
  */
 class Stay33SmsClientTest extends TestCase
 {
@@ -414,151 +415,72 @@ class Stay33SmsClientTest extends TestCase
         $this->assertSame('您的验证码为123456，请勿泄漏', $result['template_params']['content']);
     }
 
-    public function test_query_templates_maps_official_response(): void
+    public function test_send_message_replaces_reference_package_placeholders(): void
     {
-        Http::fake([
-            'api.mcloud.test/api/v1/sms/templates' => Http::response([
-                'code' => 0,
-                'data' => [
-                    'list' => [
-                        ['id' => 1, 'name' => '登录验证码', 'content' => '您的验证码是 ${code}', 'status' => 1],
-                        ['id' => 2, 'name' => '通知', 'content' => '您的服务已到期', 'status' => 0],
-                        ['id' => 3, 'name' => '被拒', 'content' => '内容 ${a}', 'status' => 2, 'reason' => '含敏感词'],
-                    ],
+        Http::fake(['api.mcloud.test/*' => Http::response($this->successBody(), 200)]);
+
+        // 普通短信正文由平台渲染 {} / {{}}；插件补处理插件语法 @var() 与 ${}，
+        // 单/双括号不再二次替换，避免改动用户数据。
+        $result = $this->client()->sendMessage(
+            '13800000000',
+            '100003',
+            '产品 @var(product_name)，订单 ${order_id}，金额 {{amount}} 元，到期 {expire_at}',
+            [
+                'template_variables' => [
+                    'product_name' => '云服务器',
+                    'order_id' => '20261110001',
+                    'amount' => '99.00',
+                    'expire_at' => '2026-12-01',
                 ],
-            ], 200),
-        ]);
-
-        $result = $this->client()->queryTemplates();
-
-        $this->assertTrue($result['success']);
-        $this->assertCount(3, $result['templates']);
-        $this->assertSame('1', $result['templates'][0]['provider_template_id']);
-        $this->assertSame('approved', $result['templates'][0]['status']);
-        $this->assertSame(['code'], $result['templates'][0]['variables']);
-        $this->assertSame('pending', $result['templates'][1]['status']);
-        $this->assertSame('rejected', $result['templates'][2]['status']);
-        $this->assertSame('含敏感词', $result['templates'][2]['reject_reason']);
-    }
-
-    public function test_submit_template_posts_official_payload(): void
-    {
-        Http::fake([
-            'api.mcloud.test/api/v1/sms/templates' => Http::response([
-                'code' => 0,
-                'data' => ['id' => 8, 'status' => 0],
-                'message' => '模板已提交，等待审核',
-            ], 200),
-        ]);
-
-        $result = $this->client()->submitTemplate(null, '登录验证码', '', '您的验证码是 ${code}', '用于登录');
-
-        $this->assertTrue($result['success']);
-        $this->assertSame('8', $result['provider_template_id']);
-        $this->assertSame('pending', $result['status']);
-
-        Http::assertSent(function (Request $request): bool {
-            $body = $request->data();
-
-            return $request->method() === 'POST'
-                && ($body['name'] ?? '') === '登录验证码'
-                // 内容含「验证码」→ 自动归到 verify 场景
-                && ($body['scene'] ?? '') === 'verify'
-                && ($body['remark'] ?? '') === '用于登录'
-                && ! array_key_exists('id', $body);
-        });
-    }
-
-    public function test_submit_template_passes_scene_and_sample_image(): void
-    {
-        // 官方 107：scene 为 verify/notify/marketing，sample_image 可选
-        Http::fake([
-            'api.mcloud.test/api/v1/sms/templates' => Http::response([
-                'code' => 0,
-                'data' => ['id' => 12, 'status' => 0],
-                'message' => '模板已提交，等待审核',
-            ], 200),
-        ]);
-
-        $result = $this->client()->submitTemplate(
-            null,
-            '营销活动',
-            'marketing',
-            '您有一张优惠券 ${amount} 元待领取',
-            '活动通知',
-            'https://cdn.example.com/a.png',
+            ],
         );
 
         $this->assertTrue($result['success']);
+        $this->assertSame(
+            '产品 云服务器，订单 20261110001，金额 {{amount}} 元，到期 {expire_at}',
+            $result['template_params']['content']
+        );
 
         Http::assertSent(function (Request $request): bool {
-            $body = $request->data();
+            parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
 
-            return ($body['scene'] ?? '') === 'marketing'
-                && ($body['sample_image'] ?? '') === 'https://cdn.example.com/a.png'
-                && ($body['remark'] ?? '') === '活动通知';
+            return ($query['content'] ?? '') === '产品 云服务器，订单 20261110001，金额 {{amount}} 元，到期 {expire_at}';
         });
     }
 
-    public function test_submit_template_rejects_blank_name_or_content(): void
+    public function test_send_message_strips_unknown_reference_placeholders(): void
     {
-        Http::fake();
+        Http::fake(['api.mcloud.test/*' => Http::response($this->successBody(), 200)]);
 
-        $this->assertFalse($this->client()->submitTemplate(null, '', 'verify', '内容')['success']);
-        $this->assertFalse($this->client()->submitTemplate(null, '名称', 'verify', '')['success']);
+        // 参考插件 templateParam 语义：已知 @var()/ ${} 替换，未知 @var() 清空；
+        // 单/双括号占位保留原文（平台已渲染，插件不得二次替换）。
+        $result = $this->client()->sendMessage(
+            '13800000000',
+            '100003',
+            '已知 @var(known)，已知2 ${known2}，未知 @var(missing)，保留 {unknown} 与 ${missing} / {{missing}}',
+            ['template_variables' => ['known' => '值', 'known2' => '值2']],
+        );
 
-        Http::assertNothingSent();
+        $this->assertTrue($result['success']);
+        $this->assertSame(
+            '已知 值，已知2 值2，未知 ，保留 {unknown} 与 ${missing} / {{missing}}',
+            $result['template_params']['content']
+        );
     }
 
-    public function test_submit_template_without_credentials_fails_before_request(): void
+    public function test_verify_code_template_supports_reference_placeholder(): void
     {
-        Http::fake();
+        Http::fake(['api.mcloud.test/*' => Http::response($this->successBody(), 200)]);
 
-        $client = new Stay33SmsClient([
-            'uid' => '',
-            'api_key' => '',
-            'sign_name' => '测试站点',
-            'api_endpoint' => 'https://api.mcloud.test/api/v1/sms/send',
-        ]);
-
-        $result = $client->submitTemplate(null, '名称', 'verify', '内容');
-
-        $this->assertFalse($result['success']);
-        $this->assertSame('短信接口配置不完整', $result['message']);
-        Http::assertNothingSent();
-    }
-
-    public function test_update_template_sends_id(): void
-    {
-        Http::fake([
-            'api.mcloud.test/api/v1/sms/templates' => Http::response(['code' => 0, 'data' => ['id' => 9, 'status' => 0]], 200),
-        ]);
-
-        $this->client()->submitTemplate('9', '标题', 'notify', '正文内容');
+        $this->assertTrue($this->client()->sendVerifyCode('13800000000', '654321', [
+            'template_content' => '验证码 @var(code)，${min} 分钟内有效',
+        ])['success']);
 
         Http::assertSent(function (Request $request): bool {
-            $body = $request->data();
+            parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
 
-            return ($body['id'] ?? null) === 9 && ($body['scene'] ?? '') === 'notify';
+            return ($query['content'] ?? '') === '验证码 654321，5 分钟内有效';
         });
-    }
-
-    public function test_query_template_status_finds_by_id_and_detects_missing(): void
-    {
-        Http::fake([
-            'api.mcloud.test/api/v1/sms/templates' => Http::response([
-                'code' => 0,
-                'data' => ['list' => [['id' => 8, 'content' => 'x', 'status' => 1]]],
-            ], 200),
-        ]);
-
-        $found = $this->client()->queryTemplateStatus('8');
-        $this->assertTrue($found['success']);
-        $this->assertSame('approved', $found['status']);
-
-        $missing = $this->client()->queryTemplateStatus('999');
-        $this->assertTrue($missing['success']);
-        $this->assertSame('deleted', $missing['status']);
     }
 
     public function test_query_signatures_maps_official_response(): void

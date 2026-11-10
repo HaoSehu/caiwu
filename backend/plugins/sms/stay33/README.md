@@ -45,20 +45,25 @@ backend/plugins/sms/stay33/
 
 ## 模板与签名
 
-官方提供真实接口，插件已对接：
+MC Cloud 按正文 API 直发，**模板只在本地使用，不向服务商提交审核**。模板参数在发送时本地替换：
 
-| action | 官方接口 | 说明 |
+- 验证码文案（插件自有模板）支持参考包的 `@var(name)` 与平台 `${name}` / `{{name}}` / `{name}`；
+- 普通短信正文已由平台渲染 `{}` / `{{}}`，插件补处理 `@var(name)` 与 `${name}`，避免插件模板语法残留；
+- 变量来自 `options.template_variables`；验证码场景自动带 `code` / `min` / `expire_minutes`；
+- 已知变量替换为实际值，未知 `@var(...)` 按参考插件语义清空，避免占位语法原样发给用户。
+
+| action | 实现 | 说明 |
 | --- | --- | --- |
-| `sms.templates.pull` | `GET /sms/templates` | 拉取模板列表（含审核状态） |
-| `sms.templates.push` | `POST /sms/templates` | 提交模板，进入审核；含「验证码」的内容自动归 `verify` 场景 |
-| `sms.templates.update` | `POST /sms/templates`（带 `id`） | 修改并重新提审 |
-| `sms.templates.status` | `GET /sms/templates` 按 id 过滤 | 回查审核状态；运营商侧不存在时返回 `deleted` |
-| `sms.templates.delete` | 无官方接口 | 仅移除本地映射，不删运营商侧 |
-| `sms.templates.defaults` | 无（本地种子） | 20 条默认模板，`@var()` 在导入时翻译为 `${var}` |
+| `sms.templates.defaults` | 本地种子 | 20 条默认模板，`@var()` 在导入时翻译为 `${var}` |
+| `sms.templates.push` | 本地登记 | 返回 `local-` 前缀的稳定模板号与 `approved`，不调用服务商 |
+| `sms.templates.update` | 本地登记 | 保留传入模板号并标记 `approved` |
+| `sms.templates.status` | 本地 | 恒为 `approved`，本地模板没有审核流转 |
+| `sms.templates.pull` | 本地 | 空列表（文本通道没有运营商模板库） |
+| `sms.templates.delete` | 本地 | 仅移除本地映射，不删运营商侧 |
 | `sms.fetch_signs` | `GET /sms/signatures` | 查询账号签名及审核状态 |
-| `sms.verify_code_template` | 无（本地内置） | 按场景下发验证码文案 |
+| `sms.verify_code_template` | 本地内置 | 按场景下发验证码文案 |
 
-管理端「导入默认模板」落库为草稿，需提审后才进入发送解析链。
+管理端「消息配置 → 从插件拉取模板」仍可用：它读取 `sms.verify_code_template` 的内置文案，写回对应业务模板正文（`${code}` / `${min}` 转成系统 `{code}` / `{min}` 语法），实现短信模板内容替换，与运营商审核无关。集成插件页的「预置短信模板」为只读清单，不再提供提交审核入口。
 
 ## 能力边界
 
