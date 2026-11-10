@@ -69,6 +69,7 @@ class ZjmfFinanceTransportTest extends TestCase
             'pay' => ['/pay?action=billing&pay=true'],
             'check order' => ['/check_order'],
             'servicedetail' => ['/servicedetail?id=1&action=flowpacket'],
+            'zjmf custom module content' => ['/zjmf_api/provision/custom/content'],
             'api prodetail' => ['/api/product/prodetail?pids[]=1'],
             'apply credit' => ['/apply_credit'],
             'absolute same host' => ['https://finance.example.com/servicedetail?id=1'],
@@ -92,6 +93,7 @@ class ZjmfFinanceTransportTest extends TestCase
     {
         return [
             'unknown path' => ['/admin/delete-all'],
+            'zjmf api path outside custom content' => ['/zjmf_api/provision/custom/delete'],
             'HPA style cart' => ['/v2/cart/checkout'],
             'traversal' => ['/../../etc/passwd'],
             'other scheme' => ['ftp://finance.example.com/x'],

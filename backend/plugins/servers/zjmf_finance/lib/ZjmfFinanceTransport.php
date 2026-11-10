@@ -26,6 +26,7 @@ final class ZjmfFinanceTransport
 
     private const ALLOWED_RELATIVE_URI_PATHS = [
         '/zjmf_api_login',
+        '/zjmf_api/provision/custom/content',
         '/pay',
         '/check_order',
         '/servicedetail',
