@@ -62,12 +62,6 @@ final class SmsTemplateCatalog
     /** 续费/服务到期提醒（与邮件 100018 同号） */
     public const TEMPLATE_SERVICE_RENEW_REMINDER = '100018';
 
-    /** 管理员新订单（与邮件 100021 同号） */
-    public const TEMPLATE_ADMIN_ORDER_CREATED = '100021';
-
-    /** 管理员订单支付（与邮件 100022 同号） */
-    public const TEMPLATE_ADMIN_ORDER_PAID = '100022';
-
     /** 工单开通（与邮件 100023 同号） */
     public const TEMPLATE_TICKET_CREATED = '100023';
 
@@ -78,15 +72,6 @@ final class SmsTemplateCatalog
 
     /** 工单自动关闭（与邮件 100025 同号） */
     public const TEMPLATE_TICKET_AUTO_CLOSED = '100025';
-
-    /** 管理员新工单（与邮件 100026 同号） */
-    public const TEMPLATE_ADMIN_TICKET_CREATED = '100026';
-
-    /** 管理员工单回复（与邮件 100027 同号） */
-    public const TEMPLATE_ADMIN_TICKET_REPLIED = '100027';
-
-    /** 管理员登录提示（与邮件 100028 同号） */
-    public const TEMPLATE_ADMIN_LOGIN_ALERT = '100028';
 
     /** 解除停用失败（与邮件 100029 同号） */
     public const TEMPLATE_SERVICE_UNSUSPEND_FAILED = '100029';
