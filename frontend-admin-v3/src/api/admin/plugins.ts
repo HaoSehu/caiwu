@@ -231,34 +231,7 @@ export const pluginsApi = {
       url: `/v2/admin/integration-plugins/${id}/tasks`,
       data: { type: 'test_sms', payload: data },
     }),
-  submitSmsTemplate: (
-    id: number | string,
-    data: {
-      name: string;
-      scene?: 'verify' | 'notify' | 'marketing';
-      content: string;
-      remark?: string;
-      sample_image?: string;
-      provider_template_id?: string;
-    },
-  ) =>
-    request.post<IntegrationPluginActionResult>({
-      url: `/v2/admin/integration-plugins/${id}/tasks`,
-      data: { type: 'sms_template_submit', payload: data },
-    }),
-  submitSmsTemplates: (
-    id: number | string,
-    templates: Array<{ name: string; content: string; scene?: string; remark?: string }>,
-  ) =>
-    request.post<IntegrationPluginActionResult>({
-      url: `/v2/admin/integration-plugins/${id}/tasks`,
-      data: { type: 'sms_template_submit', payload: { templates } },
-    }),
-  listSmsTemplates: (id: number | string) =>
-    request.post<IntegrationPluginActionResult>({
-      url: `/v2/admin/integration-plugins/${id}/tasks`,
-      data: { type: 'sms_template_list' },
-    }),
+  /** 读取插件预置短信模板（只读展示，不提交运营商审核） */
   listSmsTemplatePresets: (id: number | string) =>
     request.post<IntegrationPluginActionResult>({
       url: `/v2/admin/integration-plugins/${id}/tasks`,

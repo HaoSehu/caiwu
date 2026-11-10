@@ -357,7 +357,7 @@
   font-size: var(--td-font-size-size-1, 12px);
 }
 
-/* 短信预置模板勾选列表 */
+/* 短信预置模板只读列表 */
 .sms-preset-group {
   display: flex;
   flex-direction: column;
@@ -376,14 +376,14 @@
   gap: 2px;
   align-items: flex-start;
 
-  &__state {
-    color: var(--td-success-color);
-    font-size: var(--td-font-size-size-1, 12px);
-  }
-
   &__content {
     color: var(--td-text-color-secondary);
     font-size: var(--td-font-size-size-1, 12px);
     line-height: 1.5;
+  }
+
+  &__variables {
+    color: var(--td-text-color-placeholder);
+    font-size: var(--td-font-size-size-1, 12px);
   }
 }
