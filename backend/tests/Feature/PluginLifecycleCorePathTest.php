@@ -217,27 +217,29 @@ class PluginLifecycleCorePathTest extends TestCase
      * 返回本地插件的静态能力声明，成功结果落库只产生纯噪音。
      * 2026-10-31 实库复核：这两个动作近 14 天写入 15703 行 / 7.94MB。
      *
-     * 2026-11-03：hosting_panel 插件移除后，上游域只剩 zjmf_finance 与 kanghostx，
-     * 本用例改用 kanghostx 覆盖同一探测语义。
+     * 2026-11-03：hosting_panel 插件移除后，本用例改用 kanghostx；
+     * 2026-11-12：kanghostx 插件下线，上游域只剩 zjmf_finance 与 mcloud。
+     * 两者都继承 AbstractUpstreamServerPlugin，探测动作语义一致，
+     * 这里改用 zjmf_finance（它声明了 ProvidesProvisioning）。
      */
     public function test_upstream_probe_actions_skip_success_runtime_log(): void
     {
         $installer = app(PluginInstaller::class);
         $scanner = app(PluginScanner::class);
 
-        $plugin = $installer->install('upstream', 'kanghostx');
-        $scanner->requireManifest('upstream', 'kanghostx');
+        $plugin = $installer->install('upstream', 'zjmf_finance');
+        $scanner->requireManifest('upstream', 'zjmf_finance');
         $installer->enable($plugin->fresh() ?? $plugin);
 
         $registry = app(PluginRuntimeRegistry::class);
         $pluginId = (int) $plugin->id;
 
         foreach (['server.resolve_capability', 'server.supplier_form_schema'] as $action) {
-            $first = $registry->execute('upstream', 'kanghostx', $action, ['capability' => ProvidesProvisioning::class]);
+            $first = $registry->execute('upstream', 'zjmf_finance', $action, ['capability' => ProvidesProvisioning::class]);
             $this->assertTrue((bool) ($first['success'] ?? false), $action.' 首次调用应成功');
 
             // 同请求第二次命中 memo，仍成功。
-            $second = $registry->execute('upstream', 'kanghostx', $action, ['capability' => ProvidesProvisioning::class]);
+            $second = $registry->execute('upstream', 'zjmf_finance', $action, ['capability' => ProvidesProvisioning::class]);
             $this->assertTrue((bool) ($second['success'] ?? false), $action.' 第二次调用应成功');
 
             $this->assertSame(

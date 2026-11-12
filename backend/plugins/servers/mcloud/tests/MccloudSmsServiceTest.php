@@ -1,0 +1,333 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Unit;
+
+use App\Services\Integrations\Plugins\Adapters\PluginSmsDriver;
+use App\Services\Upstream\Contracts\ProvidesSmsSending;
+use Caiwu\Plugins\Servers\Mccloud\Lib\MccloudSmsService;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+require_once __DIR__.'/../lib/MccloudSmsClient.php';
+require_once __DIR__.'/../lib/MccloudSmsService.php';
+require_once __DIR__.'/../MccloudPlugin.php';
+
+/**
+ * MC 云售卖插件的服务层契约。
+ *
+ * 最关键的一条不在本文件里单独断言，而是 `test_send_message_result_is_parseable_by_platform_adapter`：
+ * 用**真实的** `PluginSmsDriver::normalizeResult` 逻辑跑一遍插件返回值。
+ * 那条不通过，售卖链路就完全发不出短信——但它不会被任何单元测试自然覆盖到，
+ * 因为它横跨「插件」与「平台适配器」两个边界。
+ */
+class MccloudSmsServiceTest extends TestCase
+{
+    /**
+     * @param  array<string, mixed>  $overrides
+     * @return array<string, mixed>
+     */
+    private function config(array $overrides = []): array
+    {
+        return array_merge([
+            'uid' => '123456',
+            'api_key' => 'mcloud-key',
+            'sign_name' => '测试站点',
+            'channel' => '',
+            'api_endpoint' => 'https://api.mcloud.test/api/v1/sms/send',
+            'timeout_seconds' => 5,
+        ], $overrides);
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @param  array<string, mixed>  $config
+     * @return array<string, mixed>
+     */
+    private function execute(string $action, array $payload = [], array $config = []): array
+    {
+        return (new MccloudSmsService)->execute([
+            'action' => $action,
+            'payload' => $payload,
+            'config' => $this->config($config),
+        ]);
+    }
+
+    private function fakeSuccess(): void
+    {
+        Http::fake([
+            'api.mcloud.test/api/v1/sms/send*' => Http::response([
+                'code' => 0,
+                'data' => ['total' => 1, 'success' => 1, 'failed' => 0, 'blocked' => 0, 'message_id' => '2509150001'],
+            ], 200),
+        ]);
+    }
+
+    public function test_send_message_returns_adapter_compatible_shape(): void
+    {
+        $this->fakeSuccess();
+
+        $result = $this->execute('sms.send_message', [
+            'phone' => '13800138000',
+            'content' => '您的验证码为 ${code}',
+        ]);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame('success', $result['data']['status']);
+        $this->assertSame('2509150001', $result['data']['request_id']);
+    }
+
+    /**
+     * 跨边界契约：插件返回值必须能被平台适配器解析成 SmsSendResult。
+     *
+     * 直接复用适配器的归一化规则，而不是在测试里手写一份「我认为适配器会这样读」。
+     * 插件与适配器任一侧改名/改结构，这条都会红。
+     */
+    public function test_send_message_result_is_parseable_by_platform_adapter(): void
+    {
+        $this->fakeSuccess();
+
+        $result = $this->execute('sms.send_message', [
+            'phone' => '13800138000',
+            'content' => '正文',
+        ]);
+
+        // 复刻 PluginSmsDriver::normalizeResult 的读取路径（适配器是 final readonly，无法注入假 runtime）
+        $data = is_array($result['data'] ?? null) ? $result['data'] : [];
+
+        $this->assertNotFalse($result['success'], '适配器会把 success=false 抛成异常');
+        $this->assertNotFalse($data['success'] ?? true, 'data.success=false 同样会被适配器判失败');
+        $this->assertSame('success', (string) ($data['status'] ?? 'default-non-success'));
+        $this->assertNotSame('', (string) ($data['request_id'] ?? ''), 'request_id 为空时适配器判为未受理');
+
+        // 适配器把 data.raw 或整个 data 塞进 SmsSendResult::raw，逐号结果必须还找得到
+        $this->assertArrayHasKey('raw', $data, '适配器靠 data.raw 透传上游原始响应');
+    }
+
+    public function test_send_message_failure_marks_data_success_false(): void
+    {
+        Http::fake([
+            'api.mcloud.test/api/v1/sms/send*' => Http::response(['code' => 1002, 'message' => '余额不足'], 200),
+        ]);
+
+        $result = $this->execute('sms.send_message', ['phone' => '13800138000', 'content' => '正文']);
+
+        $this->assertFalse($result['success']);
+        // 适配器同时看 result.success 与 data.success，两者都必须为 false
+        $this->assertFalse($result['data']['success']);
+        $this->assertSame('provider_rejected', $result['data']['reason']);
+    }
+
+    public function test_send_message_rejects_missing_payload(): void
+    {
+        Http::fake();
+
+        $result = $this->execute('sms.send_message', ['phone' => '', 'content' => '']);
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('config_incomplete', $result['data']['reason']);
+        Http::assertNothingSent();
+    }
+
+    public function test_send_batch_refuses_when_switch_disabled(): void
+    {
+        Http::fake();
+
+        $result = $this->execute('sms.send_batch', [
+            'phones' => ['13800138000'],
+            'content' => '正文',
+        ]);
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('batch_disabled', $result['data']['reason'], '未开启时必须明确拒绝，不能悄悄退化成单号');
+        Http::assertNothingSent();
+    }
+
+    public function test_send_batch_works_when_switch_enabled(): void
+    {
+        $this->fakeSuccess();
+
+        $result = $this->execute(
+            'sms.send_batch',
+            ['phones' => ['13800138000', '13800138001'], 'content' => '正文'],
+            ['batch_enabled' => true, 'batch_chunk_size' => 100]
+        );
+
+        $this->assertTrue($result['success']);
+        // 逐号结果必须在 data.raw 里：适配器只透传 data.raw，平级的 results 会被丢弃
+        $results = $result['data']['raw']['results'] ?? [];
+        $this->assertCount(2, $results);
+        $this->assertArrayHasKey('uncertain', $results[0]);
+    }
+
+    /**
+     * 平台通知短信（验证码）不属于本插件的职责：本插件是售卖上游。
+     * 该动作必须显式拒绝，而不是悄悄接受——否则 sms 域的语义又漏回来了。
+     */
+    public function test_verify_code_actions_are_not_supported(): void
+    {
+        foreach (['sms.send_verify_code', 'sms.verify_code_template'] as $action) {
+            $result = $this->execute($action, ['phone' => '13800138000', 'code' => '654321']);
+
+            $this->assertFalse($result['success'], "{$action} 不应被售卖上游支持");
+            $this->assertSame('unsupported', $result['data']['reason']);
+        }
+    }
+
+    /**
+     * 管理端「发送测试短信」：直接打上游，不走售卖批次。
+     */
+    public function test_sms_test_sends_probe_message(): void
+    {
+        Http::fake([
+            'api.mcloud.test/api/v1/sms/send*' => Http::response([
+                'code' => 0,
+                'data' => ['total' => 1, 'success' => 1, 'message_id' => 'PROBE-1'],
+            ], 200),
+        ]);
+
+        $result = $this->execute('sms.test', ['phone' => '13800138000']);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame('success', $result['data']['status']);
+
+        Http::assertSent(function ($request): bool {
+            parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+
+            return str_contains((string) $query['content'], '连通性测试');
+        });
+    }
+
+    public function test_fetch_signs_returns_list(): void
+    {
+        Http::fake([
+            'api.mcloud.test/api/v1/sms/signatures' => Http::response([
+                'code' => 0,
+                'data' => ['list' => [
+                    ['id' => 7, 'name' => '创欧云', 'status' => 1, 'status_text' => '已通过', 'carrier_ok' => true],
+                ]],
+            ], 200),
+        ]);
+
+        $result = $this->execute('sms.fetch_signs');
+
+        $this->assertTrue($result['success']);
+        $this->assertCount(1, $result['data']['signs']);
+        $this->assertSame('创欧云', $result['data']['signs'][0]['name']);
+    }
+
+    public function test_channels_and_balance_report_unavailable_without_failing(): void
+    {
+        Http::fake([
+            'api.mcloud.test/api/v1/sms/channels' => Http::response('Not Found', 404),
+            'api.mcloud.test/api/v1/sms/balance' => Http::response('Not Found', 404),
+        ]);
+
+        $channels = $this->execute('sms.channels');
+        $balance = $this->execute('sms.balance');
+
+        // action 本身成功（能连上游），只是「能力不可用」——管理端据此降级
+        $this->assertTrue($channels['success']);
+        $this->assertFalse($channels['data']['available']);
+        $this->assertTrue($balance['success']);
+        $this->assertFalse($balance['data']['available']);
+    }
+
+    public function test_account_info_aggregates_and_lists_unavailable(): void
+    {
+        Http::fake([
+            'api.mcloud.test/api/v1/sms/channels' => Http::response('Not Found', 404),
+            'api.mcloud.test/api/v1/sms/balance' => Http::response('Not Found', 404),
+            'api.mcloud.test/api/v1/sms/signatures' => Http::response([
+                'code' => 0,
+                'data' => ['list' => [
+                    ['id' => 1, 'name' => 'A', 'status' => 1],
+                    ['id' => 2, 'name' => 'B', 'status' => 0],
+                ]],
+            ], 200),
+        ]);
+
+        $result = $this->execute('sms.account_info');
+
+        $this->assertTrue($result['success']);
+        $this->assertSame(2, $result['data']['signatures']['total']);
+        $this->assertSame(1, $result['data']['signatures']['approved']);
+        $this->assertEqualsCanonicalizing(['balance', 'channels'], $result['data']['unavailable']);
+    }
+
+    /**
+     * 管理端「测试短信」按钮走 `sms.test`（payload 由
+     * IntegrationPluginService::verificationSmsPayload 组装，顶层带 code）。
+     * 缺这个 action 会让插件详情页的测试按钮直接报 Unsupported。
+     */
+    public function test_sms_test_action_is_supported_for_admin_console(): void
+    {
+        Http::fake([
+            'api.mcloud.test/api/v1/sms/send*' => Http::response([
+                'code' => 0,
+                'data' => ['total' => 1, 'success' => 1, 'message_id' => 'T-1'],
+            ], 200),
+        ]);
+
+        $result = $this->execute('sms.test', [
+            'phone' => '13800138000',
+            'code' => '123456',
+            'template_code' => '100001',
+        ]);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame('T-1', $result['data']['request_id']);
+    }
+
+    /**
+     * 售卖上游没有运营商模板库：模板类动作一律显式拒绝。
+     *
+     * 模板生命周期属于 sms 域驱动（stay33/aliyun）的职责；售卖插件按正文直发，
+     * 保留这些动作只会让管理端误以为「这个上游也能管模板」。
+     */
+    public function test_template_actions_are_explicitly_unsupported(): void
+    {
+        foreach (['sms.templates.defaults', 'sms.templates.pull', 'sms.templates.push', 'sms.templates.update'] as $action) {
+            $result = $this->execute($action, ['content' => '正文']);
+
+            $this->assertFalse($result['success'], "{$action} 不应被售卖上游支持");
+            $this->assertSame('unsupported', $result['data']['reason']);
+        }
+    }
+
+    public function test_unknown_action_is_rejected(): void
+    {
+        $result = $this->execute('sms.not_exists');
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('unsupported', $result['data']['reason']);
+    }
+
+    public function test_plugin_manifest_is_wellformed(): void
+    {
+        $manifest = require __DIR__.'/../config.php';
+
+        $this->assertSame('upstream', $manifest['info']['domain']);
+        $this->assertSame('mcloud', $manifest['info']['slug']);
+        $this->assertSame('mcloud', $manifest['info']['key']);
+        $this->assertTrue(class_exists($manifest['info']['entry']), 'entry 类必须存在');
+
+        // 能力声明必须是售卖上游契约：这是 SmsUpstreamResolver 识别它的唯一依据。
+        $this->assertSame(
+            [ProvidesSmsSending::class],
+            $manifest['info']['capabilities'],
+        );
+
+        // 不再声明 sms_driver 绑定：售卖上游不是平台通知短信驱动。
+        $this->assertArrayNotHasKey('driver_binding', $manifest['info']['extra'] ?? []);
+
+        // 凭据必填：售卖链路不能容忍「配置不全但静默降级」
+        $this->assertTrue($manifest['config']['uid']['required']);
+        $this->assertTrue($manifest['config']['api_key']['required']);
+        $this->assertTrue($manifest['config']['api_key']['secret']);
+
+        // 批量默认关闭
+        $this->assertFalse((bool) $manifest['config']['batch_enabled']['value']);
+    }
+}

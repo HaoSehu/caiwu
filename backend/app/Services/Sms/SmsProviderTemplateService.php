@@ -58,6 +58,9 @@ class SmsProviderTemplateService
 
     /**
      * 当前绑定的短信 driver key（管理端操作默认作用于绑定 driver）。
+     *
+     * 只涉及**平台通知短信**的运营商模板（sms 域驱动）；售卖上游（mcloud）
+     * 按正文直发，没有运营商模板库，不参与这里。
      */
     public function boundDriverKey(): string
     {

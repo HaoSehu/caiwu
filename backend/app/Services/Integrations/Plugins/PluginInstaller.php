@@ -15,6 +15,7 @@ use App\Services\Integrations\Payments\PaymentGatewayManager;
 use App\Services\Integrations\Payments\PaymentGatewayRegistry;
 use App\Services\Mail\MailDriverManager;
 use App\Services\Sms\SmsDriverManager;
+use App\Services\Sms\SmsUpstreamResolver;
 use App\Services\Upstream\Integration\UpstreamScheduledTaskProvider;
 use App\Services\Upstream\ProviderRegistry;
 use App\Services\Upstream\ProviderResolver;
@@ -733,7 +734,9 @@ class PluginInstaller
             PluginDomain::VERIFICATION => $this->forgetInstances(VerificationDriverManager::class),
             PluginDomain::MAIL => $this->forgetInstances(MailDriverManager::class),
             PluginDomain::SMS => $this->forgetInstances(SmsDriverManager::class),
-            PluginDomain::UPSTREAM => $this->forgetInstances(ProviderRegistry::class, ProviderResolver::class),
+            // 售卖上游来自 upstream 域；插件启停/升级后必须让解析缓存失效，
+            // 否则同一进程内的售卖链路仍会拿到已停用的上游。
+            PluginDomain::UPSTREAM => $this->forgetInstances(ProviderRegistry::class, ProviderResolver::class, SmsUpstreamResolver::class),
             default => null,
         };
     }

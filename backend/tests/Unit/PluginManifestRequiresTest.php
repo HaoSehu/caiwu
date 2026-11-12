@@ -235,10 +235,18 @@ class PluginManifestRequiresTest extends TestCase
     {
         $scanner = app(PluginScanner::class);
 
-        foreach (['zjmf_finance', 'kanghostx'] as $slug) {
-            $manifest = $scanner->find('upstream', $slug);
-            $this->assertInstanceOf(PluginManifest::class, $manifest, $slug);
-            $this->assertSame(['core' => '>=1.0.0'], $manifest->requires, $slug);
+        // 遍历磁盘上真实存在的上游插件，而不是写死 slug 清单：
+        // 插件目录会被运维按需增删，写死清单会让测试与工作树状态脱节。
+        // demo 插件（demo_servers）不参与发布，按 demo 判定排除。
+        $manifests = array_values(array_filter(
+            $scanner->scan('upstream'),
+            static fn (PluginManifest $manifest): bool => ! PluginInstaller::isDemoManifest($manifest),
+        ));
+
+        $this->assertNotEmpty($manifests, '上游域至少要有一个真实插件');
+
+        foreach ($manifests as $manifest) {
+            $this->assertSame(['core' => '>=1.0.0'], $manifest->requires, $manifest->slug);
         }
     }
 
