@@ -69,6 +69,11 @@ class Order extends Model
             'quantity' => 'integer',
             'config_snapshot' => 'array',
             'config_pricing_snapshot' => 'array',
+            // 下单时冻结的履约计划：必须按 array 读写。缺这个 cast 时 Eloquent 会把
+            // PHP 数组直接交给 PDO 绑参（Array to string conversion），而 CheckoutService
+            // 的冻结逻辑包了 catch，于是计划永远写不进去、ProvisionPlanBuilder::fromOrder
+            // 永远返回 null，退化成「按当前商品重建上游参数」——正是该表要防的漂移。
+            'provision_plan_json' => 'array',
             'coupon_snapshot' => 'array',
             'member_discount_snapshot' => 'array',
             'service_snapshot' => 'array',

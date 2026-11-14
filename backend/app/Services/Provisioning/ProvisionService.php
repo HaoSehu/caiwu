@@ -1165,14 +1165,34 @@ class ProvisionService
 
         $configOptionMap = $this->buildUpstreamConfigOptionMap($product, $configSnapshot, $order);
 
+        // 上游商品号同样以订单冻结的计划为准：换绑/回滚后重试若读实时绑定，
+        // 会拿「新商品号 + 旧配置选项 id」的组合下单，正是冻结计划要避免的脑裂。
+        $planUpstreamProductId = $this->frozenPlanUpstreamProductId($order);
+
         return [
-            'product_id' => $this->resolveUpstreamProductId($product, $service),
+            'product_id' => $planUpstreamProductId > 0
+                ? $planUpstreamProductId
+                : $this->resolveUpstreamProductId($product, $service),
             'billingcycle' => (string) $order->billing_cycle,
             'qty' => 1,
             'host' => $hostname,
             'password' => $password,
             'configoption' => $configOptionMap,
         ];
+    }
+
+    /**
+     * 订单冻结计划里的上游商品号；无计划（历史单/非实例型）返回 0。
+     */
+    private function frozenPlanUpstreamProductId(?Order $order): int
+    {
+        if (! $order instanceof Order) {
+            return 0;
+        }
+
+        $plan = app(ProvisionPlanBuilder::class)->fromOrder($order);
+
+        return (int) ($plan['upstream_product_id'] ?? 0);
     }
 
     /**
