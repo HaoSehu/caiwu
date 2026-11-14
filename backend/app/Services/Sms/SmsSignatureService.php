@@ -78,13 +78,43 @@ class SmsSignatureService
 
         $this->assertNameValid($normalized);
 
-        $exists = SmsSignature::query()
+        $normalizedChannelType = $this->normalizeEnum($channelType, [
+            SmsSignature::CHANNEL_PERSONAL,
+            SmsSignature::CHANNEL_ENTERPRISE,
+        ], '短信通道');
+        $normalizedSignType = $this->normalizeEnum($signType, [
+            SmsSignature::SIGN_TYPE_APP,
+            SmsSignature::SIGN_TYPE_WEBSITE,
+            SmsSignature::SIGN_TYPE_OTHER,
+        ], '签名类型');
+        $normalizedRemark = mb_substr(trim($remark), 0, 255);
+
+        $existing = SmsSignature::query()
             ->where('user_id', (int) $user->id)
             ->where('normalized_name', $normalized)
-            ->exists();
+            ->first();
 
-        if ($exists) {
-            throw new BusinessException('已存在同名签名，请勿重复创建', 42200, 422);
+        if ($existing instanceof SmsSignature) {
+            if (! $this->isRetryAfterUpstreamFailure($existing)) {
+                throw new BusinessException('已存在同名签名，请勿重复创建', 42200, 422);
+            }
+
+            // 上次提审没被上游受理（provider_status=failed）：这不是「重复创建」，而是重试。
+            // 复用同一行并覆盖本次填写，让租户在新增页改完参数后可以直接再提交一次。
+            $existing->forceFill([
+                'name' => $raw,
+                'status' => SmsSignature::STATUS_DRAFT,
+                'channel_type' => $normalizedChannelType,
+                'sign_type' => $normalizedSignType,
+                'remark' => $normalizedRemark,
+                'reject_reason' => '',
+                'submitted_at' => null,
+                'provider_status' => '',
+                'provider_status_text' => '',
+                'provider_reason' => '',
+            ])->save();
+
+            return $existing->fresh() ?? $existing;
         }
 
         return SmsSignature::query()->create([
@@ -92,22 +122,31 @@ class SmsSignatureService
             'name' => $raw,
             'normalized_name' => $normalized,
             'status' => SmsSignature::STATUS_DRAFT,
-            'channel_type' => $this->normalizeEnum($channelType, [
-                SmsSignature::CHANNEL_PERSONAL,
-                SmsSignature::CHANNEL_ENTERPRISE,
-            ], '短信通道'),
-            'sign_type' => $this->normalizeEnum($signType, [
-                SmsSignature::SIGN_TYPE_APP,
-                SmsSignature::SIGN_TYPE_WEBSITE,
-                SmsSignature::SIGN_TYPE_OTHER,
-            ], '签名类型'),
-            'remark' => mb_substr(trim($remark), 0, 255),
+            'channel_type' => $normalizedChannelType,
+            'sign_type' => $normalizedSignType,
+            'remark' => $normalizedRemark,
             'reject_reason' => '',
             'provider_sign_id' => '',
             'provider_sign_name' => '',
             'is_default' => false,
             'usage_count' => 0,
         ]);
+    }
+
+    /**
+     * 同名记录是否只是「上次提审被上游拒绝/请求失败」的残留。
+     *
+     * 只有上游明确没受理（`provider_status=failed`）且本地仍在审核流程中（draft/pending）
+     * 才允许同名新建复用该行；已通过、已驳回、已下线的签名都不能被同名新建覆盖，
+     * 它们要么走编辑重提，要么先下线。
+     */
+    private function isRetryAfterUpstreamFailure(SmsSignature $signature): bool
+    {
+        return (string) $signature->provider_status === SmsSignature::PROVIDER_STATUS_FAILED
+            && in_array((string) $signature->status, [
+                SmsSignature::STATUS_DRAFT,
+                SmsSignature::STATUS_PENDING,
+            ], true);
     }
 
     /**

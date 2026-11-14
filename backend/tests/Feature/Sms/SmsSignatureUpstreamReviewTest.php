@@ -134,6 +134,11 @@ class SmsSignatureUpstreamReviewTest extends TestCase
         $this->assertSame('创欧云', $apply['payload']['name']);
         $this->assertSame('enterprise', $apply['payload']['sign_type']);
         $this->assertSame('用于登录验证码短信', $apply['payload']['remark']);
+        $this->assertSame(
+            (int) config('sms.signature.channel_id'),
+            (int) $apply['payload']['channel_id'],
+            '必须显式下发报备通道，避免落到上游默认通道的表单上'
+        );
     }
 
     public function test_submit_adopts_upstream_approved_without_resubmitting(): void

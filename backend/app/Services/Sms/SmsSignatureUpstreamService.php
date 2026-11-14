@@ -100,6 +100,13 @@ class SmsSignatureUpstreamService
             'id' => $this->remoteIdForResubmit($matched, $forceResubmit),
         ];
 
+        // 上游签名表单是按通道配置的：不指定通道时上游取「可用通道第一个」，
+        // 默认通道漂移会让签名落到别的表单上被拒，因此显式下发改对通道。
+        $channelId = $this->channelId();
+        if ($channelId > 0) {
+            $payload['channel_id'] = $channelId;
+        }
+
         try {
             $response = $this->runtime->execute(PluginDomain::UPSTREAM, $provider, 'sms.apply_sign', $payload);
         } catch (\Throwable $exception) {
@@ -431,6 +438,17 @@ class SmsSignatureUpstreamService
             'provider_reason' => mb_substr(trim($message), 0, 500),
             'provider_synced_at' => Carbon::now(),
         ])->save();
+    }
+
+    /**
+     * 上游报备通道 ID：0 表示不传，交给上游默认通道。
+     *
+     * 上游按通道配置签名申请表单，默认通道漂移会直接导致提审被拒，
+     * 所以平台侧把要落到的通道固定成配置项，而不是依赖上游的「第一个可用通道」。
+     */
+    private function channelId(): int
+    {
+        return max(0, (int) config('sms.signature.channel_id', 0));
     }
 
     /**

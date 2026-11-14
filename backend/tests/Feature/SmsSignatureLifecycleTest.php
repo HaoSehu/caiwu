@@ -69,6 +69,47 @@ class SmsSignatureLifecycleTest extends TestCase
         $this->assertSame((int) $b->id, (int) $signature->user_id);
     }
 
+    public function test_same_name_retry_reuses_row_after_upstream_failure(): void
+    {
+        $user = $this->makeUser();
+        $service = app(SmsSignatureService::class);
+
+        $first = $service->createForUser($user, '创欧云测试', '测试', 'personal', 'website');
+        // 模拟「本地已落库，但上游提审失败」：记录留在 pending + provider_status=failed
+        $first->forceFill([
+            'status' => SmsSignature::STATUS_PENDING,
+            'provider_status' => SmsSignature::PROVIDER_STATUS_FAILED,
+            'provider_status_text' => '提交失败',
+            'provider_reason' => '请选择正确的签名类型',
+        ])->save();
+
+        $retry = $service->createForUser($user, '创欧云测试', '第二次说明', 'enterprise', 'app');
+
+        $this->assertSame((int) $first->id, (int) $retry->id);
+        $this->assertSame(SmsSignature::STATUS_DRAFT, $retry->status);
+        $this->assertSame('enterprise', $retry->channel_type);
+        $this->assertSame('app', $retry->sign_type);
+        $this->assertSame('第二次说明', $retry->remark);
+        $this->assertSame('', (string) $retry->provider_status);
+        $this->assertSame('', (string) $retry->provider_reason);
+    }
+
+    public function test_same_name_still_rejected_while_upstream_review_pending(): void
+    {
+        $user = $this->makeUser();
+        $service = app(SmsSignatureService::class);
+
+        $first = $service->createForUser($user, '创欧云测试');
+        $first->forceFill([
+            'status' => SmsSignature::STATUS_PENDING,
+            'provider_status' => SmsSignature::PROVIDER_STATUS_PENDING,
+        ])->save();
+
+        $this->expectException(BusinessException::class);
+        $this->expectExceptionMessage('同名签名');
+        $service->createForUser($user, '创欧云测试');
+    }
+
     public function test_submit_moves_draft_to_pending(): void
     {
         $user = $this->makeUser();
