@@ -20,11 +20,11 @@ export function useSmsCenter() {
   const overviewError = ref('');
   const overview = ref<SmsOverviewPayload | null>(null);
 
-  async function loadOverview(): Promise<void> {
+  async function loadOverview(params: Record<string, unknown> = {}): Promise<void> {
     overviewLoading.value = true;
     overviewError.value = '';
     try {
-      const res = await smsApi.overview();
+      const res = await smsApi.overview(params);
       overview.value = res.data ?? null;
     } catch (error) {
       overviewError.value = String((error as Error)?.message || '加载短信概览失败');
