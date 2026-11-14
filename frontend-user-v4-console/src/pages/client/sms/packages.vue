@@ -2,52 +2,18 @@
   <section class="sms-packages">
     <header class="sms-packages__head">
       <div>
-        <h1 class="sms-packages__title">短信资源包</h1>
-        <p class="sms-packages__desc">资源包按「条数 × 有效期」售卖，先到期的先扣。余额不足时按量计费（需先开启）。</p>
+        <h1 class="sms-packages__title">我的短信资源包</h1>
+        <!-- 购买动作只在官网做（官网已提供选包 + 份数 + 直接建单）：
+             控制台再摆一套选购等于让用户在两个页面里选两次。 -->
+        <p class="sms-packages__desc">
+          查看已购资源包的余量与消耗明细。购买或续购请到官网「短信服务」，支付完成后资源包自动发放到本页。
+        </p>
       </div>
-      <t-button variant="outline" @click="router.push('/client/sms')">返回概览</t-button>
+      <div class="sms-packages__actions">
+        <t-button variant="outline" @click="router.push('/client/sms')">返回概览</t-button>
+        <t-button theme="primary" @click="goPurchase">去官网购买</t-button>
+      </div>
     </header>
-
-    <!-- 货架 -->
-    <section class="sms-section">
-      <h2 class="sms-section__title">可购买</h2>
-      <data-state
-        :loading="catalogLoading"
-        :error="!catalogLoading && Boolean(catalogError)"
-        :error-text="catalogError"
-        :empty="!catalogLoading && !catalogError && catalog.length === 0"
-        description="暂无可购买的资源包"
-        @retry="loadCatalog"
-      >
-        <ul class="sms-sku-grid">
-          <li v-for="sku in catalog" :key="sku.id" class="sms-sku" :class="{ 'is-selected': selectedSkuId === sku.id }">
-            <button type="button" class="sms-sku__body" :disabled="!sku.purchasable" @click="selectSku(sku)">
-              <strong class="sms-sku__name">{{ sku.name }}</strong>
-              <span class="sms-sku__count">{{ sku.count.toLocaleString() }} 条</span>
-              <span class="sms-sku__valid">有效期 {{ sku.valid_days }} 天</span>
-              <span class="sms-sku__price">{{ sku.price }}</span>
-              <span v-if="!sku.purchasable" class="sms-sku__unavailable">暂不可购买</span>
-            </button>
-            <p v-if="sku.description" class="sms-sku__desc">{{ sku.description }}</p>
-          </li>
-        </ul>
-      </data-state>
-    </section>
-
-    <!-- 购买栏 -->
-    <section v-if="selectedSku" class="sms-checkout">
-      <div class="sms-checkout__summary">
-        <span>{{ selectedSku.name }} × {{ quantity }}</span>
-        <strong>{{ totalAmount }}</strong>
-      </div>
-      <div class="sms-checkout__actions">
-        <t-input-number v-model="quantity" :min="1" :max="10" theme="normal" label="份数" />
-        <t-button theme="primary" :loading="submitting" :disabled="!selectedSku?.purchasable" @click="submitOrder">
-          {{ selectedSku?.purchasable ? '创建账单并支付' : '暂不可购买' }}
-        </t-button>
-      </div>
-      <p class="sms-hint">创建后跳到账单支付页；同一资源包存在待支付账单时会直接复用，不会重复建单。</p>
-    </section>
 
     <div class="sms-tabs">
       <button
@@ -168,17 +134,16 @@
 </template>
 <script setup lang="ts">
 import DataState from '@caiwu/shared/user-v3/components/DataState.vue';
-import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
-import { computed, onMounted, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import smsApi from '@/api/domains/sms';
 import { useSmsCenter } from '@/domains/sms/useSmsCenter';
-import type { SmsPackageCatalogRecord, SmsPackTransactionRecord, SmsResourcePackRecord } from '@/types/sms';
+import type { SmsPackTransactionRecord, SmsResourcePackRecord } from '@/types/sms';
+import { buildPublicSiteUrl } from '@/utils/publicSite';
 
 const router = useRouter();
-const { catalog, catalogLoading, catalogError, loadCatalog, packs, packsLoading, packsError, loadPacks } =
-  useSmsCenter();
+const { packs, packsLoading, packsError, loadPacks } = useSmsCenter();
 
 const tabs = [
   { key: 'packs', label: '我的资源包' },
@@ -186,21 +151,6 @@ const tabs = [
 ] as const;
 
 const activeTab = ref<'packs' | 'transactions'>('packs');
-const selectedSkuId = ref<number | null>(null);
-const quantity = ref(1);
-const submitting = ref(false);
-
-const selectedSku = computed<SmsPackageCatalogRecord | null>(
-  () => catalog.value.find((sku) => sku.id === selectedSkuId.value) ?? null,
-);
-
-const totalAmount = computed(() => {
-  const sku = selectedSku.value;
-
-  if (!sku) return '¥0.00';
-
-  return `¥${(Number(sku.price) * quantity.value).toFixed(2)}`;
-});
 
 const activePack = ref<SmsResourcePackRecord | null>(null);
 const transactions = ref<SmsPackTransactionRecord[]>([]);
@@ -208,39 +158,9 @@ const transactionsLoading = ref(false);
 const transactionsError = ref('');
 const transactionsPage = ref(1);
 
-function selectSku(sku: SmsPackageCatalogRecord): void {
-  // 未配价的货架项不可选：后端会拒，前端不应把用户送进下单流程
-  if (!sku.purchasable) return;
-
-  selectedSkuId.value = sku.id;
-  quantity.value = 1;
-}
-
-async function submitOrder(): Promise<void> {
-  const sku = selectedSku.value;
-
-  if (!sku) return;
-
-  if (!sku.purchasable) {
-    MessagePlugin.warning('该资源包暂未开放购买');
-    return;
-  }
-
-  submitting.value = true;
-  try {
-    const res = await smsApi.createPackageOrder({ sku_id: sku.id, quantity: quantity.value });
-    const payload = res.data;
-
-    MessagePlugin.success(res.message || '账单已创建');
-    // 直接进既有账单支付页：短信模块不自建收银台，优惠券/会员折扣/混合支付全部复用
-    if (payload?.invoice_id) {
-      void router.push(`/client/invoices/${payload.invoice_id}/pay`);
-    }
-  } catch (error) {
-    MessagePlugin.error(String((error as Error)?.message || '创建账单失败'));
-  } finally {
-    submitting.value = false;
-  }
+// 购买入口统一收到官网：控制台不再重复一遍「选包 + 份数 + 建单」
+function goPurchase(): void {
+  window.location.assign(buildPublicSiteUrl('/products/sms'));
 }
 
 function switchTab(tab: 'packs' | 'transactions'): void {
@@ -292,7 +212,6 @@ function statusLabel(status: string): string {
 }
 
 onMounted(() => {
-  void loadCatalog();
   void loadPacks();
 });
 </script>
@@ -314,6 +233,13 @@ onMounted(() => {
   margin: 0;
   font-size: var(--td-font-size-title-large);
   font-weight: 600;
+}
+
+.sms-packages__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--td-comp-margin-s);
+  flex-shrink: 0;
 }
 
 .sms-packages__desc {
@@ -339,114 +265,6 @@ onMounted(() => {
   margin: 0;
   font-size: var(--td-font-size-body-medium);
   font-weight: 600;
-}
-
-.sms-sku-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr));
-  gap: var(--td-comp-margin-m);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.sms-sku {
-  border: thin solid var(--td-component-stroke);
-  border-radius: var(--td-radius-small);
-  transition: border-color 0.15s ease;
-
-  &.is-selected {
-    border-color: var(--td-brand-color);
-  }
-}
-
-.sms-sku__body {
-  display: flex;
-  width: 100%;
-  padding: var(--td-comp-margin-l);
-  flex-direction: column;
-  gap: var(--td-comp-margin-xxs);
-  align-items: flex-start;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  text-align: left;
-}
-
-.sms-sku__name {
-  font-size: var(--td-font-size-body-medium);
-  font-weight: 600;
-}
-
-.sms-sku__count {
-  font-size: var(--td-font-size-title-large);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.sms-sku__valid,
-.sms-sku__desc {
-  color: var(--td-text-color-secondary);
-  font-size: var(--td-font-size-body-small);
-}
-
-.sms-sku__price {
-  margin-top: 0.25rem;
-  color: var(--td-brand-color);
-  font-size: var(--td-font-size-body-large);
-  font-weight: 600;
-}
-
-.sms-sku__desc {
-  margin: 0;
-  padding: 0 var(--td-comp-margin-l) var(--td-comp-margin-m);
-  line-height: 1.5;
-}
-
-.sms-sku__unavailable {
-  color: var(--td-warning-color);
-  font-size: var(--td-font-size-body-small);
-}
-
-.sms-sku__body:disabled {
-  cursor: not-allowed;
-  opacity: 0.7;
-}
-
-.sms-checkout {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--td-comp-margin-m);
-  padding: var(--td-comp-margin-m) var(--td-comp-margin-l);
-  border: thin solid var(--td-component-stroke);
-  border-radius: var(--td-radius-small);
-}
-
-.sms-checkout__summary {
-  display: flex;
-  flex: 1;
-  align-items: baseline;
-  gap: var(--td-comp-margin-m);
-
-  strong {
-    color: var(--td-brand-color);
-    font-size: var(--td-font-size-title-large);
-    font-variant-numeric: tabular-nums;
-  }
-}
-
-.sms-checkout__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--td-comp-margin-m);
-}
-
-.sms-hint {
-  flex-basis: 100%;
-  margin: 0;
-  color: var(--td-text-color-secondary);
-  font-size: var(--td-font-size-body-small);
 }
 
 .sms-tabs {
@@ -516,12 +334,7 @@ onMounted(() => {
 }
 
 @media (max-width: @screen-lg-rem) {
-  .sms-sku-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .sms-checkout {
-    align-items: stretch;
+  .sms-packages__head {
     flex-direction: column;
   }
 

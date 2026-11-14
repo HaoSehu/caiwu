@@ -3,24 +3,10 @@
  *
  * 字段命名与后端 Resource 一一对应，不在前端做二次改名：短信模块的
  * 「计费条数 / 扣包条数 / 余额成本」三个口径容易混淆，保持原名可以减少误读。
+ *
+ * 货架（SmsPackageCatalogRecord）不在这里：控制台已不再选购资源包，
+ * 货架与建单只在官网（/products/sms）出现，控制台只消费「我的资源包」与流水。
  */
-
-export interface SmsPackageCatalogRecord {
-  id: number;
-  code: string;
-  name: string;
-  count: number;
-  valid_days: number;
-  price: string;
-  price_cents: number;
-  description: string;
-  /** 短信独立售卖：价格由货架项自持，不绑商品 */
-  status: boolean;
-  /** 上架且有正价才可购买；缺价时前端禁用下单入口 */
-  purchasable: boolean;
-  /** 单条成本（分） */
-  unit_price_cents: number;
-}
 
 export interface SmsResourcePackRecord {
   id: number;

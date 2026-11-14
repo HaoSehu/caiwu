@@ -5,7 +5,11 @@
         <h1 class="sms-center__title">短信服务</h1>
         <p class="sms-center__desc">按条计费，先扣资源包、不足部分从余额扣。平台通知短信走另一套通道，不在此处计费。</p>
       </div>
-      <t-button theme="primary" @click="router.push('/client/sms/packages')">购买资源包</t-button>
+      <div class="sms-center__actions">
+        <t-button variant="outline" @click="router.push('/client/sms/packages')">我的资源包</t-button>
+        <!-- 购买在官网完成（选包 + 份数 + 建单一步到位），控制台只做管理与查看 -->
+        <t-button theme="primary" @click="goPurchase">购买资源包</t-button>
+      </div>
     </header>
 
     <data-state
@@ -139,9 +143,14 @@ import { computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { formatCents, formatRate, useSmsCenter } from '@/domains/sms/useSmsCenter';
+import { buildPublicSiteUrl } from '@/utils/publicSite';
 
 const router = useRouter();
 const { overview, overviewLoading, overviewError, loadOverview } = useSmsCenter();
+
+function goPurchase(): void {
+  window.location.assign(buildPublicSiteUrl('/products/sms'));
+}
 
 const packages = computed(() => overview.value?.packages ?? {});
 const metered = computed(() => overview.value?.metered ?? {});
@@ -185,6 +194,13 @@ onMounted(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--td-comp-margin-l);
+}
+
+.sms-center__actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--td-comp-margin-s);
 }
 
 .sms-center__title {

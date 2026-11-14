@@ -1,30 +1,7 @@
 import { defineComponent, h } from 'vue';
 import type { RouteRecordRaw } from 'vue-router';
 
-function resolvePublicSiteOrigin() {
-  const configuredOrigin = String(import.meta.env.VITE_PUBLIC_SITE_URL || '')
-    .trim()
-    .replace(/\/+$/, '');
-  if (configuredOrigin) {
-    return configuredOrigin;
-  }
-
-  if (typeof window === 'undefined') {
-    return '';
-  }
-
-  const { protocol, hostname, port } = window.location;
-  if (hostname.startsWith('console.')) {
-    return `${protocol}//www.${hostname.slice('console.'.length)}${port ? `:${port}` : ''}`;
-  }
-
-  if (hostname === '127.0.0.1' || hostname === 'localhost') {
-    const publicSitePort = String(import.meta.env.VITE_WWW_DEV_PORT || '5175').trim();
-    return `${protocol}//${hostname}${publicSitePort ? `:${publicSitePort}` : ''}`;
-  }
-
-  return '';
-}
+import { resolvePublicSiteOrigin } from '@/utils/publicSite';
 
 function openPublicSitePath(path: string) {
   const base = resolvePublicSiteOrigin();

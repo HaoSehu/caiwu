@@ -4,7 +4,6 @@ import smsApi from '@/api/domains/sms';
 import type {
   SmsMessageRecord,
   SmsOverviewPayload,
-  SmsPackageCatalogRecord,
   SmsResourcePackRecord,
   SmsResourcePackSummary,
   SmsSignatureRecord,
@@ -53,24 +52,6 @@ export function useSmsCenter() {
       messagesTotal.value = 0;
     } finally {
       messagesLoading.value = false;
-    }
-  }
-
-  const catalogLoading = ref(false);
-  const catalogError = ref('');
-  const catalog = ref<SmsPackageCatalogRecord[]>([]);
-
-  async function loadCatalog(): Promise<void> {
-    catalogLoading.value = true;
-    catalogError.value = '';
-    try {
-      const res = await smsApi.packageCatalog();
-      catalog.value = Array.isArray(res.data?.list) ? res.data.list : [];
-    } catch (error) {
-      catalogError.value = String((error as Error)?.message || '加载资源包货架失败');
-      catalog.value = [];
-    } finally {
-      catalogLoading.value = false;
     }
   }
 
@@ -128,10 +109,6 @@ export function useSmsCenter() {
     messagesError,
     messagesTotal,
     loadMessages,
-    catalog,
-    catalogLoading,
-    catalogError,
-    loadCatalog,
     packs,
     packsLoading,
     packsError,

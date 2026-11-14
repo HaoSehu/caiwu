@@ -10,7 +10,6 @@ import type {
   SmsMessageRecipientRecord,
   SmsMessageRecord,
   SmsOverviewPayload,
-  SmsPackageCatalogRecord,
   SmsPackTransactionRecord,
   SmsResourcePackRecord,
   SmsResourcePackSummary,
@@ -62,21 +61,13 @@ export default {
   offlineSignature: (id: number | string) =>
     postEnvelope<SmsSignatureRecord>(`/v2/client/sms/signatures/${id}/offlinings`, {}),
 
-  // 资源包：货架 / 我的 / 购买 / 流水
-  packageCatalog: () => getEnvelope<{ list: SmsPackageCatalogRecord[] }>('/v2/client/sms/packages/catalog'),
+  // 资源包：我的 / 流水。
+  // 货架与建单不在这里：购买已经统一收到官网（/products/sms）完成，
+  // 控制台只做余量与明细，避免两个页面各摆一套选购。
   packages: (params?: QueryParams) =>
     getEnvelope<PagedList<SmsResourcePackRecord> & { summary?: SmsResourcePackSummary }>('/v2/client/sms/packages', {
       params,
     }),
-  createPackageOrder: (data: { sku_id: number; quantity?: number }) =>
-    postEnvelope<{
-      invoice_id: number;
-      invoice_no: string;
-      amount: string;
-      status: number;
-      status_label: string;
-      pay_path: string;
-    }>('/v2/client/sms/packages/orders', data),
   packageTransactions: (id: number | string, params?: QueryParams) =>
     getEnvelope<PagedList<SmsPackTransactionRecord>>(`/v2/client/sms/packages/${id}/transactions`, { params }),
 
