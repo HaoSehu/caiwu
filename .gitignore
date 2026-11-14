@@ -183,6 +183,14 @@ howstack-bos-main/
 /.tmp-visual-summary-*.md
 /%TEMP%*
 
+# 前端页面走查时启动的无头 Chromium 用户目录与探针产物（官网做视觉验收时生成）。
+# profile 各约 25MB，含缓存/History/Cookies，属本机会话状态，不得入库。
+frontend-user-v3-www/.ref-profile*/
+frontend-user-v3-www/.ref-*.png
+frontend-user-v3-www/.ref-*.txt
+frontend-user-v3-www/.ref-*.html
+frontend-user-v3-www/.tmp-*
+
 # 唯一基线是 backend/phpstan-baseline.neon（随仓库入库）；曾误生成的根基线含 E:\ 绝对路径，已删除
 /phpstan-baseline.neon
 
