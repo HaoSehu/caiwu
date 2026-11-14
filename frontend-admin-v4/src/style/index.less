@@ -1,0 +1,27 @@
+// 管理端基础样式入口（Arco Design Pro 体系）。
+// 顺序：Arco 令牌与基础类由 main.ts 引入 → 卡片基线 → 字号工具 → reset → 工具类 → 弹层移动端兜底 → 进度条。
+// 不再引入仓库根 theme.css：管理端已迁 Arco，令牌取 @arco-design/web-vue 的标准变量。
+
+// Arco Pro 官方 .general-card 口径（src/assets/style/global.less）：
+// 4px 圆角 + 无边框，页面底用 --color-fill-2 衬托白卡。
+// 这一条是官方唯一对 Card 圆角的覆写；没有它，`:bordered="false"` 的卡片会得到 0 圆角。
+.general-card {
+  border: none;
+  border-radius: var(--border-radius-medium);
+
+  & > .arco-card-header {
+    height: auto;
+    padding: 20px 20px 0;
+    border: none;
+  }
+
+  & > .arco-card-body {
+    padding: 20px;
+  }
+}
+
+@import './typography.less';
+@import './reset.less';
+@import './utilities.less';
+@import './mobile-overlays.less';
+@import './nprogress.less';

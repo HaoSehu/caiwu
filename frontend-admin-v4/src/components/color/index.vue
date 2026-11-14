@@ -1,0 +1,33 @@
+<template>
+  <div :style="style" class="color-container" />
+</template>
+<script setup lang="ts">
+import { computed } from 'vue';
+
+import { DEFAULT_COLOR_OPTIONS } from '@/config/color';
+
+const { value } = defineProps({
+  value: {
+    type: String,
+    default: '',
+  },
+});
+
+// 色相环本身必须呈现完整可见光谱，天然不能用主题 token 表达，属 C3 的豁免项。
+const panelColor =
+  'conic-gradient(from 90deg at 50% 50%, #FF0000 -19.41deg, #FF0000 18.76deg, #FF8A00 59.32deg, #FFE600 99.87deg, #14FF00 141.65deg, #00A3FF 177.72deg, #0500FF 220.23deg, #AD00FF 260.13deg, #FF00C7 300.69deg, #FF0000 340.59deg, #FF0000 378.76deg)';
+
+const style = computed(() => {
+  return {
+    background: DEFAULT_COLOR_OPTIONS.includes(value) ? value : panelColor,
+  };
+});
+</script>
+<style lang="less" scoped>
+.color-container {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-block;
+}
+</style>

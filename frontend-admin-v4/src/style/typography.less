@@ -1,0 +1,53 @@
+// 字号梯度 token 与字号工具类（Arco 体系）。
+// 说明：Arco 自带 --font-size-* 变量不足以覆盖业务需要的四档字阶，这里集中定义；
+// 业务代码统一通过 var(--caiwu-font-*) 引用，避免各页硬编码 px。
+// 档位对齐 docs/DESIGN.md §3.2 四档字阶：12（辅助）/ 14（正文）/ 16（卡片标题）/ 20（页面主标题）；
+// 指标数字用 Arco 的 24–32px + tabular-nums。
+:root {
+  --caiwu-font-size-caption: 12px;
+  --caiwu-font-size-body: 14px;
+  --caiwu-font-size-title: 16px;
+  --caiwu-font-size-page-title: 20px;
+}
+
+// 字号工具类
+.t-text-xs {
+  font-size: var(--caiwu-font-size-caption);
+  line-height: 20px;
+}
+
+.t-text-base {
+  font-size: var(--caiwu-font-size-body);
+  line-height: 22px;
+}
+
+.t-text-lg {
+  font-size: var(--caiwu-font-size-title);
+  line-height: 24px;
+}
+
+.t-text-xl {
+  font-size: var(--caiwu-font-size-page-title);
+  line-height: 28px;
+}
+
+// 数字/金额强调
+.t-num-strong {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+// 状态正文色统一取 Arco 的深色语义阶（success-6 / warning-6 / danger-6 直接作正文时
+// 对白底对比度不足，改用 --color-text-1 体系 + 语义色仅用于标记）。
+// TDesign 时代的 --caiwu-text-* 真源已随迁移移除。
+
+// 响应式字号（随视口平滑缩放）
+.t-text-responsive-title {
+  font-size: clamp(16px, 2vw, 20px);
+  line-height: 1.4;
+}
+
+.t-text-responsive-body {
+  font-size: clamp(12px, 1.5vw, 14px);
+  line-height: 1.5;
+}

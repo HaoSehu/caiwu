@@ -1,0 +1,46 @@
+@import '../record-page.less';
+
+// 筛选区由 ListPageLayout 的 #filter 插槽承载（a-form layout="inline" + flex-wrap），
+// 这里只负责各控件的伸缩比例；纵向间距由骨架的 gap:12px 统一提供，页面不再自建筛选容器。
+// 全部规则收在本页根类下，避免与订单/充值页同名的 .filter-* 工具类互相覆盖。
+.finance-invoices-page {
+  .filter-quick-tags {
+    // 快捷标签独占一整行：标签组自身是 flex-wrap 横排，不隔离会与输入框挤在同一行
+    flex: 1 1 100%;
+    // 标签组自带 margin-bottom，会与骨架的 12px gap 叠成双倍间距，这里交给 gap 统一控制
+    margin-bottom: 0;
+  }
+
+  .filter-keyword {
+    flex: 1 1 240px;
+    min-width: 200px;
+  }
+
+  .filter-type,
+  .filter-status {
+    flex: 0 0 130px;
+  }
+
+  .filter-date {
+    flex: 0 0 250px;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .finance-invoices-page {
+    // 手机端骨架把筛选表单改为纵向：此方向下 flex-basis 作用于高度，
+    // 快捷标签行必须复位为自然高度，否则会被撑成一整屏。
+    .filter-quick-tags {
+      flex: none;
+      width: 100%;
+    }
+
+    .filter-keyword,
+    .filter-type,
+    .filter-status,
+    .filter-date {
+      flex: none;
+      width: 100%;
+    }
+  }
+}

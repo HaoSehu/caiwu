@@ -1,0 +1,15 @@
+node_modules
+.DS_Store
+dist
+dist-ssr
+*.local
+
+# 构建 / 测试产物
+dist-e2e
+test-results
+playwright-report
+
+# 页面巡检产物（scripts/page-audit*.cjs 的输出：截图 + JSON 报告，单次约 9MB，不入库）
+page-audit-visual
+page-audit-shots
+page-audit-report.json

@@ -1,0 +1,166 @@
+.service-filter-keyword {
+  flex: 1 1 280px;
+  min-width: 200px;
+}
+
+.service-filter-status {
+  flex: 0 0 150px;
+}
+
+.service-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  margin-bottom: 16px;
+  background: var(--color-fill-2);
+  border: 1px solid var(--color-border-2);
+  border-radius: var(--border-radius-medium);
+  color: var(--color-text-1);
+  font-size: 14px;
+}
+
+.service-mobile-list {
+  min-height: 120px;
+}
+
+.service-mobile-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.service-cell,
+.billing-cell,
+.hostname-service,
+.hostname-current {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.service-primary {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.service-cell strong,
+.billing-cell strong,
+.hostname-service strong {
+  overflow: hidden;
+  color: var(--color-text-1);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-cell span,
+.billing-cell span,
+.hostname-service span,
+.hostname-current span,
+.hostname-current small {
+  overflow: hidden;
+  color: var(--color-text-2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.host-cell {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.host-cell span {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  color: var(--color-text-1);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.host-cell em {
+  flex-shrink: 0;
+  margin-right: 4px;
+  color: var(--color-text-3);
+  font-style: normal;
+}
+
+.user-link {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.user-link:disabled {
+  cursor: default;
+}
+
+.user-link strong {
+  overflow: hidden;
+  color: var(--color-text-1);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-link:not(:disabled):hover strong {
+  color: rgb(var(--primary-6));
+}
+
+.user-link span {
+  overflow: hidden;
+  color: var(--color-text-2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--color-text-3);
+}
+
+.expiring-soon {
+  color: rgb(var(--warning-7));
+  font-weight: 600;
+}
+
+.hostname-table {
+  margin-top: 14px;
+}
+
+@media (max-width: 767.98px) {
+  .service-filter-keyword,
+  .service-filter-status {
+    width: 100%;
+    flex: none;
+  }
+
+  /* 批量主机名弹窗内的表格：由外层容器横向滚动，弹层本身不超宽 */
+  .hostname-table {
+    width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .service-batch-bar {
+    flex-direction: column;
+    gap: 8px;
+    align-items: flex-start;
+  }
+}

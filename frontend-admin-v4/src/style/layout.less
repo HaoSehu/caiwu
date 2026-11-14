@@ -1,0 +1,429 @@
+// 管理端布局样式（1:1 对齐 Arco Design Pro 官方 default-layout.vue）
+//
+// 原则：外观取 Arco 官方默认，不做逐组件覆写。本文件只保留三类：
+// 1) Arco 布局组件没有的壳层结构（外层高度、滚动容器、标签栏 affix 定位）；
+// 2) 官方壳层的尺寸与底色（侧栏 220/48、顶栏 60、内容区 --color-fill-2）；
+// 3) 无障碍与移动端兜底。
+//
+// 页面边距不在这里给：按 docs/DESIGN.md §3.3（乙方案），页面用 PageContainer 提供 padding。
+
+@import './variables.less';
+
+.@{starter-prefix} {
+  &-wrapper {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  &-layout-main {
+    min-width: 0;
+    height: 100%;
+  }
+
+  // ── 顶栏（Arco Pro: 60px，白底，下边框） ──
+  &-header {
+    height: @layout-header-height;
+    padding: 0;
+    background: var(--color-bg-2);
+    border-bottom: 1px solid var(--color-border-2);
+  }
+
+  &-header-layout {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: @layout-header-height;
+    padding: 0 20px 0 12px;
+  }
+
+  &-header-left {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    min-width: 0;
+  }
+
+  &-header-right {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+  }
+
+  // ── 品牌 Logo（侧栏顶部与顶栏共用一套视觉，尺寸与位置由容器决定） ──
+  &-brand-logo {
+    display: inline-flex;
+    flex: none;
+    gap: 8px;
+    align-items: center;
+    height: 40px;
+    padding: 0 8px;
+    overflow: hidden;
+    color: rgb(var(--primary-6));
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: var(--border-radius-medium);
+
+    // 品牌图形用位图式的 <img> 渲染（品牌源文件是 1352×940 的云形标志），
+    // 按高度锁死、宽度随原始比例，避免把标志拉扁；Arco 图标时代的 1em 尺寸不再适用
+    .brand-logo-mark {
+      display: block;
+      flex: none;
+      width: auto;
+      height: 24px;
+    }
+
+    .brand-logo-text {
+      overflow: hidden;
+      color: var(--color-text-1);
+      font-weight: 600;
+      font-size: 16px;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    &:hover {
+      background: var(--color-fill-2);
+    }
+
+    &:focus-visible {
+      outline: 2px solid rgb(var(--primary-6));
+      outline-offset: -2px;
+    }
+  }
+
+  // 侧栏顶部品牌区：与顶栏同高，底部边框与顶栏下边框连成一线
+  &-side-nav-logo {
+    display: flex;
+    flex: none;
+    align-items: center;
+    height: @layout-header-height;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--color-border-2);
+  }
+
+  // ── 顶部布局的横向菜单（Arco a-menu mode=horizontal） ──
+  &-header-nav {
+    flex: 1;
+    min-width: 0;
+    margin-left: 8px;
+    background: transparent;
+    border: 0;
+
+    .arco-menu-inner {
+      padding: 0;
+      border: 0;
+    }
+  }
+
+  &-header-collapse {
+    color: var(--color-text-2);
+  }
+
+  &-header-user {
+    color: var(--color-text-1);
+  }
+
+  &-header-user-name {
+    max-width: 160px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .header-user-caret {
+    margin-left: 4px;
+    color: var(--color-text-3);
+    font-size: 12px;
+  }
+
+  // ── 内容区（Arco Pro: --color-fill-2，布局层不给 padding） ──
+  &-layout {
+    display: flex;
+    flex-direction: column;
+    height: calc(100vh - @layout-header-height);
+    height: calc(100dvh - @layout-header-height);
+    background: var(--color-fill-2);
+  }
+
+  &-content-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+
+    &::-webkit-scrollbar {
+      width: 8px;
+      background: transparent;
+    }
+
+    &::-webkit-scrollbar-thumb {
+      border: 2px solid transparent;
+      border-radius: var(--border-radius-medium);
+      background-color: var(--color-fill-4);
+      background-clip: content-box;
+    }
+  }
+
+  &-footer-layout {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    height: 40px;
+    padding: 0;
+    color: var(--color-text-2);
+    font-size: 12px;
+    text-align: center;
+    background: transparent;
+  }
+
+  // ── 多标签栏（Arco Pro: a-affix + a-tag 形态） ──
+  &-layout-tabs-affix {
+    flex: none;
+    z-index: @z-index-tabs-nav;
+  }
+
+  &-layout-tabs-nav {
+    display: flex;
+    align-items: center;
+    height: 40px;
+    padding: 0 12px;
+    background: var(--color-bg-2);
+    border-bottom: 1px solid var(--color-border-2);
+  }
+
+  &-tabs-scroll {
+    display: flex;
+    flex: 1;
+    gap: 6px;
+    align-items: center;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  }
+
+  // ── 侧栏 ──
+  &-sidebar-layout {
+    height: 100%;
+
+    .arco-layout-sider-children {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      overflow: hidden;
+      background: var(--color-bg-2);
+      border-right: 1px solid var(--color-border-2);
+    }
+  }
+
+  // 折叠态：品牌区去掉左右内边距，只留图标居中
+  &-sidebar-collapsed &-side-nav-logo {
+    justify-content: center;
+    padding: 0;
+  }
+
+  // 折叠态按钮自身也要收掉左右内边距：云标按原始比例渲染后宽约 34px，
+  // 再叠加 2×8px 内边距会把 48px 的折叠侧栏撑破（横向溢出 + 视觉偏左）
+  &-sidebar-collapsed &-brand-logo {
+    padding: 0;
+  }
+
+  // 折叠态菜单：滚动区的左右内边距归零，由 Arco 的 40px 图标项 + 4px 内边距居中。
+  // 滚动区 8px 与内层 4px 叠加会把图标整体推右 8px，右侧还会被 overflow 裁掉。
+  &-sidebar-collapsed &-side-nav-scroll {
+    padding-right: 0;
+    padding-left: 0;
+  }
+
+  // 显式锁死折叠态内层内边距（否则与 `.admin-side-nav .arco-menu-inner{padding:0}` 平局时，
+  // 图标项会变成 48px 宽，图标仍有 4px 偏移）
+  &-sidebar-collapsed &-side-nav .arco-menu-inner {
+    padding: 4px;
+  }
+
+  // 折叠态图标绝对居中：Arco 给 pop header 留了 28px 右内边距（给展开箭头）且图标带 16px
+  // 右外边距，内容区宽度归零后图标只能靠左溢出，看上去偏左并贴着右侧被裁
+  &-sidebar-collapsed &-side-nav {
+    .arco-menu-item,
+    .arco-menu-pop-header {
+      justify-content: center;
+      padding-right: 12px;
+
+      // 必须多嵌一层 `.arco-menu-pop-header`：Arco 的 `.arco-menu .arco-menu-pop-header
+      // .arco-menu-icon`（0,3,0）与本块上一层的选择器同权重且后加载，只有 0,4,0 才压得住
+      .arco-menu-icon {
+        margin-right: 0;
+      }
+
+      // 折叠态标题是 opacity:0 的过渡残留，宽度还剩 2px 并占位，会把图标再挤偏 1px
+      .arco-menu-title {
+        flex: none;
+        width: 0;
+      }
+    }
+  }
+
+  &-side-nav-inner {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  &-side-nav-scroll {
+    flex: 1;
+    min-height: 0;
+    padding: 4px 8px 8px;
+    overflow: hidden auto;
+  }
+
+  // 菜单尺寸取 Arco 默认（item 40 / 圆角 2 / 选中 500），仅收敛边框
+  &-side-nav {
+    border: 0;
+
+    .arco-menu-inner {
+      padding: 0;
+    }
+  }
+
+  &-side-nav-version {
+    display: flex;
+    flex: none;
+    gap: 6px;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 8px;
+    color: var(--color-text-3);
+    font-size: 12px;
+    border-top: 1px solid var(--color-border-2);
+  }
+
+  // 移动端抽屉：去掉内置 padding，菜单铺满
+  &-mobile-sider-drawer {
+    .arco-drawer-body {
+      padding: 0;
+    }
+  }
+}
+
+// ── 标签栏的标签（a-tag 形态） ──
+// 尺寸与配色在这里整体接管：Arco 的 a-tag 是 24px 灰底标签，标签栏要的是浅色胶囊 + 主色高亮。
+// 双写 `.arco-tag` 是为了压过 Arco 自身的 `.arco-tag-size-medium` / `.arco-tag-checked`（同为单类）。
+// 另外 reset.less 的 `[role='button'] { min-height: 32px }` 触控热区会把 a-tag 连同内部的
+// 「更多」「关闭」一起撑到 32px，关闭图标因此贴顶错位，这里必须显式复位。
+.arco-tag.tabs-nav__tag {
+  flex: none;
+  gap: 6px;
+  height: 28px;
+  min-height: 28px;
+  max-width: 200px;
+  padding: 0 10px;
+  color: var(--color-text-2);
+  font-weight: 400;
+  background: transparent;
+  border: 0;
+  border-radius: var(--border-radius-medium);
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color @anim-duration-base @anim-time-fn-easing,
+    color @anim-duration-base @anim-time-fn-easing;
+
+  &:hover {
+    color: var(--color-text-1);
+    background: var(--color-fill-2);
+  }
+
+  &.is-active {
+    color: rgb(var(--primary-6));
+    font-weight: 500;
+    background: rgb(var(--primary-1));
+
+    &:hover {
+      background: rgb(var(--primary-1));
+    }
+  }
+
+  // 关闭图标：缩小到 10px、flex 居中，hover 底用自身极浅的填充，避免盖住标签文字
+  .arco-tag-close-btn {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    min-height: 14px;
+    margin-left: 0;
+    color: inherit;
+    font-size: 10px;
+    opacity: 0.6;
+    border-radius: 50%;
+    transition: opacity @anim-duration-base @anim-time-fn-easing;
+
+    &::before {
+      width: 18px;
+      height: 18px;
+      transform: translate(-9px, -9px);
+    }
+
+    &:hover {
+      opacity: 1;
+    }
+  }
+}
+
+.tab-item-wrapper {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  user-select: none;
+}
+
+.tab-item-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+// ── 响应式 ──
+@media (max-width: 767.98px) {
+  html,
+  body,
+  #app {
+    width: 100%;
+    min-width: 0;
+    overflow-x: hidden;
+  }
+
+  // 移动端由抽屉承担导航，标签栏收起（与官方一致：官网 TabBar 无移动形态）
+  .@{starter-prefix}-layout-tabs-affix {
+    display: none;
+  }
+
+  .@{starter-prefix}-header-user-name {
+    display: none;
+  }
+
+  .@{starter-prefix}-header-layout {
+    padding: 0 8px;
+  }
+
+  .@{starter-prefix}-footer-layout {
+    display: none;
+  }
+}
+
+// 平板档：侧栏折叠后内容区不再强制最小宽度
+@media (max-width: 1200px) {
+  .@{starter-prefix}-layout-main {
+    min-width: 0;
+  }
+}

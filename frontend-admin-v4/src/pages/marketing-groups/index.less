@@ -1,0 +1,103 @@
+// 本页仅保留特有增量样式：手机端营销组卡片与圈选弹窗内提示间距。
+// 页面外边距、列表卡、工具栏与表格横向滚动分别由 PageContainer / ListPageLayout / utilities.less 提供。
+
+.marketing-groups-spin {
+  width: 100%;
+}
+
+.marketing-groups-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 表格「营销组」列的次要说明（排序值）：仅在页面容器内收窄字号，避免污染全局 .stack-cell */
+.marketing-groups-page .stack-cell span {
+  color: var(--color-text-2);
+  font-size: 12px;
+}
+
+.mg-mobile-card {
+  padding: 16px;
+  border: 1px solid var(--color-border-2);
+  border-radius: var(--border-radius-medium);
+}
+
+.mg-mobile-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+
+  > div {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+}
+
+.mg-mobile-card__head strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mg-mobile-card__more {
+  /* 仅图标按钮：命中区不得小于 44×44（docs/DESIGN.md §7） */
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  color: var(--color-text-2);
+}
+
+.mg-mobile-card dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 0;
+
+  div {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  dt {
+    color: var(--color-text-2);
+    font-size: 12px;
+  }
+
+  dd {
+    margin: 0;
+    overflow: hidden;
+    color: var(--color-text-1);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.pick-alert {
+  margin-bottom: 12px;
+}
+
+@media (max-width: 767.98px) {
+  .mg-mobile-card {
+    padding: 12px;
+  }
+
+  .mg-mobile-card dl {
+    grid-template-columns: 1fr;
+  }
+
+  /* 圈选商品的树选择器在窄屏下改为整宽弹层内容，避免横向被裁切 */
+  .pick-alert {
+    margin-bottom: 8px;
+  }
+}

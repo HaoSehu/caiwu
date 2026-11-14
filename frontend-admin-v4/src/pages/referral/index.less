@@ -1,0 +1,230 @@
+.referral-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.referral-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.referral-metrics .arco-card {
+  min-width: 0;
+}
+
+.referral-metrics span {
+  color: var(--color-text-2);
+  font-size: 14px;
+}
+
+.referral-metrics strong {
+  display: block;
+  margin-top: 8px;
+  color: var(--color-text-1);
+  font-size: 20px;
+  line-height: 1.35;
+}
+
+.referral-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+
+  .referral-filter-keyword {
+    flex: 1 1 260px;
+    min-width: 200px;
+  }
+
+  .referral-filter-status {
+    flex: 0 0 160px;
+  }
+
+  .referral-filter-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+  }
+}
+
+.referral-filter > * {
+  min-width: 0;
+}
+
+.referral-filter .arco-btn {
+  min-width: 88px;
+}
+
+.stack-cell strong {
+  overflow: hidden;
+  color: var(--color-text-1);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stack-cell span {
+  overflow: hidden;
+  color: var(--color-text-2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.referral-mobile-card {
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--color-border-2);
+  border-radius: var(--border-radius-small);
+  background: var(--color-bg-2);
+}
+
+.referral-mobile-card__head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  border-bottom: 1px solid var(--color-border-2);
+  padding: 8px 12px;
+}
+
+.referral-mobile-card__head strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-1);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.referral-mobile-card dl {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0;
+  margin: 0;
+  padding: 8px 12px;
+}
+
+.referral-mobile-card dl div {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  min-width: 0;
+  padding: 3px 0;
+}
+
+.referral-mobile-card dt {
+  color: var(--color-text-3);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.referral-mobile-card dd {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-text-1);
+  font-size: 14px;
+  line-height: 20px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.referral-mobile-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-top: 1px solid var(--color-border-2);
+  padding: 8px 12px;
+}
+
+.referral-mobile-card__actions .arco-btn {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.referral-mobile-card .arco-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 44px;
+  padding-right: 8px;
+  padding-left: 8px;
+}
+
+.withdrawal-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.withdrawal-dialog p {
+  margin: 0;
+  color: var(--color-text-2);
+}
+
+@media (max-width: 767.98px) {
+  .referral-head .arco-btn {
+    width: 100%;
+  }
+
+  /* 概览指标由四列降为单列，避免 375px 下每个卡片被压到 80px 以内 */
+  .referral-metrics {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .referral-metrics .arco-card .arco-card-body {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .referral-metrics strong {
+    margin-top: 0;
+  }
+
+  .referral-filter {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+
+    .referral-filter-keyword,
+    .referral-filter-status {
+      width: 100%;
+      flex: none;
+    }
+
+    .referral-filter-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      width: 100%;
+      margin-left: 0;
+    }
+  }
+
+  .referral-mobile-card dl {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 360px) {
+  .referral-filter {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      'keyword'
+      'status';
+  }
+}

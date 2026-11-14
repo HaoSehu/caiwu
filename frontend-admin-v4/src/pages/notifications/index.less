@@ -1,0 +1,613 @@
+.notifications-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.template-toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.template-toolbar h2 {
+  margin: 4px 0 6px;
+  color: var(--color-text-1);
+  font-size: 20px;
+  line-height: 1.35;
+}
+
+.template-toolbar p {
+  margin: 0;
+  color: var(--color-text-2);
+  line-height: 1.7;
+}
+
+.stack-cell strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-1);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stack-cell span,
+.tag-stack span,
+.template-mobile-card p,
+.template-mobile-card dt {
+  color: var(--color-text-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.tag-stack {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.template-status-switch {
+  display: inline-flex;
+  min-width: 96px;
+  align-items: center;
+}
+
+/* 渠道状态：统一页每行展示各渠道的启用点与模板名 */
+.channel-cell {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.channel-cell small {
+  overflow: hidden;
+  color: var(--color-text-3);
+  font-size: 12px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 渠道启停开关：单元格内垂直居中，避免行高抖动 */
+.channel-switch {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+}
+
+/* 被插件能力锁定的渠道：明显区别于普通禁用态 */
+.channel-switch.is-locked {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* 移动端卡片里的锁定原因提示 */
+.channel-lock-hint {
+  display: block;
+  margin-top: 4px;
+  color: rgb(var(--warning-6));
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.muted-text {
+  color: var(--color-text-3);
+}
+
+/* 抽屉内模板编辑与预览 */
+.drawer-loading {
+  width: 100%;
+}
+
+.drawer-alert {
+  margin-bottom: 16px;
+}
+
+/* 插件接管字段的只读提示 */
+.override-hint {
+  color: rgb(var(--warning-6));
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* 「从插件拉取模板」结果对话框 */
+.pull-result {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pull-result__lead {
+  margin: 0;
+  color: var(--color-text-1);
+}
+
+.pull-result dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--color-border-2);
+  border-radius: var(--border-radius-medium);
+  background: var(--color-fill-1);
+}
+
+.pull-result dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pull-result dt {
+  color: var(--color-text-2);
+  font-size: 13px;
+}
+
+.pull-result dd {
+  margin: 0;
+  color: var(--color-text-1);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pull-result__hint {
+  margin: 0;
+  color: var(--color-text-2);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+/* 拉取到的各场景文案清单 */
+.pull-result__list {
+  display: flex;
+  max-height: 240px;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  padding: 12px;
+  border: 1px solid var(--color-border-2);
+  border-radius: var(--border-radius-medium);
+}
+
+.pull-result__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pull-result__item strong {
+  color: var(--color-text-1);
+  font-size: 13px;
+}
+
+.pull-result__item span {
+  color: var(--color-text-2);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: break-word;
+}
+
+.message-code-input textarea {
+  font-family: inherit-monospace, ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.subject-preview {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 8px 12px;
+  border-radius: var(--border-radius-medium);
+  background: var(--color-fill-1);
+}
+
+.subject-preview span {
+  flex-shrink: 0;
+  color: var(--color-text-2);
+  font-size: 12px;
+}
+
+.subject-preview strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-1);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.variable-card {
+  margin: 12px 0;
+  background: var(--color-fill-1);
+}
+
+.token-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.preview-pane {
+  margin-top: 8px;
+  border: 1px solid var(--color-border-2);
+  border-radius: var(--border-radius-medium);
+  overflow: hidden;
+}
+
+.pane-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-border-2);
+  background: var(--color-fill-1);
+}
+
+.pane-header strong {
+  color: var(--color-text-1);
+  font-weight: 600;
+}
+
+.pane-header span {
+  color: var(--color-text-2);
+  font-size: 12px;
+}
+
+.preview-frame {
+  display: block;
+  width: 100%;
+  height: 420px;
+  border: 0;
+  background: #fff;
+}
+
+.sms-preview {
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--color-border-2);
+  border-radius: var(--border-radius-medium);
+}
+
+.sms-preview strong {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--color-text-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.sms-preview p {
+  margin: 0;
+  color: var(--color-text-1);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+/* 批量配置对话框 */
+.batch-channel-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.batch-alert {
+  margin-bottom: 0;
+}
+
+.batch-message-picker {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  border: 1px solid var(--color-border-2);
+  border-radius: var(--border-radius-medium);
+}
+
+.batch-select-all {
+  border-bottom: 1px solid var(--color-border-2);
+  padding: 8px 12px;
+}
+
+.batch-message-list {
+  display: flex;
+  max-height: 240px;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  padding: 6px 12px;
+}
+
+.batch-message-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.batch-message-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--color-text-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-footnote {
+  margin: 0;
+  color: var(--color-text-2);
+  font-size: 12px;
+}
+
+.template-mobile-card {
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--color-border-2);
+  border-radius: var(--border-radius-medium);
+  background: var(--color-bg-2);
+}
+
+.template-mobile-card__head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  border-bottom: 1px solid var(--color-border-2);
+  padding: 8px 12px;
+}
+
+.template-mobile-card__head strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-1);
+  font-size: 14px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.template-mobile-card p {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  border-bottom: 1px solid var(--color-border-2);
+  padding: 8px 12px;
+  line-height: 20px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.template-mobile-card dl {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0;
+  margin: 0;
+  padding: 8px 12px;
+}
+
+.template-mobile-card dl div {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  min-width: 0;
+  padding: 3px 0;
+}
+
+.template-mobile-card dd {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-text-1);
+  font-size: 14px;
+  line-height: 20px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.template-mobile-card .arco-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 44px;
+  padding-right: 8px;
+  padding-left: 8px;
+}
+
+.template-mobile-card__actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  border-top: 1px solid var(--color-border-2);
+  padding: 8px 12px;
+}
+
+.template-test-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.template-test-target {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-2);
+  border-radius: var(--border-radius-medium);
+  background: var(--color-fill-1);
+}
+
+.template-test-target strong {
+  overflow: hidden;
+  color: var(--color-text-1);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.template-test-target span,
+.template-test-feedback span,
+.template-test-result-row small {
+  color: var(--color-text-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.template-test-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-2);
+  border-radius: var(--border-radius-medium);
+  background: var(--color-fill-1);
+}
+
+.template-test-feedback--success {
+  border-color: rgb(var(--success-3));
+  background: rgb(var(--success-1));
+}
+
+.template-test-feedback--partial_failed,
+.template-test-feedback--failed {
+  border-color: rgb(var(--danger-3));
+  background: rgb(var(--danger-1));
+}
+
+.template-test-feedback strong {
+  color: var(--color-text-1);
+}
+
+.template-test-results {
+  display: flex;
+  max-height: 220px;
+  flex-direction: column;
+  overflow-y: auto;
+  border: 1px solid var(--color-border-2);
+  border-radius: var(--border-radius-medium);
+}
+
+.template-test-result-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-border-2);
+}
+
+.template-test-result-row:last-child {
+  border-bottom: 0;
+}
+
+.template-test-result-row > span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-1);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.template-test-result-row small {
+  grid-column: 1 / -1;
+  color: rgb(var(--danger-6));
+  overflow-wrap: break-word;
+}
+
+@media (max-width: 767.98px) {
+  .template-toolbar {
+    flex-direction: column;
+  }
+
+  .notifications-head .arco-btn,
+  .template-toolbar .arco-radio-group {
+    width: 100%;
+  }
+
+  .template-mobile-card dl {
+    grid-template-columns: 1fr;
+  }
+
+  /* 卡片头/描述/操作在手机端撑满，避免长消息名被挤压 */
+  .template-mobile-card__head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .template-mobile-card__head strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* 抽屉内模板编辑：预览 iframe 降高，正文编辑器改为可换行 */
+  .preview-frame {
+    height: 300px;
+  }
+
+  .subject-preview {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .subject-preview strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .sms-preview p {
+    overflow-wrap: anywhere;
+  }
+
+  /* 拉取结果对话框：定义列表改为单列堆叠 */
+  .pull-result dl div {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .pull-result dd {
+    text-align: left;
+  }
+
+  .pull-result__list {
+    max-height: none;
+  }
+
+  /* 测试发送对话框：反馈与结果行单列 */
+  .template-test-feedback {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .template-test-result-row > span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .template-test-target strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* 批量配置对话框：消息选择列表限高收紧 */
+  .batch-message-list {
+    max-height: 200px;
+  }
+
+  .batch-message-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

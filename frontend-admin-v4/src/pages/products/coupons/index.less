@@ -1,0 +1,260 @@
+// 页面外边距、列表单卡、筛选区排布、分页行与三态均由 PageContainer / ListPageLayout 提供，
+// 这里只保留本页特有的控件伸缩、表格单元格排版与优惠券抽屉表单。
+
+.coupons-filter-keyword {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
+.coupons-filter-select {
+  flex: 0 0 130px;
+}
+
+.coupons-page .arco-table-th-item-title {
+  white-space: nowrap;
+}
+
+.coupons-page .arco-table-td {
+  vertical-align: middle;
+}
+
+.coupon-main,
+.coupon-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.coupon-main strong,
+.coupon-meta strong {
+  color: var(--color-text-1);
+  font-weight: 600;
+}
+
+.coupon-main span,
+.coupon-meta span {
+  color: var(--color-text-2);
+  font-size: 14px;
+  line-height: 1.5;
+  min-width: 0;
+}
+
+.coupon-title-record {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.coupon-title-record strong,
+.coupon-main > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.coupon-title-record strong {
+  white-space: nowrap;
+}
+
+.coupon-main > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.coupon-mobile-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+// 抽屉内容自带浅底分组卡，需要脱离骨架卡片的 20px 内边距（Arco 默认 body padding）
+.coupon-edit-drawer .arco-drawer-body {
+  padding: 0;
+  background: var(--color-fill-1);
+}
+
+.coupon-drawer-shell {
+  position: relative;
+  min-height: calc(100vh - 56px);
+  min-height: calc(100dvh - 56px);
+  padding: 18px 22px 76px;
+  background: var(--color-fill-1);
+}
+
+.coupon-drawer-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.coupon-drawer-section {
+  position: relative;
+  border: 1px solid var(--color-border-2);
+  border-radius: var(--border-radius-small);
+  padding: 50px 18px 16px;
+  background: var(--color-bg-2);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.coupon-drawer-section::before {
+  content: attr(data-title);
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  height: 38px;
+  border-radius: var(--border-radius-small) 4px 0 0;
+  padding: 0 18px;
+  background: rgb(var(--primary-1));
+  color: var(--color-text-1);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.coupon-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 16px;
+}
+
+.form-span-2 {
+  grid-column: 1 / -1;
+}
+
+.coupon-switch-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  color: var(--color-text-2);
+}
+
+.coupon-drawer-footer {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  border-top: 1px solid var(--color-border-2);
+  padding: 14px 22px;
+  background: var(--color-bg-2);
+  box-shadow: var(--caiwu-shadow-footer);
+}
+
+.user-picker-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.user-picker-head strong,
+.user-picker-head span {
+  display: block;
+}
+
+.user-picker-head span,
+.user-picker-title {
+  margin-top: 4px;
+  color: var(--color-text-2);
+  font-size: 14px;
+}
+
+.user-search-row {
+  display: block;
+  margin-bottom: 12px;
+}
+
+.user-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.user-picker-title {
+  margin-bottom: 8px;
+}
+
+.user-list {
+  max-height: 260px;
+  overflow: auto;
+}
+
+.user-list button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  padding: 10px;
+  border: 1px solid var(--color-border-2);
+  border-radius: var(--border-radius-medium);
+  margin-bottom: 8px;
+  background: var(--color-bg-2);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.user-list button:hover {
+  border-color: rgb(var(--primary-6));
+}
+
+.user-list strong,
+.user-list span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-list strong {
+  color: var(--color-text-1);
+}
+
+.user-list span {
+  color: var(--color-text-2);
+  font-size: 12px;
+}
+
+.user-list em {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  align-self: center;
+  color: rgb(var(--primary-6));
+  font-style: normal;
+}
+
+@media (max-width: 767.98px) {
+  .user-picker-head {
+    flex-direction: column;
+  }
+
+  /* 骨架在手机端把筛选区改为纵向堆叠，控件需铺满整行（与 specs / services 页同口径） */
+  .coupons-filter-keyword,
+  .coupons-filter-select {
+    width: 100%;
+    flex: none;
+  }
+
+  .coupon-form-grid,
+  .user-search-row,
+  .user-picker-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .coupon-drawer-shell {
+    padding: 14px 14px 76px;
+  }
+}
+
+// 「有效期 / 更新」列的第三行（更新时间为审计信息，弱化显示）
+.coupon-meta__dim {
+  color: var(--color-text-3);
+}

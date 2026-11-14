@@ -1,0 +1,125 @@
+// 对部分样式进行重置（Arco Design Pro 令牌版）
+// 管理端仅提供浅色模式（见 docs/DESIGN.md §2）：固定 light，
+// 否则深色系统下原生控件/滚动条会跟随系统变暗，与 index.html 的 color-scheme=light 冲突。
+html {
+  color-scheme: light;
+}
+
+body {
+  background: var(--color-fill-1);
+  color: var(--color-text-2);
+  font-size: 14px;
+  line-height: 22px;
+  // Arco 的字体族由自身样式表声明，这里只做一次继承，不前置第三方字体。
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', Roboto, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  padding: 0;
+  margin: 0;
+}
+
+pre {
+  font-family: inherit;
+}
+
+ul,
+dl,
+li,
+dd,
+dt {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+figure,
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+p {
+  margin: 0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+:focus-visible {
+  outline: 2px solid rgb(var(--primary-6));
+  outline-offset: 2px;
+}
+
+// 无障碍：跳到主内容
+.skip-to-content {
+  position: absolute;
+  top: -100%;
+  left: 12px;
+  z-index: 10000;
+  padding: 8px 16px;
+  background: rgb(var(--primary-6));
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: var(--border-radius-medium);
+
+  &:focus {
+    top: 12px;
+  }
+}
+
+// 无障碍：屏幕阅读器专用 .sr-only 已归并到 src/style/utilities.less
+
+// 触控热区：图标按钮在手机端不小于 44×44（docs/DESIGN.md §7）
+// 开关例外：Arco 开关是 24px 轨道 + 18px 滑块的复合控件，被撑到 32px 后滑块会贴到轨道顶部、
+// 圆角也跟着失真；它的命中区由所在表单行/单元格保证，不参与按钮热区规则。
+button:not(.arco-switch),
+[role='button']:not(.arco-switch),
+.arco-btn {
+  min-height: 32px;
+}
+
+// 抽屉/弹窗的关闭按钮是 12px 纯图标容器（div[role=button]），被上面的 min-height 撑到 32px 后
+// 图标会贴在容器上沿，视觉上比标题高半行。这里把内容拉回居中，命中区尺寸保持不变。
+.arco-drawer-close-btn,
+.arco-modal-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (max-width: 767.98px) {
+  // 触控热区：docs/DESIGN.md §7 要求可点元素命中区 ≥ 44×44。
+  // 这里只能用**最小**尺寸：写成 `width/height` 会把文字按钮钉死，文字被裁（见下）。
+  button:not(.arco-switch),
+  [role='button']:not(.arco-switch),
+  .arco-btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  // 图标按钮（无文字）放大触控区到 44×44。
+  // Arco 会为「只有图标、没有文本」的按钮附加 `.arco-btn-only-icon`，这是区分图标按钮与
+  // 文字按钮的稳定类名；`.arco-btn-shape-square` 则是**所有按钮默认都带**的 shape 类，
+  // 拿它当图标按钮判据会在手机端把全站文字按钮钉成 44px 宽（「立即执行」「复制 URL」
+  // 「查看详情」「新建活动」全被裁成半个字，实测 scrollWidth 49~60 > clientWidth 42~44）。
+  // 选择器要写成两级：Arco 自身的 `.arco-btn-size-medium.arco-btn-only-icon { width:40px }`
+  // 优先级更高，单类选择器压不住，实测仍停在 40×40。
+  .arco-btn.arco-btn-only-icon {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

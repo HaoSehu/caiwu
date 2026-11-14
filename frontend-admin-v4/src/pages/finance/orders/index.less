@@ -1,0 +1,68 @@
+@import '../record-page.less';
+
+// 订单页移动卡片：类名与 record-mobile-* 不同（本页历史命名），规则与 record-page.less 保持一致
+.order-mobile-list {
+  min-height: 120px;
+}
+
+.order-mobile-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+// 筛选条件由 ListPageLayout 的内联 flex 表单承载：只需给每个控件声明伸缩比例，
+// 快捷标签独占整行（组件自带 margin-bottom 是旧版垂直堆叠留下的，交由表单 gap 控制行距）。
+.finance-orders-page {
+  // 子组件根节点的自带规则是 `.quick-filter-tags[data-v-child]`（0,2,0）；
+  // 这里多带一层页面类（0,3,0），确保 12px 下边距被清掉、行距交给表单 gap
+  .filter-quick-tags {
+    flex: 1 1 100%;
+    margin-bottom: 0;
+  }
+
+  .filter-keyword {
+    flex: 1 1 240px;
+    min-width: 200px;
+  }
+
+  .filter-type,
+  .filter-status {
+    flex: 0 0 130px;
+  }
+
+  .filter-date {
+    flex: 0 0 250px;
+  }
+
+  .filter-actions {
+    display: inline-flex;
+    gap: 8px;
+    align-items: center;
+  }
+}
+
+@media (max-width: 767.98px) {
+  // 骨架在手机端把表单改成纵向排列：主轴方向变了，flex-basis 不再等同于宽度，必须改回 width
+  .finance-orders-page {
+    .filter-quick-tags,
+    .filter-keyword,
+    .filter-type,
+    .filter-status,
+    .filter-date {
+      flex: none;
+      width: 100%;
+    }
+
+    .filter-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      width: 100%;
+
+      // 触控热区 ≥44px（docs/DESIGN.md §7）；全局 reset 在手机端只保证 40px
+      .arco-btn {
+        min-height: 44px;
+      }
+    }
+  }
+}

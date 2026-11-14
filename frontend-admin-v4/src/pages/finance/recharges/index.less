@@ -1,0 +1,47 @@
+@import '../record-page.less';
+
+// 筛选区由 ListPageLayout 的 #filter 插槽承载（a-form layout="inline" + flex-wrap），
+// 这里只负责各控件的伸缩比例，不再自建 .recharge-filter 横排容器；
+// 查询/重置走骨架的 #filter-actions 插槽，按钮排布由骨架的 .list-page-layout__filter-actions 负责。
+.recharge-filter-head {
+  // 快捷标签独占一行：标签组自身是 flex-wrap 横排，放在 inline 表单里会与输入框挤在同一行
+  flex: 1 0 100%;
+  min-width: 0;
+
+  // 标签组自带 margin-bottom，放在表单的 12px gap 里会叠成 24px 间距，这里交给 gap 统一控制
+  .quick-filter-tags {
+    margin-bottom: 0;
+  }
+}
+
+// ListPageLayout 的筛选表单是 flex 容器，直接给子控件设 flex 比例即可，
+// 无需 :deep()（这些控件就在本页模板里，带 data-v 作用域）。
+.filter-keyword {
+  flex: 1 1 240px;
+  min-width: 200px;
+}
+
+.filter-status {
+  flex: 0 0 130px;
+}
+
+.filter-date {
+  flex: 0 0 250px;
+}
+
+@media (max-width: 767.98px) {
+  // 手机端骨架会把筛选表单改为纵向拉伸：flex-basis 这时作用在高度上，
+  // 快捷标签行必须复位成自然高度，否则会被撑成一整屏。
+  .recharge-filter-head {
+    flex: none;
+    width: 100%;
+  }
+
+  // 控件一律占满一行
+  .filter-keyword,
+  .filter-status,
+  .filter-date {
+    flex: none;
+    width: 100%;
+  }
+}

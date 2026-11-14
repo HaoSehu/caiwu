@@ -1,0 +1,55 @@
+// 财务三页共享：表格滚动、堆叠单元格、分页行、移动端列表与快捷筛选行
+// （订单/账单/充值页共用，页面自身 less 保留各自的筛选栅格与断点）
+
+// 记录表要求内容完整展示：单元格不换行、不省略（订单号 / 账单号 / 时间等长文本完整可见），
+// 表格宽度随内容增长，由 .table-scroll 外层容器横向滚动（见 style/utilities.less）
+.table-scroll {
+  table th,
+  table td {
+    white-space: nowrap;
+  }
+}
+
+// 堆叠单元格：固定表格布局下必须自己裁剪，否则 nowrap 文本会溢到相邻列。
+// Arco 的 table-layout:fixed 只约束**列宽**，不裁剪单元格内容；record 页的账单号、
+// 账单项目、邮箱都是长文本且 white-space: nowrap，实测会越过列边界压到右侧列上。
+.stack-cell strong {
+  overflow: hidden;
+  color: var(--color-text-1);
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.stack-cell span {
+  overflow: hidden;
+  color: var(--color-text-2);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.record-mobile-list {
+  min-height: 120px;
+}
+
+.record-mobile-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+// 手机端分页：旧实现给 .arco-pagination 写 `min-width: max-content`，是为了在
+// 「overflow-x: auto 的 pagination-row」里不被压窄。现已改为整块折行
+// （src/style/utilities.less 的 @media 段统一处理），这条把宽度钉成内容宽 640px 的规则
+// 反而会让分页溢出可视区（实测 375px 下右侧超出 289px），必须移除。
+
+// 右对齐的双行金额列：主行用 t-num-strong 的等宽数字，辅助行（到账）右对齐。
+.amount-stack {
+  align-items: flex-end;
+
+  strong,
+  span {
+    font-variant-numeric: tabular-nums;
+  }
+}

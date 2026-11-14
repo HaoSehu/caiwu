@@ -1,0 +1,121 @@
+.admin-staff-page {
+  // 已删 .staff-card：页面改用 ListPageLayout 后不再渲染该类，规则是迁移遗留的死代码。
+
+  .staff-filter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    margin-bottom: 14px;
+
+    > .arco-input {
+      flex: 1 1 220px;
+      min-width: 180px;
+    }
+
+    > .arco-select {
+      flex: 0 0 150px;
+    }
+
+    .staff-filter-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: auto;
+    }
+  }
+
+  .staff-summary {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+    color: var(--color-text-2);
+    font-size: 14px;
+  }
+
+  .staff-account,
+  .staff-login {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+
+    strong,
+    span,
+    em {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    span,
+    em {
+      color: var(--color-text-2);
+      font-style: normal;
+      font-size: 12px;
+    }
+  }
+
+  .staff-form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 16px;
+  }
+
+  .staff-desktop-pagination {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 12px;
+  }
+
+  /* 移动卡片列表：外层由 v-if="isMobile" 控制渲染，这里只负责堆叠间距与分页对齐 */
+  .staff-mobile-list {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    margin-top: 12px;
+  }
+
+  .staff-mobile-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .staff-mobile-pagination {
+    justify-content: flex-start;
+    overflow-x: auto;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .admin-staff-page {
+    .staff-filter {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+
+      > .arco-input,
+      > .arco-select {
+        width: 100%;
+        flex: none;
+      }
+
+      .staff-filter-actions {
+        display: grid;
+        grid-template-columns: 1fr 1fr 2fr;
+        width: 100%;
+        margin-left: 0;
+      }
+    }
+
+    .staff-summary {
+      flex-direction: column;
+    }
+
+    .staff-form-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+}

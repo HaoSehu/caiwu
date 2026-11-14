@@ -1,0 +1,258 @@
+.split-dialog-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.split-dialog-intro strong {
+  color: var(--color-text-1);
+  font-weight: 600;
+}
+
+.split-dialog-intro p,
+.split-product-meta {
+  margin: 0;
+  color: var(--color-text-2);
+  font-size: 14px;
+}
+
+.supplier-form-help {
+  margin: 0 0 8px 110px;
+  color: var(--color-text-2);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.supplier-field-tip {
+  margin: 4px 0 0;
+  color: var(--color-text-3);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.split-product-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.product-name {
+  display: block;
+  overflow: hidden;
+  color: var(--color-text-1);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.supplier-name strong {
+  display: block;
+  overflow: hidden;
+  color: var(--color-text-1);
+  font-size: 14px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.supplier-name span {
+  display: block;
+  overflow: hidden;
+  color: var(--color-text-2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.supplier-info {
+  display: grid;
+  grid-template-columns: 1fr;
+  margin: 0;
+}
+
+.supplier-info div {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: center;
+  min-width: 0;
+  padding: 2px 0;
+}
+
+.supplier-info dt,
+.supplier-info dd {
+  margin: 0;
+}
+
+.supplier-info dt {
+  color: var(--color-text-3);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.supplier-info dd {
+  overflow: hidden;
+  color: var(--color-text-1);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.supplier-info-value--success {
+  color: rgb(var(--success-7));
+}
+
+.supplier-info-value--warning {
+  color: rgb(var(--warning-7));
+}
+
+.supplier-info-value--danger {
+  color: rgb(var(--danger-7));
+}
+
+.supplier-info-empty {
+  color: var(--color-text-3);
+  font-size: 14px;
+}
+
+.supplier-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.traffic-editor {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.traffic-group-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--color-border-2);
+  background: var(--color-bg-2);
+}
+
+.traffic-group-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--color-border-2);
+  padding: 8px 12px;
+}
+
+.traffic-group-item:last-child {
+  border-bottom: 0;
+}
+
+// 只用直接子按钮：分组行里还有「编辑 / 删除」两个 a-space 内按钮，
+// 旧写法 `.traffic-group-item button` 会给它们也套上 flex:1 + column，
+// 结果是操作按钮被拉成整块色块、文字被压掉（截图里两个蓝块互相挤）。
+.traffic-group-item > button {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--color-text-1);
+  cursor: pointer;
+  text-align: left;
+}
+
+.traffic-group-item.active {
+  box-shadow: var(--caiwu-accent-inset);
+  background: rgb(var(--primary-1));
+}
+
+.traffic-group-item.active button {
+  color: rgb(var(--primary-6));
+}
+
+.traffic-group-list strong,
+.traffic-package-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.traffic-group-list span,
+.traffic-group-list small,
+.traffic-package-head span,
+.traffic-package-head small {
+  color: var(--color-text-2);
+  font-size: 12px;
+}
+
+.traffic-package-editor {
+  min-width: 0;
+}
+
+.traffic-package-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.traffic-package-head div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.traffic-row-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-border-2);
+  background: var(--color-bg-2);
+}
+
+.traffic-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.4fr) minmax(120px, 1fr) minmax(120px, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  border-bottom: 1px solid var(--color-border-2);
+  padding: 8px 12px;
+}
+
+/* 字段包裹层只在手机端展开成「标签 + 控件」的行；桌面用 display: contents
+   让它对栅格完全透明（否则会多出 5 个栅格项），标签本身也隐藏。 */
+.traffic-row__field {
+  display: contents;
+}
+
+.traffic-row__label {
+  display: none;
+}
+
+.traffic-row:last-child {
+  border-bottom: 0;
+}
+
+.supplier-batch-form {
+  margin-bottom: 12px;
+}
+
+.supplier-batch-settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+
+  .arco-form-item {
+    margin-bottom: 0;
+  }
+}

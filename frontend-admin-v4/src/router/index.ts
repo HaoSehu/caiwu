@@ -1,0 +1,89 @@
+import { isObject } from 'lodash-es';
+import type { RouteRecordRaw } from 'vue-router';
+import { createRouter, createWebHistory } from 'vue-router';
+
+const env = import.meta.env.MODE || 'development';
+
+// 导入homepage相关固定路由
+const homepageModules = import.meta.glob('./modules/**/homepage.ts', { eager: true });
+const routeModules = import.meta.glob('./modules/**/*.ts', { eager: true });
+const auxiliaryModules = Object.fromEntries(
+  Object.entries(routeModules).filter(([key]) => !key.endsWith('/homepage.ts') && !key.includes('/modules/admin/')),
+);
+
+// 其他固定路由
+const defaultRouterList: Array<RouteRecordRaw> = [
+  {
+    path: '/admin/login',
+    name: 'login',
+    component: () => import('@/pages/login/index.vue'),
+  },
+  {
+    path: '/',
+    redirect: '/admin/login',
+  },
+  {
+    path: '/admin/403',
+    name: 'AdminForbidden',
+    component: () => import('@/pages/result/403/index.vue'),
+  },
+  {
+    path: '/admin/500',
+    name: 'AdminServerError',
+    component: () => import('@/pages/result/500/index.vue'),
+  },
+  {
+    // 通配路由必须留在最后，否则会吞掉上面所有静态路由
+    path: '/:pathMatch(.*)*',
+    name: 'NotFound',
+    component: () => import('@/pages/result/404/index.vue'),
+  },
+];
+// 存放固定路由
+export const homepageRouterList: Array<RouteRecordRaw> = mapModuleRouterList(homepageModules);
+export const fixedRouterList: Array<RouteRecordRaw> = mapModuleRouterList(auxiliaryModules);
+
+export const allRoutes = [...homepageRouterList, ...fixedRouterList, ...defaultRouterList];
+
+// 固定路由模块转换为路由
+export function mapModuleRouterList(modules: Record<string, unknown>): Array<RouteRecordRaw> {
+  const routerList: Array<RouteRecordRaw> = [];
+  Object.keys(modules).forEach((key) => {
+    const routeModule = modules[key];
+    if (isObject(routeModule) && 'default' in routeModule) {
+      const route = routeModule.default;
+      const routes = Array.isArray(route) ? [...route] : [route];
+      routerList.push(...routes);
+    }
+  });
+  return routerList;
+}
+
+export const getActive = (maxLevel = 3): string => {
+  // 非组件内调用必须通过Router实例获取当前路由
+  const route = router.currentRoute.value;
+
+  if (!route.path) {
+    return '';
+  }
+
+  return route.path
+    .split('/')
+    .filter((_item: string, index: number) => index <= maxLevel && index > 0)
+    .map((item: string) => `/${item}`)
+    .join('');
+};
+
+const router = createRouter({
+  history: createWebHistory(env === 'site' ? '/starter/vue-next/' : import.meta.env.VITE_BASE_URL),
+  routes: allRoutes,
+  scrollBehavior() {
+    return {
+      el: '#app',
+      top: 0,
+      behavior: 'smooth',
+    };
+  },
+});
+
+export default router;

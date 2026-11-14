@@ -1,0 +1,137 @@
+// 页面外边距、列表单卡与三态由 PageContainer / ListPageLayout / DataState 提供，
+// 这里只保留本页特有的双栏排布与分组条目样式。
+// 全部嵌套在 .cpu-models-page 下：本文件随 index.vue 全局引入，避免 .muted / .pane-head
+// 这类通用类名泄漏到其它页面。
+.cpu-models-page {
+  .cpu-layout {
+    display: grid;
+    grid-template-columns: 320px minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+
+  .cpu-groups,
+  .cpu-models {
+    min-width: 0;
+  }
+
+  // 双栏各自的标题行：只做排版，不加边框/底色，避免形成「卡内套卡」
+  .pane-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+
+  .pane-head__stack {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .pane-head__title {
+    color: var(--color-text-1);
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  .pane-head__hint {
+    overflow: hidden;
+    color: var(--color-text-2);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .cpu-group-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .cpu-group-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--color-border-2);
+    border-radius: var(--border-radius-medium);
+    background: var(--color-bg-2);
+  }
+
+  .cpu-group-item.active {
+    border-color: rgb(var(--primary-6));
+    background: rgb(var(--primary-1));
+  }
+
+  .cpu-group-item button {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .cpu-group-item strong,
+  .cpu-group-item span {
+    display: block;
+  }
+
+  .cpu-group-item strong {
+    overflow: hidden;
+    color: var(--color-text-1);
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .cpu-group-item span {
+    margin-top: 4px;
+    color: var(--color-text-2);
+    font-size: 12px;
+  }
+
+  .frequency-summary {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: var(--color-text-1);
+    font-size: 14px;
+  }
+
+  .muted,
+  .cpu-footer {
+    color: var(--color-text-2);
+  }
+
+  .cpu-footer {
+    margin: 14px 0 0;
+    font-size: 12px;
+  }
+
+  @media (max-width: 1024px) {
+    .cpu-layout {
+      // 必须 minmax(0, 1fr)：1fr 的最小值是 min-content，右侧表格会把整列撑到 1000px+
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  @media (max-width: 767.98px) {
+    // 手机端标题与「新增分组 / 新增型号」按钮同排会把按钮挤窄，改为纵向铺满便于点按
+    .pane-head {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .pane-head .arco-btn {
+      width: 100%;
+    }
+  }
+}

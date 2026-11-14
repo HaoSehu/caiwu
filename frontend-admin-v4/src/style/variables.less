@@ -1,0 +1,26 @@
+/** 公共前缀。须与 src/config/global.ts 的 prefix 保持一致（'admin'）。 */
+@starter-prefix: admin;
+
+// 注意：本文件不再引用 TDesign Starter 的设计令牌文档。
+// 管理端令牌取 @arco-design/web-vue 的官方变量（--color-*、--primary-*、--border-radius-*），
+// 由 es/style/index.css 提供，见 src/style/index.less。
+
+// 动画（Arco 标准曲线见 arco token：cubic-bezier(0.34, 0.69, 0.1, 1)）
+@anim-time-fn-easing: cubic-bezier(0.34, 0.69, 0.1, 1);
+@anim-duration-base: 0.2s;
+@anim-duration-slow: 0.3s;
+
+// 壳层尺寸（与 src/config/global.ts 的 LAYOUT_* 常量同源）
+@layout-header-height: 60px;
+@layout-sider-width: 220px;
+@layout-sider-collapsed-width: 48px;
+
+// Z-Index 层级体系
+@z-index-base: 1;              // 基础内容层
+@z-index-fixed-sidebar: 200;   // 桌面端固定侧栏
+@z-index-sticky-header: 10;    // side 模式低层级顶栏
+@z-index-tabs-nav: 100;        // 标签页导航
+@z-index-fixed-header: 1001;   // 固定顶部导航
+@z-index-modal-mask: 1998;     // 移动端遮罩
+@z-index-mobile-sidebar: 1999; // 移动端抽屉侧栏
+@z-index-skip-link: 10000;     // 无障碍跳过链接

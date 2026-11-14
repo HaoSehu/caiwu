@@ -1,0 +1,51 @@
+// 页面外边距、列表单卡、筛选区排布与三态均由 PageContainer / ListPageLayout 提供，
+// 这里只保留本页特有的控件伸缩与单元格排版。
+
+.specs-filter-keyword {
+  flex: 1 1 280px;
+  min-width: 240px;
+}
+
+.specs-filter-status {
+  flex: 0 0 160px;
+}
+
+.spec-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.spec-cell strong {
+  color: var(--color-text-1);
+  font-weight: 600;
+}
+
+.spec-cell span,
+.muted,
+.specs-footer {
+  color: var(--color-text-2);
+}
+
+.specs-footer {
+  margin: 16px 0 0;
+  font-size: 12px;
+}
+
+@media (max-width: 767.98px) {
+  /* 骨架在手机端把筛选区改为纵向堆叠，控件需铺满整行（与 services / staff 页同口径） */
+  .specs-filter-keyword,
+  .specs-filter-status {
+    width: 100%;
+    flex: none;
+  }
+
+  /* 「保存目录」是工具栏里的文字按钮，但全局触控热区规则把 .arco-btn-shape-square
+     固定成 44×44（为图标按钮而设），文字被压成两行截断。这里按文字按钮恢复自适应宽度；
+     限定在 .specs-page 下，避免影响其它列表页工具栏。 */
+  .specs-page .list-page-layout__toolbar .arco-btn {
+    width: auto;
+    min-width: 88px;
+    padding: 0 15px;
+  }
+}
