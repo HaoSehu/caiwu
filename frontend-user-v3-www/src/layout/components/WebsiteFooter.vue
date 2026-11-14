@@ -8,7 +8,10 @@
               :src="logoSrc"
               :alt="appStore.siteName"
               class="footer-logo-image"
+              width="148"
+              height="40"
               loading="lazy"
+              decoding="async"
               @error="handleFooterLogoError"
             />
             <span v-if="footerLogoLoadFailed" class="footer-logo-fallback">{{
@@ -433,6 +436,12 @@ function handleFooterLogoError() {
     min-height: 44px;
     padding: 0;
     line-height: 1.4;
+  }
+
+  .footer-contact__link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
   }
 
   .footer-col h2 {

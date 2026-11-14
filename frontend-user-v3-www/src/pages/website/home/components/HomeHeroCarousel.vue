@@ -1,6 +1,7 @@
 <template>
   <section ref="heroSectionRef" class="hero-section">
-    <div class="hero-bg" aria-hidden="true">
+    <div class="hero-visual">
+      <div class="hero-bg" aria-hidden="true">
       <div class="hero-bg__cloud hero-bg__cloud--a"></div>
       <div class="hero-bg__cloud hero-bg__cloud--b"></div>
       <div class="hero-bg__cloud hero-bg__cloud--c"></div>
@@ -14,13 +15,13 @@
             'hero-bg__video--active': activeVideoSlot === 'a' && videoReady,
             'hero-bg__video--instant': instantVideoReveal,
           }"
-          :src="resolvedVideoSrc(videoSlotA)"
-          :poster="resolvedVideoSrc(activePoster)"
+          :src="videoSrcA"
+          :poster="activePosterSrc"
           autoplay
           muted
           loop
           playsinline
-          :preload="videoSlotA && activeVideoSlot === 'a' ? 'auto' : 'none'"
+          :preload="videoSrcA && activeVideoSlot === 'a' ? 'auto' : 'none'"
           @loadeddata="onVideoALoadedData"
           @canplay="onVideoACanPlay"
           @loadedmetadata="onVideoMetadata($event, 'a')"
@@ -35,13 +36,13 @@
             'hero-bg__video--active': activeVideoSlot === 'b' && videoReady,
             'hero-bg__video--instant': instantVideoReveal,
           }"
-          :src="resolvedVideoSrc(videoSlotB)"
-          :poster="resolvedVideoSrc(activePoster)"
+          :src="videoSrcB"
+          :poster="activePosterSrc"
           autoplay
           muted
           loop
           playsinline
-          :preload="videoSlotB && activeVideoSlot === 'b' ? 'auto' : 'none'"
+          :preload="videoSrcB && activeVideoSlot === 'b' ? 'auto' : 'none'"
           @loadeddata="onVideoBLoadedData"
           @canplay="onVideoBCanPlay"
           @loadedmetadata="onVideoMetadata($event, 'b')"
@@ -118,6 +119,7 @@
           ></button>
         </div>
       </div>
+    </div>
     </div>
 
     <div class="container">
@@ -440,6 +442,9 @@ const activeSlide = computed(
 
 // 当前 slide 的视频首帧封面：为空时不设 poster，由 video 默认行为兜底
 const activePoster = computed(() => String(activeSlide.value?.poster || ""));
+const activePosterSrc = computed(() => resolvedVideoSrc(activePoster.value));
+const videoSrcA = computed(() => resolvedVideoSrc(videoSlotA.value));
+const videoSrcB = computed(() => resolvedVideoSrc(videoSlotB.value));
 
 const MIN_ROTATION_INTERVAL = 6000;
 const MAX_ROTATION_INTERVAL = 15000;
@@ -477,6 +482,9 @@ const SLOW_CONNECTION_TYPES = new Set(["slow-2g", "2g"]);
 const SWIPE_THRESHOLD = 50;
 let rotationTimer = null;
 let heroVisibilityObserver = null;
+// 离屏时禁止视频自动恢复播放，避免首屏视频滚出视口后继续解码耗 CPU；
+// 有 IntersectionObserver 时先按离屏处理，由观察回调立即校准真实可见性
+let heroInView = typeof IntersectionObserver !== "function";
 let playbackRetryTimer = null;
 let videoEnableTimer = null;
 let videoEnableIdleId = null;
@@ -648,7 +656,7 @@ function pauseAllVideos() {
 }
 
 function ensureActiveVideoPlayback() {
-  if (isUnmounting) return;
+  if (isUnmounting || !heroInView) return;
   if (!isDocumentVisible()) return;
   // 无视频 slide：暂停后不自动恢复，避免隐藏视频后台播放
   if (!activeSlide.value?.video) return;
@@ -835,7 +843,12 @@ function onVideoPlaying(slot) {
 }
 
 function onVideoPaused(slot) {
-  if (!isUnmounting && activeVideoSlot.value === slot && isDocumentVisible()) {
+  if (
+    heroInView &&
+    !isUnmounting &&
+    activeVideoSlot.value === slot &&
+    isDocumentVisible()
+  ) {
     queueActiveVideoPlayback(PLAYBACK_RETRY_DELAY);
   }
 }
@@ -898,9 +911,14 @@ onMounted(() => {
     heroVisibilityObserver = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) {
+          heroInView = true;
           startRotation();
+          if (heroVideoEnabled.value) queueActiveVideoPlayback();
         } else {
+          heroInView = false;
           stopRotation();
+          stopPlaybackRetry();
+          pauseAllVideos();
         }
       },
       { threshold: 0 },
@@ -955,17 +973,23 @@ onBeforeUnmount(() => {
 .hero-section {
   position: relative;
   padding: 28px 0 44px;
-  background: $bg-color-muted;
+  background: $bg-color-card;
   isolation: isolate;
 }
 
-.hero-section::after {
+.hero-visual {
+  position: relative;
+  overflow: hidden;
+}
+
+// 视频只铺满舞台区域，底边在播放指示器下方一点点后淡出
+.hero-visual::after {
   content: "";
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  height: 96px;
+  height: 64px;
   background: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0) 0%,
@@ -1080,8 +1104,8 @@ onBeforeUnmount(() => {
   column-gap: clamp(28px, 3.2vw, 48px);
   row-gap: 20px;
   align-items: center;
-  padding: 40px 0 24px;
-  min-height: 460px;
+  padding: 40px 0 10px;
+  min-height: 380px;
 }
 
 // 左侧入口列已下线，只剩空的 aria-hidden 占位。
@@ -1406,7 +1430,7 @@ onBeforeUnmount(() => {
     grid-template-rows: auto auto auto;
     column-gap: clamp(20px, 3vw, 36px);
     row-gap: 16px;
-    padding: 28px 0 16px;
+    padding: 28px 0 10px;
     min-height: 0;
     align-items: start;
   }
@@ -1682,13 +1706,73 @@ onBeforeUnmount(() => {
   }
 
   .hero-feature-strip {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     margin-top: 16px;
     border-radius: 12px;
+    border-left: 0 !important;
+    border-right: 0 !important;
+    border-bottom: 0 !important;
   }
 
+  // 资讯条两侧贴屏，只保留上下留白
+  .hero-section > .container {
+    width: 100%;
+    padding-right: 0;
+    padding-left: 0;
+  }
+
+  // 手机端改为「上 2（活动内容、新开产品）下 3（其余三项）」，并统一压缩行高
   .hero-feature {
-    min-height: 44px;
-    padding: 14px 16px;
+    grid-column: span 2;
+    order: 2;
+    min-height: 0;
+    padding: 8px 12px;
+    border: 0 !important;
+    border-radius: 0;
+  }
+
+  .hero-feature:nth-child(2),
+  .hero-feature:last-child:nth-child(odd) {
+    grid-column: span 3;
+    order: 1;
+    border-top: 0 !important;
+    background: linear-gradient(
+      180deg,
+      rgba(22, 93, 255, 0.055),
+      rgba(22, 93, 255, 0.012)
+    );
+  }
+
+  .hero-feature:hover {
+    background: rgba(22, 93, 255, 0.07);
+  }
+
+  .hero-feature:nth-child(1),
+  .hero-feature:nth-child(3),
+  .hero-feature:nth-child(4) {
+    border-top: 1px solid $color-primary-a08 !important;
+  }
+
+  .hero-feature:nth-child(3),
+  .hero-feature:nth-child(4),
+  .hero-feature:last-child:nth-child(odd) {
+    border-left: 1px solid $color-primary-a08 !important;
+  }
+
+  .hero-feature__kicker {
+    font-size: 10px;
+  }
+
+  .hero-feature__title {
+    margin-top: 3px;
+    font-size: 12px;
+    line-height: 1.35;
+  }
+
+  .hero-feature__desc {
+    margin-top: 3px;
+    font-size: 11px;
+    line-height: 1.5;
   }
 }
 
@@ -1718,6 +1802,85 @@ onBeforeUnmount(() => {
   .hero-title,
   .hero-desc {
     animation: none;
+  }
+}
+
+/* ---------- 平面化（2026-11-10）：去掉 3D 背景与入口占位列，改为白底文字首屏 ---------- */
+.hero-section {
+  // 视频是首屏背景，顶部不能留白；底部留出资讯条与区块间距
+  padding: 0 0 40px;
+  background: var(--td-bg-color-container, #fff);
+  border-bottom: 0;
+}
+
+.hero-section::after,
+.hero-rail {
+  display: none;
+}
+
+.hero-stage {
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  padding: 40px 0 10px;
+}
+
+.hero-body {
+  max-width: 820px;
+}
+
+/* ---------- 手机端视觉平衡 ---------- */
+@media (max-width: $breakpoint-mobile-max) {
+  // 视频区上下留白对称，底边收在轮播点下方约 8px
+  .hero-stage {
+    padding-top: 32px;
+    padding-bottom: 8px;
+  }
+
+  .hero-section {
+    padding-bottom: 32px;
+  }
+
+  // 视频与资讯条之间留出呼吸
+  .hero-feature-strip {
+    margin-top: 20px;
+  }
+
+  .hero-feature {
+    padding: 10px 12px;
+  }
+
+  // 贴屏后左右两端的文字与屏幕边缘保持 16px
+  .hero-feature:nth-child(1),
+  .hero-feature:nth-child(2) {
+    padding-left: 16px;
+  }
+
+  .hero-feature:nth-child(4),
+  .hero-feature:last-child:nth-child(odd) {
+    padding-right: 16px;
+  }
+
+  // 内部线改中性发丝线，避免蓝色线条压过文字
+  .hero-feature:nth-child(1),
+  .hero-feature:nth-child(3),
+  .hero-feature:nth-child(4) {
+    border-top-color: rgba(15, 23, 42, 0.08) !important;
+  }
+
+  .hero-feature:nth-child(3),
+  .hero-feature:nth-child(4),
+  .hero-feature:last-child:nth-child(odd) {
+    border-left-color: rgba(15, 23, 42, 0.08) !important;
+  }
+
+  // 上排高亮再收一档，避免与下排对比过强
+  .hero-feature:nth-child(2),
+  .hero-feature:last-child:nth-child(odd) {
+    background: linear-gradient(
+      180deg,
+      rgba(22, 93, 255, 0.045),
+      rgba(22, 93, 255, 0.008)
+    );
   }
 }
 </style>

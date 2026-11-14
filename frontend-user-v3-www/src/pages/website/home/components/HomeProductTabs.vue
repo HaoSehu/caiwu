@@ -7,7 +7,10 @@
           {{
             appStore.siteName
           }}
-          的技术积淀与交付实践，助力企业上云与产业互联网。
+          的技术积淀与交付实践，助力企业上云与<span
+            class="product-tabs__desc-keep"
+            >产业互联网。</span
+          >
           <router-link to="/products" class="product-tabs__more">
             查看全部产品
             <chevron-right-icon />
@@ -43,6 +46,7 @@
       <div
         :id="productPanelId"
         class="product-tabs__grid"
+        :data-cols="activeGridColumns"
         role="tabpanel"
         :aria-labelledby="activeTabElementId"
         tabindex="0"
@@ -54,7 +58,19 @@
           class="product-card"
           @click="router.push(card.path)"
         >
-          <strong class="product-card__title">{{ card.title }}</strong>
+          <span class="product-card__head">
+            <span class="product-card__icon">
+              <img
+                :src="card.icon"
+                alt=""
+                width="40"
+                height="40"
+                loading="lazy"
+                decoding="async"
+              />
+            </span>
+            <strong class="product-card__title">{{ card.title }}</strong>
+          </span>
           <p class="product-card__desc">{{ card.desc }}</p>
           <span class="product-card__cta">
             立即选购
@@ -78,6 +94,37 @@ import {
 import { resolveProductDisplayName } from "@/utils/websiteProductConfig";
 
 const EMPTY_LIST = Object.freeze([]);
+
+// 产品卡配图按后端稳定标识映射（product_type / 一级分组 code），
+// 不用中文标题做匹配，避免改名后图标错配。
+const PRODUCT_ICON_BY_CODE = Object.freeze({
+  cloud_server: "/img/illustrations/products/cloud-server.webp",
+  physical_machine: "/img/illustrations/products/physical-machine.webp",
+  bare_metal: "/img/illustrations/products/physical-machine.webp",
+  game_cloud: "/img/illustrations/products/game-cloud.webp",
+  cloud_desktop: "/img/illustrations/products/cloud-desktop.webp",
+  web_hosting: "/img/illustrations/products/web-hosting.webp",
+  cdn: "/img/illustrations/products/cdn.webp",
+  other_services: "/img/illustrations/products/other-services.webp",
+});
+const DEFAULT_PRODUCT_ICON = PRODUCT_ICON_BY_CODE.other_services;
+
+function resolveProductIcon(group, fallbackCode) {
+  const candidates = [
+    group?.product_type,
+    group?.first_product_group_code,
+    fallbackCode,
+  ];
+
+  for (const candidate of candidates) {
+    const code = String(candidate || "").trim();
+    if (code && PRODUCT_ICON_BY_CODE[code]) {
+      return PRODUCT_ICON_BY_CODE[code];
+    }
+  }
+
+  return DEFAULT_PRODUCT_ICON;
+}
 
 const props = defineProps({
   loading: {
@@ -147,6 +194,7 @@ const activeEnterpriseCards = computed(() =>
       title: group?.name || `二级分类 ${index + 1}`,
       desc: resolveEnterpriseCategoryDesc(group, summary, primaryProduct),
       path: resolveEnterpriseCategoryPath(group, primaryProduct),
+      icon: resolveProductIcon(group, activeEnterpriseType.value?.value),
     };
   }),
 );
@@ -160,6 +208,7 @@ const activeEnterpriseService = computed(() => {
           title: `${activeEnterpriseType.value?.label || "当前分类"}目录`,
           desc: "当前分类暂无可展示的二级分类，点击后可进入产品目录查看更多内容。",
           path: "/products",
+          icon: DEFAULT_PRODUCT_ICON,
         },
       ];
 
@@ -168,6 +217,11 @@ const activeEnterpriseService = computed(() => {
     cards,
   };
 });
+
+// 列数跟实际条目走：只有 1 个二级分类时占满整行，避免 4 列网格留出 3/4 空框
+const activeGridColumns = computed(() =>
+  Math.min(4, activeEnterpriseService.value.cards.length || 1),
+);
 
 const enterpriseServiceItems = computed(() =>
   resolvedProductTypes.value.map((type, index) => ({
@@ -443,7 +497,25 @@ watch(
 .product-tabs__grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
+  // 十字线由格子边框绘制
+  gap: 0;
+}
+
+.product-tabs__grid[data-cols="1"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+// 单条分类是整行信息，不再画格子边框，避免又出现一圈外框
+.product-tabs__grid[data-cols="1"] .product-card {
+  border: 0;
+}
+
+.product-tabs__grid[data-cols="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.product-tabs__grid[data-cols="3"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .product-card {
@@ -453,10 +525,12 @@ watch(
   align-items: stretch;
   gap: 8px;
   min-height: 100px;
-  padding: 14px 20px 12px;
-  border: 1px solid $border-color;
-  border-radius: 8px;
-  background: $bg-color-card;
+  padding: 16px 20px 14px;
+  border: 0;
+  border-right: 1px solid var(--www-hairline, #e5e6eb);
+  border-bottom: 1px solid var(--www-hairline, #e5e6eb);
+  border-radius: 0;
+  background: transparent;
   text-align: left;
   cursor: pointer;
   appearance: none;
@@ -467,6 +541,33 @@ watch(
     transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.product-card__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.product-card__icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+
+  img {
+    width: 46px;
+    height: 46px;
+    object-fit: contain;
+  }
+}
+
+.product-card:hover .product-card__icon {
+  transform: scale(1.06);
+}
+
 .product-card:hover {
   border-color: rgba(22, 93, 255, 0.4);
   box-shadow: 0 18px 40px $color-primary-a12;
@@ -475,6 +576,19 @@ watch(
 
 .product-card:active {
   transform: translateY(-1px) scale(0.99);
+}
+
+// 桌面多列时，每行最后一格不画右边线，避免容器右缘出现悬空外框
+.product-tabs__grid .product-card:last-child {
+  border-right: 0;
+}
+
+@media (min-width: #{$breakpoint-wide + 1px}) {
+  .product-tabs__grid[data-cols="2"] .product-card:nth-child(2n),
+  .product-tabs__grid[data-cols="3"] .product-card:nth-child(3n),
+  .product-tabs__grid[data-cols="4"] .product-card:nth-child(4n) {
+    border-right: 0;
+  }
 }
 
 .product-card__title {
@@ -534,8 +648,21 @@ watch(
 }
 
 @media (max-width: $breakpoint-wide) {
-  .product-tabs__grid {
+  .product-tabs__grid[data-cols]:not([data-cols="1"]) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .product-card,
+  .product-card:nth-child(4n) {
+    border-right: 1px solid var(--www-hairline, #e5e6eb);
+  }
+
+  .product-card:nth-child(2n) {
+    border-right: 0;
+  }
+
+  .product-card:last-child {
+    border-right: 0;
   }
 }
 
@@ -558,8 +685,8 @@ watch(
     font-size: 20px;
   }
 
-  .product-tabs__grid {
-    grid-template-columns: 1fr;
+  .product-tabs__grid[data-cols]:not([data-cols="1"]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -585,9 +712,18 @@ watch(
     line-height: 1.7;
   }
 
-  // 「查看全部产品」是行内文字链接，手机端补 44px 热区
+  // 360px 下「产业互联网。」会被拆成单字行，整体换行
+  .product-tabs__desc-keep {
+    white-space: nowrap;
+  }
+
+  // 「查看全部产品」是行内文字链接，手机端补 44px 热区；同时独占一行，
+  // 避免描述换行后链接缩在句尾（360px 下会跟在「网。」后面）
   .product-tabs__more {
+    display: flex;
+    width: fit-content;
     min-height: 44px;
+    margin: 2px auto 0;
     padding: 0 4px;
   }
 
@@ -621,7 +757,8 @@ watch(
   .product-card {
     min-height: 0;
     padding: 16px;
-    border-radius: 12px;
+    border: 0;
+    border-radius: 0;
   }
 
   // 卡片整块可点，热区由内容撑开；标题在手机上允许两行，不再单行省略
@@ -632,6 +769,22 @@ watch(
     -webkit-line-clamp: 2;
     line-clamp: 2;
     white-space: normal;
+  }
+}
+
+@media (max-width: $breakpoint-mobile-max) {
+  .product-card__head {
+    gap: 10px;
+  }
+
+  .product-card__icon {
+    width: 44px;
+    height: 44px;
+
+    img {
+      width: 44px;
+      height: 44px;
+    }
   }
 }
 </style>

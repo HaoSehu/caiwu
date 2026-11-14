@@ -14,7 +14,10 @@
           class="seo-hero__asset"
           :src="page.visual.src"
           :alt="page.visual.alt"
-          loading="lazy"
+          width="220"
+          height="180"
+          loading="eager"
+          fetchpriority="low"
           decoding="async"
         />
       </div>
@@ -1114,12 +1117,14 @@ const processSteps = computed(() => {
 .seo-faq {
   min-width: 0;
   border: 1px solid $border-color;
-  border-radius: 4px;
+  border-radius: 0;
   background: $bg-color-card;
 }
 
 .seo-process__item {
   padding: 24px;
+
+  border-radius: 0;
 }
 
 .seo-process__item span {

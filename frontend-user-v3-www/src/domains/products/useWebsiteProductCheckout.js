@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { MessagePlugin } from "tdesign-vue-next/es/message/plugin";
 // DialogPlugin 只在「移除优惠券」的二次确认里用，惰性加载避免把 dialog 整包并进
-// products 与 ProductDetail 共享分片（实测该分片曾因此达 196 KB，超 180 KB 单分片门禁）。
+// 商品页的报价/库存/下单链路都集中在本模块（实测分片曾达 196 KB，超 180 KB 单分片门禁）。
 import siteApi from "@/api/site";
 import {
   resolvePurchaseRequirementList,
@@ -162,7 +162,10 @@ export function useWebsiteProductCheckout({
   });
   const canSubmit = computed(() => {
     const stock = resolvedStock.value;
+    // 后端明确声明不可在线购买时直接阻断：模板未注册的品类不允许回落到默认页下单。
+    const purchasable = selectedProduct.value?.purchase_available !== false;
     return (
+      purchasable &&
       Boolean(
         selectedCycle.value && selectedProduct.value && quoteToken.value,
       ) &&
@@ -561,9 +564,10 @@ export function useWebsiteProductCheckout({
     }
 
     clearTimeout(quoteTimer);
+    // 防抖 400ms：连续切系统/版本时会并成一次询价，避免把询价接口打到限流阈值
     quoteTimer = setTimeout(() => {
       executeQuote(selectedCouponId.value, { fallbackInvalidCoupon: true });
-    }, 250);
+    }, 400);
   }
 
   // 报价失败后的用户重试入口：清错误态并按当前配置重新询价
@@ -837,7 +841,7 @@ export function useWebsiteProductCheckout({
     }
   }
 
-  // 供「页面自行加载商品详情」的场景（如 ProductDetail）注入已获取的商品，
+  // 供「页面自行加载商品详情」的场景注入已获取的商品，
   // 复用同一套默认配置初始化、报价触发与竞态守卫；同时中止上一个商品的在途请求。
   function applyLoadedProduct(product) {
     const productId = normalizeProductId(product?.id);

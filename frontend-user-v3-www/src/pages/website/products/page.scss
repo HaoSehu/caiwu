@@ -1,297 +1,904 @@
-/* ===== 整体布局 ===== */
+// 商品配置页样式。
+//
+// 结构对齐同类 IDC 配置页（参考 test.idczi.com/products/cloud）：
+// 单栏配置流，每个区块是「左侧 92px 区块标签 + 右侧内容」的一行（.qj-row），
+// 自上而下依次是地区 / 可用区 / 产品说明（提示条）/ 套餐表 / 各配置项，
+// 底部一条 sticky「费用合计 + 立即购买」条。
+//
+// 视觉口径（docs/DESIGN.md §5.3 官网平面化 + 首页产品区块）：
+//   - 区块之间 1px var(--www-hairline)；块内弱分隔 1px $divider-color
+//   - 容器不画圆角/投影/底色；只有控件（选项块、按钮、输入）保留 4px 圆角
+//   - 选中态用品牌色实心块（与首页 Tab 的蓝色选中同族），不使用 chip 描边
+//   - 金额与购买主按钮使用价格橙 $color-price，与状态语义色区分
+
+/* ===== 页面骨架 ===== */
 .shop-wrap {
-  display: flex;
-  min-height: calc(100vh - $navbar-height);
-  background: $bg-color-card;
-}
-
-.mobile-type-stage {
-  width: min(100%, 760px);
+  max-width: 1440px;
   margin: 0 auto;
-  padding: 18px 14px 32px;
-}
-
-.mobile-stage-card {
+  padding: 0 20px;
   background: $bg-color-card;
-  border: 1px solid $divider-color;
-  border-radius: 4px;
-  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.04);
 }
 
-.mobile-stage-card--intro {
-  padding: 18px 16px;
-  margin-bottom: 14px;
+.shop-body {
+  display: block;
 }
 
-.mobile-stage-title {
-  font-size: 20px;
-  font-weight: 700;
+.shop-main {
+  min-width: 0;
+}
+
+/* ===== 区块行：左标签 + 右内容 ===== */
+.qj-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 20px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--www-hairline, #e5e6eb);
+
+  &:first-of-type {
+    padding-top: 24px;
+  }
+}
+
+.qj-label {
   color: $text-color-primary;
-  margin-bottom: 8px;
+  font-size: 14px;
+  line-height: 42px;
+  white-space: nowrap;
 }
 
-.mobile-stage-desc {
+.qj-content {
+  min-width: 0;
+}
+
+/* 产品说明：提示条（对齐参考站：左侧斜切浅蓝徽标 + 一行文案） */
+.config-notice {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 16px 0;
+  padding: 0 18px 0 0;
+  border: 1px solid var(--www-hairline, #e5e6eb);
+  background: $bg-color-card;
+  box-shadow: 0 4px 16px rgba(32, 52, 88, 0.04);
+}
+
+.config-notice__badge {
+  position: relative;
+  flex-shrink: 0;
+  padding: 6px 16px 6px 12px;
+  background: linear-gradient(
+    100deg,
+    rgba(0, 87, 254, 0.1),
+    rgba(0, 87, 254, 0.03)
+  );
+
+  /* 右缘斜切：与参考站同一个 22° 斜角，徽标到文案之间不断色 */
+  &::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: -9px;
+    bottom: 0;
+    width: 18px;
+    background: inherit;
+    transform: skewX(-22deg);
+  }
+
+  strong {
+    position: relative;
+    z-index: 1;
+    color: $text-color-heading;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1.6;
+    white-space: nowrap;
+  }
+}
+
+.config-notice__copy {
+  min-width: 0;
   margin: 0;
+  color: $text-color-primary;
   font-size: 13px;
   line-height: 1.8;
-  color: $text-color-secondary;
 }
 
-.mobile-type-grid {
+.qj-static {
+  display: inline-block;
+  padding: 10px 0;
+  color: $text-color-primary;
+  font-size: 14px;
+}
+
+/* 地区 / 可用区：横向选项块，选中为品牌色实心块 */
+.qj-chips {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   gap: 12px;
 }
 
-.mobile-type-card {
-  width: 100%;
-  padding: 16px;
-  border: 1px solid $divider-color;
-  border-radius: 4px;
-  background: $bg-color-card;
-  text-align: left;
+.qj-chip {
+  min-width: 118px;
+  height: 42px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 0;
+  background: $bg-color-muted;
+  color: $text-color-secondary;
+  font-size: 13px;
   cursor: pointer;
   transition:
-    transform $motion-fast ease,
-    border-color $motion-fast ease,
-    box-shadow $motion-fast ease;
+    background-color $motion-fast ease,
+    color $motion-fast ease;
 
   &:hover {
-    border-color: rgba($color-primary, 0.45);
-    box-shadow: 0 14px 28px $color-primary-a08;
-    transform: translateY(-1px);
+    color: $color-primary;
+    background: $bg-color-hover;
   }
 
   &.active {
-    border-color: $color-primary;
-    background: linear-gradient(
-      180deg,
-      rgba($color-primary, 0.08) 0%,
-      $bg-color-card 78%
-    );
+    background: $color-primary;
+    color: $text-color-inverse;
+    font-weight: 500;
   }
 }
 
-.mobile-type-card-head,
-.mobile-type-foot {
+/* ===== 配置块：与 qj-row 同构的内层块 ===== */
+.config-area {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+}
+
+.config-block {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 20px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--www-hairline, #e5e6eb);
+}
+
+/* 区块标题占据左标签列：h2 保留（e2e 钉住 h2.config-block-title），视觉上是标签 */
+.config-block-title {
+  margin: 0;
+  color: $text-color-primary;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 42px;
+  white-space: nowrap;
+}
+
+/* 区块标题占左列并跨满所有行（不依赖 :has()：站内基线是 Chrome 84 / Safari 13.4）。
+   其余直接子元素一律落在右列，按文档顺序自动分行。 */
+.config-block > :not(.config-block-title) {
+  grid-column: 2;
+  min-width: 0;
+}
+
+/* 必须写在 :not() 规则之后并补类名提升特异性（两条都是 0,2,0，
+   原先标题规则在前会被整块覆盖，标题被挤到右列）。
+   不要写 grid-row: 1 / span 99 —— span 会把隐式行数一起撑到 99，整块高度暴涨。 */
+.config-block > .config-block-title.config-block-title {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+/* ===== 选项块 ===== */
+.opt-row {
+  display: flex;
+  flex-wrap: wrap;
   gap: 12px;
 }
 
-.mobile-type-count {
-  font-size: 12px;
-  color: $text-color-placeholder;
-}
-
-.mobile-type-name {
-  margin-top: 14px;
-  font-size: 22px;
-  font-weight: 700;
-  color: $text-color-primary;
-}
-
-.mobile-type-desc {
-  margin: 12px 0 16px;
-  font-size: 13px;
-  line-height: 1.8;
+.opt-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 72px;
+  height: 42px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 0;
+  background: $bg-color-muted;
   color: $text-color-secondary;
-}
-
-.mobile-type-foot {
-  font-size: 12px;
-  color: $text-color-placeholder;
-}
-
-.mobile-type-link {
-  color: $color-primary;
-  font-weight: 600;
-}
-
-/* ===== 左侧侧边栏 ===== */
-.shop-sidebar {
-  width: 200px;
-  flex-shrink: 0;
-  background: $bg-color-card;
-  border-right: 1px solid $divider-color;
-  display: flex;
-  flex-direction: column;
-  position: sticky;
-  top: $navbar-height;
-  height: calc(100vh - $navbar-height);
-  height: calc(100dvh - $navbar-height);
-  overflow-y: auto;
-  transition: width $motion-base ease;
-
-  &.collapsed {
-    width: 56px;
-  }
-}
-
-.sidebar-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 14px 10px;
-  border-bottom: 1px solid $divider-color;
-  min-height: 48px;
-}
-
-.sidebar-head-text {
   font-size: 13px;
-  font-weight: 700;
-  color: $text-color-primary;
-  white-space: nowrap;
-}
-
-.sidebar-toggle {
-  border: none;
-  background: none;
+  justify-content: center;
   cursor: pointer;
-  color: $text-color-placeholder;
-  display: flex;
-  align-items: center;
-  padding: 4px;
-  border-radius: 2px;
-  transition: color $motion-fast ease;
-  &:hover {
-    color: $color-primary;
-  }
-}
-
-.sidebar-section-label {
-  padding: 10px 14px 6px;
-  font-size: $font-size-sm;
-  color: $text-color-placeholder;
-  letter-spacing: 0.06em;
   white-space: nowrap;
-}
-
-.sidebar-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 10px 12px;
-  cursor: pointer;
-  border: none;
-  background: none;
-  font: inherit;
-  text-align: left;
-  color: inherit;
-  border-left: 3px solid transparent;
   transition:
     background-color $motion-fast ease,
-    border-color $motion-fast ease;
+    color $motion-fast ease;
+
+  &:hover {
+    color: $color-primary;
+    background: $bg-color-hover;
+  }
+
+  &.active {
+    background: $color-primary;
+    color: $text-color-inverse;
+    font-weight: 500;
+  }
+}
+
+/* 计费周期：块内多一行价格 */
+.cycle-btn {
+  flex-direction: column;
+  align-items: center;
+  height: auto;
+  padding: 8px 18px;
+  gap: 2px;
+}
+
+.cycle-name {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.cycle-amt {
+  font-size: 12px;
+  line-height: 1.4;
+  opacity: 0.78;
+}
+
+/* ===== 规格行 ===== */
+.spec-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.spec-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 0;
+
+  &:first-child {
+    padding-top: 0;
+  }
+  &:last-child {
+    padding-bottom: 0;
+  }
+}
+
+.spec-label {
+  flex-shrink: 0;
+  width: 96px;
+  font-size: 13px;
+  color: $text-color-secondary;
+  line-height: 1.5;
+}
+
+/* 单值配置：纯文本当前值（系统安装里的「未提供可切换版本」提示用这个） */
+.spec-fixed {
+  display: inline-flex;
+  align-items: center;
+  min-height: 42px;
+  color: $text-color-primary;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* 只有一个取值的配置项（流量计费方式等）：在配置行里渲染成与「已选项」同款的
+   按钮块，只读不可点。限定在 .spec-row 下，避免命中上面的纯文本提示。 */
+.spec-row .spec-fixed {
+  justify-content: center;
+  min-width: 72px;
+  height: 42px;
+  padding: 0 16px;
+  background: $color-primary;
+  color: $text-color-inverse;
+  white-space: nowrap;
+}
+
+/* ===== 套餐表 ===== */
+.desktop-machine-spec-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.desktop-machine-table-scroll {
+  overflow-x: auto;
+  border-top: 1px solid var(--www-hairline, #e5e6eb);
+  border-bottom: 1px solid var(--www-hairline, #e5e6eb);
+}
+
+.desktop-machine-table {
+  width: 100%;
+}
+
+.desktop-machine-table-head,
+.desktop-machine-table-row {
+  display: grid;
+  // 处理器全名（Intel Xeon Platinum 8269CY）需要 ~195px；vCPU/内存是短文本，
+  // 价格列右对齐。总宽 900px 起，窄于该宽度时容器横向滚动。
+  grid-template-columns: minmax(220px, 1.7fr) 84px 84px minmax(
+      210px,
+      1.2fr
+    ) minmax(130px, 0.9fr) minmax(150px, 1fr);
+  align-items: center;
+  min-width: 900px;
+}
+
+.desktop-machine-table-head {
+  min-height: 40px;
+  background: $bg-color-card;
+  border-bottom: 1px solid var(--www-hairline, #e5e6eb);
+  color: $text-color-secondary;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.desktop-machine-table-row {
+  position: relative;
+  width: 100%;
   min-height: 52px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-bottom: 1px solid $divider-color;
+  background: $bg-color-card;
+  color: $text-color-primary;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background $motion-fast ease;
+
+  /* 文字层压在右下角库存图标之上（图标只是装饰，不参与点击与读屏） */
+  .machine-spec-cell {
+    position: relative;
+    z-index: 1;
+  }
+
+  &:last-child {
+    border-bottom: 0;
+  }
 
   &:hover {
     background: $bg-color-soft;
-    .item-name {
-      color: $color-primary;
-    }
-    .item-abbr {
-      background: $color-primary-soft;
-      color: $color-primary;
-    }
   }
 
   &.active {
     background: $color-primary-soft;
-    border-left-color: $color-primary;
+  }
+}
 
-    .item-name {
-      color: $color-primary;
-      font-weight: 600;
+.machine-spec-cell {
+  min-width: 0;
+  padding: 0 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+
+/* 规格明细分组：桌面不参与布局（四格直接成为表格网格项），
+   手机端才作为一整组换行（见响应式断点） */
+.machine-spec-meta {
+  display: contents;
+}
+
+.machine-spec-cell--name,
+.machine-spec-cell--processor {
+  text-align: left;
+}
+
+.machine-spec-cell--sortable {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+/* 排序器：两枚三角贴成一枚 18px 高的「升/降」组。
+   t-icon 的 caret 只画在 24 单位画布的中段，直接叠两个按钮会在中间留出
+   近 9px 的空档；按钮压到 9px 高并裁掉图标上下留白，两枚三角才是紧挨着的。
+   负外边距把整组压回 12px 文字的行高内，表头高度不被撑开。 */
+.machine-spec-sort-controls {
+  display: inline-flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  margin: -3px 0;
+}
+
+.machine-spec-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 9px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: $text-color-disabled;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color $motion-fast ease;
+
+  &:focus-visible {
+    outline: 1px solid $color-primary;
+    outline-offset: 1px;
+  }
+}
+
+/* 悬浮到该列表头时两枚三角加深，提示这一列可排序；指到某一枚或正处于
+   该排序方向时转品牌色。后一条与悬浮态同权重，靠书写顺序覆盖 */
+.machine-spec-cell--sortable:hover .machine-spec-sort-btn {
+  color: $text-color-secondary;
+}
+
+.machine-spec-cell--sortable .machine-spec-sort-btn:hover,
+.machine-spec-cell--sortable .machine-spec-sort-btn.active {
+  color: $color-primary;
+}
+
+.machine-spec-cell--name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 16px;
+}
+
+/* 单选圆点：外圈描边 + 选中实心点 */
+.machine-spec-radio {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid $border-color-strong;
+  border-radius: 50%;
+  background: $bg-color-card;
+  flex-shrink: 0;
+}
+
+.desktop-machine-table-row.active .machine-spec-radio {
+  border-color: $color-primary;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 2px;
+    border-radius: 50%;
+    background: $color-primary;
+  }
+}
+
+.machine-spec-name {
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.machine-spec-name-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+
+/* 库存图标图例：卡片右下角的立体图标不带文字，用同款迷你圆点把映射关系讲清楚，
+   避免新用户只看到一团渐变却不知道代表什么。 */
+.machine-spec-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  margin: 0 0 6px;
+  color: $text-color-secondary;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.machine-spec-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.machine-spec-legend__dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #e8eeff 0%, #c3d3f5 45%, #93a9d8 100%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.9),
+    inset 0 -2px 4px rgba(70, 100, 165, 0.25),
+    0 2px 4px rgba(70, 100, 165, 0.18);
+
+  &.is-low {
+    background: linear-gradient(145deg, #fff3dd 0%, #ffd79a 48%, #f0b063 100%);
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, 0.95),
+      inset 0 -2px 4px rgba(190, 120, 30, 0.25),
+      0 2px 4px rgba(190, 120, 30, 0.18);
+  }
+
+  &.is-sold {
+    background: linear-gradient(145deg, #f4f6f9 0%, #dfe4ec 48%, #bcc4d1 100%);
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, 0.95),
+      inset 0 -2px 4px rgba(90, 100, 120, 0.2),
+      0 2px 4px rgba(90, 100, 120, 0.14);
+  }
+}
+
+/* 库存状态：卡片右下角一枚低图层的 3D 拟态图标（不带文字），
+   与用户端卡片右下角的立体装饰同族：柔和渐变球体 + 内嵌小立方 + 镜面高光 + 双向投影。
+   文字只保留在 sr-only 里给读屏，视觉上完全靠这枚图标表达「低库存 / 售罄」。 */
+.machine-spec-stock-orb {
+  --orb-size: 60px;
+  --orb-cube: 26px;
+
+  position: absolute;
+  right: -12px;
+  bottom: -14px;
+  z-index: 0;
+  width: var(--orb-size);
+  height: var(--orb-size);
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0.45;
+  background:
+    radial-gradient(
+      circle at 30% 24%,
+      rgba(255, 255, 255, 0.95) 0%,
+      rgba(255, 255, 255, 0) 46%
+    ),
+    linear-gradient(145deg, #e8eeff 0%, #c3d3f5 45%, #93a9d8 100%);
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.9),
+    inset 0 -10px 18px rgba(70, 100, 165, 0.22),
+    0 10px 24px rgba(70, 100, 165, 0.12);
+
+  /* 内嵌小立方：圆角方块 + 斜面渐变做出体积感 */
+  &::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: var(--orb-cube);
+    height: var(--orb-cube);
+    border-radius: 8px;
+    transform: translate(-50%, -52%) rotate(-14deg);
+    background: linear-gradient(150deg, #ffffff 0%, #dbe6ff 52%, #a9c0ea 100%);
+    box-shadow:
+      0 8px 14px rgba(60, 90, 160, 0.2),
+      inset 0 1px 0 rgba(255, 255, 255, 0.95),
+      inset 0 -2px 4px rgba(120, 150, 210, 0.35);
+  }
+
+  /* 左上镜面高光 */
+  &::after {
+    content: "";
+    position: absolute;
+    left: 18%;
+    top: 14%;
+    width: 34%;
+    height: 26%;
+    border-radius: 50%;
+    background: radial-gradient(
+      circle,
+      rgba(255, 255, 255, 0.95),
+      rgba(255, 255, 255, 0)
+    );
+    filter: blur(1px);
+  }
+}
+
+/* 低库存：暖色（琥珀）球体 */
+.machine-spec-stock-orb.is-low {
+  background:
+    radial-gradient(
+      circle at 30% 24%,
+      rgba(255, 255, 255, 0.95) 0%,
+      rgba(255, 255, 255, 0) 46%
+    ),
+    linear-gradient(145deg, #fff3dd 0%, #ffd79a 48%, #f0b063 100%);
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.95),
+    inset 0 -10px 18px rgba(190, 120, 30, 0.22),
+    0 10px 24px rgba(190, 120, 30, 0.12);
+
+  &::before {
+    background: linear-gradient(150deg, #ffffff 0%, #ffe9c4 52%, #ffcf8a 100%);
+    box-shadow:
+      0 8px 14px rgba(190, 120, 30, 0.2),
+      inset 0 1px 0 rgba(255, 255, 255, 0.95),
+      inset 0 -2px 4px rgba(240, 176, 99, 0.4);
+  }
+}
+
+/* 售罄：中性灰球体（与整行的灰字 + 删除线同一语义） */
+.machine-spec-stock-orb.is-sold {
+  opacity: 0.45;
+  background:
+    radial-gradient(
+      circle at 30% 24%,
+      rgba(255, 255, 255, 0.9) 0%,
+      rgba(255, 255, 255, 0) 46%
+    ),
+    linear-gradient(145deg, #f4f6f9 0%, #dfe4ec 48%, #bcc4d1 100%);
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.95),
+    inset 0 -10px 18px rgba(90, 100, 120, 0.18),
+    0 10px 24px rgba(90, 100, 120, 0.1);
+
+  &::before {
+    background: linear-gradient(150deg, #ffffff 0%, #e9edf4 52%, #ccd3de 100%);
+    box-shadow:
+      0 8px 14px rgba(90, 100, 120, 0.16),
+      inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  }
+}
+
+/* 售罄行：整行文字转灰并划横杠（规格名 / vCPU / 内存 / 处理器 / 主频 / 价格
+   一律划掉），也不响应 hover 高亮，让「售罄」本身成为视觉重点。
+   规格名单独处理：它那一格还包着单选圆点与库存标签，
+   直接对整格加删除线会把标签一起划掉。 */
+.desktop-machine-table-row.is-sold-out {
+  cursor: not-allowed;
+
+  &:hover {
+    background: $bg-color-card;
+  }
+
+  .machine-spec-cell:not(.machine-spec-cell--name),
+  .machine-spec-name {
+    color: $text-color-placeholder;
+    text-decoration: line-through;
+  }
+
+  .machine-spec-cell--name {
+    color: $text-color-placeholder;
+  }
+
+  .machine-spec-radio {
+    border-color: $border-color;
+  }
+}
+
+.machine-spec-cell--processor {
+  color: $text-color-primary;
+  font-weight: 600;
+}
+
+/* 价格列：价格橙 + 等宽数字，右对齐 */
+.machine-spec-cell--price {
+  color: $color-price;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===== 操作系统：卡片网格，选中为品牌色描边 + 内环 ===== */
+.os-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* 配置块内的单行控件（系统盘、数据盘这类只有一个取值的配置项） */
+/* 块内子行：左侧小组标签 + 右侧控件，与参考站的「系统 / 版本」两级一致 */
+.qj-subrow {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.qj-sublabel {
+  font-size: 13px;
+  color: $text-color-secondary;
+  line-height: 42px;
+  white-space: nowrap;
+}
+
+// 子行里的数量选择器自带「标签 + 数值 + 滑杆」三行，这里只保留数值与滑杆
+.qj-subrow :deep(.mrange-label) {
+  display: none;
+}
+
+.os-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+}
+
+.os-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid $border-color;
+  border-radius: 4px;
+  background: $bg-color-card;
+  transition:
+    border-color $motion-fast ease,
+    background-color $motion-fast ease;
+  text-align: left;
+
+  &:hover {
+    border-color: $color-primary;
+  }
+  &.active {
+    border-color: $color-primary;
+    box-shadow: inset 0 0 0 1px $color-primary;
+  }
+}
+
+/* 未选中：整卡灰化（图标去色 + 次级色文字 + 更浅的描边与底色），
+   只留系统名，不显示版本占位框；悬停时恢复可点提示 */
+.os-card:not(.active) {
+  border-color: $divider-color;
+  background: $bg-color-soft;
+  color: $text-color-secondary;
+
+  .os-label-name {
+    color: $text-color-secondary;
+    font-weight: 500;
+  }
+
+  .os-logo-img {
+    filter: grayscale(1);
+    opacity: 0.55;
+  }
+
+  &:hover {
+    border-color: $color-primary;
+    background: $bg-color-card;
+
+    .os-logo-img {
+      filter: none;
+      opacity: 1;
     }
-    .item-abbr {
-      background: $color-primary;
-      color: $text-color-inverse;
-    }
-    .item-count {
-      background: $color-primary;
-      color: $text-color-inverse;
+
+    .os-label-name {
+      color: $text-color-primary;
     }
   }
 }
 
-.item-abbr {
-  flex-shrink: 0;
-  width: 32px;
-  height: 22px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: $font-size-sm;
-  font-weight: 700;
-  border-radius: 2px;
-  background: $bg-color-soft;
-  color: $text-color-secondary;
-  letter-spacing: 0.02em;
-  transition:
-    background-color $motion-fast ease,
-    color $motion-fast ease;
-}
-
-.item-body {
-  flex: 1;
-  min-width: 0;
+/* 卡片本身是容器（内层还要放版本下拉），选系统只靠这一行按钮 */
+.os-card-pick {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
-.item-name {
+/* 手机端卡内的版本下拉：占满卡片宽度，尺寸跟上卡片内边距 */
+.os-version-select {
+  width: 100%;
+}
+
+.os-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.os-logo {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.os-logo-img {
+  display: block;
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.os-label-name {
+  min-width: 0;
   font-size: 13px;
+  font-weight: 600;
   color: $text-color-primary;
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: color $motion-fast ease;
-}
-
-.item-sub {
-  font-size: $font-size-sm;
-  color: $text-color-placeholder;
   white-space: nowrap;
 }
 
-.item-count {
-  flex-shrink: 0;
-  min-width: 22px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
-  background: $bg-color-soft;
-  color: $text-color-secondary;
-  font-size: $font-size-sm;
-  font-weight: 600;
-  display: inline-flex;
+.os-card-ver {
+  font-size: 12px;
+  color: $text-color-placeholder;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.os-card.active .os-card-ver {
+  color: $color-primary;
+}
+
+.os-placeholder {
+  color: $text-color-placeholder;
+}
+
+.os-check-mark {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
   align-items: center;
   justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: $color-primary;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.os-ver-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.os-ver-label {
+  flex-shrink: 0;
+  font-size: 13px;
+  color: $text-color-secondary;
+}
+
+.os-ver-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ver-btn {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid $border-color;
+  border-radius: 4px;
+  background: $bg-color-card;
+  color: $text-color-primary;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
   transition:
+    border-color $motion-fast ease,
     background-color $motion-fast ease,
     color $motion-fast ease;
+
+  &:hover {
+    border-color: $color-primary;
+    color: $color-primary;
+  }
+  &.active {
+    border-color: $color-primary;
+    background: $color-primary-soft;
+    color: $color-primary;
+    font-weight: 600;
+  }
 }
 
-/* ===== 右侧整体 ===== */
-.shop-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: flex-start;
-}
-
-/* ===== 中间主配置区 ===== */
-.shop-main {
-  flex: 1;
-  min-width: 0;
-  padding: 0 0 48px;
-}
-
-/* ===== 首屏目录加载态 ===== */
-/* 慢网下主区必须显示「正在加载」，而不是一片空白等目录接口返回 */
+/* ===== 状态块 ===== */
 .catalog-loading {
   display: flex;
   flex-direction: column;
@@ -321,22 +928,18 @@
   }
 }
 
-/* 减弱动效偏好下不转圈，只留文案（旋转动画对前庭敏感用户不友好） */
 @media (prefers-reduced-motion: reduce) {
   .catalog-loading__spinner {
     animation: none;
   }
 }
 
-/* ===== 目录空态 ===== */
-/* 文案走 TDesign 的 title 位（description 位会与 locale 的「暂无数据」标题叠成两行），插图按侧栏密度收小 */
 .catalog-empty {
   :deep(.t-empty__image) {
     font-size: 56px;
   }
 }
 
-/* ===== 页面加载失败态 ===== */
 .catalog-error {
   padding: 48px 20px;
   text-align: center;
@@ -357,9 +960,7 @@
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
-  transition:
-    background-color $motion-fast ease,
-    transform $motion-fast ease;
+  transition: background-color $motion-fast ease;
 
   &:hover {
     background: $color-primary-hover;
@@ -367,22 +968,398 @@
 
   &:active {
     background: $color-primary-active;
-    transform: scale(0.98);
   }
 
-  // 重试期间禁用，避免连点重复打聚合接口
   &:disabled {
     opacity: 0.7;
     cursor: not-allowed;
-    transform: none;
   }
 }
 
-/* ===== 报价失败提示（桌面合计区 + 移动吸底栏共用） ===== */
-.cost-quote-error {
-  color: $color-danger-text;
+/* ===== 费用合计条 =====
+   桌面：sticky 在视口底部，横向排布（合计在左、动作在右），上边一条细线。
+   手机：同一份模板改为吸底覆盖层。 */
+.allocation-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  background: $bg-color-card;
+  border-top: 1px solid var(--www-hairline, #e5e6eb);
+  margin: 0 -20px;
+  padding: 0 20px;
+}
+
+.allocation-footer-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 14px 20px;
+}
+
+/* 购买要求：左侧状态线的行内提示，保留 alert 语义，不铺整块暖底。
+   它排在最前，与下方的合计行各占一行。 */
+.purchase-requirements-alert {
+  margin: 0 0 6px;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid $color-warning;
+  border-radius: 0;
+  background: transparent;
+  color: $color-warning-text;
+  font-size: 12px;
+  line-height: 1.6;
+
+  :deep(.t-alert__icon) {
+    display: none;
+  }
+
+  :deep(.t-alert__title) {
+    color: $color-warning-text;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.6;
+  }
+}
+
+/* 合计条左侧金额区：标签 + 大号价格橙金额 + 周期，共省金额另起一行、
+   对齐金额的左缘（参考站「配置费用 ¥802.14 / 共省 ¥265.86」的版式）。
+   两行用 grid 定位，共省固定从金额那一列开始，金额位数变化时不会错位。 */
+.allocation-footer-main {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  align-items: baseline;
+  justify-content: start;
+  column-gap: 10px;
+  row-gap: 2px;
+  min-width: 0;
+}
+
+.allocation-footer-label {
+  color: $text-color-secondary;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.allocation-footer-price {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  color: $color-price;
+}
+
+/* 金额排版：符号小一号、数字等宽，报价刷新时整块不抽动 */
+.allocation-footer-symbol {
+  font-size: $font-price-symbol;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.allocation-footer-num {
+  font-size: $font-price-lg;
+  font-weight: 600;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.allocation-footer-cycle {
+  color: $text-color-secondary;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* 共省：从金额列起，跟在大号金额正下方 */
+.allocation-footer-saved {
+  grid-column: 2 / -1;
+  color: $color-success-text;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+/* 右侧动作区：优惠券 / 当前配置 / 主按钮同一行，窄屏才换行 */
+.allocation-footer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* ===== 「当前配置」气泡弹窗 =====
+   以按钮为锚点向上浮起，覆盖在页面之上、不参与布局（点开不推动任何区块）。
+   内部是表格式「计费项 / 价格」：折扣行带橙色折标与划线原价，
+   与参考站的配置费用气泡同构。 */
+.allocation-footer-config {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.cost-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100vw - 32px));
+  // 配置项逐行列出后条数不少：封顶在视口内，内容在气泡里滚动，
+  // 不把标题/表头顶出屏幕，也不让小三角被 overflow 裁掉（滚动在子层）
+  max-height: min(70vh, 620px);
+  border: 1px solid $border-color;
+  border-radius: $btn-border-radius-lg;
+  background: $bg-color-card;
+  box-shadow: $shadow-md;
+  text-align: left;
+}
+
+.cost-popover__scroll {
+  min-height: 0;
+  padding: 16px 16px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 指向按钮的小三角：与气泡同色实心，只描外侧两条边 */
+.cost-popover__arrow {
+  position: absolute;
+  right: 30px;
+  bottom: -5px;
+  width: 8px;
+  height: 8px;
+  border-right: 1px solid $border-color;
+  border-bottom: 1px solid $border-color;
+  background: $bg-color-card;
+  transform: rotate(45deg);
+}
+
+.cost-popover__title {
+  margin: 0 0 10px;
+  color: $text-color-heading;
   font-size: 14px;
   font-weight: 600;
+  line-height: 1.4;
+}
+
+.cost-popover__head,
+.cost-popover__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px;
+}
+
+.cost-popover__head {
+  height: 32px;
+  border-radius: 2px;
+  background: $bg-color-muted;
+  color: $text-color-secondary;
+  font-size: 12px;
+  line-height: 1;
+
+  span:last-child {
+    text-align: right;
+  }
+}
+
+.cost-popover__row {
+  min-height: 38px;
+  padding: 8px 10px;
+  border-bottom: 1px solid $divider-color;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cost-popover__label {
+  min-width: 0;
+  color: $text-color-primary;
+  overflow-wrap: anywhere;
+}
+
+/* 配置项取值：跟在标签后的次级色小字，避免只看到「CPU ¥0.00」不知选了什么 */
+.cost-popover__detail {
+  margin-left: 6px;
+  color: $text-color-secondary;
+  font-size: 12px;
+}
+
+.cost-popover__price {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+/* 金额列等宽：报价刷新时数字不左右抽动 */
+.cost-popover__amount {
+  color: $text-color-primary;
+  font-variant-numeric: tabular-nums;
+}
+
+.cost-popover__amount.is-discount {
+  color: $color-success-text;
+  font-weight: 600;
+}
+
+/* 折标：橙色细描边小标签（7.3折），与价格橙同一语义 */
+.cost-popover__tag {
+  padding: 0 4px;
+  border: 1px solid $color-price;
+  border-radius: 2px;
+  color: $color-price;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.cost-popover__origin {
+  color: $text-color-placeholder;
+  font-size: 12px;
+  text-decoration: line-through;
+}
+
+.cost-popover__row--total {
+  border-bottom: 0;
+  padding-bottom: 4px;
+
+  .cost-popover__label {
+    color: $text-color-secondary;
+    font-size: 12px;
+  }
+}
+
+.cost-popover__amount--total {
+  color: $color-price;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.cost-popover__saved {
+  margin: 0;
+  padding: 0 10px 4px;
+  color: $color-success-text;
+  font-size: 12px;
+  text-align: right;
+}
+
+.cost-popover__note {
+  margin: 8px 0 0;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid $color-warning;
+  color: $color-warning-text;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* 「当前配置」折叠入口：文字 + 箭头，展开时箭头翻转 */
+.allocation-footer-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 8px 4px;
+  border: 0;
+  background: transparent;
+  color: $color-primary;
+  font-size: 13px;
+  cursor: pointer;
+  transition: color $motion-fast ease;
+
+  &:hover {
+    color: $color-primary-hover;
+  }
+}
+
+.allocation-footer-toggle__icon {
+  font-size: 12px;
+  transition: transform $motion-base ease;
+}
+
+/* 展开时箭头向上（对齐参考站：向上=已展开、再点收起） */
+.allocation-footer-toggle[aria-expanded="true"] .allocation-footer-toggle__icon {
+  transform: rotate(180deg);
+}
+
+/* 合计条上的优惠券入口：桌面是下拉，手机/平板是「使用优惠券」按钮（模板按
+   isMobile 二选一渲染，这里只负责宽度）。 */
+.allocation-footer-coupon {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  width: 200px;
+}
+
+@media (max-width: $breakpoint-nav) {
+  .allocation-footer-coupon {
+    width: auto;
+  }
+}
+
+.allocation-footer-coupon-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid $border-color;
+  border-radius: 4px;
+  background: transparent;
+  color: $text-color-secondary;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color $motion-fast ease,
+    color $motion-fast ease;
+
+  &:hover {
+    border-color: $color-primary;
+    color: $color-primary;
+  }
+}
+
+.allocation-footer-coupon-icon {
+  font-size: 14px;
+}
+
+/* 购买主按钮：价格橙实心，与参考站「加入购物车」一致 */
+.allocation-footer-action {
+  flex: 0 0 auto;
+  min-width: 148px;
+  height: 48px;
+  padding: 0 32px;
+  border: none;
+  border-radius: 4px;
+  background: $color-price;
+  color: $text-color-inverse;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color $motion-fast ease,
+    opacity $motion-fast ease;
+
+  &:hover:not(:disabled) {
+    background: $color-price-hover;
+  }
+  &:active:not(:disabled) {
+    background: $color-price-active;
+  }
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  &.loading {
+    opacity: 0.7;
+  }
+  &.is-sold-out {
+    background: $text-color-disabled;
+  }
 }
 
 .cost-quote-retry,
@@ -406,35 +1383,15 @@
   font-weight: 600;
 }
 
-@media (max-width: $breakpoint-mobile-max) {
-  // 配置区自身仅保留常规余量；fixed 结算栏的避让由 .shop-wrap 的动态
-  // padding-bottom（--allocation-footer-height 联动）承担，避免 footer 增高时遮挡配置区
-  .shop-main {
-    padding-bottom: 28px;
-  }
-
-  .config-area > :last-child {
-    padding-bottom: 20px;
-  }
-}
-
+/* ===== 移动端选择行 ===== */
 .mobile-picker-row {
-  padding: 16px 14px;
-  border-bottom: 1px solid $divider-color;
-
-  .config-block-title {
-    margin-bottom: 12px;
-  }
+  padding: 0;
 }
 
 .mobile-picker-row--duo {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
-
-  .config-block-title {
-    margin-bottom: 8px;
-  }
 }
 
 .mobile-picker-col {
@@ -443,22 +1400,19 @@
 
 .mobile-picker-trigger {
   width: 100%;
-  min-height: 56px;
-  padding: 0 16px;
-  border: 1px solid $divider-color;
-  border-radius: 4px;
-  background: $bg-color-card;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: $text-color-primary;
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
-  transition:
-    border-color $motion-fast ease,
-    color $motion-fast ease;
   text-align: left;
 
   span {
@@ -468,1634 +1422,64 @@
     white-space: nowrap;
   }
 
-  &:hover {
-    border-color: $color-primary;
-    color: $color-primary;
-  }
-}
-
-.spec-note-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.spec-note-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.spec-note-trigger {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border: 1px solid rgba($color-primary, 0.38);
-  border-radius: 50%;
-  box-sizing: border-box;
-  background: rgba($color-primary, 0.08);
-  color: $color-primary;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1;
-  opacity: 0.96;
-  flex-shrink: 0;
-  cursor: inherit;
-  transition:
-    opacity $motion-fast ease,
-    background-color $motion-fast ease,
-    border-color $motion-fast ease;
-
-  // 扩大触控热区至 36px，视觉不变
-  &::after {
-    content: "";
-    position: absolute;
-    inset: -9px;
-  }
-
-  &:hover {
-    opacity: 1;
-    border-color: rgba($color-primary, 0.65);
-    background: rgba($color-primary, 0.14);
-  }
-}
-
-.spec-note-content {
-  max-width: 280px;
-  color: $text-color-primary;
-  font-size: 12px;
-  line-height: 1.65;
-  white-space: pre-line;
-  word-break: break-word;
-}
-
-// 说明气泡的宽度上限改由组件的 overlayInnerStyle 下发：弹层被 Teleport 到 body，
-// scoped 选择器（含 :deep）都拿不到弹层根节点，写在这里不会命中。
-
-.mobile-picker-trigger .spec-note-inline--picker {
-  flex: 1;
-}
-
-.mobile-child-tabs {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding-top: 10px;
-  margin-top: 2px;
-  border-top: 1px solid rgba($divider-color, 0.8);
-  scrollbar-width: none;
-
-  &::-webkit-scrollbar {
-    display: none;
-  }
-}
-
-.mobile-child-tab {
-  flex-shrink: 0;
-  height: 32px;
-  padding: 0 14px;
-  border: 1px solid $border-color;
-  border-radius: 4px;
-  background: $bg-color-card;
-  color: $text-color-secondary;
-  font-size: 12px;
-  cursor: pointer;
-  transition:
-    border-color $motion-fast ease,
-    background-color $motion-fast ease,
-    color $motion-fast ease;
-  white-space: nowrap;
-
-  &:hover {
-    border-color: $color-primary;
-    color: $color-primary;
-  }
-
-  &.active {
-    border-color: $color-primary;
-    background: $color-primary-soft;
-    color: $color-primary;
-    font-weight: 600;
-  }
-}
-
-/* 筛选 Tab 行 */
-.filter-block {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 14px 20px;
-  border-bottom: 1px solid $divider-color;
-}
-
-.filter-label {
-  flex-shrink: 0;
-  font-size: 13px;
-  color: $text-color-secondary;
-  padding-top: 5px;
-  white-space: nowrap;
-}
-
-.filter-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.catalog-tabs {
-  flex: 1;
-  min-width: 0;
-  // TDesign Tabs 默认带容器底色与底部 1px 分隔线，目录 chip 组不需要
-  background: transparent;
-
-  :deep(.t-tabs__nav-container.t-is-top::after) {
-    display: none;
-  }
-
-  // TDesign 默认 t-size-m 给条目 40px 高，目录 chip 行需要更紧凑的 30px
-  :deep(.t-tabs__nav-item.t-size-m) {
-    height: 30px;
-    margin-right: 6px;
-    color: $text-color-secondary;
-    font-size: 13px;
-    line-height: 28px;
-  }
-
-  // chip 的边框/底色/内边距挂在 TDesign 的内层 wrapper 上
-  :deep(.t-tabs__nav-item-wrapper) {
-    height: 28px;
-    margin: 0;
-    padding: 0 16px;
-    border: 1px solid $border-color;
-    border-radius: 4px;
-    background: $bg-color-card;
-    transition:
-      border-color $motion-fast ease,
-      background-color $motion-fast ease,
-      color $motion-fast ease;
-  }
-
-  :deep(.t-tabs__nav-item:not(.t-is-disabled):not(.t-is-active):hover) {
-    color: $color-primary;
-  }
-
-  :deep(
-    .t-tabs__nav-item:not(.t-is-disabled):not(.t-is-active):hover
-      .t-tabs__nav-item-wrapper
-  ) {
-    background: $bg-color-card;
-  }
-
-  :deep(.t-tabs__nav-item.t-is-active) {
-    color: $color-primary;
-    font-weight: 600;
-    text-shadow: none;
-  }
-
-  :deep(.t-tabs__nav-item.t-is-active .t-tabs__nav-item-wrapper) {
-    border-color: $color-primary;
-    background: $color-primary-soft;
-  }
-
-  :deep(.t-tabs__bar) {
-    display: none;
-  }
-
-  // :list 驱动时 TDesign 会为每个条目渲染一个空面板（es/tabs/tabs.mjs renderContent 的
-  // list 分支直接 map 出 TabPanel），但不会生成 __content 包裹层——那只在插槽面板分支才建，
-  // 故这里只需隐藏面板本身。
-  :deep(.t-tab-panel) {
-    display: none;
-  }
-}
-
-.catalog-tabs--child {
-  :deep(.t-tabs__nav-item.t-is-active .t-tabs__nav-item-wrapper) {
-    background: $bg-color-card;
-    box-shadow: inset 0 0 0 1px $color-primary;
-  }
-}
-
-.filter-tab {
-  height: 30px;
-  padding: 0 16px;
-  border: 1px solid $border-color;
-  border-radius: 4px;
-  background: $bg-color-card;
-  color: $text-color-secondary;
-  font-size: 13px;
-  cursor: pointer;
-  transition:
-    border-color $motion-fast ease,
-    background-color $motion-fast ease,
-    color $motion-fast ease;
-  white-space: nowrap;
-
-  &:hover {
-    border-color: $color-primary;
-    color: $color-primary;
-  }
-  &.active {
-    border-color: $color-primary;
-    background: $color-primary-soft;
-    color: $color-primary;
-    font-weight: 600;
-  }
-}
-
-/* 子商品 Tab */
-.product-tab-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 14px 20px;
-  border-bottom: 1px solid $divider-color;
-  background: $bg-color-soft;
-}
-
-.product-tab {
-  height: 34px;
-  padding: 0 20px;
-  border: 1px solid $border-color;
-  border-radius: 4px;
-  background: $bg-color-card;
-  color: $text-color-primary;
-  font-size: 13px;
-  cursor: pointer;
-  transition:
-    border-color $motion-fast ease,
-    background-color $motion-fast ease,
-    color $motion-fast ease;
-  white-space: nowrap;
-
-  &:hover {
-    border-color: $color-primary;
-    color: $color-primary;
-  }
-  &.active {
-    border-color: $color-primary;
-    background: $color-primary-soft;
-    color: $color-primary;
-    font-weight: 600;
-  }
-}
-
-/* ===== 配置区域 ===== */
-.config-area {
-  display: flex;
-  flex-direction: column;
-}
-
-.product-intro-card {
-  padding: 18px 20px;
-  border-bottom: 1px solid $divider-color;
-  background: $bg-color-card;
-
-  .config-block-title {
-    margin-bottom: 10px;
-  }
-
-  p {
-    margin: 0;
-    color: $text-color-secondary;
-    font-size: 13px;
-    line-height: 1.8;
-  }
-}
-
-.config-block {
-  padding: 18px 20px;
-  border-bottom: 1px solid $divider-color;
-}
-
-.config-block-title {
-  display: flex;
-  align-items: center;
-  font-size: 14px;
-  font-weight: 700;
-  color: $text-color-primary;
-  margin-bottom: 16px;
-
-  &::before {
-    content: "";
-    display: inline-block;
-    width: 3px;
-    height: 14px;
-    background: $color-primary;
-    border-radius: 2px;
-    margin-right: 8px;
-    flex-shrink: 0;
-  }
-}
-
-/* 选项按钮 */
-.opt-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.opt-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 34px;
-  padding: 0 16px;
-  border: 1px solid $border-color;
-  border-radius: 4px;
-  background: $bg-color-card;
-  color: $text-color-primary;
-  font-size: 13px;
-  cursor: pointer;
-  transition:
-    border-color $motion-fast ease,
-    background-color $motion-fast ease,
-    color $motion-fast ease;
-  white-space: nowrap;
-
-  &:hover {
-    border-color: $color-primary;
-    color: $color-primary;
-  }
-  &.active {
-    border-color: $color-primary;
-    background: $color-primary-soft;
-    color: $color-primary;
-    font-weight: 600;
-  }
-}
-
-// 移动端配置项是购买主链路的核心触点，热区提升到 ≥40px
-@media (max-width: $breakpoint-nav) {
-  .opt-btn {
-    height: 40px;
-    padding: 0 18px;
-  }
-}
-
-/* 计费周期按钮 */
-.cycle-btn {
-  flex-direction: column;
-  align-items: center;
-  height: auto;
-  padding: 10px 20px;
-  gap: 3px;
-}
-.cycle-name {
-  font-size: 13px;
-}
-.cycle-amt {
-  font-size: 12px;
-  color: $text-color-placeholder;
-}
-.cycle-btn.active .cycle-amt {
-  color: $color-primary;
-}
-
-/* 规格行 */
-.spec-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-}
-
-.desktop-machine-spec-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.desktop-machine-os-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 0 0 14px;
-  border-bottom: 1px solid rgba($divider-color, 0.8);
-}
-
-.desktop-machine-subtitle {
-  font-size: 13px;
-  font-weight: 600;
-  color: $text-color-primary;
-}
-
-.desktop-machine-table-scroll {
-  overflow-x: auto;
-  border: 1px solid $divider-color;
-  border-bottom: 0;
-  background: $bg-color-card;
-}
-
-.desktop-machine-table {
-  width: 100%;
-}
-
-.desktop-machine-table-head,
-.desktop-machine-table-row {
-  display: grid;
-  // 实测「Intel Xeon Platinum 8269CY」需 195px 才不被省略号截断，而 vCPU/内存
-  // 只放「16 vCPU / 32 GiB」这类短文本、价格列 180px 也偏宽松。
-  // 因此把处理器列从 150px 提到 210px，vCPU/内存各收窄到 84px、价格收到 150px，
-  // 总宽不变（950px 起）：既让处理器全名可读，又不至于让整表更容易横向滚动。
-  grid-template-columns: minmax(220px, 1.7fr) 84px 84px minmax(
-      210px,
-      1.2fr
-    ) minmax(130px, 0.9fr) minmax(150px, 1fr);
-  align-items: center;
-  min-width: 900px;
-}
-
-.desktop-machine-table-head {
-  min-height: 38px;
-  background: $bg-color-soft;
-  border-bottom: 1px solid $divider-color;
-  color: $text-color-primary;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.desktop-machine-table-row {
-  width: 100%;
-  min-height: 62px;
-  padding: 0;
-  border: 0;
-  border-bottom: 1px solid $divider-color;
-  background: $bg-color-card;
-  color: $text-color-primary;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-  transition: background $motion-fast ease;
-
-  &:hover {
-    background: rgba($color-primary, 0.035);
-  }
-
-  &.active {
-    background: rgba($color-primary, 0.06);
-  }
-}
-
-// 数值列（vCPU/内存/频率/价格）右对齐，与移动端费用表口径一致；
-// 名称列与处理器列保持左对齐并在下方单独覆盖
-.machine-spec-cell {
-  min-width: 0;
-  padding: 0 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: right;
-}
-
-.machine-spec-cell--name,
-.machine-spec-cell--processor {
-  text-align: left;
-}
-
-.machine-spec-cell--sortable {
-  display: inline-flex;
-  align-items: center;
-  // 数值列与表体一样右对齐：inline-flex 默认 flex-start，会把「标签 + 排序图标」
-  // 顶在单元格左端，而表体数字右对齐，两者基线对不上（截图里 vCPU 文字在左、
-  // 图标飘在右侧）。价格列同样右对齐，尾部左留白由 padding 统一承担。
-  justify-content: flex-end;
-  gap: 4px;
-}
-
-.machine-spec-sort-controls {
-  display: inline-flex;
-  flex-direction: column;
-  gap: 0;
-  flex-shrink: 0;
-  // 单个箭头按钮的命中区延伸到 20×14，但视觉上两枚箭头要靠得很近才像一个
-  // 排序整体；这里用负 margin 抵消按钮内的空白行高，避免中间裂开一条缝。
-  margin: -2px 0;
-}
-
-.machine-spec-sort-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  // 视觉仍是 12px 图标，但可点区域 20×15：单个箭头全高 28px 会把
-  // 38px 表头行撑到 50px，且两个箭头上下叠放过于松散。
-  width: 20px;
-  height: 15px;
-  padding: 0;
-  border: 0;
-  border-radius: 2px;
-  background: transparent;
-  color: $text-color-placeholder;
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-  transition:
-    color $motion-fast ease,
-    background $motion-fast ease;
-
-  &:hover {
-    color: $color-primary;
-    background: rgba($color-primary, 0.08);
-  }
-
-  &.active {
-    color: $color-primary;
-  }
-}
-
-.machine-spec-cell--name {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding-left: 22px;
-}
-
-.machine-spec-radio {
-  width: 16px;
-  height: 16px;
-  border: 1px solid $border-color;
-  border-radius: 50%;
-  background: $bg-color-card;
-  flex-shrink: 0;
-}
-
-.desktop-machine-table-row.active .machine-spec-radio {
-  border-color: $color-primary;
-  box-shadow: inset 0 0 0 4px $bg-color-card;
-  background: $color-primary;
-}
-
-.machine-spec-name {
-  display: inline-block;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.machine-spec-name-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  flex: 0 1 auto;
-}
-
-.desktop-machine-table-row.active .spec-note-trigger {
-  color: $color-primary;
-  opacity: 1;
-}
-
-.machine-spec-cell--processor {
-  color: $color-primary;
-  font-weight: 700;
-}
-
-.machine-spec-cell--price {
-  color: $text-color-primary;
-  font-weight: 600;
-}
-
-.desktop-machine-extra-list {
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid rgba($divider-color, 0.8);
-}
-
-.spec-row--desktop-extra {
-  padding-top: 14px;
-}
-
-.spec-row {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 12px 0;
-  border-bottom: 1px solid rgba($divider-color, 0.6);
-
-  &:last-child {
-    border-bottom: none;
-  }
-}
-
-.spec-label {
-  flex-shrink: 0;
-  width: 64px;
-  font-size: 13px;
-  color: $text-color-secondary;
-}
-
-.spec-fixed {
-  display: inline-flex;
-  align-items: center;
-  height: 34px;
-  padding: 0 16px;
-  border: 1px solid $color-primary;
-  border-radius: 4px;
-  background: $color-primary-soft;
-  color: $color-primary;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.mobile-config-select-row {
-  width: 100%;
-  min-height: 46px;
-  padding: 0;
-  border: 0;
-  border-bottom: 1px solid rgba($divider-color, 0.9);
-  border-radius: 0;
-  background: $bg-color-card;
-  color: $text-color-primary;
-  display: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  font-size: 14px;
-  line-height: 1.4;
-  cursor: pointer;
-  text-align: left;
-
-  &:last-child {
-    border-bottom: none;
-  }
-}
-
-.mobile-config-select-label {
-  min-width: 0;
-  color: $text-color-primary;
-  font-weight: 500;
-}
-
-.mobile-config-select-value {
-  min-width: 0;
-  max-width: 62%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  color: $text-color-primary;
-  font-weight: 500;
-  text-align: right;
-
   svg {
     flex-shrink: 0;
-    // 原 #b8bec8 图形对比 1.87:1 不达 3:1，加深为次文本色
     color: $text-color-secondary;
   }
-}
-
-/* ===== 操作系统 ===== */
-.os-section {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.os-cards {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.os-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  width: 170px;
-  padding: 14px 16px;
-  border: 1px solid $border-color;
-  border-radius: 4px;
-  background: $bg-color-card;
-  cursor: pointer;
-  transition:
-    border-color $motion-fast ease,
-    background-color $motion-fast ease;
-  position: relative;
-  text-align: left;
 
   &:hover {
-    border-color: $color-primary;
-  }
-  &.active {
-    border-color: $color-primary;
-    background: $color-primary-soft;
-  }
-}
-
-.os-card-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.os-logo {
-  font-size: 20px;
-  line-height: 1;
-}
-
-.os-logo-img {
-  display: block;
-  width: 28px;
-  height: 28px;
-  object-fit: contain;
-  flex-shrink: 0;
-}
-
-.os-label-name {
-  font-size: 14px;
-  font-weight: 600;
-  color: $text-color-primary;
-}
-
-.os-card-ver {
-  font-size: 12px;
-  color: $text-color-placeholder;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.os-placeholder {
-  color: $text-color-placeholder;
-}
-
-.os-check-mark {
-  position: absolute;
-  top: 8px;
-  right: 10px;
-  width: 16px;
-  height: 16px;
-  background: $color-primary;
-  color: $text-color-inverse;
-  border-radius: 2px;
-  font-size: 10px;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.os-ver-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.os-ver-label {
-  flex-shrink: 0;
-  font-size: 13px;
-  color: $text-color-secondary;
-}
-
-.os-ver-btns {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.ver-btn {
-  height: 36px;
-  padding: 0 14px;
-  border: 1px solid $border-color;
-  border-radius: 4px;
-  background: $bg-color-card;
-  color: $text-color-primary;
-  font-size: 12px;
-  cursor: pointer;
-  transition:
-    border-color $motion-fast ease,
-    background-color $motion-fast ease,
-    color $motion-fast ease;
-  white-space: nowrap;
-
-  &:hover {
-    border-color: $color-primary;
     color: $color-primary;
-  }
-  &.active {
-    border-color: $color-primary;
-    background: $color-primary-soft;
-    color: $color-primary;
-    font-weight: 600;
-  }
-}
 
-/* ===== 右侧费用摘要 ===== */
-.shop-cost {
-  width: 280px;
-  flex-shrink: 0;
-  border-left: 1px solid $divider-color;
-  background: $bg-color-card;
-  position: sticky;
-  top: $navbar-height;
-  height: calc(100vh - $navbar-height);
-  height: calc(100dvh - $navbar-height);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-}
-
-// 明细滚动层：仅此层参与内部滚动，高度受面板高度钳制
-.shop-cost-scroll {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 18px 16px 4px;
-  display: flex;
-  flex-direction: column;
-}
-
-// 优先层：结算条游离于滚动层之外并覆盖其上，
-// 明细滚到结算条下方时被整层白底盖住，任何缩放/内容长度下按钮都在面板内
-.shop-cost-foot {
-  position: relative;
-  z-index: 1;
-  flex: none;
-  padding: 0 16px 16px;
-  background: $bg-color-card;
-}
-
-.cost-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-
-.cost-title {
-  font-size: 15px;
-  font-weight: 700;
-  color: $text-color-primary;
-}
-
-.stock-badge {
-  font-size: 12px;
-  font-weight: 600;
-  padding: 2px 10px;
-  border-radius: 2px;
-
-  // 浅底标签文字用深色变体，保证 12px 小字满足 WCAG AA（≥4.5:1）
-  &.ok {
-    background: $color-success-soft;
-    color: $color-success-text;
-  }
-  &.warn {
-    background: $color-warning-soft;
-    color: $color-warning-text;
-  }
-  &.empty {
-    background: $color-danger-soft;
-    color: $color-danger-text;
-  }
-  &.sync {
-    background: $color-primary-soft;
-    color: $color-primary;
-  }
-}
-
-.stock-info {
-  padding: 10px 12px;
-  background: $color-success-soft;
-  border-radius: 2px;
-  margin-bottom: 4px;
-}
-
-.stock-main {
-  font-size: 13px;
-  color: $text-color-secondary;
-  strong {
-    font-size: 14px;
-    font-weight: 700;
-    color: $color-success-text;
-  }
-}
-
-.stock-hint {
-  font-size: 12px;
-  color: $text-color-placeholder;
-  margin-top: 4px;
-}
-
-// TDesign 提示条默认内边距 16/24、warning 底色为品牌暖橙，
-// 在本站 280px 侧栏里过于厚重，这里收回到站点既有的紧凑密度与柔和底色
-.purchase-requirements-alert {
-  margin: 12px 0;
-  padding: 8px 12px;
-  border-radius: 2px;
-  background: $color-warning-soft;
-  color: $color-warning-text;
-  font-size: 12px;
-  line-height: 1.6;
-
-  :deep(.t-alert__icon) {
-    color: $color-warning;
-    font-size: 14px;
-  }
-
-  /* 文案走 #title 槽位渲染在 .t-alert__title 里（与商品详情页一致，迁移前同样是标题位），
-     它自带 color: var(--td-text-color-primary) 与 600 字重，会盖掉根节点的 color；
-     站点要的紧凑警示色必须显式下发到这一层，否则根节点的 color 是死声明。 */
-  :deep(.t-alert__title) {
-    color: $color-warning-text;
-    font-size: 12px;
-    font-weight: 500;
-    line-height: 1.6;
-  }
-}
-
-.cost-divider {
-  height: 1px;
-  background: $divider-color;
-  margin: 12px 0;
-}
-
-.cost-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  flex: 1;
-}
-
-.cost-detail--loading,
-.cost-breakdown--loading,
-.cost-total--loading {
-  position: relative;
-
-  &::after {
-    content: "";
-    position: absolute;
-    inset: -4px -6px;
-    border-radius: 8px;
-    background: linear-gradient(
-      90deg,
-      rgba($bg-color-card, 0) 0%,
-      rgba($color-primary, 0.08) 35%,
-      rgba($bg-color-card, 0.45) 50%,
-      rgba($color-primary, 0.08) 65%,
-      rgba($bg-color-card, 0) 100%
-    );
-    background-size: 220% 100%;
-    pointer-events: none;
-    animation: costLoadingSweep 1.35s linear infinite;
-  }
-}
-
-.cost-breakdown {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.cost-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  font-size: 13px;
-  gap: 8px;
-
-  > span:first-child {
-    color: $text-color-secondary;
-    flex-shrink: 0;
-  }
-  > span:last-child {
-    color: $text-color-primary;
-    font-weight: 500;
-    text-align: right;
-    word-break: break-all;
-  }
-}
-
-.cost-item--extra {
-  > span:first-child {
-    color: $text-color-placeholder;
-    font-size: 12px;
-  }
-
-  > span:last-child {
-    color: $color-warning-text;
-    font-size: 12px;
-  }
-}
-
-.cost-item--discount {
-  > span:first-child {
-    color: $color-success-text;
-    font-size: 12px;
-    font-weight: 600;
-  }
-
-  > span:last-child {
-    color: $color-success-text;
-    font-size: 13px;
-    font-weight: 700;
-  }
-}
-
-.coupon-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.coupon-panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.coupon-panel-title {
-  font-size: 13px;
-  font-weight: 700;
-  color: $text-color-primary;
-}
-
-.coupon-clear-btn {
-  border: none;
-  background: none;
-  padding: 8px 0;
-  color: $color-danger-text;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.coupon-panel-form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-}
-
-.coupon-panel-tip {
-  padding: 10px 12px;
-  border-radius: 2px;
-  background: $color-success-soft;
-  color: $color-success-text;
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.coupon-panel-tip--muted {
-  background: $bg-color-soft;
-  color: $text-color-secondary;
-}
-
-.cost-total {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 14px 0 16px;
-  border-top: 1px solid $divider-color;
-  margin-top: 8px;
-}
-
-.cost-total-label {
-  font-size: 13px;
-  color: $text-color-secondary;
-}
-
-.cost-price-wrap {
-  display: flex;
-  align-items: baseline;
-  gap: 1px;
-}
-
-.cost-currency {
-  font-size: 14px;
-  color: $color-primary;
-  font-weight: 700;
-}
-
-.cost-amount {
-  font-size: $font-price-md;
-  font-weight: 700;
-  color: $color-primary;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-
-.cost-amount--loading {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 18px;
-  color: $text-color-placeholder;
-
-  &::after {
-    content: "";
-    width: 22px;
-    height: 8px;
-    border-radius: 999px;
-    background:
-      radial-gradient(
-          circle,
-          rgba($color-primary, 0.85) 0 2px,
-          transparent 2.4px
-        )
-        left center / 8px 8px no-repeat,
-      radial-gradient(
-          circle,
-          rgba($color-primary, 0.55) 0 2px,
-          transparent 2.4px
-        )
-        center center / 8px 8px no-repeat,
-      radial-gradient(
-          circle,
-          rgba($color-primary, 0.3) 0 2px,
-          transparent 2.4px
-        )
-        right center / 8px 8px no-repeat;
-    animation: costLoadingDots 0.95s ease-in-out infinite;
-  }
-}
-
-.cost-cycle {
-  font-size: 12px;
-  color: $text-color-placeholder;
-  margin-left: 2px;
-}
-
-.buy-btn {
-  width: 100%;
-  height: 44px;
-  border: none;
-  border-radius: $btn-border-radius-sm;
-  background: $color-primary;
-  color: $text-color-inverse;
-  font-size: 15px;
-  font-weight: 700;
-  cursor: pointer;
-  letter-spacing: 0.06em;
-  transition:
-    background-color $motion-fast ease,
-    transform $motion-fast ease;
-
-  &:hover {
-    background: $color-primary-hover;
-  }
-  &:active:not(:disabled) {
-    background: $color-primary-active;
-    transform: scale(0.985);
-  }
-  &:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-  &.loading {
-    opacity: 0.7;
-  }
-
-  &.is-sold-out {
-    background: $color-danger;
-  }
-
-  &.is-sold-out:hover {
-    background: $color-danger-text;
-  }
-}
-
-.allocation-footer {
-  display: none;
-}
-
-.allocation-footer-inner {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px 12px;
-  border-top: 1px solid $divider-color;
-  background: $bg-color-card;
-}
-
-.allocation-footer-main {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-}
-
-// 价格 + 库存/周期同属只读信息，纵向成组，避免与可点的优惠券抢同一行
-.allocation-footer-info {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.allocation-footer-summary {
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
-  min-width: 0;
-}
-
-.allocation-footer-label {
-  flex-shrink: 0;
-  font-size: 14px;
-  line-height: 1.2;
-  color: $text-color-primary;
-  font-weight: 500;
-}
-
-.allocation-footer-price {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 1px;
-  // 与配置区「当前费用」同为品牌主色：同一笔合计用两种颜色会让用户以为是两个价格
-  color: $color-primary;
-}
-
-.allocation-footer-symbol {
-  font-size: $font-price-symbol;
-  font-weight: 700;
-}
-
-.allocation-footer-num {
-  // 原 22px 与配置区 26px、移动总计 28px 三套并存，同一笔金额在三种视口下三种大小
-  font-size: $font-price-md;
-  line-height: 1.1;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.allocation-footer-discount-text {
-  min-width: 0;
-  font-size: 12px;
-  // 原 #b7bcc5 在白底上仅 1.91:1，交易关键信息必须可读
-  color: $text-color-secondary;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-
-.allocation-footer-meta {
-  display: flex;
-  flex-wrap: wrap;
-  // 与旁边的按钮/图标同基线：默认 stretch 会把 span 拉高，文字看起来掉一行
-  align-items: center;
-  gap: 10px;
-  font-size: 12px;
-  line-height: 1.4;
-  color: $text-color-secondary;
-
-  span + span {
-    position: relative;
-
-    &::before {
-      content: "";
-      position: absolute;
-      left: -6px;
-      top: 50%;
-      width: 1px;
-      height: 10px;
-      background: $border-color;
-      transform: translateY(-50%);
+    svg {
+      color: $color-primary;
     }
   }
 }
 
-.allocation-footer-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-// 辅助入口与购买按钮同行：左侧靠左排、右侧购买按钮贴右
-.allocation-footer-links {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 12px;
-}
-
-.allocation-footer-detail-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  border: none;
-  padding: 10px 0;
-  background: transparent;
-  color: $text-color-secondary;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: color $motion-fast ease;
-
-  &:hover {
-    color: $text-color-primary;
-  }
-
-  // 两个入口之间用发丝线分隔，替代下划线——下划线与右侧主按钮同屏时噪声太大
-  & + & {
-    position: relative;
-    margin-left: 4px;
-
-    &::before {
-      content: "";
-      position: absolute;
-      left: -8px;
-      top: 50%;
-      width: 1px;
-      height: 10px;
-      background: $border-color;
-      transform: translateY(-50%);
-    }
-  }
-}
-
-.allocation-footer-detail-icon {
-  font-size: 13px;
-}
-
-// 优惠券是可点的改价动作：用描边胶囊与只读信息区分，但保持次级视觉重量——
-// 实心淡蓝底在白色结算栏上过于抢眼，会盖过主按钮「立即购买」
-.allocation-footer-coupon-btn {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid $border-color;
-  border-radius: 999px;
-  background: transparent;
-  color: $text-color-secondary;
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    border-color $motion-fast ease,
-    background-color $motion-fast ease,
-    color $motion-fast ease;
-
-  &:hover {
-    border-color: $color-primary-border;
-    background: $color-primary-a08;
-    color: $color-primary;
-  }
-}
-
-.allocation-footer-coupon-icon {
-  font-size: 13px;
-}
-
-.allocation-footer-action {
-  flex: 0 0 112px;
-  height: 42px;
-  border: none;
-  border-radius: $btn-border-radius-sm;
-  background: $color-primary;
-  color: $text-color-inverse;
-  font-size: 15px;
-  font-weight: 700;
-  cursor: pointer;
-  transition:
-    background-color $motion-fast ease,
-    opacity $motion-fast ease,
-    transform $motion-fast ease;
-
-  &:hover:not(:disabled) {
-    background: $color-primary-hover;
-  }
-  &:active:not(:disabled) {
-    background: $color-primary-active;
-    transform: scale(0.985);
-  }
-  &:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-  &.loading {
-    opacity: 0.7;
-  }
-
-  &.is-sold-out {
-    background: $color-danger;
-  }
-
-  &.is-sold-out:hover:not(:disabled) {
-    background: $color-danger-text;
-  }
-}
-
-@keyframes costLoadingSweep {
-  0% {
-    background-position: 200% 0;
-  }
-
-  100% {
-    background-position: -20% 0;
-  }
-}
-
-@keyframes costLoadingDots {
-  0%,
-  100% {
-    transform: translateY(0);
-    opacity: 0.75;
-  }
-
-  50% {
-    transform: translateY(-1px);
-    opacity: 1;
-  }
-}
-
+/* ===== 移动抽屉内容 ===== */
+/* 抽屉内容左右留 16px：MobileSheet 的 .ms-body 自己不设内边距，由调用方提供 */
 .mobile-cost-sheet-body {
   flex: 1;
   overflow-y: auto;
-  padding: 0 0 18px;
-}
-
-.mobile-cost-stock {
-  margin-bottom: 12px;
-}
-
-.mobile-cost-stock-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 8px;
-}
-
-.mobile-cost-stock-label {
-  font-size: 13px;
-  font-weight: 600;
-  color: $text-color-primary;
-}
-
-.stock-info--mobile {
-  margin-bottom: 0;
+  padding: 4px 16px 18px;
 }
 
 .purchase-requirements-alert--mobile {
   margin: 0 0 12px;
 }
 
-.mobile-cost-card {
-  margin-bottom: 12px;
-  padding: 14px;
-  border: 1px solid $divider-color;
-  border-radius: 4px;
-  background: $bg-color-card;
-}
-
-.mobile-cost-card-title {
-  margin-bottom: 12px;
-  font-size: 14px;
-  font-weight: 700;
-  color: $text-color-primary;
-}
-
-.mobile-cost-table-card {
-  background: $bg-color-card;
-}
-
-.mobile-cost-table-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 14px 16px;
-  font-size: 14px;
-  color: $text-color-primary;
-
-  strong {
-    font-weight: 600;
-  }
-}
-
-.mobile-cost-table {
-  border-top: 1px solid $divider-color;
-}
-
-.mobile-cost-table-header,
-.mobile-cost-table-row,
-.mobile-cost-table-total {
-  display: grid;
-  grid-template-columns: 1.1fr 1.25fr 0.95fr;
-  gap: 12px;
-  align-items: center;
-  padding: 14px 16px;
-}
-
-.mobile-cost-table-header {
-  background: $bg-color-soft;
-  // 原 #7c8593 在 #f4f7fc 上 3.47:1 不达标，改用次文本色（5.05:1）
-  color: $text-color-secondary;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.mobile-cost-table-row {
-  border-bottom: 1px solid $divider-color;
-  font-size: 14px;
-}
-
-.mobile-cost-table-name {
-  color: $text-color-primary;
-  font-weight: 500;
-}
-
-.mobile-cost-table-detail {
-  color: $text-color-secondary;
-  word-break: break-word;
-}
-
-.mobile-cost-table-amount {
-  // 原 #8d929a 在白底上 3.13:1，金额列加深到次文本色
-  color: $text-color-secondary;
-  font-weight: 600;
-  text-align: right;
-}
-
-.mobile-cost-table-total {
-  grid-template-columns: 1fr auto;
-  border-bottom: 1px solid $divider-color;
-  font-size: 16px;
-
-  span {
-    color: $text-color-primary;
-    font-weight: 600;
-  }
-
-  strong {
-    color: $color-primary;
-    font-size: $font-price-lg;
-    line-height: 1;
-    font-variant-numeric: tabular-nums;
-  }
-}
-
-.mobile-cost-sheet-foot {
-  padding: 12px 14px calc(12px + env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid $divider-color;
-  background: rgba(255, 255, 255, 0.98);
-}
-
-.cost-total--mobile {
-  margin-top: 0;
-  padding: 0 0 12px;
-  border-top: none;
-}
-
-.buy-btn--mobile {
-  border-radius: 4px;
-}
-
-
 .mobile-product-sheet-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 12px 0 18px;
+  padding: 0;
   overflow-y: auto;
 }
 
 .mobile-product-sheet-item {
   width: 100%;
   min-height: 48px;
-  padding: 0 18px;
+  padding: 0 2px;
   border: none;
-  border-left: 3px solid transparent;
-  background: $bg-color-card;
+  border-bottom: 1px solid $divider-color;
+  background: transparent;
   color: $text-color-primary;
   text-align: left;
   font-size: 15px;
   cursor: pointer;
-  transition:
-    background-color $motion-fast ease,
-    border-color $motion-fast ease,
-    color $motion-fast ease;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+
+  &:last-child {
+    border-bottom: none;
+  }
 
   &:hover {
     background: $bg-color-soft;
   }
 
   &.active {
-    background: $color-primary-soft;
-    border-left-color: $color-primary;
     color: $color-primary;
     font-weight: 600;
   }
@@ -2121,9 +1505,10 @@
 
 .mobile-product-sheet-price {
   flex: none;
-  color: $text-color-secondary;
+  color: $color-price;
   font-size: 13px;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .mobile-product-sheet-meta {
@@ -2133,10 +1518,6 @@
   white-space: nowrap;
 }
 
-.mobile-product-sheet-item.active .mobile-product-sheet-price {
-  color: inherit;
-}
-
 .mobile-product-sheet-item.active .mobile-product-sheet-meta {
   color: inherit;
 }
@@ -2144,11 +1525,9 @@
 .mobile-coupon-sheet-body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 16px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+  padding: 0 0 calc(18px + env(safe-area-inset-bottom, 0px));
 }
 
-// 移动端优惠券选项卡片：替代桌面下拉选择器弹层，触控目标 ≥52px
 .mobile-coupon-option {
   display: flex;
   align-items: center;
@@ -2156,26 +1535,25 @@
   gap: 12px;
   width: 100%;
   min-height: 52px;
-  padding: 12px 14px;
-  border: 1px solid $divider-color;
-  border-radius: 8px;
-  background: $bg-color-card;
+  padding: 12px 2px;
+  border: 0;
+  border-bottom: 1px solid $divider-color;
+  border-radius: 0;
+  background: transparent;
   text-align: left;
   cursor: pointer;
-  transition:
-    border-color $motion-fast ease,
-    background-color $motion-fast ease;
+  transition: color $motion-fast ease;
 
   &.is-active {
-    border-color: $color-primary;
-    background: $color-primary-a06;
+    color: $color-primary;
+    font-weight: 600;
   }
 }
 
 .mobile-coupon-option__label {
   min-width: 0;
   overflow: hidden;
-  color: $text-color-primary;
+  color: inherit;
   font-size: 14px;
   font-weight: 500;
   text-overflow: ellipsis;
@@ -2198,15 +1576,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid $color-primary-border;
-  border-radius: 8px;
-  background: $color-primary-soft;
+  padding: 12px 2px;
+  border-bottom: 1px solid $divider-color;
 }
 
 .mobile-coupon-applied__text {
   min-width: 0;
-  color: $text-color-primary;
+  color: $color-success-text;
   font-size: 12px;
   line-height: 1.6;
 }
@@ -2223,136 +1599,356 @@
 }
 
 /* ===== 响应式 ===== */
-@media (max-width: 1100px) {
-  .shop-cost {
-    width: 240px;
-  }
-}
-
 @media (max-width: $breakpoint-nav) {
   .shop-wrap {
-    flex-direction: column;
-    background: $bg-color;
-    // 避让随 fixed 结算栏实际高度联动（含 safe-area），footer 增高时不再遮挡配置区
-    padding-bottom: calc(
-      var(--allocation-footer-height, 136px) +
-        env(safe-area-inset-bottom, 0px) + 16px
-    );
+    padding: 0 14px;
+    // 吸底条本身在文档流末尾（sticky），会自己占位；这里只留底部呼吸感
+    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
   }
 
-  .shop-body {
-    flex-direction: column;
-    align-items: stretch;
-    border-radius: 4px 4px 0 0;
-    overflow: hidden;
-  }
-
-  .shop-main {
-    flex: none;
-    width: 100%;
-    padding-bottom: 28px;
-    background: $bg-color-card;
-  }
-
+  // 移动形态：区块改成「标签在上、内容在下」的单列
+  .qj-row,
   .config-block {
-    padding: 16px 14px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 14px 0;
+  }
+
+  /* 分节标题按参考站口径放大加粗：手机上是「套餐 / 系统安装 / 网络配置」这类分节标题，
+     13px 次级色当标签用会让整页缺少层次 */
+  .qj-label,
+  .config-block-title {
+    line-height: 1.4;
+    font-size: 16px;
+    font-weight: 600;
+    color: $text-color-heading;
+  }
+
+  .qj-subrow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .qj-sublabel {
+    line-height: 1.4;
+    font-size: 12px;
+  }
+
+  .config-block > .config-block-title.config-block-title {
+    grid-column: 1;
+    grid-row: auto;
+  }
+
+  .config-block > :not(.config-block-title) {
+    grid-column: 1;
+  }
+
+  /* 地区 / 可用区：手机端也是按钮网格（对齐参考站）——
+     按 3 列铺开、整块换行，不再横向滚动藏起后面的选项 */
+  .qj-chips {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .qj-chip {
+    min-width: 0;
+    height: 44px;
+    padding: 0 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .opt-btn {
+    height: 40px;
+    min-width: 64px;
+  }
+
+  /* 计费周期是「名称 + 价格」两行，被 .opt-btn 的固定 40px 压得发挤：
+     这里放回自适应高度，给上下留出内边距 */
+  .opt-btn.cycle-btn {
+    height: auto;
+    min-height: 50px;
+    padding: 8px 14px;
+    gap: 3px;
+  }
+
+  /* 单值配置的只读按钮块与选项按钮同高；不能跟着列方向拉伸成整行 */
+  .spec-row .spec-fixed {
+    height: 40px;
+    min-width: 64px;
+    align-self: flex-start;
   }
 
   .spec-row {
     flex-direction: column;
     align-items: stretch;
-    gap: 10px;
+    gap: 8px;
   }
 
   .spec-label {
     width: auto;
   }
 
-  .mobile-config-select-row {
-    display: flex;
+  .spec-fixed {
+    min-height: 0;
   }
 
-  .mobile-config-select-value {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-
-    svg {
-      margin-right: -2px;
-    }
+  /* ===== 手机端套餐：横向表格 → 卡片列表（对齐参考站） =====
+     参考站手机端没有列头与横向滚动：每个规格是一张独立卡片——
+     第一行「单选 + 规格名 + 库存标签 … 价格」，第二行规格 chip 组；
+     选中的卡片用品牌色 1px 描边。 */
+  .desktop-machine-table-scroll {
+    overflow-x: visible;
   }
 
-  .shop-cost {
+  .desktop-machine-table {
+    min-width: 0;
+  }
+
+  /* 列头是桌面排序用的，手机端没有对应操作，直接收起 */
+  .desktop-machine-table-head {
     display: none;
   }
 
-  .coupon-panel-form {
-    grid-template-columns: 1fr;
+  .desktop-machine-table-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 8px;
+    min-width: 0;
+    min-height: 0;
+    margin-bottom: 8px;
+    padding: 12px;
+    border: 1px solid $border-color;
+    border-radius: 4px;
+    background: $bg-color-card;
+
+    /* 卡片化后每张都要完整描边：抵消基础样式里「最后一行去掉下边框」的表格分隔写法 */
+    &:last-child {
+      margin-bottom: 0;
+      border-bottom: 1px solid $border-color;
+    }
+
+    &:hover {
+      background: $bg-color-card;
+    }
+
+    &.active {
+      border-color: $color-primary;
+      background: $bg-color-card;
+    }
+
+    &.is-sold-out {
+      border-color: $divider-color;
+    }
   }
 
+  .machine-spec-cell {
+    padding: 0;
+    overflow: visible;
+    text-align: left;
+  }
+
+  .machine-spec-cell--name {
+    flex: 1 1 auto;
+    order: 0;
+    padding-left: 0;
+  }
+
+  .machine-spec-cell--price {
+    flex: 0 0 auto;
+    order: 1;
+    color: $color-price;
+    font-size: 15px;
+    font-weight: 600;
+    text-align: right;
+  }
+
+  /* 处理器型号在手机上属于噪音：卡片里只留 vCPU / 内存 / 主频 */
+  .machine-spec-cell--processor {
+    display: none;
+  }
+
+  /* 规格明细整组占一行（卡片第二行）：纯文字，不再套 chip 容器 */
+  .machine-spec-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 12px;
+    row-gap: 4px;
+    flex: 1 0 100%;
+    order: 2;
+  }
+
+  /* 手机端卡片是两行内容、更高，右下角立体图标放大一档才像装饰 */
+  .machine-spec-stock-orb {
+    --orb-size: 78px;
+    --orb-cube: 32px;
+
+    right: -14px;
+    bottom: -18px;
+    opacity: 0.62;
+  }
+
+  /* 图例在手机端左对齐，跟卡片左缘对齐 */
+  .machine-spec-legend {
+    justify-content: flex-start;
+    margin-bottom: 10px;
+  }
+
+  .machine-spec-cell--cpu,
+  .machine-spec-cell--memory,
+  .machine-spec-cell--freq {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: $text-color-secondary;
+    font-size: 12px;
+    line-height: 18px;
+    white-space: nowrap;
+  }
+
+  /* 当前所选摘要已下线（保留样式位置给后续需要时的分段注释） */
+
+  /* 产品说明：徽标缩小、文案用小字，避免徽标把正文挤成细条 */
+  .config-notice {
+    gap: 10px;
+    padding-right: 12px;
+  }
+
+  .config-notice__badge {
+    padding: 4px 12px 4px 8px;
+
+    &::after {
+      right: -7px;
+      width: 14px;
+    }
+
+    strong {
+      font-size: 14px;
+    }
+  }
+
+  .config-notice__copy {
+    font-size: 12px;
+    line-height: 1.7;
+  }
+
+  /* 系统安装：卡片两列，避免「一张卡一行」把首屏撑得很长 */
+  .os-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .os-card {
+    padding: 10px 12px;
+    /* 选中卡含版本下拉、未选中卡只有卡头：统一最小高度，四张卡栅格才齐 */
+    min-height: 74px;
+  }
+
+  /* 未选中的卡只剩卡头：同行卡片被选中卡撑高时，卡头垂直居中，别贴在顶部 */
+  .os-card:not(.active) {
+    justify-content: center;
+  }
+
+  /* 版本选择在手机端已收进系统卡片内（下拉），不再需要单独一行按钮的紧凑样式 */
+  /* 卡头右侧已经有展开箭头，绝对定位的对勾会跟它重叠：手机上只靠蓝框+下拉表达选中 */
+  .os-card .os-check-mark {
+    display: none;
+  }
+
+  // 合计条：桌面已是 sticky，手机同样用 sticky（bottom: 0 自然吸底）：
+  // 滚动中贴在视口底部，到内容末尾时停在页脚上方随页面一起滚走。
+  // 不要改成 fixed / 或在 fixed↔sticky 间切换：两种定位的滚动高度不同，
+  // 滚到页底会相互触发，页面持续闪烁。
   .allocation-footer {
-    position: relative;
+    margin: 0;
+    padding: 0;
     z-index: 30;
-    display: block;
-    min-height: calc(
-      var(--allocation-footer-height, 136px) + env(safe-area-inset-bottom, 0px)
-    );
-    margin-top: 24px;
-
-    .allocation-footer-inner {
-      position: fixed;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      z-index: 30;
-      padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-      box-shadow: 0 -8px 20px rgba(15, 23, 42, 0.08);
-    }
   }
 
-  .allocation-footer--anchored {
-    .allocation-footer-inner {
-      position: relative;
-      left: auto;
-      right: auto;
-      bottom: auto;
-      box-shadow: none;
-    }
+  /* 吸底条压成单行（参考站只有「合计 + 主按钮」）：
+     价格降一档字号，优惠券收成一个图标按钮（已用券时右上角点一个橙点） */
+  .allocation-footer-inner {
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+    gap: 8px;
+    flex-wrap: nowrap;
   }
 
-  // 结算栏内「使用优惠券」是可点动作，紧邻主按钮「立即购买」；
-  // 28px 高在触屏上容易误触主按钮，按 docs/DESIGN.md §7 补到 44px 热区
+  /* 单行布局下价格区不能被动作区挤窄：「配置费用」四个字被压成两行很难看 */
+  .allocation-footer-main {
+    flex-shrink: 0;
+  }
+
+  .allocation-footer-label,
+  .allocation-footer-cycle,
+  .allocation-footer-saved {
+    white-space: nowrap;
+  }
+
+  .allocation-footer-actions {
+    gap: 8px;
+    flex-wrap: nowrap;
+    margin-left: auto;
+  }
+
   .allocation-footer-coupon-btn {
+    position: relative;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  /* 文字标签只在桌面宽度出现；手机用图标 + aria-label 表达 */
+  .allocation-footer-coupon-text {
+    display: none;
+  }
+
+  .allocation-footer-coupon-btn.has-coupon::after {
+    content: "";
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: $color-price;
+  }
+
+  /* 主按钮同理收窄，保证 390px 一行放得下 */
+  .allocation-footer-action {
+    min-width: 112px;
     height: 44px;
-    min-height: 44px;
-    padding: 0 14px;
+    padding: 0 16px;
+  }
+
+  .allocation-footer-label {
+    font-size: 12px;
+  }
+
+  .allocation-footer-symbol {
+    font-size: 15px;
+  }
+
+  .allocation-footer-num {
+    font-size: 22px;
+  }
+
+  .allocation-footer-cycle {
+    font-size: 11px;
   }
 }
 
-.cost-item-value {
-  min-width: 0;
-}
-
-.cost-item-value .spec-note-inline--summary {
-  justify-content: flex-end;
-}
-
-// 手机形态（≤767.98px）：未选中商品时页面上没有吸底结算栏，
-// 992 档预留的 --allocation-footer-height 避让（默认 136px）会变成纯空白。
-// 只在「无结算栏」状态收回这段留白，有商品时仍按实际高度避让。
 @media (max-width: $breakpoint-mobile-max) {
-  // 桌面用 min-height 撑满首屏让左右两栏等高；手机是纵向表单流，
-  // 撑满会在空态下方留下一整屏空白，改为由内容决定高度
   .shop-wrap {
     min-height: 0;
   }
 
   .shop-wrap--no-product {
     padding-bottom: 16px;
-  }
-
-  // 同理：桌面靠 flex:1 把配置区拉到与侧栏等高，手机无侧栏时只会撑出空白
-  .shop-body {
-    flex: 0 0 auto;
   }
 }

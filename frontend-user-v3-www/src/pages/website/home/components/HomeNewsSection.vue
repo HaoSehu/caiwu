@@ -2,14 +2,15 @@
   <section class="news-section">
     <div class="container">
       <header class="news-section__head">
-        <h2 class="news-section__title">资讯动态</h2>
-        <p class="news-section__desc">
-          为您呈现行业动态、活动公告、产品发布
-          <router-link to="/notices" class="news-section__more">
-            查看更多
-            <chevron-right-icon />
-          </router-link>
-        </p>
+        <div class="news-section__head-copy">
+          <p class="news-section__kicker">NEWS</p>
+          <h2 class="news-section__title">资讯动态</h2>
+          <p class="news-section__desc">行业动态、活动公告与产品发布。</p>
+        </div>
+        <router-link to="/notices" class="news-section__more">
+          查看全部
+          <chevron-right-icon />
+        </router-link>
       </header>
 
       <div v-if="featuredNotice || newsListEntries.length" class="news-board">
@@ -19,50 +20,63 @@
           class="news-feature"
           @click="openNotice(featuredNotice)"
         >
-          <div class="news-feature__cover">
+          <div class="news-feature__copy">
+            <div class="news-feature__meta">
+              <span class="news-feature__tag">公告</span>
+              <time class="news-feature__date-text">{{
+                formatNoticeDate(
+                  featuredNotice.publish_at || featuredNotice.updated_at,
+                )
+              }}</time>
+            </div>
+            <strong class="news-feature__title">{{
+              featuredNotice.title
+            }}</strong>
+            <p class="news-feature__summary">
+              {{
+                featuredNotice.summary ||
+                featuredNotice.excerpt ||
+                "点击查看完整内容。"
+              }}
+            </p>
+            <span class="news-feature__cta">
+              阅读全文
+              <chevron-right-icon />
+            </span>
+          </div>
+
+          <div
+            class="news-feature__media"
+            :class="{ 'has-cover': featuredNotice.cover_image }"
+          >
             <img
               v-if="featuredNotice.cover_image"
+              class="news-feature__cover-img"
               :src="featuredNotice.cover_image"
               :alt="featuredNotice.title"
-              class="news-feature__cover-img"
+              width="640"
+              height="200"
               loading="lazy"
               decoding="async"
-              fetchpriority="low"
             />
-            <template v-else>
-              <span class="news-feature__cover-text">公告</span>
-              <div class="news-feature__cover-decor" aria-hidden="true"></div>
-            </template>
-          </div>
-          <div class="news-feature__body">
-            <div class="news-feature__date">
-              <strong>{{
-                formatNoticeDay(
-                  featuredNotice.publish_at || featuredNotice.updated_at,
-                )
-              }}</strong>
-              <span>{{
-                formatNoticeMonthYear(
-                  featuredNotice.publish_at || featuredNotice.updated_at,
-                )
-              }}</span>
-            </div>
-            <div class="news-feature__meta">
-              <strong class="news-feature__title">{{
-                featuredNotice.title
-              }}</strong>
-              <p class="news-feature__summary">
-                {{
-                  featuredNotice.summary ||
-                  featuredNotice.excerpt ||
-                  "资讯动态主焦点卡片展示区域，点击查看完整内容。"
-                }}
-              </p>
-            </div>
+            <img
+              v-else
+              class="news-feature__illustration"
+              src="/img/illustrations/news/updates.webp"
+              alt=""
+              width="420"
+              height="420"
+              loading="lazy"
+              decoding="async"
+            />
           </div>
         </button>
 
         <div class="news-list">
+          <div class="news-list__head">
+            <strong>最新公告</strong>
+            <span>{{ newsListEntries.length }} 条</span>
+          </div>
           <button
             v-for="item in newsListEntries"
             :key="`list-${item.id}`"
@@ -70,13 +84,11 @@
             class="news-list__item"
             @click="openNotice(item)"
           >
-            <strong class="news-list__title">{{ item.title }}</strong>
-            <div class="news-list__meta">
-              <calendar-icon aria-hidden="true" />
-              <span>{{
-                formatNoticeDate(item.publish_at || item.updated_at)
-              }}</span>
-            </div>
+            <time class="news-list__date">{{
+              formatNoticeDate(item.publish_at || item.updated_at)
+            }}</time>
+            <span class="news-list__title">{{ item.title }}</span>
+            <chevron-right-icon class="news-list__arrow" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -97,19 +109,36 @@
           :key="`promo-${promo.id}`"
           type="button"
           class="news-promo"
-          :class="`news-promo--tone-${promoIndex % 4}`"
           @click="openNotice(promo)"
         >
-          <span class="news-promo__badge">推荐</span>
-          <div class="news-promo__body">
+          <span class="news-promo__media">
+            <img
+              :src="promoImage(promoIndex)"
+              alt=""
+              width="56"
+              height="56"
+              loading="lazy"
+              decoding="async"
+            />
+          </span>
+          <img
+            class="news-promo__art"
+            :src="promoImage(promoIndex)"
+            alt=""
+            aria-hidden="true"
+            width="96"
+            height="96"
+            loading="lazy"
+            decoding="async"
+          />
+          <span class="news-promo__body">
+            <span class="news-promo__badge">推荐</span>
             <strong class="news-promo__title">{{ promo.title }}</strong>
             <p class="news-promo__desc">
               {{ promo.summary || promo.excerpt || "点击查看详细内容。" }}
             </p>
-          </div>
-          <span class="news-promo__arrow" aria-hidden="true">
-            <chevron-right-icon />
           </span>
+          <chevron-right-icon class="news-promo__arrow" aria-hidden="true" />
         </button>
       </div>
     </div>
@@ -119,7 +148,7 @@
 <script setup>
 import { computed } from "vue";
 import { useRouter } from "vue-router";
-import { CalendarIcon, ChevronRightIcon } from "tdesign-icons-vue-next";
+import { ChevronRightIcon } from "tdesign-icons-vue-next";
 
 const props = defineProps({
   notices: {
@@ -135,6 +164,17 @@ const featuredNotice = computed(() => {
     props.notices.find((n) => n.is_pinned === 1) || props.notices[0] || null
   );
 });
+
+const PROMO_IMAGES = Object.freeze([
+  "/img/illustrations/products/cloud-server.webp",
+  "/img/illustrations/products/web-hosting.webp",
+  "/img/illustrations/news/announcement.webp",
+  "/img/illustrations/products/cdn.webp",
+]);
+
+function promoImage(index) {
+  return PROMO_IMAGES[index % PROMO_IMAGES.length];
+}
 
 const promoEntries = computed(() => {
   const featuredId = featuredNotice.value?.id;
@@ -174,21 +214,6 @@ function formatNoticeDate(value) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-function formatNoticeDay(value) {
-  if (!value) return "--";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "--";
-  return String(date.getDate()).padStart(2, "0");
-}
-
-function formatNoticeMonthYear(value) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  const pad = (number) => String(number).padStart(2, "0");
-  return `${date.getFullYear()}.${pad(date.getMonth() + 1)}`;
-}
-
 function openNotice(item) {
   if (!item?.id) {
     router.push("/notices");
@@ -199,37 +224,49 @@ function openNotice(item) {
 </script>
 
 <style scoped lang="scss">
+@use "@/assets/styles/variables" as *;
+
 .container {
   @include site-container;
 }
 
 .news-section {
   position: relative;
-  padding: 72px 0 40px;
+  padding: 72px 0 48px;
   background: $bg-color-card;
 }
 
 .news-section__head {
-  text-align: center;
-  margin-bottom: 32px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 28px;
+}
+
+.news-section__head-copy {
+  max-width: 640px;
+}
+
+.news-section__kicker {
+  margin: 0 0 8px;
+  color: $color-primary;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
 }
 
 .news-section__title {
   margin: 0;
   color: $text-color-heading;
-  font-size: clamp(26px, 2.4vw, 30px);
+  font-size: 28px;
   font-weight: 700;
-  line-height: 1.28;
+  line-height: 1.3;
   letter-spacing: -0.01em;
 }
 
 .news-section__desc {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 10px 0 0;
+  margin: 8px 0 0;
   color: $text-color-secondary;
   font-size: 14px;
   line-height: 1.8;
@@ -237,16 +274,14 @@ function openNotice(item) {
 
 .news-section__more {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 4px;
+  min-height: 44px;
   color: $color-primary;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 600;
   text-decoration: none;
-  transition: color 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.news-section__more:hover {
-  color: $color-primary-hover;
 }
 
 .news-section__more .t-icon {
@@ -262,423 +297,438 @@ function openNotice(item) {
 
 .news-board {
   display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 20px;
+  align-items: stretch;
   margin-bottom: 20px;
 }
 
 .news-feature {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid $border-color;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44%;
+  min-height: 300px;
+  padding: 0;
+  border: 0;
   border-radius: 12px;
   background: $bg-color-card;
   text-align: left;
   cursor: pointer;
   overflow: hidden;
   appearance: none;
-  padding: 0;
   transition:
-    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    border-color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .news-feature:hover {
-  transform: translateY(-2px);
-  border-color: $color-primary-a24;
-  box-shadow: 0 18px 36px $color-primary-a10;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.07);
 }
 
-.news-feature__cover {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 200px;
-  background:
-    radial-gradient(
-      circle at 30% 30%,
-      rgba(255, 255, 255, 0.18),
-      transparent 55%
-    ),
-    $color-primary;
-  overflow: hidden;
-}
-
-.news-feature__cover-img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.news-feature__cover-text {
-  color: $text-color-inverse;
-  font-size: 72px;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  line-height: 1;
-  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.3);
-  font-family: "PingFang SC", "Microsoft YaHei", "SimHei", sans-serif;
-}
-
-.news-feature__cover-decor {
-  position: absolute;
-  inset: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  border-radius: 6px;
-  pointer-events: none;
-}
-
-.news-feature__cover-decor::before,
-.news-feature__cover-decor::after {
-  content: "";
-  position: absolute;
-  width: 22px;
-  height: 22px;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-}
-
-.news-feature__cover-decor::before {
-  top: 6px;
-  left: 6px;
-  border-right: none;
-  border-bottom: none;
-}
-
-.news-feature__cover-decor::after {
-  bottom: 6px;
-  right: 6px;
-  border-left: none;
-  border-top: none;
-}
-
-.news-feature__body {
-  display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
-  gap: 16px;
-  padding: 18px 20px 22px;
-}
-
-.news-feature__date {
+.news-feature__copy {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  padding-right: 12px;
-  border-right: 1px solid $border-color;
-}
-
-.news-feature__date strong {
-  color: $text-color-heading;
-  font-size: 32px;
-  font-weight: 700;
-  line-height: 1;
-}
-
-.news-feature__date span {
-  margin-top: 6px;
-  color: $text-color-placeholder;
-  font-size: 11px;
-  letter-spacing: 0.06em;
+  justify-content: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 28px;
 }
 
 .news-feature__meta {
-  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.news-feature__tag {
+  padding: 2px 8px;
+  border: 1px solid $color-primary-border;
+  border-radius: 4px;
+  color: $color-primary;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.news-feature__date-text {
+  color: $text-color-placeholder;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .news-feature__title {
-  display: block;
-  color: $text-color-heading;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.5;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.news-feature__summary {
-  margin: 8px 0 0;
-  color: $text-color-secondary;
-  font-size: 13px;
-  line-height: 1.78;
   display: -webkit-box;
   overflow: hidden;
+  color: $text-color-heading;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.45;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   line-clamp: 3;
 }
 
-.news-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.news-list__item {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 18px 20px;
-  border: 1px solid $border-color;
-  border-radius: 8px;
-  background: $bg-color-card;
-  text-align: left;
-  cursor: pointer;
-  appearance: none;
-  transition:
-    background 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.news-list__item:hover {
-  border-color: $color-primary-a30;
-  transform: translateY(-1px);
-  box-shadow: 0 10px 22px $color-primary-a08;
-}
-
-.news-list__title {
-  color: $text-color-primary;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.6;
+.news-feature__summary {
   display: -webkit-box;
+  margin: 0;
   overflow: hidden;
+  color: $text-color-secondary;
+  font-size: 13px;
+  line-height: 1.8;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
 }
 
-.news-list__meta {
+.news-feature__cta {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  color: $color-primary;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.news-feature__cta .t-icon {
+  font-size: 11px;
+}
+
+.news-feature__media {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  border-left: 1px solid $border-color;
+  background: linear-gradient(180deg, #f8fbff 0%, #eef5ff 100%);
+  overflow: hidden;
+}
+
+.news-feature__media.has-cover {
+  padding: 0;
+  background: $bg-color-muted;
+}
+
+.news-feature__illustration {
+  width: min(100%, 260px);
+  height: auto;
+  object-fit: contain;
+}
+
+.news-feature__cover-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.news-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 8px 20px;
+  border: 0;
+  border-radius: 12px;
+  background: $bg-color-card;
+}
+
+.news-list__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid $border-color;
+}
+
+.news-list__head strong {
+  color: $text-color-heading;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.news-list__head span {
   color: $text-color-placeholder;
   font-size: 12px;
 }
 
-.news-list__meta .t-icon {
+.news-list__item {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 12px 0;
+  border: none;
+  border-bottom: 1px solid $divider-color;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.news-list__item:last-child {
+  border-bottom: none;
+}
+
+// 行分隔线只由条目自身 border-bottom 绘制，抵消全局 -list 的 border-top，保持 1px
+.news-list__item + .news-list__item {
+  border-top: 0;
+}
+
+.news-list__item:hover .news-list__title {
+  color: $color-primary;
+}
+
+.news-list__date {
+  color: $text-color-placeholder;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.news-list__title {
+  overflow: hidden;
+  color: $text-color-primary;
+  font-size: 13px;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 0.18s ease;
+}
+
+.news-list__arrow {
+  color: $text-color-disabled;
   font-size: 12px;
 }
 
 .news-promos {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
 }
 
 .news-promo {
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
-  padding: 20px 22px;
-  border: none;
-  border-radius: $sm-border-radius;
-  background: linear-gradient(135deg, $color-primary-soft, $color-primary-border);
+  padding: 18px;
+  border: 0;
+  border-radius: 12px;
+  background: $color-primary-soft;
   text-align: left;
   cursor: pointer;
   appearance: none;
   overflow: hidden;
-  isolation: isolate;
   transition:
-    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    border-color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.news-promo::before {
-  content: "";
+// 只有一条推荐时卡片会铺满整行，用更大的 3D 图补足右侧空间
+.news-promo:only-child {
+  padding-right: 150px;
+}
+
+.news-promo:only-child .news-promo__media {
+  display: none;
+}
+
+.news-promo__art {
+  display: none;
+}
+
+.news-promo:only-child .news-promo__art {
   position: absolute;
-  inset: auto -30% -60% auto;
-  width: 200px;
-  height: 200px;
-  border-radius: 50%;
-  background: radial-gradient(
-    circle,
-    rgba(22, 93, 255, 0.18),
-    rgba(22, 93, 255, 0) 70%
-  );
+  top: 50%;
+  right: 56px;
+  display: block;
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  opacity: 0.55;
+  transform: translateY(-50%);
   pointer-events: none;
-  z-index: -1;
 }
 
 .news-promo:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 16px 28px rgba(22, 93, 255, 0.16);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.06);
 }
 
-.news-promo__badge {
-  position: absolute;
-  top: 16px;
-  right: 16px;
-  display: inline-flex;
+.news-promo__media {
+  display: flex;
+  flex: 0 0 auto;
   align-items: center;
-  min-height: 22px;
-  padding: 0 10px;
-  border-radius: 4px;
-  background: $color-primary-a12;
-  color: $color-primary;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+}
+
+.news-promo__media img {
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
 }
 
 .news-promo__body {
   flex: 1;
   min-width: 0;
-  padding-top: 30px;
+}
+
+.news-promo__badge {
+  display: block;
+  margin-bottom: 3px;
+  color: $color-primary;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
 }
 
 .news-promo__title {
-  display: block;
-  color: $text-color-heading;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.5;
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: $text-color-heading;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 .news-promo__desc {
-  margin: 8px 0 0;
+  display: -webkit-box;
+  margin: 4px 0 0;
+  overflow: hidden;
   color: $text-color-secondary;
   font-size: 12px;
-  line-height: 1.7;
-  display: -webkit-box;
-  overflow: hidden;
+  line-height: 1.6;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
 }
 
 .news-promo__arrow {
-  flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: $color-primary-a10;
-  color: $color-primary;
+  flex: 0 0 auto;
+  margin-top: 4px;
+  color: $text-color-placeholder;
   font-size: 12px;
-  transition:
-    background 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.news-promo:hover .news-promo__arrow {
-  background: $color-primary;
-  color: $text-color-inverse;
-  transform: translateX(2px);
 }
 
 @media (max-width: $breakpoint-wide) {
   .news-board {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .news-feature__cover {
-    height: 160px;
-  }
-
-  .news-promos {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 @media (max-width: $breakpoint-nav) {
   .news-section {
-    padding: 48px 0 32px;
+    padding: 48px 0 36px;
   }
 
   .news-section__head {
-    margin-bottom: 24px;
-  }
-
-  .news-list {
-    grid-template-columns: 1fr;
-  }
-
-  .news-feature__cover-text {
-    font-size: 56px;
-  }
-
-  .news-feature__body {
-    grid-template-columns: 60px minmax(0, 1fr);
-    gap: 12px;
-    padding: 16px;
-  }
-
-  .news-feature__date strong {
-    font-size: 26px;
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
   }
 }
 
 @media (max-width: $breakpoint-compact) {
   .news-section__title {
-    font-size: 20px;
+    font-size: 22px;
   }
 
-  .news-board {
-    gap: 12px;
+  .news-feature {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .news-feature__media {
+    min-height: 220px;
+    border-top: 0;
+    border-left: none;
   }
 
   .news-promos {
-    grid-template-columns: 1fr;
-    gap: 12px;
-  }
-
-  .news-promo {
-    padding: 18px 20px;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
-// 手机形态（≤767.98px）：容器留白、卡片圆角与热区按单手口径收口。
 @media (max-width: $breakpoint-mobile-max) {
   .container {
     width: calc(100% - 24px);
   }
 
   .news-section {
-    padding: 40px 0 28px;
+    padding: 40px 0 32px;
   }
 
   .news-section__head {
-    margin-bottom: 18px;
+    margin-bottom: 20px;
   }
 
   .news-section__title {
-    font-size: 20px;
-    line-height: 1.35;
+    font-size: 22px;
   }
 
   .news-section__desc {
-    margin-top: 8px;
     font-size: 13px;
     line-height: 1.7;
   }
 
-  // 「查看全部」是行内文字链接，手机端补 44px 热区
-  .news-section__more {
-    min-height: 44px;
-    padding: 0 2px;
+  .news-board {
+    gap: 12px;
+    margin-bottom: 12px;
   }
 
-  .news-feature,
-  .news-promo {
-    border-radius: 12px;
+  .news-feature__copy {
+    padding: 20px;
   }
 
-  // 新闻条目整块可点，热区由内容撑开；手机端统一到 44px 起
-  .news-promo {
-    min-height: 44px;
+  .news-feature__title {
+    font-size: 18px;
+  }
+
+  .news-feature__media {
+    min-height: 0;
     padding: 16px;
-    border-radius: 12px;
+  }
+
+  .news-feature__illustration {
+    width: min(100%, 200px);
+  }
+
+  .news-list {
+    padding: 6px 16px;
+  }
+
+  .news-list__item {
+    grid-template-columns: 78px minmax(0, 1fr) 14px;
+    min-height: 48px;
+  }
+
+  .news-list__title {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+  }
+
+  .news-promo {
+    padding: 16px;
+  }
+
+  .news-promo:only-child {
+    padding-right: 16px;
+  }
+
+  .news-promo:only-child .news-promo__media {
+    display: flex;
+  }
+
+  .news-promo:only-child .news-promo__art {
+    display: none;
   }
 }
 </style>

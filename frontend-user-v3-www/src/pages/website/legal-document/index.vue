@@ -87,20 +87,22 @@ function openDocument() {
   display: grid;
   place-items: center;
   padding: 56px 20px;
-  background: $bg-color;
+  background: var(--td-bg-color-container, #fff);
 }
 
 .legal-card {
   width: min(760px, 100%);
-  padding: 36px 32px;
-  border: 1px solid $border-color;
-  border-radius: 20px;
-  background: $bg-color-card;
-  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.08);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .legal-card h1 {
   margin: 0;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--www-hairline, #e5e6eb);
   color: $text-color-primary;
   font-size: 28px;
 }
@@ -123,8 +125,8 @@ function openDocument() {
   }
 
   .legal-card {
-    padding: 20px 16px;
-    border-radius: 14px;
+    padding: 0;
+    border-radius: 0;
   }
 
   .legal-card h1 {

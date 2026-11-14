@@ -1,13 +1,12 @@
 <template>
   <section class="register-bar-section">
     <div class="register-bar">
-      <div class="register-bar__decor" aria-hidden="true">
-        <span class="register-bar__decor-item register-bar__decor-item--a"></span>
-        <span class="register-bar__decor-item register-bar__decor-item--b"></span>
-        <span class="register-bar__decor-item register-bar__decor-item--c"></span>
-      </div>
       <div class="register-bar__inner container">
-        <h2 class="register-bar__title">现在注册，开启您的互联网高速稳定之旅！</h2>
+        <h2 class="register-bar__title">
+          现在注册，开启您的<span class="register-bar__title-keep"
+            >互联网高速稳定之旅！</span
+          >
+        </h2>
         <button
           type="button"
           class="register-bar__button"
@@ -35,68 +34,21 @@ function goRegister() {
 
 .register-bar-section {
   padding: 24px 0 64px;
-  background: $bg-color-muted;
+  background: $bg-color-card;
 }
 
 .register-bar {
   position: relative;
   overflow: hidden;
-  border-radius: 14px;
+  border: 1px solid $color-primary-border;
+  border-radius: 12px;
   @include site-container;
-  background: $color-primary;
-  box-shadow: 0 24px 48px rgba(27, 58, 166, 0.22);
-
-  /* 9.1 Visual Mode: Grain Texture */
-  &::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    opacity: 0.04;
-    pointer-events: none;
-    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
-    z-index: 0;
-  }
-}
-
-.register-bar__decor {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1;
-}
-
-.register-bar__decor-item {
-  position: absolute;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 70%);
-}
-
-.register-bar__decor-item--a {
-  top: -60px;
-  right: 12%;
-  width: 220px;
-  height: 220px;
-}
-
-.register-bar__decor-item--b {
-  bottom: -80px;
-  left: 8%;
-  width: 180px;
-  height: 180px;
-  background: radial-gradient(circle, rgba(116, 165, 255, 0.32), rgba(116, 165, 255, 0) 70%);
-}
-
-.register-bar__decor-item--c {
-  top: 20%;
-  right: 2%;
-  width: 90px;
-  height: 90px;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 65%);
+  background: linear-gradient(90deg, $color-primary-soft 0%, $bg-color-card 72%);
 }
 
 .register-bar__inner {
   position: relative;
-  z-index: 2;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -106,46 +58,40 @@ function goRegister() {
 
 .register-bar__title {
   margin: 0;
-  color: $text-color-inverse;
+  color: $text-color-heading;
   font-size: clamp(18px, 2vw, 22px);
   font-weight: 600;
   letter-spacing: 0.01em;
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
 }
 
 .register-bar__button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 140px;
+  flex-shrink: 0;
+  min-width: 132px;
   height: 44px;
-  padding: 0 28px;
+  padding: 0 26px;
   border: none;
   border-radius: $btn-border-radius;
-  background: $bg-color-card;
-  color: $color-primary; /* Using blue for primary as per AGENTS.md */
+  background: $color-primary;
+  color: $text-color-inverse;
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
   transition:
     transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1),
     background 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .register-bar__button:hover {
-  transform: translateY(-2px);
-  background: $bg-color-hover;
-  box-shadow: 0 16px 30px rgba(0, 0, 0, 0.18);
+  transform: translateY(-1px);
+  background: $color-primary-hover;
 }
 
 .register-bar__button:focus-visible {
-  // 双环：白色内环保证深色底上可见，深蓝外环保证浅色底上可见（本文件无 variables 引入，外环用字面色）
-  outline: none;
-  box-shadow:
-    0 12px 24px rgba(0, 0, 0, 0.16),
-    0 0 0 2px rgba(255, 255, 255, 0.95),
-    0 0 0 5px rgba(22, 93, 255, 0.55);
+  outline: 2px solid $color-primary-active;
+  outline-offset: 3px;
 }
 
 .register-bar__button:active {
@@ -176,6 +122,11 @@ function goRegister() {
 
   .register-bar__title {
     font-size: 15px;
+  }
+
+  // 360px 下标题必须折行，保持「互联网…」整体不被拆开，避免单字孤行
+  .register-bar__title-keep {
+    white-space: nowrap;
   }
 }
 </style>

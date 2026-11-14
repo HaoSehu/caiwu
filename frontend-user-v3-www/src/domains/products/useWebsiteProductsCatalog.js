@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import siteApi, {
   getCachedCatalog,
@@ -98,10 +98,11 @@ export function useWebsiteProductsCatalog({
   const mobileProductDrawer = ref(false);
   const mobilePendingProductId = ref(0);
 
-  const productTypes = ref([]);
-  const rootGroups = ref([]);
-  const childGroups = ref([]);
-  const productsByGroup = ref({});
+  // 目录数据只做整表替换、从不逐项改写，用 shallowRef 避免每次赋值递归建 Proxy
+  const productTypes = shallowRef([]);
+  const rootGroups = shallowRef([]);
+  const childGroups = shallowRef([]);
+  const productsByGroup = shallowRef({});
 
   const activeTypeValue = ref("");
   const activeGroupId = ref(0);
@@ -249,6 +250,19 @@ export function useWebsiteProductsCatalog({
     }
   }
 
+  // 默认选中项：列表里第一个未售罄的商品。
+  // stock 为 -1 表示不限库存（可售），0 才是售罄；全部售罄时才退回第一项，
+  // 否则页面会没有选中商品（配置区与报价全部空掉）。
+  function resolveDefaultProduct(products = []) {
+    if (!products.length) {
+      return null;
+    }
+
+    return (
+      products.find((item) => Number(item?.stock ?? -1) !== 0) || products[0]
+    );
+  }
+
   function syncDefaultProduct(products = [], options = {}) {
     const targetProductId = Number(options.targetProductId || 0);
 
@@ -274,7 +288,14 @@ export function useWebsiteProductsCatalog({
       return;
     }
 
-    selectProduct(products[0].id, { syncRoute: shouldSyncRoute(options) });
+    const defaultProduct = resolveDefaultProduct(products);
+
+    if (!defaultProduct) {
+      resetSelectedProduct({ syncRoute: shouldSyncRoute(options) });
+      return;
+    }
+
+    selectProduct(defaultProduct.id, { syncRoute: shouldSyncRoute(options) });
   }
 
   function openMobileRegionDrawer() {
@@ -372,7 +393,7 @@ export function useWebsiteProductsCatalog({
     }
 
     mobilePendingProductId.value =
-      selectedProductId.value || visibleProducts.value[0]?.id || 0;
+      selectedProductId.value || resolveDefaultProduct(visibleProducts.value)?.id || 0;
     mobileProductDrawer.value = true;
   }
 

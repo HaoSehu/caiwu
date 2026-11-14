@@ -78,8 +78,8 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 0 20px;
+  gap: 6px;
+  padding: 0 18px;
   height: $navbar-height;
   color: $text-color-nav;
   font-size: 14px;
@@ -89,34 +89,17 @@
   transition: color 0.16s ease;
 }
 
-.main-nav__link::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  bottom: 12px;
-  width: 20px;
-  height: 2px;
-  border-radius: 999px;
-  background: $color-primary;
-  opacity: 0;
-  transform: translateX(-50%) scaleX(0.6);
-  transition:
-    opacity 0.18s ease,
-    transform 0.18s ease;
-}
-
 .main-nav__link:hover {
   color: $color-primary;
 }
 
 .main-nav__link.is-active {
   color: $color-primary;
-  font-weight: 600;
 }
 
-.main-nav__link.is-active::after {
-  opacity: 1;
-  transform: translateX(-50%) scaleX(1);
+/* 下拉打开的一级项与当前页同色：参考站是纯蓝文字，不加下划线、不加粗 */
+.main-nav__link.is-menu-open {
+  color: $color-primary;
 }
 
 .main-nav__arrow {
@@ -138,164 +121,147 @@
   z-index: 90;
   background: $bg-color-card;
   border-bottom: 1px solid $divider-color;
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
-  max-height: calc(100vh - 80px);
-  max-height: calc(100dvh - 80px);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.06);
+  max-height: calc(100vh - #{$navbar-height});
+  max-height: calc(100dvh - #{$navbar-height});
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
 .mega-menu__inner {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  min-height: 320px;
+  /* 参考站形态：左侧窄说明列 + 右侧 4 列分组，两栏顶部对齐 */
+  grid-template-columns: 268px minmax(0, 1fr);
+  column-gap: 48px;
+  align-items: start;
+  min-height: 220px;
+  padding: 32px 0 40px;
 }
 
-.mega-menu__types {
-  display: flex;
-  flex-direction: column;
-  padding: 16px 0;
-  border-right: 1px solid $divider-color;
-  background: $bg-color-soft;
+.mega-menu__intro-title {
+  margin: 0;
+  color: $text-color-heading;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.6;
 }
 
-.mega-type-btn {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 10px 20px;
-  border: none;
-  background: transparent;
+.mega-menu__intro-desc {
+  margin: 10px 0 0;
   color: $text-color-secondary;
   font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    color 0.14s ease,
-    background 0.14s ease;
-  text-align: left;
+  line-height: 1.9;
 }
 
-.mega-type-btn:hover {
-  color: $color-primary;
-  background: $color-primary-a06;
-}
-
-.mega-type-btn.active {
-  color: $color-primary;
-  font-weight: 600;
-  background: $bg-color-card;
-  border-right: 2px solid $color-primary;
-}
-
-.mega-type-btn__count {
-  font-size: 11px;
-  color: $text-color-placeholder;
-  font-weight: 400;
-}
-
-.mega-type-btn.active .mega-type-btn__count {
-  color: $color-primary;
-}
-
-.mega-type-more {
-  display: block;
-  padding: 12px 20px 0;
-  margin-top: auto;
-  font-size: 12px;
-  color: $color-primary;
-  text-decoration: none;
-  font-weight: 500;
-  transition: color 0.14s ease;
-}
-
-.mega-type-more:hover {
-  color: $color-primary-hover;
-}
-
-.mega-type-heading {
-  padding: 16px 20px 4px;
-  font-size: 15px;
-  font-weight: 600;
-  color: $text-color-primary;
-  line-height: 1.4;
-}
-
-.mega-type-desc {
-  padding: 0 20px 12px;
-  font-size: 12px;
-  color: $text-color-placeholder;
-  line-height: 1.5;
-}
-
-.mega-menu__groups {
+.mega-menu__columns {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0;
-  padding: 8px 0;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  column-gap: 24px;
+  row-gap: 24px;
   align-content: start;
 }
 
-/* 产品层级统一文案：一级 产品目录 / 二级 地区（与选购页、控制台保持一致）。 */
-.mega-menu__level-label {
-  display: block;
-  padding: 12px 20px 4px;
-  color: $text-color-placeholder;
-  font-size: 12px;
+/* 右侧容器：tab 与列组共用一列，保证 tab 只在「产品」下拉里出现在商品区上方 */
+.mega-menu__panel {
+  min-width: 0;
+}
+
+/* 「产品」下拉右侧顶部的服务大类 tab：选中态用主色文字 + 2px 下划线，不做卡片底色 */
+.mega-tabs {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+  margin: 0 0 24px;
+  border-bottom: 1px solid $divider-color;
+}
+
+.mega-tab {
+  position: relative;
+  padding: 0 0 12px;
+  border: 0;
+  background: transparent;
+  color: $text-color-secondary;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 22px;
+  cursor: pointer;
+  transition: color 0.14s ease;
+}
+
+.mega-tab:hover {
+  color: $text-color-heading;
+}
+
+.mega-tab.is-active {
+  color: $color-primary;
   font-weight: 600;
-  letter-spacing: 0.04em;
 }
 
-.mega-menu__groups > .mega-menu__level-label {
-  grid-column: 1 / -1;
-  padding-top: 8px;
+.mega-tab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: $color-primary;
 }
 
-.mega-group-card {
+/* 一列 = 一组，列内条目竖向堆叠（参考站公告/帮助就是每列 2 条） */
+.mega-col {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 24px;
   min-width: 0;
-  padding: 14px 20px;
+}
+
+.mega-item {
+  display: block;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   text-decoration: none;
-  transition: background 0.14s ease;
+  cursor: pointer;
 }
 
-.mega-group-card:hover {
-  background: rgba(22, 93, 255, 0.03);
-}
-
-.mega-group-card__name {
+.mega-item__title {
+  display: block;
   color: $text-color-primary;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
-  transition: color 0.14s ease;
+  line-height: 24px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color 0.14s ease;
 }
 
-.mega-group-card:hover .mega-group-card__name {
-  color: $color-primary;
-}
-
-.mega-group-card__desc {
+.mega-item__desc {
+  display: -webkit-box;
+  margin-top: 4px;
   color: $text-color-placeholder;
   font-size: 12px;
-  line-height: 1.5;
-  display: -webkit-box;
+  line-height: 1.7;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
+.mega-item:hover .mega-item__title {
+  color: $color-primary;
+}
+
 .mega-menu__empty {
-  grid-column: 1 / -1;
-  padding: 40px 20px;
+  grid-column: 2;
+  padding: 4px 0;
   color: $text-color-placeholder;
   font-size: 13px;
-  text-align: center;
 }
 
 .mega-menu-enter-active {
@@ -873,6 +839,11 @@
   transform: rotate(180deg);
 }
 
+/* 产品类型现在直接跳转配置页（不再展开地区），箭头朝右表达「进去」 */
+.mobile-second-level-arrow.is-nav {
+  transform: rotate(-90deg);
+}
+
 .mobile-third-level-list {
   padding: 4px 0 8px 12px;
   background: $bg-color-stripe;
@@ -995,6 +966,16 @@
 
   .main-nav__link {
     padding: 0 12px;
+  }
+
+  // 窄屏下拉：说明列收窄、列间距压缩，保证 4 列标题不被挤到换行/省略过度
+  .mega-menu__inner {
+    grid-template-columns: 220px minmax(0, 1fr);
+    column-gap: 32px;
+  }
+
+  .mega-menu__columns {
+    column-gap: 16px;
   }
 
   // 993~1180 收起桌面登录入口时，同步切换为用户图标，避免该区间未登录用户无登录入口

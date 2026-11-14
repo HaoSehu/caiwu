@@ -541,7 +541,8 @@ onBeforeUnmount(() => {
 .content-list-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 330px;
-  gap: 18px;
+  // 主区与侧栏之间用一条竖线分隔
+  gap: 0;
   align-items: start;
 }
 
@@ -554,7 +555,8 @@ onBeforeUnmount(() => {
   overflow: hidden;
   min-height: 150px;
   margin-bottom: 18px;
-  border: 1px solid $border-color;
+  border: 0;
+  border-radius: 0;
   background:
     radial-gradient(
       circle at top right,
@@ -814,6 +816,11 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 
+.sidebar-hint :deep(.t-button:focus) {
+  outline: 2px solid $color-primary;
+  outline-offset: 2px;
+}
+
 .list-empty__actions {
   display: flex;
   justify-content: center;
@@ -824,11 +831,19 @@ onBeforeUnmount(() => {
 
 .content-sidebar {
   display: grid;
-  gap: 18px;
+  gap: 0;
+  padding-left: 24px;
 }
 
 .sidebar-card {
-  padding: 20px;
+  padding: 20px 0;
+  border: 0;
+  border-top: 1px solid var(--www-hairline, #e5e6eb);
+
+  &:first-child {
+    border-top: 0;
+    padding-top: 0;
+  }
 }
 
 .sidebar-card__title {
@@ -898,6 +913,12 @@ onBeforeUnmount(() => {
   }
 }
 
+// 行分隔线只保留条目自身 border-bottom，抵消全局 -list 的 border-top，保持 1px
+.ranking-item + .ranking-item,
+.recent-item + .recent-item {
+  border-top: 0;
+}
+
 .ranking-item__index {
   display: inline-grid;
   place-items: center;
@@ -955,6 +976,32 @@ onBeforeUnmount(() => {
   .content-sidebar {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     align-items: start;
+    gap: 0 24px;
+    border-left: 0;
+    padding-left: 0;
+    padding-top: 16px;
+  }
+
+  .sidebar-card {
+    border-top: 0;
+    padding: 0;
+  }
+}
+
+// 平板竖屏收起为单列后，恢复卡片之间的纵向留白与发丝分隔线
+@media (min-width: $breakpoint-narrow) and (max-width: $breakpoint-nav) {
+  .content-sidebar {
+    row-gap: 20px;
+  }
+
+  .sidebar-card {
+    padding: 16px 0;
+    border-top: 1px solid var(--www-hairline, #e5e6eb);
+  }
+
+  .sidebar-card:first-child {
+    padding-top: 0;
+    border-top: 0;
   }
 }
 
@@ -1054,6 +1101,10 @@ onBeforeUnmount(() => {
 
   // 关键词是文字按钮，热区靠上下内边距撑到 44px，视觉字号不变
   .hero-keywords__item {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
     min-height: 44px;
     padding: 0 2px;
   }
@@ -1130,6 +1181,28 @@ onBeforeUnmount(() => {
 
   .shortcut-item {
     min-height: 44px;
+  }
+
+  // 窄屏下侧栏标题单行省略过重，允许两行；热区仍由条目内边距撑开
+  .ranking-item,
+  .recent-item {
+    min-height: 44px;
+  }
+
+  .ranking-item__title,
+  .recent-item__title {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+  }
+
+  // 主列表标题链接的可点区域补到 44px，视觉行高与周围卡片间距不变
+  .list-item__title {
+    padding: 11px 0;
+    margin: -11px 0;
   }
 }
 </style>

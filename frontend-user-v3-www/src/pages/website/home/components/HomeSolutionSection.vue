@@ -7,137 +7,60 @@
       </p>
     </div>
 
-    <div class="solution-stage">
-      <div class="solution-stage__media" aria-hidden="true">
-        <transition name="solution-image" mode="out-in">
+    <div class="container solution-cards">
+      <router-link
+        v-for="(solution, index) in industrySolutions"
+        :key="solution.key"
+        :to="solution.productPath"
+        class="solution-card"
+        :class="{ 'is-featured': index === 0 }"
+        :aria-label="`${solution.title}：${solution.description}`"
+      >
+        <picture class="solution-card__picture">
+          <source
+            media="(max-width: 767.98px)"
+            :srcset="solution.imageSmall"
+          />
           <img
-            :key="activeIndustrySolution.image"
-            class="solution-stage__image"
-            :src="activeIndustrySolution.image"
-            :alt="activeIndustrySolution.title"
+            class="solution-card__image"
+            :src="solution.image"
+            :alt="solution.title"
+            width="1600"
+            height="900"
             loading="lazy"
             decoding="async"
-            fetchpriority="low"
           />
-        </transition>
-        <div class="solution-stage__overlay"></div>
-      </div>
-
-      <div class="container solution-stage__inner">
-        <div class="solution-panel">
-          <aside
-            class="solution-panel__rail"
-            role="tablist"
-            aria-label="行业解决方案"
-            @keydown="onRailKeydown"
-          >
-            <button
-              v-for="item in industrySolutions"
-              :key="item.key"
-              type="button"
-              role="tab"
-              class="solution-panel__rail-item"
-              :class="{ 'is-active': item.key === activeSolutionKey }"
-              :aria-selected="item.key === activeSolutionKey"
-              :tabindex="item.key === activeSolutionKey ? 0 : -1"
-              @click="activeSolutionKey = item.key"
-            >
-              {{ item.label }}
-            </button>
-          </aside>
-
-          <div class="solution-panel__content">
-            <h3 class="solution-panel__title">
-              {{ activeIndustrySolution.title }}
-            </h3>
-            <p class="solution-panel__summary">
-              {{ activeIndustrySolution.description }}
-            </p>
-
-            <div class="solution-panel__section-title">解决方案</div>
-            <ul class="solution-panel__feature-list">
-              <li
-                v-for="point in activeIndustrySolution.points"
-                :key="point"
-                class="solution-panel__feature"
-              >
-                <span class="solution-panel__feature-icon">
-                  <check-icon />
-                </span>
-                <span>{{ point }}</span>
+        </picture>
+        <div class="solution-card__body">
+          <span class="solution-card__label">{{ solution.label }}</span>
+          <h3 class="solution-card__title">{{ solution.title }}</h3>
+          <template v-if="index === 0">
+            <p class="solution-card__desc">{{ solution.description }}</p>
+            <ul class="solution-card__points">
+              <li v-for="point in solution.points" :key="point">
+                <span class="solution-card__point-icon"><check-icon /></span>
+                {{ point }}
               </li>
             </ul>
-
-            <div class="solution-panel__section-title">相关产品</div>
-            <div class="solution-panel__actions">
-              <button
-                type="button"
-                class="solution-panel__action solution-panel__action--primary"
-                @click="router.push(activeIndustrySolution.productPath)"
-              >
-                <!-- 文案必须与跳转目标一致：productPath 是 /products 列表页，
-                     写成具体产品名（原为"云服务器"）会让人以为直达对应机型 -->
-                查看相关产品
-              </button>
-              <button
-                type="button"
-                class="solution-panel__action"
-                @click="router.push(activeIndustrySolution.consultPath)"
-              >
-                了解更多
-              </button>
-            </div>
-          </div>
+          </template>
+          <span class="solution-card__cta">
+            查看方案
+            <arrow-right-icon />
+          </span>
         </div>
-      </div>
+      </router-link>
     </div>
   </section>
 </template>
 
 <script setup>
-import { computed, ref } from "vue";
-import { useRouter } from "vue-router";
-import { CheckIcon } from "tdesign-icons-vue-next";
+import { ArrowRightIcon, CheckIcon } from "tdesign-icons-vue-next";
 import { industrySolutions } from "@/data/homeSolutions";
-
-const router = useRouter();
-const activeSolutionKey = ref(industrySolutions[0].key);
-
-const activeIndustrySolution = computed(
-  () =>
-    industrySolutions.find((item) => item.key === activeSolutionKey.value) ||
-    industrySolutions[0],
-);
-
-// WAI-ARIA Tabs 键盘模式：方向键移动选中项，Home/End 到首尾
-function onRailKeydown(event) {
-  const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
-  if (!keys.includes(event.key)) return;
-  if (!industrySolutions.length) return;
-  event.preventDefault();
-
-  const currentIndex = industrySolutions.findIndex(
-    (item) => item.key === activeSolutionKey.value,
-  );
-  const activeIndex = currentIndex >= 0 ? currentIndex : 0;
-  let nextIndex;
-
-  if (event.key === "Home") {
-    nextIndex = 0;
-  } else if (event.key === "End") {
-    nextIndex = industrySolutions.length - 1;
-  } else if (event.key === "ArrowRight") {
-    nextIndex = (activeIndex + 1) % industrySolutions.length;
-  } else {
-    nextIndex =
-      (activeIndex - 1 + industrySolutions.length) % industrySolutions.length;
-  }
-
-  activeSolutionKey.value = industrySolutions[nextIndex].key;
-}
 </script>
 
 <style scoped lang="scss">
+@use "@/assets/styles/variables" as *;
+
 .container {
   @include site-container;
 }
@@ -145,13 +68,12 @@ function onRailKeydown(event) {
 .solution-section {
   position: relative;
   padding: 72px 0 0;
-  overflow: hidden;
-  background: $bg-color-muted;
+  background: $bg-color-card;
 }
 
 .solution-section__head {
   text-align: center;
-  margin-bottom: 48px;
+  margin-bottom: 44px;
 }
 
 .solution-section__title {
@@ -171,291 +93,199 @@ function onRailKeydown(event) {
   line-height: 1.8;
 }
 
-.solution-stage {
-  position: relative;
-  padding: 160px 0 84px;
+.solution-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  padding-bottom: 72px;
 }
 
-.solution-stage__media {
+.solution-card {
+  position: relative;
+  display: block;
+  min-height: 220px;
+  border-radius: 0;
+  overflow: hidden;
+  text-decoration: none;
+  isolation: isolate;
+  box-shadow: none;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background: linear-gradient(
+      180deg,
+      rgba(4, 16, 40, 0.32) 0%,
+      rgba(4, 16, 40, 0.6) 68%,
+      rgba(4, 16, 40, 0.9) 100%
+    );
+  }
+
+  &:hover {
+    .solution-card__image {
+      transform: scale(1.05);
+    }
+
+    .solution-card__cta {
+      gap: 10px;
+    }
+  }
+}
+
+.solution-card__picture {
   position: absolute;
   inset: 0;
-  overflow: hidden;
-  z-index: 0;
+  display: block;
 }
 
-.solution-stage__image {
+.solution-card__image {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  filter: saturate(0.92) brightness(0.96);
+  filter: saturate(0.88) brightness(0.86);
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.solution-stage__overlay {
+.solution-card__body {
   position: absolute;
   inset: 0;
-  background:
-    linear-gradient(
-      180deg,
-      rgba(246, 248, 252, 0.9) 0%,
-      rgba(246, 248, 252, 0.55) 28%,
-      rgba(233, 240, 250, 0.65) 70%,
-      rgba(220, 230, 245, 0.82) 100%
-    ),
-    radial-gradient(circle at 70% 30%, $color-primary-a10, transparent 48%);
-
-  /* 9.1 Visual Mode: Grain Texture for stage */
-  &::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    opacity: 0.03;
-    pointer-events: none;
-    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
-  }
-}
-
-.solution-stage__inner {
-  position: relative;
-  z-index: 1;
-}
-
-.solution-panel {
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  align-items: stretch;
-  width: min(960px, 100%);
-  margin-left: auto;
-  background: $bg-color-card;
-  border-radius: 12px;
-  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.12);
-  overflow: hidden;
-}
-
-.solution-panel__rail {
+  z-index: 2;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 16px 0;
-  background: $bg-color-muted;
-  border-right: 1px solid $border-color;
+  justify-content: flex-end;
+  padding: 22px;
+  color: $text-color-inverse;
 }
 
-.solution-panel__rail-item {
-  position: relative;
-  display: block;
-  width: 100%;
-  padding: 16px 24px;
-  border: none;
-  background: transparent;
-  color: $text-color-primary;
-  font-size: 14px;
+.solution-card__label {
+  color: rgba(255, 255, 255, 0.66);
+  font-size: 12px;
   font-weight: 500;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    background 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  letter-spacing: 0.06em;
 }
 
-.solution-panel__rail-item:hover {
-  color: $color-primary;
-  background: rgba(22, 93, 255, 0.04);
-}
-
-.solution-panel__rail-item.is-active {
+.solution-card__title {
+  margin: 4px 0 0;
   color: $text-color-inverse;
-  background: $color-primary;
-  font-weight: 600;
-}
-
-.solution-panel__rail-item.is-active::after {
-  content: "›";
-  position: absolute;
-  right: 20px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: $text-color-inverse;
-  font-size: 16px;
-  font-weight: 400;
-}
-
-.solution-panel__content {
-  padding: 28px 32px 32px;
-  min-width: 0;
-}
-
-.solution-panel__title {
-  margin: 0;
-  color: $text-color-heading;
   font-size: 20px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.35;
 }
 
-.solution-panel__summary {
-  margin: 12px 0 0;
-  color: $text-color-secondary;
+.solution-card__desc {
+  max-width: 480px;
+  margin: 14px 0 0;
+  color: rgba(255, 255, 255, 0.78);
   font-size: 14px;
-  line-height: 1.9;
+  line-height: 1.8;
 }
 
-.solution-panel__section-title {
-  margin-top: 24px;
-  color: $text-color-primary;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.5;
-}
-
-.solution-panel__feature-list {
+.solution-card__points {
   display: grid;
-  gap: 10px;
-  margin: 12px 0 0;
+  gap: 8px;
+  margin: 18px 0 0;
   padding: 0;
   list-style: none;
 }
 
-.solution-panel__feature {
+.solution-card__points li {
   display: flex;
   align-items: center;
-  gap: 10px;
-  color: $text-color-secondary;
+  gap: 8px;
+  color: rgba(255, 255, 255, 0.84);
   font-size: 13px;
-  line-height: 1.7;
+  line-height: 1.6;
 }
 
-.solution-panel__feature-icon {
-  display: grid;
-  place-items: center;
+.solution-card__point-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: $color-primary-a12;
-  color: $color-primary;
-  font-size: 12px;
-  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.16);
+  color: #cfe0ff;
+  font-size: 11px;
 }
 
-.solution-panel__actions {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-top: 12px;
-}
-
-.solution-panel__action {
+.solution-card__cta {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-width: 110px;
-  height: 36px;
-  padding: 0 20px;
-  border: 1px solid $border-color-strong;
-  border-radius: $btn-border-radius-sm;
-  background: $bg-color-card;
-  color: $text-color-primary;
+  align-self: flex-start;
+  gap: 6px;
+  margin-top: 14px;
+  color: $text-color-inverse;
   font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    border-color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    background 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  font-weight: 600;
+  transition: gap 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.solution-panel__action:hover {
-  border-color: rgba(22, 93, 255, 0.48);
-  color: $color-primary;
+.solution-card__cta .t-icon {
+  font-size: 13px;
 }
 
-.solution-panel__action--primary {
-  border-color: $color-primary;
-  background: $color-primary;
-  color: $text-color-inverse;
-  box-shadow: 0 8px 18px $color-primary-a22;
+// 首个方案作为主推卡：横向铺满，文案固定在左侧，右侧保留完整图像主体
+.solution-card.is-featured {
+  grid-column: 1 / -1;
+  min-height: 360px;
+
+  &::after {
+    background: linear-gradient(
+      90deg,
+      rgba(4, 16, 40, 0.94) 0%,
+      rgba(4, 16, 40, 0.72) 48%,
+      rgba(4, 16, 40, 0.18) 100%
+    );
+  }
 }
 
-.solution-panel__action--primary:hover {
-  border-color: $color-primary-hover;
-  background: $color-primary-hover;
-  color: $text-color-inverse;
+.solution-card.is-featured .solution-card__body {
+  justify-content: center;
+  width: min(560px, 100%);
+  padding: 40px;
 }
 
-.solution-image-enter-active,
-.solution-image-leave-active {
-  transition: opacity 0.3s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.solution-image-enter-from,
-.solution-image-leave-to {
-  opacity: 0;
+.solution-card.is-featured .solution-card__title {
+  font-size: clamp(24px, 2.6vw, 32px);
 }
 
 @media (max-width: $breakpoint-wide) {
-  .solution-stage {
-    padding: 120px 0 64px;
-  }
-
-  .solution-panel {
-    margin-left: 0;
-    margin-right: auto;
+  .solution-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (max-width: $breakpoint-nav) {
-  .solution-stage {
-    padding: 56px 0 48px;
+  .solution-section {
+    padding-top: 56px;
   }
 
-  .solution-stage__media {
-    opacity: 0.35;
+  .solution-section__head {
+    margin-bottom: 28px;
   }
 
-  .solution-panel {
-    grid-template-columns: 1fr;
-    width: 100%;
-    margin: 0 auto;
+  .solution-cards {
+    padding-bottom: 48px;
   }
 
-  .solution-panel__rail {
-    flex-direction: row;
-    flex-wrap: nowrap;
-    gap: 8px;
-    padding: 10px 12px;
-    border-right: none;
-    border-bottom: 1px solid $border-color;
-    overflow-x: auto;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
+  .solution-card.is-featured {
+    min-height: 320px;
   }
 
-  .solution-panel__rail::-webkit-scrollbar {
-    display: none;
-  }
-
-  .solution-panel__rail-item {
-    flex: 0 0 auto;
-    width: auto;
-    padding: 8px 16px;
-    border-radius: 999px;
-    font-size: 13px;
-  }
-
-  .solution-panel__rail-item.is-active::after {
-    display: none;
-  }
-
-  .solution-panel__content {
-    padding: 22px 20px 24px;
+  .solution-card.is-featured .solution-card__body {
+    padding: 28px;
   }
 }
 
 @media (max-width: $breakpoint-compact) {
-  .solution-stage {
-    padding: 40px 0 36px;
+  .solution-section {
+    padding-top: 44px;
   }
 
   .solution-section__title {
@@ -466,26 +296,26 @@ function onRailKeydown(event) {
     font-size: 13px;
   }
 
-  .solution-panel__rail {
-    padding: 8px;
+  .solution-card {
+    min-height: 200px;
   }
 
-  .solution-panel__content {
-    padding: 20px 18px 22px;
+  .solution-card.is-featured {
+    min-height: 0;
   }
 
-  .solution-panel__title {
-    font-size: 18px;
+  .solution-card.is-featured .solution-card__body {
+    position: relative;
+    inset: auto;
+    width: 100%;
   }
 
-  .solution-panel__summary,
-  .solution-panel__feature {
-    font-size: 13px;
+  .solution-card.is-featured .solution-card__title {
+    font-size: 22px;
   }
 }
 
-// 手机形态（≤767.98px）：容器留白与面板内边距按单手口径收口。
-// 断点比 compact（640）宽，覆盖 360~767 全部手机竖屏。
+// 手机形态（≤767.98px）：改为单列图片卡片流，每张卡完整展示背景图与方案名
 @media (max-width: $breakpoint-mobile-max) {
   .container {
     width: calc(100% - 24px);
@@ -510,22 +340,32 @@ function onRailKeydown(event) {
     line-height: 1.7;
   }
 
-  .solution-stage {
-    padding: 32px 0 28px;
+  .solution-cards {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding-bottom: 32px;
   }
 
-  .solution-panel {
+  .solution-card {
+    min-height: 180px;
     border-radius: 12px;
   }
 
-  // 场景切换按钮在手机上横向滚动，补 44px 热区
-  .solution-panel__rail-item {
-    min-height: 44px;
-    padding: 0 14px;
+  .solution-card.is-featured {
+    min-height: 0;
   }
 
-  .solution-panel__content {
-    padding: 18px 16px 20px;
+  .solution-card.is-featured .solution-card__body {
+    width: 100%;
+    padding: 22px;
+  }
+
+  .solution-card.is-featured .solution-card__title {
+    font-size: 20px;
+  }
+
+  .solution-card__title {
+    font-size: 18px;
   }
 }
 </style>

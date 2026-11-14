@@ -16,6 +16,9 @@
   top: -100%;
   left: 0;
   z-index: 10000;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   padding: 8px 16px;
   background: $color-primary;
   color: $text-color-inverse;
@@ -111,4 +114,84 @@ ol {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+// ========== 官网平面化（2026-11-10） ==========
+// 与用户控制台同一套语言：内容区白底、去卡片盒子，区块用 1px 细线分隔。
+// Hero 主视觉、卡片阴影与圆角在内容区统一压平；导航、下拉浮层不受影响。
+:root {
+  --www-hairline: #e5e6eb;
+}
+
+.site-main {
+  background: var(--td-bg-color-container, #fff);
+}
+
+// 卡片类容器：去投影、圆角与底色，仅保留细线边界。
+// 只匹配容器本身（class 以 -card 结尾、或后面跟别的 class）：不能写 [class*="-card__"]，
+// 那会把卡片内部的 BEM 子元素（__icon 底、__image、__cta 等）一起压平。
+.site-main [class$="-card"],
+.site-main [class*="-card "],
+.site-main [class*="-board"],
+.site-main [class*="-tile"] {
+  background: transparent !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+// 列表一行一条细线，最后一行不重复画线
+.site-main [class$="-list"] > * + * {
+  border-top: 1px solid var(--www-hairline);
+}
+
+.site-main [class$="-list"] > :last-child {
+  border-bottom: 0;
+}
+
+// 相邻一级区块之间用横线分隔
+.home-page > section + section,
+.website-page > section + section {
+  border-top: 1px solid var(--www-hairline);
+}
+
+// 全球网络以地球为主体，产品区块承接 Hero 资讯条，均不再保留上方分隔线
+.home-page > .global-network,
+.home-page > .product-tabs-section {
+  border-top: 0;
+}
+
+// Hero 下方资讯条与整段背景带同样压平，保留 1px 细线界定
+.site-main .hero-feature-strip {
+  background: var(--td-bg-color-container, #fff) !important;
+  border: 1px solid var(--www-hairline) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+
+// 内容页的外层容器：保留底色/描边，只去阴影与圆角，确保平面感
+.site-main [class$="-panel"],
+.site-main [class*="-panel "],
+.site-main [class$="-shell"],
+.site-main [class*="-shell "] {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+// 首页与内容页的局部容器：新闻区子卡片去圆角与阴影
+.site-main .news-feature,
+.site-main .news-list,
+.site-main .news-promo {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.site-main .news-feature,
+.site-main .news-list {
+  background: transparent !important;
+}
+
+.site-main .reader-article {
+  box-shadow: none !important;
+  border-radius: 0 !important;
 }

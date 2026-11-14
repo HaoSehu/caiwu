@@ -26,6 +26,9 @@
     />
     <HomeSectionSkeleton v-else type="products" />
 
+    <HomeGlobalNetwork :root-groups="rootGroups" />
+    <HomeEnterpriseCapabilities />
+
     <template v-if="homeContentReady && mountDeferredSections">
       <HomeSolutionSection />
       <HomePartnerSection />
@@ -48,6 +51,7 @@ import {
   onBeforeUnmount,
   onMounted,
   ref,
+  shallowRef,
 } from "vue";
 import siteApi from "@/api/site";
 import { useAppStore } from "@/app/stores/app";
@@ -55,6 +59,14 @@ import { usePhoneBreakpoint } from "@/composables/useMobileBreakpoint";
 import HomeHeroCarousel from "@/pages/website/home/components/HomeHeroCarousel.vue";
 import HomeProductTabs from "@/pages/website/home/components/HomeProductTabs.vue";
 import HomeSectionSkeleton from "@/pages/website/home/components/HomeSectionSkeleton.vue";
+
+// 首屏以下的静态区块改异步加载：降低首屏 JS 与初始 canvas 绘制开销
+const HomeGlobalNetwork = defineAsyncComponent(
+  () => import("@/pages/website/home/components/HomeGlobalNetwork.vue"),
+);
+const HomeEnterpriseCapabilities = defineAsyncComponent(
+  () => import("@/pages/website/home/components/HomeEnterpriseCapabilities.vue"),
+);
 
 const HomeSolutionSection = defineAsyncComponent(
   () => import("@/pages/website/home/components/HomeSolutionSection.vue"),
@@ -86,11 +98,11 @@ const homeRequestFailed = ref(false);
 const mountDeferredSections = ref(false);
 const deferredSkeletonRef = ref<HTMLElement | null>(null);
 let deferredObserver: IntersectionObserver | null = null;
-const homeHero = ref<Record<string, unknown> | null>(null);
-const notices = ref<any[]>([]);
-const rootGroups = ref<any[]>([]);
-const groupCatalogMap = ref<Record<string, unknown>>({});
-const productTypes = ref<ProductTypeItem[]>([]);
+const homeHero = shallowRef<Record<string, unknown> | null>(null);
+const notices = shallowRef<any[]>([]);
+const rootGroups = shallowRef<any[]>([]);
+const groupCatalogMap = shallowRef<Record<string, unknown>>({});
+const productTypes = shallowRef<ProductTypeItem[]>([]);
 // 请求序号：首屏加载与「重新加载」连点会并发打同一个 /v2/site/home，
 // 只允许最后一次请求写回页面状态与全局站点配置，避免旧响应覆盖新数据（docs/FRONTEND.md 竞态要求）
 let homeLoadToken = 0;

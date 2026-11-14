@@ -1,5 +1,5 @@
 <template>
-  <section class="home-section-skeleton" :class="`home-section-skeleton--${type}`" aria-hidden="true">
+  <section ref="rootRef" class="home-section-skeleton" :class="[`home-section-skeleton--${type}`, { 'is-offscreen': offscreen, 'is-document-hidden': documentHidden }]" aria-hidden="true">
     <div class="container">
       <div v-if="type === 'hero'" class="home-section-skeleton__hero">
         <!-- 真实 hero 的入口列已移除内容，这里同样只保留空占位列宽 -->
@@ -144,11 +144,41 @@
 </template>
 
 <script setup>
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+
 defineProps({
   type: {
     type: String,
     default: 'products',
   },
+})
+
+const rootRef = ref(null)
+const offscreen = ref(false)
+const documentHidden = ref(false)
+let observer = null
+
+function handleVisibility() {
+  documentHidden.value = document.hidden
+}
+
+onMounted(() => {
+  documentHidden.value = document.hidden
+  document.addEventListener('visibilitychange', handleVisibility)
+  if (typeof IntersectionObserver !== 'function' || !rootRef.value) return
+  observer = new IntersectionObserver(
+    (entries) => {
+      offscreen.value = !(entries[0]?.isIntersecting ?? true)
+    },
+    { threshold: 0 },
+  )
+  observer.observe(rootRef.value)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', handleVisibility)
+  observer?.disconnect()
+  observer = null
 })
 </script>
 
@@ -160,6 +190,45 @@ defineProps({
 .home-section-skeleton {
   padding: 72px 0;
   background: $bg-color-card;
+}
+
+.home-section-skeleton__line,
+.home-section-skeleton__pill,
+.home-section-skeleton__media,
+.home-section-skeleton__feature,
+.home-section-skeleton__list-item,
+.home-section-skeleton__promo,
+.home-section-skeleton__partner-strip {
+  animation-play-state: running;
+}
+
+.home-section-skeleton.is-offscreen .home-section-skeleton__line,
+.home-section-skeleton.is-offscreen .home-section-skeleton__pill,
+.home-section-skeleton.is-offscreen .home-section-skeleton__media,
+.home-section-skeleton.is-offscreen .home-section-skeleton__feature,
+.home-section-skeleton.is-offscreen .home-section-skeleton__list-item,
+.home-section-skeleton.is-offscreen .home-section-skeleton__promo,
+.home-section-skeleton.is-offscreen .home-section-skeleton__partner-strip,
+.home-section-skeleton.is-document-hidden .home-section-skeleton__line,
+.home-section-skeleton.is-document-hidden .home-section-skeleton__pill,
+.home-section-skeleton.is-document-hidden .home-section-skeleton__media,
+.home-section-skeleton.is-document-hidden .home-section-skeleton__feature,
+.home-section-skeleton.is-document-hidden .home-section-skeleton__list-item,
+.home-section-skeleton.is-document-hidden .home-section-skeleton__promo,
+.home-section-skeleton.is-document-hidden .home-section-skeleton__partner-strip {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-section-skeleton__line,
+  .home-section-skeleton__pill,
+  .home-section-skeleton__media,
+  .home-section-skeleton__feature,
+  .home-section-skeleton__list-item,
+  .home-section-skeleton__promo,
+  .home-section-skeleton__partner-strip {
+    animation: none;
+  }
 }
 
 .home-section-skeleton--hero {

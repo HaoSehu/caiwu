@@ -68,6 +68,12 @@ $border-color-strong: #cfd8e6;
 // 危险色描边：首页公告条的暖红边框（与 $color-danger-soft 成对使用）
 $color-danger-border: #ffe1d8;
 
+// 价格橙：商品配置页的金额与「加入购物车」主按钮专用（对齐同类 IDC 站点的价格强调）。
+// 只作金额/购买动作的强调色，不用于状态语义——状态仍走 success/warning/danger。
+$color-price: #ff6a00;
+$color-price-hover: #e85f00;
+$color-price-active: #cc5400;
+
 // 内容侧栏热榜名次徽章（金/银/铜三档）。
 // 文字色均已按 12px 字号 ≥4.5:1 校验过：原 #d97706 / #3b82f6 / #b45309 不达标，
 // 加深为下面这组；换值时必须重跑对比度，不能凭观感调浅。
@@ -111,7 +117,7 @@ $navbar-height: 64px;
 $sm-border-radius: 10px;
 $lg-border-radius: 16px;
 // 手写按钮圆角三档。此前 14 个按钮各写 2/4/6/8px，同语义跨页不一致
-// （最典型：products 吸底结算 4px vs ProductDetail 吸底结算 10px）。
+// （最典型：早期商品页与详情页的吸底结算按钮一个 4px、一个 10px，详情页已下线）。
 // 按按钮体量分档，不按页面分档：
 //   -sm  购买主按钮（.buy-btn 44px 高）、吸底结算、SEO 与方案 CTA —— 小圆角硬朗
 //   -    首页 hero CTA、注册条按钮、错误重试、移动端登录 —— 对话式中等圆角

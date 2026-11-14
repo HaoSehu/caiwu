@@ -6,92 +6,74 @@
     :class="{ 'shop-wrap--no-product': !selectedProduct }"
     :data-mobile-view="isPhone ? 'form' : undefined"
   >
-    <!-- 左侧产品目录侧边栏 -->
-    <aside
-      v-if="!isMobile"
-      class="shop-sidebar"
-      :class="{ collapsed: sidebarCollapsed }"
-    >
-      <div class="sidebar-head">
-        <span class="sidebar-head-text" v-show="!sidebarCollapsed"
-          >产品目录</span
-        >
-        <button
-          class="sidebar-toggle"
-          :aria-label="sidebarCollapsed ? '展开产品目录' : '收起产品目录'"
-          :aria-expanded="!sidebarCollapsed"
-          @click="sidebarCollapsed = !sidebarCollapsed"
-        >
-          <MenuUnfoldIcon v-if="sidebarCollapsed" />
-          <MenuFoldIcon v-else />
-        </button>
-      </div>
-      <button
-        type="button"
-        v-for="type in productTypes"
-        :key="type.value"
-        class="sidebar-item"
-        :class="{ active: activeTypeValue === type.value }"
-        :aria-pressed="activeTypeValue === type.value"
-        @click="switchType(type.value)"
-        :title="sidebarCollapsed ? type.label : ''"
-      >
-        <span class="item-abbr">{{
-          type.abbr || type.label.slice(0, 2).toUpperCase()
-        }}</span>
-        <template v-if="!sidebarCollapsed">
-          <span class="item-body">
-            <span class="item-name">{{ type.label }}</span>
-            <span class="item-sub">{{
-              type.product_count > 0
-                ? `${type.product_count} 个商品`
-                : "暂无商品"
-            }}</span>
-          </span>
-          <span class="item-count">{{ type.product_count || 0 }}</span>
-        </template>
-      </button>
-    </aside>
-
-    <!-- 右侧主区域 -->
     <div class="shop-body">
-      <!-- 中间配置区 -->
+      <!-- 主配置流：与同类 IDC 配置页同构——左侧 92px 区块标签列 + 右侧内容，
+           自上而下依次是地区 / 可用区 / 产品说明 / 套餐 / 其余配置项。 -->
       <div class="shop-main">
-        <!-- 页面标题视觉隐藏：产品页是目录型界面，视觉上的层级由左侧「产品目录」
+        <!-- 页面标题视觉隐藏：产品页是目录型界面，视觉层级由各区块标签
              与配置区标题承担，再叠一个大标题会挤掉首屏配置区。
              h1 仍保留在无障碍树里，读屏与 SEO 有明确页面主题。 -->
         <h1 class="sr-only">产品与服务 - 配置选型与报价</h1>
-        <div v-if="isMobile" class="mobile-picker-row mobile-picker-row--duo">
-          <div class="mobile-picker-col">
-            <h2 class="config-block-title">地区</h2>
-            <button
-              type="button"
-              class="mobile-picker-trigger"
-              @click="openMobileRegionDrawer"
-            >
-              <span
-                >{{ activeGroupName || "请选择地区"
-                }}{{ activeChildName ? ` · ${activeChildName}` : "" }}</span
+
+        <!-- 地区：横向选项块（按钮网格），手机端同样直接点选，不再走抽屉。
+             即使当前类型下没有任何分组也保留这一行（显示占位文案），
+             否则整行消失会让用户以为页面缺了一块。 -->
+        <div class="qj-row">
+          <div class="qj-label">地区</div>
+          <div class="qj-content">
+            <div v-if="rootGroups.length" class="qj-chips">
+              <button
+                v-for="group in rootGroups"
+                :key="group.id"
+                type="button"
+                class="qj-chip"
+                :class="{ active: activeGroupId === group.id }"
+                :aria-pressed="activeGroupId === group.id"
+                @click="handleDesktopGroupChange(group.id)"
               >
-              <svg
-                viewBox="0 0 12 12"
-                fill="none"
-                width="12"
-                height="12"
-                aria-hidden="true"
-              >
-                <path
-                  d="M3 4.5l3 3 3-3"
-                  stroke="currentColor"
-                  stroke-width="1.5"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-              </svg>
-            </button>
+                {{ group.name }}
+              </button>
+            </div>
+            <span v-else class="qj-static">暂无地区</span>
           </div>
-          <div v-if="visibleProducts.length" class="mobile-picker-col">
-            <h2 class="config-block-title">产品规格选择</h2>
+        </div>
+
+        <!-- 可用区 -->
+        <div v-if="childGroups.length" class="qj-row">
+          <div class="qj-label">可用区</div>
+          <div class="qj-content">
+            <div class="qj-chips">
+              <button
+                v-for="group in childGroups"
+                :key="group.id"
+                type="button"
+                class="qj-chip"
+                :class="{ active: activeChildId === group.id }"
+                :aria-pressed="activeChildId === group.id"
+                @click="handleDesktopChildChange(group.id)"
+              >
+                {{ group.name }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 产品说明：提示条形态（斜切浅蓝徽标 + 一行文案），与参考站同构；
+             文案来自管理端产品分类的「产品说明」（slogan），为空时整条不渲染 -->
+        <div v-if="selectedProduct && productIntroText" class="config-notice">
+          <div class="config-notice__badge">
+            <strong>产品说明</strong>
+          </div>
+          <p class="config-notice__copy">{{ productIntroText }}</p>
+        </div>
+
+        <!-- 手机端：产品规格入口（桌面由下方套餐表承担；有卡片表时不再重复渲染） -->
+        <div
+          v-if="isMobile && visibleProducts.length && !desktopMachineSpecRows.length"
+          class="qj-row qj-row--mobile-picker"
+        >
+          <div class="qj-label">产品规格</div>
+          <div class="qj-content">
             <button
               type="button"
               class="mobile-picker-trigger"
@@ -117,334 +99,34 @@
           </div>
         </div>
 
-        <!-- 产品分类（二级，一级 Tab） -->
-        <div class="filter-block" v-if="rootGroups.length && !isMobile">
-          <span class="filter-label">地区</span>
-          <t-tabs
-            class="catalog-tabs"
-            :value="activeGroupId"
-            :list="rootGroupTabs"
-            @change="handleDesktopGroupChange"
-          />
-        </div>
-
-        <!-- 二级分类（三级，二级 Tab） -->
-        <div class="filter-block" v-if="childGroups.length && !isMobile">
-          <span class="filter-label">可用区</span>
-          <t-tabs
-            class="catalog-tabs catalog-tabs--child"
-            :value="activeChildId"
-            :list="childGroupTabs"
-            @change="handleDesktopChildChange"
-          />
-        </div>
-
-        <div
-          v-if="selectedProduct && productIntroText && !isMobile"
-          class="product-intro-card"
-        >
-          <h2 class="config-block-title">商品介绍</h2>
-          <p>{{ productIntroText }}</p>
-        </div>
-
         <!-- 商品配置区 -->
-        <t-loading
-          v-if="selectedProduct"
-          :loading="configLoading"
-          size="small"
-        >
+        <t-loading v-if="selectedProduct" :loading="configLoading" size="small">
           <div class="config-area">
-            <!-- 操作系统 -->
-            <div v-if="osGroups.length && isMobile" class="mobile-picker-row">
-              <h2 class="config-block-title">操作系统</h2>
-              <button
-                type="button"
-                class="mobile-picker-trigger"
-                @click="openMobileOsDrawer"
-              >
-                <span
-                  >{{ currentOsGroup?.label || "请选择系统"
-                  }}{{
-                    currentOsVersionLabel ? ` · ${currentOsVersionLabel}` : ""
-                  }}</span
-                >
-                <svg
-                  viewBox="0 0 12 12"
-                  fill="none"
-                  width="12"
-                  height="12"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M3 4.5l3 3 3-3"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                </svg>
-              </button>
-            </div>
-            <div
-              class="config-block"
-              v-if="osConfig && !isMobile && !machineConfigs.length"
-            >
-              <h2 class="config-block-title">系统安装</h2>
-              <div class="os-section">
-                <div v-if="osGroups.length" class="os-cards">
-                  <button
-                    v-for="os in osGroups"
-                    :key="os.id"
-                    type="button"
-                    class="os-card"
-                    :class="{ active: configForm.os_group === os.id }"
-                    @click="selectOsGroup(os)"
-                  >
-                    <div class="os-card-head">
-                      <img
-                        v-if="os.icon"
-                        :src="os.icon"
-                        :alt="os.label"
-                        class="os-logo-img"
-                        width="28"
-                        height="28"
-                        loading="lazy"
-                        decoding="async"
-                      />
-                      <span v-else class="os-logo">{{
-                        os.label.slice(0, 2)
-                      }}</span>
-                      <span class="os-label-name">{{ os.label }}</span>
-                    </div>
-                    <div class="os-card-ver">
-                      <span v-if="configForm.os_group === os.id">{{
-                        currentOsVersionLabel
-                      }}</span>
-                      <span v-else class="os-placeholder">选择版本</span>
-                    </div>
-                    <span
-                      class="os-check-mark"
-                      v-if="configForm.os_group === os.id"
-                      >✓</span
-                    >
-                  </button>
-                </div>
-                <div v-else class="spec-fixed">
-                  当前商品未提供可切换的系统版本
-                </div>
-                <div class="os-ver-row" v-if="currentOsGroup?.versions?.length">
-                  <span class="os-ver-label">版本</span>
-                  <div class="os-ver-btns">
-                    <button
-                      v-for="ver in currentOsGroup.versions"
-                      :key="ver.id"
-                      type="button"
-                      class="ver-btn"
-                      :class="{ active: configForm.os === ver.id }"
-                      @click="configForm.os = ver.id"
-                    >
-                      {{ ver.label }}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- 机型配置 -->
-            <div
-              v-if="(machineConfigs.length || hasMobileProductGroups) && isMobile"
-            >
-              <div
-                v-if="hasMobileProductGroups"
-                class="mobile-picker-row mobile-picker-row--duo"
-              >
-                <div class="mobile-picker-col">
-                  <h2 class="config-block-title">CPU</h2>
-                  <button
-                    type="button"
-                    class="mobile-picker-trigger"
-                    @click="openMobileGroupedCpuDrawer"
-                  >
-                    <span>{{ selectedMobileCpuLabel || "请选择 CPU" }}</span>
-                    <svg
-                      viewBox="0 0 12 12"
-                      fill="none"
-                      width="12"
-                      height="12"
-                      aria-hidden="true"
-                    >
-                      <path
-                        d="M3 4.5l3 3 3-3"
-                        stroke="currentColor"
-                        stroke-width="1.5"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      />
-                    </svg>
-                  </button>
-                </div>
-                <div class="mobile-picker-col">
-                  <h2 class="config-block-title">内存</h2>
-                  <button
-                    type="button"
-                    class="mobile-picker-trigger"
-                    @click="openMobileGroupedMemoryDrawer"
-                  >
-                    <span>{{ selectedMobileMemoryLabel || "请选择内存" }}</span>
-                    <svg
-                      viewBox="0 0 12 12"
-                      fill="none"
-                      width="12"
-                      height="12"
-                      aria-hidden="true"
-                    >
-                      <path
-                        d="M3 4.5l3 3 3-3"
-                        stroke="currentColor"
-                        stroke-width="1.5"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      />
-                    </svg>
-                  </button>
-                </div>
-              </div>
-              <div
-                v-else-if="cpuConfig || memConfig"
-                class="mobile-picker-row mobile-picker-row--duo"
-              >
-                <div v-if="cpuConfig" class="mobile-picker-col">
-                  <h2 class="config-block-title">{{ cpuConfig.label }}</h2>
-                  <button
-                    type="button"
-                    class="mobile-picker-trigger"
-                    @click="openMobileCpuDrawer"
-                  >
-                    <span>{{
-                      cpuConfig.options.find(
-                        (o) => o.id === configForm[cpuConfig.key],
-                      )?.label || "请选择"
-                    }}</span>
-                    <svg
-                      viewBox="0 0 12 12"
-                      fill="none"
-                      width="12"
-                      height="12"
-                      aria-hidden="true"
-                    >
-                      <path
-                        d="M3 4.5l3 3 3-3"
-                        stroke="currentColor"
-                        stroke-width="1.5"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      />
-                    </svg>
-                  </button>
-                </div>
-                <div v-if="memConfig" class="mobile-picker-col">
-                  <h2 class="config-block-title">{{ memConfig.label }}</h2>
-                  <button
-                    type="button"
-                    class="mobile-picker-trigger"
-                    @click="openMobileMemDrawer"
-                  >
-                    <span>{{
-                      memConfig.options.find(
-                        (o) => o.id === configForm[memConfig.key],
-                      )?.label || "请选择"
-                    }}</span>
-                    <svg
-                      viewBox="0 0 12 12"
-                      fill="none"
-                      width="12"
-                      height="12"
-                      aria-hidden="true"
-                    >
-                      <path
-                        d="M3 4.5l3 3 3-3"
-                        stroke="currentColor"
-                        stroke-width="1.5"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      />
-                    </svg>
-                  </button>
-                </div>
-              </div>
-              <div v-if="otherMachineConfigs.length" class="config-block">
-                <div class="spec-list">
-                  <template v-for="cfg in otherMachineConfigs" :key="cfg.key">
-                    <MobileRangePicker
-                      v-if="isRangeConfig(cfg)"
-                      v-model="configForm[cfg.key + '_num']"
-                      :label="cfg.label"
-                      :min="cfg.min ?? 1"
-                      :max="cfg.max ?? 9999"
-                    />
-                    <button
-                      v-else-if="cfg.options.length"
-                      type="button"
-                      class="mobile-config-select-row"
-                      @click="openMobileSingleConfigDrawer(cfg)"
-                    >
-                      <span class="mobile-config-select-label">{{
-                        cfg.label
-                      }}</span>
-                      <span class="mobile-config-select-value">
-                        {{ selectedOptionLabel(cfg) || "请选择" }}
-                        <svg
-                          viewBox="0 0 12 12"
-                          fill="none"
-                          width="12"
-                          height="12"
-                          aria-hidden="true"
-                        >
-                          <path
-                            d="M4.5 3l3 3-3 3"
-                            stroke="currentColor"
-                            stroke-width="1.5"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                          />
-                        </svg>
-                      </span>
-                    </button>
-                    <div v-else class="spec-row">
-                      <span class="spec-label">{{ cfg.label }}</span>
-                      <MobileRangePicker
-                        v-if="cfg.isNumber"
-                        v-model="configForm[cfg.key + '_num']"
-                        :label="cfg.label"
-                        :min="cfg.min ?? 1"
-                        :max="cfg.max ?? 9999"
-                      />
-                      <div class="opt-row" v-else-if="cfg.options.length > 1">
-                        <button
-                          v-for="opt in cfg.options"
-                          :key="opt.id"
-                          type="button"
-                          class="opt-btn"
-                          :class="{ active: configForm[cfg.key] === opt.id }"
-                          @click="configForm[cfg.key] = opt.id"
-                        >
-                          {{ opt.label }}
-                        </button>
-                      </div>
-                      <span v-else class="spec-fixed">{{
-                        cfg.options[0]?.label
-                      }}</span>
-                    </div>
-                  </template>
-                </div>
-              </div>
-            </div>
-            <div class="config-block" v-if="machineConfigs.length && !isMobile">
-              <h2 class="config-block-title">机型配置</h2>
+            <!-- 套餐：桌面与手机都出表（表自身横向滚动） -->
+            <div class="config-block" v-if="machineConfigs.length">
+              <h2 class="config-block-title">套餐</h2>
               <div
                 v-if="desktopMachineSpecRows.length"
                 class="desktop-machine-spec-panel"
               >
+                <!-- 图例：卡片右下角的立体图标不带文字，用同款小圆点把映射关系说清楚，
+                     新用户不用猜颜色含义 -->
+                <p v-if="hasStockHint" class="machine-spec-legend">
+                  <span class="machine-spec-legend__item">
+                    <span
+                      class="machine-spec-legend__dot is-low"
+                      aria-hidden="true"
+                    ></span>
+                    低库存
+                  </span>
+                  <span class="machine-spec-legend__item">
+                    <span
+                      class="machine-spec-legend__dot is-sold"
+                      aria-hidden="true"
+                    ></span>
+                    已售罄
+                  </span>
+                </p>
                 <div class="desktop-machine-table-scroll">
                   <!-- 表格语义要成对：只有 role="row"/"columnheader" 而没有 role="table"
                        容器时，读屏不会把它当表格，列标题也不会关联到单元格 -->
@@ -454,324 +136,224 @@
                     aria-label="机型规格"
                   >
                     <div class="desktop-machine-table-head" role="row">
-                    <span
-                      class="machine-spec-cell machine-spec-cell--name"
-                      role="columnheader"
-                      >实例规格</span
-                    >
-                    <span
-                      class="machine-spec-cell machine-spec-cell--sortable"
-                      role="columnheader"
-                      :aria-sort="
-                        machineSpecSort.key === 'cpu'
-                          ? machineSpecSort.direction === 'asc'
-                            ? 'ascending'
-                            : 'descending'
-                          : 'none'
-                      "
-                    >
-                      <span>vCPU</span>
                       <span
-                        class="machine-spec-sort-controls"
-                        aria-label="vCPU 排序"
+                        class="machine-spec-cell machine-spec-cell--name"
+                        role="columnheader"
+                        >实例规格</span
                       >
-                        <button
-                          type="button"
-                          class="machine-spec-sort-btn"
-                          :class="{
-                            active:
-                              machineSpecSort.key === 'cpu' &&
-                              machineSpecSort.direction === 'asc',
-                          }"
-                          aria-label="vCPU 从小到大排序"
-                          @click="setMachineSpecSort('cpu', 'asc')"
-                        >
-                          <CaretUpIcon />
-                        </button>
-                        <button
-                          type="button"
-                          class="machine-spec-sort-btn"
-                          :class="{
-                            active:
-                              machineSpecSort.key === 'cpu' &&
-                              machineSpecSort.direction === 'desc',
-                          }"
-                          aria-label="vCPU 从大到小排序"
-                          @click="setMachineSpecSort('cpu', 'desc')"
-                        >
-                          <CaretDownIcon />
-                        </button>
-                      </span>
-                    </span>
-                    <span
-                      class="machine-spec-cell machine-spec-cell--sortable"
-                      role="columnheader"
-                      :aria-sort="
-                        machineSpecSort.key === 'memory'
-                          ? machineSpecSort.direction === 'asc'
-                            ? 'ascending'
-                            : 'descending'
-                          : 'none'
-                      "
-                    >
-                      <span>内存</span>
                       <span
-                        class="machine-spec-sort-controls"
-                        aria-label="内存排序"
+                        class="machine-spec-cell machine-spec-cell--sortable"
+                        role="columnheader"
+                        :aria-sort="
+                          machineSpecSort.key === 'cpu'
+                            ? machineSpecSort.direction === 'asc'
+                              ? 'ascending'
+                              : 'descending'
+                            : 'none'
+                        "
                       >
-                        <button
-                          type="button"
-                          class="machine-spec-sort-btn"
-                          :class="{
-                            active:
-                              machineSpecSort.key === 'memory' &&
-                              machineSpecSort.direction === 'asc',
-                          }"
-                          aria-label="内存从小到大排序"
-                          @click="setMachineSpecSort('memory', 'asc')"
-                        >
-                          <CaretUpIcon />
-                        </button>
-                        <button
-                          type="button"
-                          class="machine-spec-sort-btn"
-                          :class="{
-                            active:
-                              machineSpecSort.key === 'memory' &&
-                              machineSpecSort.direction === 'desc',
-                          }"
-                          aria-label="内存从大到小排序"
-                          @click="setMachineSpecSort('memory', 'desc')"
-                        >
-                          <CaretDownIcon />
-                        </button>
-                      </span>
-                    </span>
-                    <span
-                      class="machine-spec-cell machine-spec-cell--processor"
-                      role="columnheader"
-                      >处理器</span
-                    >
-                    <span class="machine-spec-cell" role="columnheader"
-                      >主频/睿频</span
-                    >
-                    <span
-                      class="machine-spec-cell machine-spec-cell--price machine-spec-cell--sortable"
-                      role="columnheader"
-                      :aria-sort="
-                        machineSpecSort.key === 'price'
-                          ? machineSpecSort.direction === 'asc'
-                            ? 'ascending'
-                            : 'descending'
-                          : 'none'
-                      "
-                    >
-                      <span>基础价格</span>
-                      <span
-                        class="machine-spec-sort-controls"
-                        aria-label="基础价格排序"
-                      >
-                        <button
-                          type="button"
-                          class="machine-spec-sort-btn"
-                          :class="{
-                            active:
-                              machineSpecSort.key === 'price' &&
-                              machineSpecSort.direction === 'asc',
-                          }"
-                          aria-label="基础价格从小到大排序"
-                          @click="setMachineSpecSort('price', 'asc')"
-                        >
-                          <CaretUpIcon />
-                        </button>
-                        <button
-                          type="button"
-                          class="machine-spec-sort-btn"
-                          :class="{
-                            active:
-                              machineSpecSort.key === 'price' &&
-                              machineSpecSort.direction === 'desc',
-                          }"
-                          aria-label="基础价格从大到小排序"
-                          @click="setMachineSpecSort('price', 'desc')"
-                        >
-                          <CaretDownIcon />
-                        </button>
-                      </span>
-                    </span>
-                  </div>
-                  <button
-                    v-for="row in desktopMachineSpecRows"
-                    :key="row.id"
-                    type="button"
-                    class="desktop-machine-table-row"
-                    role="row"
-                    :class="{ active: row.active }"
-                    :aria-selected="row.active"
-                    :aria-describedby="
-                      row.note ? `spec-note-${row.id}` : undefined
-                    "
-                    @click="selectDesktopMachineSpec(row)"
-                  >
-                    <span
-                      class="machine-spec-cell machine-spec-cell--name"
-                      role="cell"
-                    >
-                      <span class="machine-spec-radio" aria-hidden="true"></span>
-                      <span class="machine-spec-name-wrap">
-                        <span class="machine-spec-name">{{ row.name }}</span>
-                        <t-tooltip
-                          v-if="row.note"
-                          placement="top-left"
-                          :delay="120"
-                          theme="light"
-                          :overlay-inner-style="specNoteTooltipStyle"
-                        >
-                          <template #content>
-                            <div class="spec-note-content">{{ row.note }}</div>
-                          </template>
-                          <span
-                            class="spec-note-trigger"
-                            aria-hidden="true"
-                            @click.stop
-                            >?</span
-                          >
-                        </t-tooltip>
-                      </span>
-                    </span>
-                    <span class="machine-spec-cell" role="cell">{{
-                      row.cpuText
-                    }}</span>
-                    <span class="machine-spec-cell" role="cell">{{
-                      row.memoryText
-                    }}</span>
-                    <span
-                      class="machine-spec-cell machine-spec-cell--processor"
-                      role="cell"
-                      >{{ row.processorLabel }}</span
-                    >
-                    <span class="machine-spec-cell" role="cell">{{
-                      formatFrequencyPair(row.baseFrequency, row.turboFrequency)
-                    }}</span>
-                    <span
-                      class="machine-spec-cell machine-spec-cell--price"
-                      role="cell"
-                      >{{ row.basePriceText }}</span
-                    >
-                  </button>
-                  <div class="sr-only">
-                    <template
-                      v-for="row in desktopMachineSpecRows"
-                      :key="`note-${row.id}`"
-                    >
-                      <span v-if="row.note" :id="`spec-note-${row.id}`"
-                        >{{ row.name }}：{{ row.note }}</span
-                      >
-                    </template>
-                  </div>
-                  </div>
-                </div>
-                <div v-if="osConfig" class="desktop-machine-os-panel">
-                  <div class="desktop-machine-subtitle">系统安装</div>
-                  <div class="os-section">
-                    <div v-if="osGroups.length" class="os-cards">
-                      <button
-                        v-for="os in osGroups"
-                        :key="os.id"
-                        type="button"
-                        class="os-card"
-                        :class="{ active: configForm.os_group === os.id }"
-                        @click="selectOsGroup(os)"
-                      >
-                        <div class="os-card-head">
-                          <img
-                            v-if="os.icon"
-                            :src="os.icon"
-                            :alt="os.label"
-                            class="os-logo-img"
-                            width="28"
-                            height="28"
-                            loading="lazy"
-                            decoding="async"
-                          />
-                          <span v-else class="os-logo">{{
-                            os.label.slice(0, 2)
-                          }}</span>
-                          <span class="os-label-name">{{ os.label }}</span>
-                        </div>
-                        <div class="os-card-ver">
-                          <span v-if="configForm.os_group === os.id">{{
-                            currentOsVersionLabel
-                          }}</span>
-                          <span v-else class="os-placeholder">选择版本</span>
-                        </div>
+                        <span>vCPU</span>
                         <span
-                          class="os-check-mark"
-                          v-if="configForm.os_group === os.id"
-                          >✓</span
+                          class="machine-spec-sort-controls"
+                          aria-label="vCPU 排序"
                         >
-                      </button>
+                          <button
+                            type="button"
+                            class="machine-spec-sort-btn"
+                            :class="{
+                              active:
+                                machineSpecSort.key === 'cpu' &&
+                                machineSpecSort.direction === 'asc',
+                            }"
+                            aria-label="vCPU 从小到大排序"
+                            @click="setMachineSpecSort('cpu', 'asc')"
+                          >
+                            <CaretUpIcon />
+                          </button>
+                          <button
+                            type="button"
+                            class="machine-spec-sort-btn"
+                            :class="{
+                              active:
+                                machineSpecSort.key === 'cpu' &&
+                                machineSpecSort.direction === 'desc',
+                            }"
+                            aria-label="vCPU 从大到小排序"
+                            @click="setMachineSpecSort('cpu', 'desc')"
+                          >
+                            <CaretDownIcon />
+                          </button>
+                        </span>
+                      </span>
+                      <span
+                        class="machine-spec-cell machine-spec-cell--sortable"
+                        role="columnheader"
+                        :aria-sort="
+                          machineSpecSort.key === 'memory'
+                            ? machineSpecSort.direction === 'asc'
+                              ? 'ascending'
+                              : 'descending'
+                            : 'none'
+                        "
+                      >
+                        <span>内存</span>
+                        <span
+                          class="machine-spec-sort-controls"
+                          aria-label="内存排序"
+                        >
+                          <button
+                            type="button"
+                            class="machine-spec-sort-btn"
+                            :class="{
+                              active:
+                                machineSpecSort.key === 'memory' &&
+                                machineSpecSort.direction === 'asc',
+                            }"
+                            aria-label="内存从小到大排序"
+                            @click="setMachineSpecSort('memory', 'asc')"
+                          >
+                            <CaretUpIcon />
+                          </button>
+                          <button
+                            type="button"
+                            class="machine-spec-sort-btn"
+                            :class="{
+                              active:
+                                machineSpecSort.key === 'memory' &&
+                                machineSpecSort.direction === 'desc',
+                            }"
+                            aria-label="内存从大到小排序"
+                            @click="setMachineSpecSort('memory', 'desc')"
+                          >
+                            <CaretDownIcon />
+                          </button>
+                        </span>
+                      </span>
+                      <span
+                        class="machine-spec-cell machine-spec-cell--processor"
+                        role="columnheader"
+                        >处理器</span
+                      >
+                      <span class="machine-spec-cell" role="columnheader"
+                        >主频/睿频</span
+                      >
+                      <span
+                        class="machine-spec-cell machine-spec-cell--price machine-spec-cell--sortable"
+                        role="columnheader"
+                        :aria-sort="
+                          machineSpecSort.key === 'price'
+                            ? machineSpecSort.direction === 'asc'
+                              ? 'ascending'
+                              : 'descending'
+                            : 'none'
+                        "
+                      >
+                        <span>基础价格</span>
+                        <span
+                          class="machine-spec-sort-controls"
+                          aria-label="基础价格排序"
+                        >
+                          <button
+                            type="button"
+                            class="machine-spec-sort-btn"
+                            :class="{
+                              active:
+                                machineSpecSort.key === 'price' &&
+                                machineSpecSort.direction === 'asc',
+                            }"
+                            aria-label="基础价格从小到大排序"
+                            @click="setMachineSpecSort('price', 'asc')"
+                          >
+                            <CaretUpIcon />
+                          </button>
+                          <button
+                            type="button"
+                            class="machine-spec-sort-btn"
+                            :class="{
+                              active:
+                                machineSpecSort.key === 'price' &&
+                                machineSpecSort.direction === 'desc',
+                            }"
+                            aria-label="基础价格从大到小排序"
+                            @click="setMachineSpecSort('price', 'desc')"
+                          >
+                            <CaretDownIcon />
+                          </button>
+                        </span>
+                      </span>
                     </div>
-                    <div v-else class="spec-fixed">
-                      当前商品未提供可切换的系统版本
-                    </div>
-                    <div
-                      class="os-ver-row"
-                      v-if="currentOsGroup?.versions?.length"
+                    <button
+                      v-for="row in desktopMachineSpecRows"
+                      :key="row.id"
+                      v-memo="[row]"
+                      type="button"
+                      class="desktop-machine-table-row"
+                      role="row"
+                      :class="{ active: row.active, 'is-sold-out': row.soldOut }"
+                      :aria-selected="row.active"
+                      :aria-disabled="row.soldOut ? 'true' : undefined"
+                      :tabindex="row.soldOut ? -1 : undefined"
+                      @click="handleDesktopSpecRowClick(row)"
                     >
-                      <span class="os-ver-label">版本</span>
-                      <div class="os-ver-btns">
-                        <button
-                          v-for="ver in currentOsGroup.versions"
-                          :key="ver.id"
-                          type="button"
-                          class="ver-btn"
-                          :class="{ active: configForm.os === ver.id }"
-                          @click="configForm.os = ver.id"
+                      <span
+                        class="machine-spec-cell machine-spec-cell--name"
+                        role="cell"
+                      >
+                        <span class="machine-spec-radio" aria-hidden="true"></span>
+                        <span class="machine-spec-name-wrap">
+                          <span class="machine-spec-name">{{ row.name }}</span>
+                          <!-- 库存状态不再用文字标签：右下角一枚低图层 3D 图标表达，
+                               文字只留给读屏（见下方 sr-only 与 .machine-spec-stock-orb） -->
+                          <span v-if="row.stockTag" class="sr-only">{{ row.stockTag }}</span>
+                        </span>
+                      </span>
+                      <!-- 规格明细：桌面用 display:contents 让四个单元格直接落进表格网格；
+                           手机端整组换行成卡片第二行（见 page.scss 的移动断点） -->
+                      <span class="machine-spec-meta" role="presentation">
+                        <span
+                          class="machine-spec-cell machine-spec-cell--cpu"
+                          role="cell"
+                          >{{ row.cpuText }}</span
                         >
-                          {{ ver.label }}
-                        </button>
-                      </div>
-                    </div>
+                        <span
+                          class="machine-spec-cell machine-spec-cell--memory"
+                          role="cell"
+                          >{{ row.memoryText }}</span
+                        >
+                        <span
+                          class="machine-spec-cell machine-spec-cell--processor"
+                          role="cell"
+                          >{{ row.processorLabel }}</span
+                        >
+                        <span
+                          class="machine-spec-cell machine-spec-cell--freq"
+                          role="cell"
+                          >{{ row.frequencyText }}</span
+                        >
+                      </span>
+                      <span
+                        class="machine-spec-cell machine-spec-cell--price"
+                        role="cell"
+                        >{{ row.basePriceText }}</span
+                      >
+                      <!-- 库存状态图标：绝对定位在卡片右下角、图层压在文字下方；
+                           桌面端悬停时原生 tooltip 补充说明 -->
+                      <span
+                        v-if="row.stockTag"
+                        class="machine-spec-stock-orb"
+                        :class="row.soldOut ? 'is-sold' : 'is-low'"
+                        :title="
+                          row.soldOut
+                            ? '已售罄，暂不可购买'
+                            : '低库存，售完即止'
+                        "
+                        aria-hidden="true"
+                      ></span>
+                    </button>
                   </div>
-                </div>
-                <div
-                  v-if="desktopMachineExtraConfigs.length"
-                  class="desktop-machine-extra-list"
-                >
-                  <template
-                    v-for="cfg in desktopMachineExtraConfigs"
-                    :key="cfg.key"
-                  >
-                    <MobileRangePicker
-                      v-if="cfg.isNumber"
-                      v-model="configForm[cfg.key + '_num']"
-                      :label="cfg.label"
-                      :min="cfg.min ?? 1"
-                      :max="cfg.max ?? 9999"
-                    />
-                    <div v-else class="spec-row spec-row--desktop-extra">
-                      <span class="spec-label">{{ cfg.label }}</span>
-                      <div class="opt-row" v-if="cfg.options.length > 1">
-                        <button
-                          v-for="opt in cfg.options"
-                          :key="opt.id"
-                          type="button"
-                          class="opt-btn"
-                          :class="{ active: configForm[cfg.key] === opt.id }"
-                          @click="configForm[cfg.key] = opt.id"
-                        >
-                          {{ opt.label }}
-                        </button>
-                      </div>
-                      <span v-else class="spec-fixed">{{
-                        cfg.options[0]?.label
-                      }}</span>
-                    </div>
-                  </template>
                 </div>
               </div>
-              <div v-else class="spec-list">
+              <div v-else class="spec-rows">
                 <template v-for="cfg in machineConfigs" :key="cfg.key">
                   <MobileRangePicker
                     v-if="cfg.isNumber"
@@ -802,10 +384,134 @@
               </div>
             </div>
 
+            <!-- 操作系统（含系统盘 / 数据盘等附加配置）：排在套餐之后，
+                 先选规格再选系统，与同类配置页的决策顺序一致 -->
+            <div v-if="osConfig" class="config-block">
+              <h2 class="config-block-title">系统安装</h2>
+              <div class="os-section">
+                <div class="qj-subrow">
+                  <span class="qj-sublabel">系统</span>
+                  <div v-if="osGroups.length" class="os-cards">
+                    <div
+                      v-for="os in osGroups"
+                      :key="os.id"
+                      class="os-card"
+                      :class="{ active: configForm.os_group === os.id }"
+                    >
+                      <button
+                        type="button"
+                        class="os-card-pick"
+                        :aria-pressed="configForm.os_group === os.id"
+                        @click="selectOsGroup(os)"
+                      >
+                        <span class="os-card-head">
+                          <img
+                            v-if="os.icon"
+                            :src="os.icon"
+                            :alt="os.label"
+                            class="os-logo-img"
+                            width="28"
+                            height="28"
+                            loading="lazy"
+                            decoding="async"
+                          />
+                          <span v-else class="os-logo">{{
+                            os.label.slice(0, 2)
+                          }}</span>
+                          <span class="os-label-name">{{ os.label }}</span>
+                        </span>
+                      </button>
+
+                      <!-- 手机端：选中的系统卡内直接下拉选版本（对齐参考站）；
+                           桌面仍用下方独立的一行版本按钮 -->
+                      <t-select
+                        v-if="
+                          isMobile &&
+                          configForm.os_group === os.id &&
+                          os.versions?.length
+                        "
+                        class="os-version-select"
+                        size="small"
+                        :value="configForm.os || undefined"
+                        :options="osVersionSelectOptions(os)"
+                        @change="configForm.os = $event"
+                      />
+                      <!-- 手机端未选中的系统：不显示版本占位框，整卡灰化，点卡头即选中（版本取第一个） -->
+                      <div v-else-if="!isMobile" class="os-card-ver">
+                        <span v-if="configForm.os_group === os.id">{{
+                          currentOsVersionLabel
+                        }}</span>
+                        <span v-else class="os-placeholder">选择版本</span>
+                      </div>
+
+                      <span
+                        class="os-check-mark"
+                        v-if="configForm.os_group === os.id"
+                        >✓</span
+                      >
+                    </div>
+                  </div>
+                  <div v-else class="spec-fixed">
+                    当前商品未提供可切换的系统版本
+                  </div>
+                </div>
+                <div
+                  class="qj-subrow"
+                  v-if="!isMobile && currentOsGroup?.versions?.length"
+                >
+                  <span class="qj-sublabel">版本</span>
+                  <!-- 桌面：版本按钮组全量展示；手机端在选中的系统卡内用下拉选择 -->
+                  <div class="os-ver-btns">
+                    <button
+                      v-for="ver in currentOsGroup.versions"
+                      :key="ver.id"
+                      type="button"
+                      class="ver-btn"
+                      :class="{ active: configForm.os === ver.id }"
+                      @click="configForm.os = ver.id"
+                    >
+                      {{ ver.label }}
+                    </button>
+                  </div>
+                </div>
+
+                <!-- 系统盘 / 数据盘等附加配置：与「系统 / 版本」同一组子行 -->
+                <div
+                  v-for="cfg in desktopMachineExtraConfigs"
+                  :key="`dx-${cfg.key}`"
+                  class="qj-subrow"
+                >
+                  <span class="qj-sublabel">{{ cfg.label }}</span>
+                  <MobileRangePicker
+                    v-if="cfg.isNumber"
+                    v-model="configForm[cfg.key + '_num']"
+                    label=""
+                    :min="cfg.min ?? 1"
+                    :max="cfg.max ?? 9999"
+                  />
+                  <div class="opt-row" v-else-if="cfg.options.length > 1">
+                    <button
+                      v-for="opt in cfg.options"
+                      :key="opt.id"
+                      type="button"
+                      class="opt-btn"
+                      :class="{ active: configForm[cfg.key] === opt.id }"
+                      @click="configForm[cfg.key] = opt.id"
+                    >
+                      {{ opt.label }}
+                    </button>
+                  </div>
+                  <span v-else class="spec-fixed">{{
+                    cfg.options[0]?.label
+                  }}</span>
+                </div>
+              </div>
+            </div>
+
             <!-- 网络配置 -->
             <div class="config-block" v-if="networkConfigs.length">
               <h2 class="config-block-title">网络配置</h2>
-              <div class="spec-list">
+              <div class="spec-rows">
                 <template v-for="cfg in networkConfigs" :key="cfg.key">
                   <MobileRangePicker
                     v-if="isMobile && isRangeConfig(cfg)"
@@ -814,34 +520,6 @@
                     :min="cfg.min ?? 1"
                     :max="cfg.max ?? 9999"
                   />
-                  <button
-                    v-else-if="isMobile && cfg.options.length"
-                    type="button"
-                    class="mobile-config-select-row"
-                    @click="openMobileSingleConfigDrawer(cfg)"
-                  >
-                    <span class="mobile-config-select-label">{{
-                      cfg.label
-                    }}</span>
-                    <span class="mobile-config-select-value">
-                      {{ selectedOptionLabel(cfg) || "请选择" }}
-                      <svg
-                        viewBox="0 0 12 12"
-                        fill="none"
-                        width="12"
-                        height="12"
-                        aria-hidden="true"
-                      >
-                        <path
-                          d="M4.5 3l3 3-3 3"
-                          stroke="currentColor"
-                          stroke-width="1.5"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                        />
-                      </svg>
-                    </span>
-                  </button>
                   <MobileRangePicker
                     v-else-if="cfg.isNumber"
                     v-model="configForm[cfg.key + '_num']"
@@ -874,7 +552,7 @@
             <!-- 其他配置（兜底） -->
             <div class="config-block" v-if="otherConfigs.length">
               <h2 class="config-block-title">其他配置</h2>
-              <div class="spec-list">
+              <div class="spec-rows">
                 <template v-for="cfg in otherConfigs" :key="cfg.key">
                   <MobileRangePicker
                     v-if="isMobile && isRangeConfig(cfg)"
@@ -883,34 +561,6 @@
                     :min="cfg.min ?? 1"
                     :max="cfg.max ?? 9999"
                   />
-                  <button
-                    v-else-if="isMobile && cfg.options.length"
-                    type="button"
-                    class="mobile-config-select-row"
-                    @click="openMobileSingleConfigDrawer(cfg)"
-                  >
-                    <span class="mobile-config-select-label">{{
-                      cfg.label
-                    }}</span>
-                    <span class="mobile-config-select-value">
-                      {{ selectedOptionLabel(cfg) || "请选择" }}
-                      <svg
-                        viewBox="0 0 12 12"
-                        fill="none"
-                        width="12"
-                        height="12"
-                        aria-hidden="true"
-                      >
-                        <path
-                          d="M4.5 3l3 3-3 3"
-                          stroke="currentColor"
-                          stroke-width="1.5"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                        />
-                      </svg>
-                    </span>
-                  </button>
                   <MobileRangePicker
                     v-else-if="cfg.isNumber"
                     v-model="configForm[cfg.key + '_num']"
@@ -945,8 +595,7 @@
             <!-- 基础设置 -->
             <div class="config-block">
               <h2 class="config-block-title">基础设置</h2>
-              <div class="spec-list">
-                <!-- 计费周期 -->
+              <div class="spec-rows">
                 <div class="spec-row">
                   <span class="spec-label">计费周期</span>
                   <div class="opt-row">
@@ -986,19 +635,9 @@
           <span class="catalog-loading__text">产品数据加载中…</span>
         </div>
 
-        <div
-          v-else-if="pageError"
-          class="catalog-error"
-          role="alert"
-        >
+        <div v-else-if="pageError" class="catalog-error" role="alert">
           <p class="catalog-error__text">产品数据加载失败，请检查网络连接</p>
-          <!-- 本块是 v-else-if="pageError"，pageLoading 为真时上方加载态已接管，
-               所以这里不可能处于加载中，不写 :disabled 与三元文案以免误导。 -->
-          <button
-            type="button"
-            class="catalog-error__retry"
-            @click="retryInit"
-          >
+          <button type="button" class="catalog-error__retry" @click="retryInit">
             重新加载
           </button>
         </div>
@@ -1038,117 +677,41 @@
           <span class="catalog-loading__text">商品配置加载中…</span>
         </div>
       </div>
+    </div>
 
-      <!-- 右侧费用摘要 -->
-      <aside class="shop-cost" v-if="selectedProduct">
-        <div class="shop-cost-scroll">
-        <div class="cost-header">
-          <span class="cost-title">配置费用</span>
-          <span class="stock-badge" :class="stockClass">{{ stockLabel }}</span>
+    <!-- 计费条：与参考站同构——左侧行内「费用合计 + 金额/周期」，
+         右侧「当前配置」入口与橙色主按钮。
+         点「当前配置」在按钮上方浮起「配置费用明细」气泡（表格式：计费项 / 价格），
+         会员折扣按行折成折后价并标注折标与划线原价；手机端固定吸底，不随滚动切换定位。 -->
+    <div v-if="selectedProduct" class="allocation-footer">
+      <div class="allocation-footer-inner">
+        <div class="allocation-footer-main">
+          <span class="allocation-footer-label">配置费用</span>
+          <div class="allocation-footer-price">
+            <template v-if="quoteError && !quoteLoading">
+              <span class="allocation-footer-quote-error">价格计算失败</span>
+              <button
+                type="button"
+                class="allocation-footer-quote-retry"
+                @click="retryQuote"
+              >
+                重试
+              </button>
+            </template>
+            <template v-else>
+              <span class="allocation-footer-symbol">¥</span>
+              <span v-if="quoteLoading" class="allocation-footer-num">…</span>
+              <span v-else class="allocation-footer-num">{{ totalPrice }}</span>
+            </template>
+          </div>
+          <span class="allocation-footer-cycle">/{{ selectedCycleLabel || "月付" }}</span>
+          <span v-if="hasDiscount" class="allocation-footer-saved">
+            共省 ¥{{ totalDiscountAmount }}
+          </span>
         </div>
 
-        <div class="stock-info" v-if="selectedProduct">
-          <div
-            v-if="resolvedStock !== null && resolvedStock !== -1"
-            class="stock-main"
-          >
-            当前库存&nbsp;&nbsp;
-            <strong>剩余 {{ resolvedStock }} 台</strong>
-          </div>
-          <div v-else-if="productStockLoading" class="stock-main">
-            当前库存&nbsp;&nbsp;<strong>同步中...</strong>
-          </div>
-          <div v-else-if="productStockError" class="stock-main">
-            当前库存&nbsp;&nbsp;<strong>同步失败</strong>
-          </div>
-          <div class="stock-hint">{{ stockHint }}</div>
-        </div>
-
-        <t-alert
-          v-if="purchaseRequirementList.length"
-          theme="warning"
-          role="alert"
-          class="purchase-requirements-alert"
-        >
-          <template #title
-            >购买要求：{{ purchaseRequirementSummary }}</template
-          >
-        </t-alert>
-
-        <div class="cost-divider"></div>
-
-        <div
-          class="cost-detail"
-          :class="{ 'cost-detail--loading': quoteLoading }"
-        >
-          <div class="cost-item">
-            <span>产品</span
-            ><span>{{
-              selectedProductSummaryName || selectedProductDisplayName
-            }}</span>
-          </div>
-          <div class="cost-item" v-for="item in summaryItems" :key="item.key">
-            <span>{{ item.label }}</span
-            ><span>{{ item.value }}</span>
-          </div>
-          <div class="cost-item" v-if="selectedCycleLabel">
-            <span>周期</span><span>{{ selectedCycleLabel }}</span>
-          </div>
-        </div>
-
-        <div class="cost-divider"></div>
-
-        <div
-          class="cost-breakdown"
-          :class="{ 'cost-breakdown--loading': quoteLoading }"
-        >
-          <div class="cost-item">
-            <span>基础价格</span><span>¥{{ baseAmount }}</span>
-          </div>
-          <div class="cost-item" v-if="toMoneyNumber(setupFee) > 0">
-            <span>开通费</span><span>¥{{ setupFee }}</span>
-          </div>
-          <div
-            class="cost-item cost-item--extra"
-            v-for="item in quoteItems"
-            :key="item.field"
-          >
-            <span>+ {{ item.label }}</span
-            ><span>¥{{ item.amount }}</span>
-          </div>
-          <div
-            class="cost-item cost-item--discount"
-            v-if="memberDiscountAmount > 0"
-          >
-            <span
-              >会员折扣{{
-                memberDiscount.level_name
-                  ? `（${memberDiscount.level_name}）`
-                  : ""
-              }}</span
-            ><span>-¥{{ memberDiscount.amount }}</span>
-          </div>
-          <div class="cost-item cost-item--discount" v-if="appliedCoupon">
-            <span>优惠券 {{ appliedCoupon.code }}</span
-            ><span>-¥{{ appliedCoupon.discount_amount }}</span>
-          </div>
-        </div>
-
-        <div class="cost-divider"></div>
-
-        <div class="coupon-panel">
-          <div class="coupon-panel-head">
-            <span class="coupon-panel-title">优惠券</span>
-            <button
-              v-if="appliedCoupon"
-              type="button"
-              class="coupon-clear-btn"
-              @click="confirmClearCoupon"
-            >
-              移除
-            </button>
-          </div>
-          <div class="coupon-panel-form">
+        <div class="allocation-footer-actions">
+          <div v-if="!isMobile" class="allocation-footer-coupon coupon-panel">
             <t-select
               :value="selectedCouponId || undefined"
               clearable
@@ -1157,160 +720,113 @@
               @change="handleCouponChange"
             />
           </div>
-          <div v-if="appliedCoupon" class="coupon-panel-tip">
-            {{ appliedCoupon.name }}，{{
-              appliedCoupon.discount_label
-            }}，本次已减免 ¥{{ appliedCoupon.discount_amount }}
-          </div>
-          <div
-            v-else-if="!availableCoupons.length"
-            class="coupon-panel-tip coupon-panel-tip--muted"
-          >
-            {{
-              selectedProduct
-                ? "当前暂无可用优惠券，登录后如有优惠券会自动展示在这里。"
-                : "请选择商品后查看可用优惠券。"
-            }}
-          </div>
-        </div>
-        </div>
-
-        <div class="shop-cost-foot">
-        <div class="cost-divider"></div>
-
-        <div
-          class="cost-total"
-          :class="{ 'cost-total--loading': quoteLoading }"
-        >
-          <span class="cost-total-label">合计费用</span>
-          <div class="cost-price-wrap">
-            <template v-if="quoteError && !quoteLoading">
-              <span class="cost-quote-error">价格计算失败</span>
-              <button
-                type="button"
-                class="cost-quote-retry"
-                @click="retryQuote"
-              >
-                重试
-              </button>
-            </template>
-            <template v-else>
-              <span class="cost-currency">¥</span>
-              <span
-                v-if="quoteLoading"
-                class="cost-amount cost-amount--loading"
-                >计算中</span
-              >
-              <span v-else class="cost-amount">{{ totalPrice }}</span>
-              <span class="cost-cycle">/{{ selectedCycleLabel || "月付" }}</span>
-            </template>
-          </div>
-        </div>
-
-        <button
-          class="buy-btn"
-          :disabled="!canSubmit || submitting || quoteLoading"
-          :class="{ loading: submitting, 'is-sold-out': soldOut }"
-          @click="handleSubmit"
-        >
-          <span>{{
-            soldOut ? "已售罄" : submitting ? "提交中..." : "立即购买"
-          }}</span>
-        </button>
-        </div>
-      </aside>
-    </div>
-
-    <div
-      v-if="selectedProduct"
-      ref="allocationFooterEl"
-      class="allocation-footer"
-      :class="{ 'allocation-footer--anchored': allocationFooterAnchored }"
-    >
-      <div ref="allocationFooterInnerEl" class="allocation-footer-inner">
-        <div class="allocation-footer-main">
-          <!-- 只读信息（价格 + 库存/周期）纵向成组，动作（优惠券）单独放右侧胶囊 -->
-          <div class="allocation-footer-info">
-            <div class="allocation-footer-summary">
-              <span class="allocation-footer-label">费用合计：</span>
-              <div class="allocation-footer-price">
-                <template v-if="quoteError && !quoteLoading">
-                  <span class="allocation-footer-quote-error">价格计算失败</span>
-                  <button
-                    type="button"
-                    class="allocation-footer-quote-retry"
-                    @click="retryQuote"
-                  >
-                    重试
-                  </button>
-                </template>
-                <template v-else>
-                  <span class="allocation-footer-symbol">¥</span>
-                  <span v-if="quoteLoading" class="allocation-footer-num"
-                    >…</span
-                  >
-                  <span v-else class="allocation-footer-num">{{
-                    totalPrice
-                  }}</span>
-                </template>
-              </div>
-              <span class="allocation-footer-discount-text">
-                {{
-                  hasDiscount ? `已优惠 ¥${totalDiscountAmount}` : "无折扣"
-                }}
-              </span>
-            </div>
-            <div
-              v-if="stockLabel || selectedCycleLabel"
-              class="allocation-footer-meta"
-            >
-              <span v-if="stockLabel">{{ stockLabel }}</span>
-              <span v-if="selectedCycleLabel">{{ selectedCycleLabel }}</span>
-            </div>
-          </div>
           <button
+            v-else
             type="button"
             class="allocation-footer-coupon-btn"
+            :class="{ 'has-coupon': appliedCoupon }"
+            :aria-label="
+              appliedCoupon
+                ? `优惠券已减免 ${appliedCoupon.discount_amount} 元`
+                : '使用优惠券'
+            "
             @click="mobileCouponDrawer = true"
           >
             <TicketIcon class="allocation-footer-coupon-icon" />
-            {{
-              appliedCoupon
+            <span class="allocation-footer-coupon-text"
+              >{{ appliedCoupon
                 ? `优惠券 -¥${appliedCoupon.discount_amount}`
-                : "使用优惠券"
-            }}
+                : "使用优惠券" }}</span
+            >
           </button>
-        </div>
-        <div class="allocation-footer-actions">
-          <!-- 辅助入口进入文档流并与购买按钮同行，避免绝对定位压住按钮热区 -->
-          <div class="allocation-footer-links">
-            <button
-              v-if="productIntroText"
-              type="button"
-              class="allocation-footer-detail-btn"
-              @click="mobileIntroDrawer = true"
-            >
-              <FileIcon class="allocation-footer-detail-icon" />
-              商品介绍
-            </button>
+
+          <!-- 「当前配置」及其气泡：气泡以按钮为锚点向上浮起，不挤压页面版式。
+               手机端不放这个入口（参考站吸底条只有「合计 + 主按钮」），
+               费用明细在手机端随配置区块的摘要与报价直接呈现。 -->
+          <div
+            v-if="!isMobile"
+            ref="costPopoverAnchorEl"
+            class="allocation-footer-config"
+          >
             <button
               type="button"
-              class="allocation-footer-detail-btn"
-              @click="mobileCostDrawer = true"
+              class="allocation-footer-toggle"
+              :aria-expanded="String(costPanelOpen)"
+              aria-controls="footer-cost-panel"
+              @click="toggleCostPanel"
             >
-              <FileIcon class="allocation-footer-detail-icon" />
-              费用明细
+              当前配置
+              <chevron-down-icon class="allocation-footer-toggle__icon" />
             </button>
+
+            <div
+              v-if="costPanelOpen"
+              id="footer-cost-panel"
+              ref="costPopoverEl"
+              class="cost-popover"
+              role="region"
+              aria-label="配置费用明细"
+              :style="costPopoverMaxHeight ? { maxHeight: costPopoverMaxHeight } : undefined"
+            >
+              <!-- 内容整体可滚动：配置项多时气泡封顶在视口内滚动，
+                   而不是把顶部（标题/表头）顶出屏幕 -->
+              <div class="cost-popover__scroll">
+                <p class="cost-popover__title">配置费用明细</p>
+                <div class="cost-popover__head" aria-hidden="true">
+                  <span>计费项</span>
+                  <span>价格</span>
+                </div>
+                <div
+                  v-for="row in costPopoverRows"
+                  :key="row.key"
+                  class="cost-popover__row"
+                >
+                  <span class="cost-popover__label">
+                    {{ row.label }}
+                    <span v-if="row.detail" class="cost-popover__detail">{{
+                      row.detail
+                    }}</span>
+                  </span>
+                  <span class="cost-popover__price">
+                    <span v-if="row.tag" class="cost-popover__tag">{{ row.tag }}</span>
+                    <span
+                      class="cost-popover__amount"
+                      :class="{ 'is-discount': row.isDiscount }"
+                      >{{ row.amountText }}</span
+                    >
+                    <span v-if="row.originalText" class="cost-popover__origin"
+                      >¥{{ row.originalText }}</span
+                    >
+                  </span>
+                </div>
+                <div class="cost-popover__row cost-popover__row--total">
+                  <span class="cost-popover__label">配置费用合计</span>
+                  <span class="cost-popover__amount cost-popover__amount--total"
+                    >¥{{ totalPrice }}</span
+                  >
+                </div>
+                <p v-if="hasDiscount" class="cost-popover__saved">
+                  共省 ¥{{ totalDiscountAmount }}
+                </p>
+                <p
+                  v-if="purchaseRequirementList.length"
+                  class="cost-popover__note"
+                  role="alert"
+                >
+                  购买要求：{{ purchaseRequirementSummary }}
+                </p>
+              </div>
+              <span class="cost-popover__arrow" aria-hidden="true"></span>
+            </div>
           </div>
+
           <button
             class="allocation-footer-action"
             :disabled="!canSubmit || submitting || quoteLoading"
             :class="{ loading: submitting, 'is-sold-out': soldOut }"
             @click="handleSubmit"
           >
-            <span>{{
-              soldOut ? "已售罄" : submitting ? "提交中..." : "立即购买"
-            }}</span>
+            <span>{{ buyButtonLabel }}</span>
           </button>
         </div>
       </div>
@@ -1318,7 +834,7 @@
 
     <!-- 移动专属抽屉必须用 isMobile 门控：defineAsyncComponent 只把 chunk 从路由
          chunk 里切出去，父组件一渲染该 vnode 就会触发 loader（实测桌面端仍会下载
-         MobileSheet / MobileRegionPicker / MobileOsPicker 约 12.5KB gzip）。 -->
+         MobileSheet / MobileOsPicker 等约 12.5KB gzip）。 -->
     <MobileSheet
       v-if="isMobile"
       v-model="mobileIntroDrawer"
@@ -1333,7 +849,6 @@
     </MobileSheet>
 
     <MobileSheet
-      v-if="isMobile"
       v-model="mobileCostDrawer"
       size="78%"
       title="费用明细"
@@ -1341,48 +856,21 @@
       @confirm="mobileCostDrawer = false"
     >
       <div class="mobile-cost-sheet-body">
-        <t-alert
-          v-if="purchaseRequirementList.length"
-          theme="warning"
-          role="alert"
-          class="purchase-requirements-alert purchase-requirements-alert--mobile"
-        >
-          <template #title
-            >购买要求：{{ purchaseRequirementSummary }}</template
-          >
-        </t-alert>
-
-        <div class="mobile-cost-table-card">
-          <div class="mobile-cost-table-head">
-            <span>费用明细：</span>
-            <strong>共{{ mobileCostRows.length }}项</strong>
-          </div>
-          <div class="mobile-cost-table">
-            <div class="mobile-cost-table-header">
-              <span>配置名称</span>
-              <span>配置详情</span>
-              <span>{{ hasDiscount ? "折后价已优惠" : "折后价无折扣" }}</span>
-            </div>
-            <div
-              class="mobile-cost-table-row"
-              v-for="row in mobileCostRows"
-              :key="row.key"
-            >
-              <span class="mobile-cost-table-name">{{ row.label }}</span>
-              <span class="mobile-cost-table-detail">{{ row.detail }}</span>
-              <span class="mobile-cost-table-amount">¥{{ row.amount }}</span>
-            </div>
-            <div class="mobile-cost-table-total">
-              <span>总价：</span>
-              <strong>¥{{ totalPrice }}</strong>
-            </div>
-          </div>
-        </div>
+        <CostDetailPanel
+          :purchase-requirement-list="purchaseRequirementList"
+          :purchase-requirement-summary="purchaseRequirementSummary"
+          :setup-fee="setupFeeText"
+          :base-row="costBaseRow"
+          :rows="mobileCostRows"
+          :extra-rows="costExtraRows"
+          :discount-rows="costDiscountRows"
+          :total-price="totalPrice"
+          :cycle-label="selectedCycleLabel"
+        />
       </div>
     </MobileSheet>
 
     <MobileSheet
-      v-if="isMobile"
       v-model="mobileCouponDrawer"
       size="42%"
       title="选择优惠券"
@@ -1428,18 +916,6 @@
         </div>
       </div>
     </MobileSheet>
-
-    <MobileRegionPicker
-      v-if="isMobile"
-      :visible="mobileRegionDrawer"
-      :regions="rootGroups"
-      :zone-map="tempChildGroups"
-      :active-group-id="activeGroupId"
-      :active-zone-id="activeChildId"
-      @close="mobileRegionDrawer = false"
-      @change="handleRegionChange"
-      @confirm="confirmRegionSelection"
-    />
 
     <MobileOsPicker
       v-if="isMobile"
@@ -1501,17 +977,6 @@
       @confirm="confirmMobileGroupedMemorySelection"
     />
 
-    <MobileOptionPicker
-      v-if="isMobile && mobileSingleConfig"
-      :visible="mobileSingleConfigDrawer"
-      :title="mobileSingleConfig.label"
-      :options="mobileSingleConfig.options"
-      :active-id="configForm[mobileSingleConfig.key] || ''"
-      @close="closeMobileSingleConfigDrawer"
-      @confirm="confirmMobileSingleConfigSelection"
-    />
-
-
     <MobileSheet
       v-if="isMobile"
       v-model="mobileProductDrawer"
@@ -1530,27 +995,10 @@
             class="mobile-product-sheet-item"
             :class="{ active: mobilePendingProductGroupKey === group.key }"
             :aria-pressed="mobilePendingProductGroupKey === group.key"
-            :aria-describedby="group.note ? `mob-note-${group.key}` : undefined"
             @click="mobilePendingProductGroupKey = group.key"
           >
             <span class="mobile-product-sheet-name-wrap">
               <span class="mobile-product-sheet-name">{{ group.label }}</span>
-              <t-popup
-                v-if="group.note"
-                placement="top-left"
-                trigger="click"
-                :overlay-inner-style="specNotePopupStyle"
-              >
-                <span
-                  class="spec-note-trigger"
-                  aria-hidden="true"
-                  @click.stop
-                  >?</span
-                >
-                <template #content>
-                  <div class="spec-note-content">{{ group.note }}</div>
-                </template>
-              </t-popup>
             </span>
             <span class="mobile-product-sheet-meta">{{ group.cpuText }}</span>
           </button>
@@ -1563,35 +1011,12 @@
             class="mobile-product-sheet-item"
             :class="{ active: mobilePendingProductId === p.id }"
             :aria-pressed="mobilePendingProductId === p.id"
-            :aria-describedby="
-              normalizeInstanceSpecNote(p.instance_spec_note)
-                ? `mob-pnote-${p.id}`
-                : undefined
-            "
             @click="mobilePendingProductId = p.id"
           >
             <span class="mobile-product-sheet-name-wrap">
               <span class="mobile-product-sheet-name">{{
                 resolveProductDisplayName(p)
               }}</span>
-              <t-popup
-                v-if="normalizeInstanceSpecNote(p.instance_spec_note)"
-                placement="top-left"
-                trigger="click"
-                :overlay-inner-style="specNotePopupStyle"
-              >
-                <span
-                  class="spec-note-trigger"
-                  aria-hidden="true"
-                  @click.stop
-                  >?</span
-                >
-                <template #content>
-                  <div class="spec-note-content">
-                    {{ normalizeInstanceSpecNote(p.instance_spec_note) }}
-                  </div>
-                </template>
-              </t-popup>
             </span>
             <span
               v-if="formatProductListPrice(p)"
@@ -1600,25 +1025,6 @@
             >
           </button>
         </template>
-        <div class="sr-only">
-          <template
-            v-for="group in mobileProductGroups"
-            :key="`mob-note-${group.key}`"
-          >
-            <span v-if="group.note" :id="`mob-note-${group.key}`"
-              >{{ group.label }}：{{ group.note }}</span
-            >
-          </template>
-          <template v-for="p in visibleProducts" :key="`mob-pnote-${p.id}`">
-            <span
-              v-if="normalizeInstanceSpecNote(p.instance_spec_note)"
-              :id="`mob-pnote-${p.id}`"
-              >{{ resolveProductDisplayName(p) }}：{{
-                normalizeInstanceSpecNote(p.instance_spec_note)
-              }}</span
-            >
-          </template>
-        </div>
       </div>
     </MobileSheet>
   </div>
@@ -1628,7 +1034,6 @@
 import {
   computed,
   defineAsyncComponent,
-  nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
@@ -1637,21 +1042,17 @@ import {
 import {
   CaretDownIcon,
   CaretUpIcon,
-  FileIcon,
-  MenuFoldIcon,
-  MenuUnfoldIcon,
+  ChevronDownIcon,
   TicketIcon,
 } from "tdesign-icons-vue-next";
 import { MessagePlugin } from "tdesign-vue-next/es/message/plugin";
 import { useWebsiteProductsPage } from "@/domains/products/useWebsiteProductsPage";
 import { usePhoneBreakpoint } from "@/composables/useMobileBreakpoint";
 import MobileRangePicker from "@/components/MobileRangePicker.vue";
+import CostDetailPanel from "@/pages/website/products/components/CostDetailPanel.vue";
 // 抽屉类移动组件只在移动端真正打开时才需要，桌面访问者永远用不到；
 // 静态引入会让它们随 products 路由 chunk 一起下发（实测移动端专属部分 gzip 约 16KB）。
 // MobileRangePicker 保持静态：它是移动端配置区的行内控件，首次渲染就要到位。
-const MobileRegionPicker = defineAsyncComponent(
-  () => import("@/components/MobileRegionPicker.vue"),
-);
 const MobileOsPicker = defineAsyncComponent(
   () => import("@/components/MobileOsPicker.vue"),
 );
@@ -1674,6 +1075,8 @@ import {
   parseMachineSpecFromText,
   resolveMachineSpecSelection,
 } from "@/domains/products/machineSpecResolver";
+import { useUserStore } from "@/app/stores/user";
+import { getToken, isSessionExpired } from "@/utils/auth";
 import { formatMoneyAmount, formatMoneyText } from "@caiwu/shared/finance";
 
 const {
@@ -1682,16 +1085,11 @@ const {
   retryInit,
   configLoading,
   submitting,
-  sidebarCollapsed,
   isMobile,
   mobileProductDrawer,
-  mobileRegionDrawer,
-  tempChildGroups,
   mobilePendingProductId,
-  productTypes,
   rootGroups,
   childGroups,
-  activeTypeValue,
   activeGroupId,
   activeChildId,
   selectedProductId,
@@ -1725,9 +1123,6 @@ const {
   selectedCycleLabel,
   summaryItems,
   resolvedStock,
-  stockClass,
-  stockLabel,
-  stockHint,
   selectedCouponId,
   canSubmit,
   purchaseRequirementList,
@@ -1737,30 +1132,88 @@ const {
   visibleProducts,
   selectOsGroup,
   handleSubmit,
-  openMobileRegionDrawer,
-  handleRegionChange,
-  confirmRegionSelection,
   openMobileProductDrawer,
   confirmMobileProductSelection: confirmRawMobileProductSelection,
-  switchType,
   switchGroup,
   switchChild,
   selectProduct,
 } = useWebsiteProductsPage();
+
+const userStore = useUserStore();
 
 // 手机形态标记：与 $breakpoint-mobile-max 同口径。商品页的布局换轨（侧栏隐藏、
 // picker 行出现）仍按 992 判定；这里只用于 data-mobile-view 契约标记。
 const { isMobile: isPhone } = usePhoneBreakpoint();
 
 const mobileOsDrawer = ref(false);
+// 「当前配置」气泡：桌面在合计条上方浮起，手机改走底部「费用明细」抽屉。
+const costPanelOpen = ref(false);
+const costPopoverAnchorEl = ref(null);
+const costPopoverEl = ref(null);
+// 气泡最大高度按锚点上方实际可用空间算（见 syncCostPopoverMaxHeight）
+const costPopoverMaxHeight = ref("");
+
 const mobileIntroDrawer = ref(false);
 const mobileCostDrawer = ref(false);
 const mobileCouponDrawer = ref(false);
-const allocationFooterEl = ref(null);
-const allocationFooterInnerEl = ref(null);
-const allocationFooterAnchored = ref(false);
-let allocationFooterObserver = null;
-let allocationFooterResizeObserver = null;
+
+// 手机形态（≤992 换轨）与地区/系统/CPU 等选择器同一范式，用抽屉而不是气泡：
+// 小屏上气泡会盖住半个页面，抽屉还能滚动长名单。
+function toggleCostPanel() {
+  if (isMobile.value) {
+    costPanelOpen.value = false;
+    mobileCostDrawer.value = true;
+    return;
+  }
+
+  costPanelOpen.value = !costPanelOpen.value;
+
+  if (costPanelOpen.value) {
+    syncCostPopoverMaxHeight();
+  }
+}
+
+// 配置项逐行列出后气泡很高：按锚点上方的可用空间封顶（±8px 安全边距），
+// 内容超出时在气泡内部滚动，而不是把气泡顶到视口外面去。
+// 吸底条在页面底部会跟着内容上移，所以滚动/缩放时也要重算。
+function syncCostPopoverMaxHeight() {
+  const anchorTop = costPopoverAnchorEl.value?.getBoundingClientRect().top;
+
+  if (!anchorTop) {
+    costPopoverMaxHeight.value = "";
+    return;
+  }
+
+  costPopoverMaxHeight.value = `${Math.max(Math.round(anchorTop - 18), 200)}px`;
+}
+
+// 气泡是页内浮层（不是 Teleport 弹层），关闭时机得自己管：
+// 点外部 / 按 Esc 收起，锚点与气泡内部的点击不触发
+function handleCostPopoverPointerDown(event) {
+  if (!costPanelOpen.value) return;
+
+  const target = event.target;
+  if (
+    costPopoverAnchorEl.value?.contains(target) ||
+    costPopoverEl.value?.contains(target)
+  ) {
+    return;
+  }
+
+  costPanelOpen.value = false;
+}
+
+function handleCostPopoverKeydown(event) {
+  if (event.key === "Escape" && costPanelOpen.value) {
+    costPanelOpen.value = false;
+  }
+}
+
+function handleCostPopoverViewportChange() {
+  if (costPanelOpen.value) {
+    syncCostPopoverMaxHeight();
+  }
+}
 
 // 移动端优惠券改用底部抽屉内的选项卡片（替代桌面下拉弹层），
 // 与地区/CPU/内存等选择器保持同一交互范式；点选即应用并收起抽屉
@@ -1784,21 +1237,6 @@ const totalDiscountAmount = computed(() => {
 });
 const hasDiscount = computed(() => Number(totalDiscountAmount.value) > 0);
 
-// TDesign Tabs 用 list 驱动一级/二级目录，避免额外渲染空的 tab panel
-const rootGroupTabs = computed(() =>
-  rootGroups.value.map((group) => ({ value: group.id, label: group.name })),
-);
-const childGroupTabs = computed(() =>
-  childGroups.value.map((group) => ({ value: group.id, label: group.name })),
-);
-// 说明气泡最大宽度：弹层被 Teleport 到 body，scoped 里的类选择器命中不到，
-// 用 overlayInnerStyle 直接下发（等价于原 EP 的 popper-class max-width 意图）
-const specNoteTooltipStyle = { maxWidth: "min(320px, calc(100vw - 32px))" };
-// 移动端规格备注气泡（t-popup）：与桌面 t-tooltip 同口径，固定 260px 在 320px
-// 窄屏上会超出可视区；min() 在宽屏下仍取 260px，版式不变。
-const specNotePopupStyle = {
-  width: "min(260px, calc(100vw - 32px))",
-};
 // 优惠券下拉：TDesign TSelect 的 options 需显式 label/value
 const couponSelectOptions = computed(() =>
   availableCoupons.value.map((item) => ({
@@ -1807,92 +1245,48 @@ const couponSelectOptions = computed(() =>
   })),
 );
 
-function cleanupAllocationFooterObserver() {
-  allocationFooterObserver?.disconnect();
-  allocationFooterObserver = null;
-  allocationFooterResizeObserver?.disconnect();
-  allocationFooterResizeObserver = null;
-}
-
-function setupAllocationFooterObserver() {
-  cleanupAllocationFooterObserver();
-  allocationFooterAnchored.value = false;
-
-  if (
-    !isMobile.value ||
-    !selectedProduct.value ||
-    !allocationFooterEl.value ||
-    !("IntersectionObserver" in window)
-  ) {
-    return;
-  }
-
-  allocationFooterObserver = new IntersectionObserver(
-    ([entry]) => {
-      allocationFooterAnchored.value = Boolean(entry?.isIntersecting);
-    },
-    {
-      root: null,
-      threshold: 0,
-    },
-  );
-  allocationFooterObserver.observe(allocationFooterEl.value);
-
-  if ("ResizeObserver" in window && allocationFooterInnerEl.value) {
-    allocationFooterResizeObserver = new ResizeObserver(([entry]) => {
-      // 必须取 border-box 高度：fixed 结算栏的上下 padding（含 safe-area）同样遮挡页面，
-      // contentRect 会漏掉这部分，滚到页面底部时最后一段内容会被结算栏压住
-      const borderBoxSize = entry?.borderBoxSize;
-      const borderBoxHeight = Array.isArray(borderBoxSize)
-        ? borderBoxSize[0]?.blockSize
-        : borderBoxSize?.blockSize;
-      const height = Math.ceil(
-        borderBoxHeight ||
-          allocationFooterInnerEl.value?.getBoundingClientRect().height ||
-          0,
-      );
-      if (height > 0) {
-        // 变量写到 .shop-wrap（allocation-footer 的父级）：fixed 结算栏高度变化时，
-        // 同级 .shop-wrap 的 padding-bottom 避让与 .shop-main 内部留白都能联动读取
-        allocationFooterEl.value?.parentElement?.style.setProperty(
-          "--allocation-footer-height",
-          `${height}px`,
-        );
-      }
-    });
-    allocationFooterResizeObserver.observe(allocationFooterInnerEl.value);
-  }
-}
-
 onMounted(() => {
-  nextTick(setupAllocationFooterObserver);
+  document.addEventListener(
+    "pointerdown",
+    handleCostPopoverPointerDown,
+    true,
+  );
+  document.addEventListener("keydown", handleCostPopoverKeydown);
+  window.addEventListener("scroll", handleCostPopoverViewportChange, {
+    passive: true,
+  });
+  window.addEventListener("resize", handleCostPopoverViewportChange);
 });
 
 onBeforeUnmount(() => {
-  cleanupAllocationFooterObserver();
-});
-
-watch([isMobile, selectedProduct], () => {
-  nextTick(setupAllocationFooterObserver);
+  document.removeEventListener(
+    "pointerdown",
+    handleCostPopoverPointerDown,
+    true,
+  );
+  document.removeEventListener("keydown", handleCostPopoverKeydown);
+  window.removeEventListener("scroll", handleCostPopoverViewportChange);
+  window.removeEventListener("resize", handleCostPopoverViewportChange);
 });
 
 // 跨断点切换为桌面形态时，收起 view 层的移动抽屉，避免 DOM 被 v-if 隐藏后状态残留。
 // 抽屉外层现在统一带 v-if="isMobile"，切到桌面会整块卸载，若不在这里复位 ref，
 // 切回移动端时组件重新挂载会凭残留的 true 立刻弹出上次的抽屉。
 watch(isMobile, (mobile) => {
+  // 跨断点换轨时气泡一律收起：手机形态下它本来就不存在
+  costPanelOpen.value = false;
+
   if (!mobile) {
     mobileOsDrawer.value = false;
     mobileIntroDrawer.value = false;
     mobileCostDrawer.value = false;
     mobileCouponDrawer.value = false;
-    mobileRegionDrawer.value = false;
     mobileProductDrawer.value = false;
     mobileCpuDrawer.value = false;
     mobileMemDrawer.value = false;
     mobileSpecFamilyDrawer.value = false;
     mobileGroupedCpuDrawer.value = false;
     mobileGroupedMemoryDrawer.value = false;
-    mobileSingleConfigDrawer.value = false;
   }
 });
 
@@ -1925,10 +1319,6 @@ function formatProductListPrice(product) {
   }
 
   return "";
-}
-
-function normalizeInstanceSpecNote(value) {
-  return String(value || "").trim();
 }
 
 function formatMobileSpecNumber(value) {
@@ -2071,7 +1461,6 @@ function resolveMobileProductSpec(product) {
     memoryValue,
     cpuSlug,
     memorySlug,
-    note: normalizeInstanceSpecNote(sourceProduct.instance_spec_note),
     priceText: formatProductListPrice(product),
   };
 }
@@ -2091,37 +1480,189 @@ function sortMobileSpecRows(left, right) {
   return left.originalIndex - right.originalIndex;
 }
 
-const mobileCostRows = computed(() => {
-  const rows = [];
-  // baseAmount/setupFee 可能是千分位展示文本，经 toMoneyNumber 回读避免 NaN
-  const productBaseAmount =
-    toMoneyNumber(baseAmount.value) + toMoneyNumber(setupFee.value);
+// 费用明细分组（桌面内联面板用）：
+//   基础 → 商品本体 + 开通费；配置 → 各配置项；优惠 → 会员折扣 / 优惠券。
+// 金额一律走 formatMoneyAmount，保证千分位与两位小数一致。
+const baseAmountText = computed(() =>
+  formatMoneyAmount(toMoneyNumber(baseAmount.value)),
+);
+const setupFeeText = computed(() =>
+  formatMoneyAmount(toMoneyNumber(setupFee.value)),
+);
 
-  if (selectedProduct.value) {
+const costBaseRow = computed(() => ({
+  label: selectedProductSummaryName.value || selectedProductDisplayName.value || "商品",
+  amount: baseAmountText.value,
+}));
+
+const costExtraRows = computed(() =>
+  quoteItems.value.map((item) => ({
+    key: item.field,
+    label: item.label,
+    amount: formatMoneyAmount(item.amount),
+  })),
+);
+
+const costDiscountRows = computed(() => {
+  const rows = [];
+  if (memberDiscountAmount.value > 0) {
+    const level = memberDiscount.value?.level_name;
     rows.push({
-      key: "product",
-      label: "配置名称",
-      detail:
-        selectedProductSummaryName.value ||
-        resolveProductDisplayName(selectedProduct.value),
-      amount: formatMoneyAmount(productBaseAmount),
+      key: "member",
+      label: level ? `会员折扣（${level}）` : "会员折扣",
+      amount: `-${formatMoneyAmount(memberDiscountAmount.value)}`,
     });
   }
+  if (appliedCoupon.value) {
+    rows.push({
+      key: "coupon",
+      label: appliedCoupon.value.name || appliedCoupon.value.code,
+      amount: `-${formatMoneyAmount(appliedCoupon.value.discount_amount)}`,
+    });
+  }
+  return rows;
+});
 
-  summaryItems.value.forEach((item) => {
+// 「当前配置」气泡的费用明细：按「实例 → 各配置项 → 开通费 → 优惠券」
+// 逐行列出，与参考站的费用气泡同构（表头 计费项 / 价格）。
+// 会员折扣是订单级、按比例折算，这里按金额占比摊到各行：
+// 行内显示折后价 + 折标 + 划线原价，合计仍直接取后端 total_amount。
+const toCents = (value) => Math.round(toMoneyNumber(value) * 100);
+
+// 会员折扣折扣率：小计 = 合计 + 全部折扣，折扣 ÷ 小计即统一折率。
+const memberDiscountRate = computed(() => {
+  const subtotalCents =
+    toCents(totalPrice.value) + toCents(totalDiscountAmount.value);
+  const discountCents = toCents(memberDiscountAmount.value);
+
+  if (subtotalCents <= 0 || discountCents <= 0) {
+    return 0;
+  }
+
+  return Math.min(discountCents / subtotalCents, 0.99);
+});
+
+// 折标文案：折后价 ÷ 原价 × 10，向下截断到一位小数（宁少报优惠，不夸大）
+function formatDiscountTag(rate) {
+  if (!(rate > 0)) return "";
+
+  const discountInTenths = Math.floor((1 - rate) * 100) / 10;
+  if (!(discountInTenths > 0) || discountInTenths >= 10) return "";
+
+  return `${discountInTenths.toFixed(1).replace(/\.0$/, "")}折`;
+}
+
+const costPopoverRows = computed(() => {
+  const rate = memberDiscountRate.value;
+  const tag = formatDiscountTag(rate);
+  // 配置项一行不漏：摘要里每个已选项都占一行（未额外计价的显示 ¥0.00，
+  // 与参考站「镜像 / 系统盘 / 数据盘 / 带宽」同构），金额取后端 items 的同名项。
+  const matchedLabels = new Set();
+  const configRows = summaryItems.value.map((item) => {
     const matchedQuote = quoteItems.value.find(
       (quoteItem) => quoteItem.label === item.label,
     );
+    if (matchedQuote) {
+      matchedLabels.add(matchedQuote.label);
+    }
+
+    return {
+      key: `cfg-${item.key}`,
+      label: item.label,
+      detail: item.value || "",
+      cents: toCents(matchedQuote?.amount || 0),
+    };
+  });
+  // 兜底：报价里有、摘要里没有的项（后端 label 与前端不一致时）补在末尾，
+  // 否则会漏掉真正计费的行
+  const extraRows = quoteItems.value
+    .filter((quoteItem) => !matchedLabels.has(quoteItem.label))
+    .map((quoteItem) => ({
+      key: `quote-${quoteItem.field || quoteItem.label}`,
+      label: quoteItem.label,
+      detail: "",
+      cents: toCents(quoteItem.amount),
+    }));
+
+  const sourceRows = [
+    { key: "base", label: "实例", detail: "", cents: toCents(baseAmount.value) },
+    ...configRows,
+    ...extraRows,
+  ];
+
+  if (toCents(setupFee.value) > 0) {
+    sourceRows.push({
+      key: "setup",
+      label: "开通费",
+      detail: "",
+      cents: toCents(setupFee.value),
+    });
+  }
+
+  const memberCents = toCents(memberDiscountAmount.value);
+  const totalCents = sourceRows.reduce((sum, row) => sum + row.cents, 0);
+  // 折扣在「分」上做整数摊分，最后一个正价行吃掉舍入余数：
+  // 各行折后价之和恒等于「小计 - 会员折扣」，不会与合计差出零头。
+  const absorbIndex = sourceRows.reduce(
+    (lastIndex, row, index) => (row.cents > 0 ? index : lastIndex),
+    -1,
+  );
+  let allocatedCents = 0;
+
+  const rows = sourceRows.map((row, index) => {
+    let discountCents = 0;
+
+    if (memberCents > 0 && totalCents > 0 && row.cents > 0) {
+      discountCents =
+        index === absorbIndex
+          ? Math.max(Math.min(memberCents - allocatedCents, row.cents), 0)
+          : Math.floor((memberCents * row.cents) / totalCents);
+      allocatedCents += discountCents;
+    }
+
+    return {
+      key: row.key,
+      label: row.label,
+      detail: row.detail,
+      amountText: `¥${formatMoneyAmount((row.cents - discountCents) / 100)}`,
+      tag: discountCents > 0 ? tag : "",
+      originalText:
+        discountCents > 0 ? formatMoneyAmount(row.cents / 100) : "",
+      isDiscount: false,
+    };
+  });
+
+  // 优惠券以「会员折后价」为基数，是行价之外的独立减免，单列一行
+  const couponCents = toCents(appliedCoupon.value?.discount_amount);
+  if (couponCents > 0) {
     rows.push({
+      key: "coupon",
+      label: appliedCoupon.value?.name || "优惠券",
+      detail: "",
+      amountText: `-¥${formatMoneyAmount(couponCents / 100)}`,
+      tag: "",
+      originalText: "",
+      isDiscount: true,
+    });
+  }
+
+  return rows;
+});
+
+// 配置项逐条列出：商品本身（含开通费）在「基础费用」里，这里不再重复。
+const mobileCostRows = computed(() =>
+  summaryItems.value.map((item) => {
+    const matchedQuote = quoteItems.value.find(
+      (quoteItem) => quoteItem.label === item.label,
+    );
+    return {
       key: item.key,
       label: item.label,
       detail: item.value,
       amount: formatMoneyAmount(matchedQuote?.amount || 0),
-    });
-  });
-
-  return rows;
-});
+    };
+  }),
+);
 
 const selectedProductGroup = computed(
   () => selectedProduct.value?.group || null,
@@ -2136,6 +1677,24 @@ const soldOut = computed(
     !productStockError.value &&
     resolvedStock.value === 0,
 );
+
+// 购买按钮文案（桌面端与手机端共用同一个按钮）：未登录时说「登录购买」——
+// 点下去仍是走控制台结算，未登录会被控制台路由守卫引到登录页再回来。
+// 登录态优先读 store；用户信息还没拉回时用 token 兑底，
+// 并且要排除「本地残留了过期 token」的伪登录态。
+const buyerLoggedIn = computed(
+  () => userStore.isLoggedIn || (Boolean(getToken()) && !isSessionExpired()),
+);
+const buyButtonLabel = computed(() => {
+  // 后端声明不可在线购买（模板未注册/品类不支持）时优先展示，不再提示「登录购买」
+  if (selectedProduct.value?.purchase_available === false) {
+    return "暂不支持在线购买";
+  }
+  if (soldOut.value) return "已售罄";
+  if (submitting.value) return "提交中...";
+
+  return buyerLoggedIn.value ? "立即购买" : "登录购买";
+});
 
 const FREQUENCY_UNIT = "GHz";
 
@@ -2183,7 +1742,9 @@ function formatFrequencyPair(baseFrequency, turboFrequency) {
     return turbo;
   }
 
-  return "-";
+  // 两个主频都没有时返回空串：调用方按空值直接不渲染这一格，
+  // 避免表格里出现一个孤零零的「-」
+  return "";
 }
 
 const cpuConfigs = computed(() => machineConfigs.value.filter(isCpuConfig));
@@ -2345,14 +1906,17 @@ function resolveDesktopSpecRowBase(product) {
       rowName ||
       displayName ||
       buildInstanceSpecName(specSource, spec, product.id),
-    note: normalizeInstanceSpecNote(sourceProduct.instance_spec_note),
     family: spec.family,
     cpuText: resolvedCpuText || "-",
     memoryText: resolvedMemoryText || "-",
     processor: spec.processor,
     processorLabel: sourceProduct.cpu_model_name || spec.processor,
-    baseFrequency: sourceProduct.cpu_base_frequency || "",
-    turboFrequency: sourceProduct.cpu_turbo_frequency || "",
+    // 主频文案在构建行数据时算一次（列表在配置/系统切换时会反复重渲染，
+    // 模板里逐行调 formatFrequencyPair 是白跑）
+    frequencyText: formatFrequencyPair(
+      sourceProduct.cpu_base_frequency || "",
+      sourceProduct.cpu_turbo_frequency || "",
+    ),
     basePriceText: formatProductListPrice(product) || "-",
     cpuValue: parseMachineSpecNumber(resolvedCpuText),
     memoryValue: parseMachineSpecNumber(resolvedMemoryText),
@@ -2391,6 +1955,20 @@ function resolveMobileSpecCached(product) {
   return value;
 }
 
+// 库存标签：-1 = 不限库存；0 = 售罄；1~10 = 低库存（与吸底条 stockClass
+// 的 10 台阈值同一口径，避免「低库存」与「库存紧张」两处判定分叉）
+const LOW_STOCK_THRESHOLD = 10;
+
+function resolveStockTag(stockValue) {
+  const stock = Number(stockValue ?? -1);
+
+  if (!Number.isFinite(stock) || stock < 0 || stock > LOW_STOCK_THRESHOLD) {
+    return "";
+  }
+
+  return stock === 0 ? "售罄" : "低库存";
+}
+
 const desktopMachineSpecRows = computed(() => {
   if (!visibleProducts.value.length) {
     return [];
@@ -2403,10 +1981,16 @@ const desktopMachineSpecRows = computed(() => {
         return null;
       }
 
+      // 库存不跟着展示字段缓存：列表接口带 stock（live_stock 净值），
+      // 售罄行要同时阻止点击，所以在这里逐行读当前值
+      const stock = Number(product?.stock ?? -1);
+
       return {
         ...base,
         id: `product-${product.id}`,
         active: selectedProductId.value === product.id,
+        stockTag: resolveStockTag(stock),
+        soldOut: stock === 0,
         // family 的上下文回退（当前分组名）不缓存，取实时值
         family:
           base.family ||
@@ -2445,6 +2029,12 @@ const desktopMachineSpecRows = computed(() => {
     return result === 0 ? left.originalIndex - right.originalIndex : result;
   });
 });
+
+// 列表里出现任一库存状态（低库存 / 售罄）时才显示图例：
+// 全部可售时没必要解释右下角那枚图标。
+const hasStockHint = computed(() =>
+  desktopMachineSpecRows.value.some((row) => Boolean(row.stockTag)),
+);
 
 const mobileProductSpecRows = computed(() =>
   visibleProducts.value
@@ -2553,7 +2143,6 @@ const mobileProductGroups = computed(() => {
         baseName: row.baseName,
         cpuText: row.cpuText,
         cpuValue: row.cpuValue,
-        note: row.note,
         products: [],
         originalIndex: row.originalIndex,
       });
@@ -2561,9 +2150,6 @@ const mobileProductGroups = computed(() => {
 
     const group = groups.get(key);
     group.products.push(row);
-    if (!group.note && row.note) {
-      group.note = row.note;
-    }
   });
 
   return Array.from(groups.values())
@@ -2632,24 +2218,11 @@ const selectedMobileProductModelLabel = computed(() => {
   );
   return matched?.baseName || selectedProductDisplayName.value;
 });
-const selectedMobileCpuLabel = computed(
-  () =>
-    selectedMobileProductGroup.value?.cpuText ||
-    selectedMobileProductGroup.value?.label ||
-    "",
-);
 const mobileSpecPickerLabel = computed(() =>
   hasMobileProductGroups.value
     ? selectedMobileSpecFamily.value?.label || ""
     : selectedMobileProductModelLabel.value,
 );
-const selectedMobileMemoryLabel = computed(() => {
-  const selectedId = Number(selectedProductId.value || 0);
-  const matched = selectedMobileProductGroup.value?.products.find(
-    (row) => row.productId === selectedId,
-  );
-  return matched?.memoryText || "";
-});
 const mobileGroupedCpuOptions = computed(() =>
   mobileProductGroups.value
     .filter(
@@ -2684,8 +2257,6 @@ const mobileMemDrawer = ref(false);
 const mobileSpecFamilyDrawer = ref(false);
 const mobileGroupedCpuDrawer = ref(false);
 const mobileGroupedMemoryDrawer = ref(false);
-const mobileSingleConfigDrawer = ref(false);
-const mobileSingleConfig = ref(null);
 
 async function openMobileProductGroupDrawer() {
   await openMobileProductDrawer();
@@ -2700,31 +2271,6 @@ async function openMobileProductGroupDrawer() {
   }
 }
 
-function openMobileCpuDrawer() {
-  if (!cpuConfig.value?.options?.length) {
-    // 静默 return 会让用户点了毫无反应，误以为按钮坏了；明确告知当前无可选项。
-    MessagePlugin.warning("当前机型没有可选的 CPU 规格");
-    return;
-  }
-  mobileCpuDrawer.value = true;
-}
-
-function openMobileMemDrawer() {
-  if (!memConfig.value?.options?.length) {
-    MessagePlugin.warning("当前机型没有可选的内存规格");
-    return;
-  }
-  mobileMemDrawer.value = true;
-}
-
-function openMobileGroupedCpuDrawer() {
-  if (!mobileGroupedCpuOptions.value.length) {
-    MessagePlugin.warning("当前商品没有可选的 CPU 规格");
-    return;
-  }
-  mobileGroupedCpuDrawer.value = true;
-}
-
 function openMobileSpecPicker() {
   if (hasMobileProductGroups.value) {
     if (!mobileSpecFamilyOptions.value.length) {
@@ -2736,14 +2282,6 @@ function openMobileSpecPicker() {
   }
 
   void openMobileProductGroupDrawer();
-}
-
-function openMobileGroupedMemoryDrawer() {
-  if (!mobileGroupedMemoryOptions.value.length) {
-    MessagePlugin.warning("当前商品没有可选的内存规格");
-    return;
-  }
-  mobileGroupedMemoryDrawer.value = true;
 }
 
 function findPreferredMobileProductId(group) {
@@ -2863,43 +2401,16 @@ function selectDesktopMachineSpec(row) {
   }
 }
 
-function selectedOptionLabel(cfg) {
-  if (!cfg?.options?.length) return "";
-  const option = cfg.options.find((item) => item.id === configForm[cfg.key]);
-  return option?.label || cfg.options[0]?.label || "";
-}
+// 售罄行不可选：按钮留在 DOM 里（保留价格与说明可见），只是不进 Tab 序、
+// 点上去也不切商品
+function handleDesktopSpecRowClick(row) {
+  if (row.soldOut) return;
 
-function openMobileSingleConfigDrawer(cfg) {
-  if (!cfg?.options?.length) {
-    MessagePlugin.warning(`当前机型没有可选的${cfg?.label || "配置项"}`);
-    return;
-  }
-  mobileSingleConfig.value = cfg;
-  mobileSingleConfigDrawer.value = true;
-}
-
-function closeMobileSingleConfigDrawer() {
-  mobileSingleConfigDrawer.value = false;
-}
-
-function confirmMobileSingleConfigSelection(optionId) {
-  const cfg = mobileSingleConfig.value;
-  mobileSingleConfigDrawer.value = false;
-  if (optionId && cfg) {
-    configForm[cfg.key] = optionId;
-  }
+  selectDesktopMachineSpec(row);
 }
 
 function isRangeConfig(cfg) {
   return cfg.isNumber;
-}
-
-function openMobileOsDrawer() {
-  if (!osGroups.value.length) {
-    MessagePlugin.warning("当前商品没有可选的操作系统");
-    return;
-  }
-  mobileOsDrawer.value = true;
 }
 
 function confirmOsSelection(groupId, versionId) {
@@ -2911,6 +2422,14 @@ function confirmOsSelection(groupId, versionId) {
       configForm.os = versionId;
     }
   }
+}
+
+// 手机端系统卡内下拉的选项：与桌面版本按钮组同一份 currentOsGroup.versions
+function osVersionSelectOptions(os) {
+  return (os?.versions || []).map((item) => ({
+    value: item.id,
+    label: item.label,
+  }));
 }
 
 async function handleDesktopGroupChange(value) {

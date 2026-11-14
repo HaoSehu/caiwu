@@ -42,6 +42,8 @@
             :src="g.icon"
             :alt="g.label"
             class="mop-item-icon"
+            width="20"
+            height="20"
             loading="lazy"
             decoding="async"
           />

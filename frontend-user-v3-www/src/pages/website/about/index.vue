@@ -75,7 +75,10 @@ h1 {
 .about-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 20px;
+  // 平面分割：两栏之间一条竖线，不再各自成卡
+  gap: 0;
+  border-top: 1px solid var(--www-hairline, #e5e6eb);
+  border-bottom: 1px solid var(--www-hairline, #e5e6eb);
 }
 
 // 小屏容器留白与列表页、内容详情页保持一致（48px 侧边距在 390 视口只剩 342px 可读宽度）
@@ -109,16 +112,27 @@ h1 {
 
   .about-card {
     padding: 20px 16px;
-    border-radius: 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--www-hairline, #e5e6eb);
+    border-radius: 0;
+
+    &:last-child {
+      border-bottom: 0;
+    }
   }
 }
 
 .about-card {
   padding: 28px;
-  border: 1px solid $border-color;
-  border-radius: 18px;
-  background: $bg-color-card;
-  box-shadow: 0 18px 36px rgba(15, 23, 42, 0.06);
+  border: 0;
+  border-right: 1px solid var(--www-hairline, #e5e6eb);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+
+  &:last-child {
+    border-right: 0;
+  }
 }
 
 .about-card h2 {

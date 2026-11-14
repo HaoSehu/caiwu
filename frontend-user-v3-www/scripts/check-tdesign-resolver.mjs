@@ -48,7 +48,7 @@ function isTDesignTag(name) {
 // （含其后的注释）落在匹配区间之外，注释里的组件名就会被当成真实标签误报。
 function findTopLevelTemplateRegion(source) {
   // 开始与结束标签都用 \b 收尾而不是写死 `>`：项目里存在 `</template` 换行后再写 `>` 的
-  // 折行闭合（products/index.vue、ProductDetail/index.vue 共 3 处），写死 `>` 会让 depth
+  // 折行闭合（products/index.vue 共 2 处），写死 `>` 会让 depth
   // 永远归不了零、整段返回 null，该文件的注释就全部不再剔除。
   const boundary = /<template\b|<\/template\b/g;
   let depth = 0;

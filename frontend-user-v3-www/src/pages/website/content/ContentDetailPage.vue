@@ -451,7 +451,8 @@ watch(
 .reader-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 20px;
+  // 桌面双栏用一条竖线分隔正文与侧栏
+  gap: 0;
   align-items: start;
 }
 
@@ -461,13 +462,13 @@ watch(
 
 .reader-article,
 .sidebar-card {
-  border: 1px solid $border-color;
-  background: $bg-color-card;
-  box-shadow: $shadow-sm;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .reader-article {
-  padding: 22px 20px 28px;
+  padding: 0 24px 28px 0;
 }
 
 .reader-article__header h1 {
@@ -605,15 +606,15 @@ watch(
 }
 
 .reader-empty {
-  border: 1px solid $border-color;
-  background: $bg-color-card;
-  padding: 48px 20px;
+  border: 0;
+  background: transparent;
+  padding: 48px 0;
 }
 
 .reader-failed {
-  border: 1px solid $border-color;
-  background: $bg-color-card;
-  padding: 48px 20px;
+  border: 0;
+  background: transparent;
+  padding: 48px 0;
   text-align: center;
 }
 
@@ -635,7 +636,8 @@ watch(
 }
 
 .sidebar-card {
-  padding: 18px;
+  padding: 0 0 0 24px;
+  border-left: 1px solid var(--www-hairline, #e5e6eb);
 }
 
 .sidebar-card__title {
@@ -741,13 +743,15 @@ watch(
   }
 
   .reader-article {
-    padding: 18px 16px 22px;
-    border-radius: 12px;
+    padding: 0 0 22px;
+    border-radius: 0;
   }
 
   .sidebar-card {
-    border-radius: 12px;
-    padding: 16px;
+    border-left: 0;
+    border-top: 1px solid var(--www-hairline, #e5e6eb);
+    border-radius: 0;
+    padding: 16px 0 0;
   }
 
   .reader-article__header h1 {

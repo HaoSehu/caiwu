@@ -1,4 +1,4 @@
-import { computed, reactive } from "vue";
+import { computed, shallowReactive } from "vue";
 import {
   buildOsGroups,
   buildPricingEntries,
@@ -47,7 +47,8 @@ const NETWORK_KEYS = [
 const QTY_OPTION_TYPES = [4, 7, 9, 11, 14, 15, 16, 17, 18, 19];
 
 export function useWebsiteProductConfigurator(productDetail) {
-  const configForm = reactive({});
+  // 表单字段都是顶层基本值（ID/数量），shallowReactive 足够且避免深代理
+  const configForm = shallowReactive({});
 
   function isNumberField(item) {
     if (QTY_OPTION_TYPES.includes(Number(item.option_type))) {
