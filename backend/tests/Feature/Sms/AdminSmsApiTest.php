@@ -7,7 +7,9 @@ namespace Tests\Feature\Sms;
 use App\Models\AdminUser;
 use App\Models\Role;
 use App\Models\SmsAccount;
+use App\Models\SmsChannel;
 use App\Models\SmsMessage;
+use App\Models\SmsPackageSku;
 use App\Models\SmsPricingRule;
 use App\Models\SmsResourcePack;
 use App\Models\SmsSignature;
@@ -283,6 +285,48 @@ class AdminSmsApiTest extends TestCase
         ])->assertOk()->assertJsonPath('code', 0);
     }
 
+    /**
+     * 通道测试发送必须显式带签名。
+     *
+     * 插件侧已不再保存「默认短信签名」，而上游每条短信都要求签名；
+     * 缺签名时提前 42200 拒绝，而不是发一条注定被上游驳回的请求。
+     */
+    public function test_channel_test_send_requires_signature_and_passes_it_upstream(): void
+    {
+        $admin = $this->makeAdmin();
+        Sanctum::actingAs($admin, ['admin']);
+
+        $upstream = new FakeSmsUpstreamSender('mcloud');
+        app(SmsUpstreamResolver::class)->register($upstream);
+
+        $channel = SmsChannel::query()->create([
+            'code' => 'CH-TEST-'.bin2hex(random_bytes(3)),
+            'name' => '测试通道',
+            'provider_key' => 'mcloud',
+            'provider_channel_id' => 2,
+            'status' => true,
+            'priority' => 10,
+            'weight' => 100,
+            'price_cents_per_segment' => 0,
+            'daily_cap' => 0,
+        ]);
+
+        $this->postJson("/api/v2/admin/sms/channels/{$channel->id}/test-sends", [
+            'phone' => '13800138000',
+        ])->assertStatus(422)->assertJsonPath('code', 42200);
+
+        $this->assertCount(0, $upstream->messages, '缺签名时不得调用上游');
+
+        $this->postJson("/api/v2/admin/sms/channels/{$channel->id}/test-sends", [
+            'phone' => '13800138000',
+            'signature' => '创欧云',
+        ])->assertOk()->assertJsonPath('code', 0);
+
+        $this->assertCount(1, $upstream->messages);
+        $this->assertSame('创欧云', $upstream->messages[0]->option('sign_name'));
+        $this->assertSame('2', $upstream->messages[0]->option('channel'));
+    }
+
     public function test_smart_check_global_settings_round_trip(): void
     {
         $admin = $this->makeAdmin();
@@ -345,5 +389,211 @@ class AdminSmsApiTest extends TestCase
         $this->getJson('/api/v2/admin/sms/accounts/'.$user->id)
             ->assertStatus(404)
             ->assertJsonPath('code', 40400);
+    }
+
+    /**
+     * 货架项必须自带售价。
+     *
+     * 短信是独立售卖域，价格收回在 SMS 自己的 price_cents 上，不再绑定商品。
+     * 缺价会让货架显示 ¥0.00、用户点到下单才失败，必须在创建时就拦住。
+     */
+    public function test_package_sku_requires_price(): void
+    {
+        $admin = $this->makeAdmin();
+        Sanctum::actingAs($admin, ['admin']);
+
+        $this->postJson('/api/v2/admin/sms/package-skus', [
+            'code' => 'SKU-NO-PRICE-'.bin2hex(random_bytes(3)),
+            'name' => '未配价包',
+            'count' => 1000,
+            'valid_days' => 30,
+        ])->assertStatus(422);
+    }
+
+    public function test_package_sku_rejects_zero_price(): void
+    {
+        $admin = $this->makeAdmin();
+        Sanctum::actingAs($admin, ['admin']);
+
+        $this->postJson('/api/v2/admin/sms/package-skus', [
+            'code' => 'SKU-ZERO-'.bin2hex(random_bytes(3)),
+            'name' => '零元包',
+            'count' => 1000,
+            'valid_days' => 30,
+            'price_cents' => 0,
+        ])->assertStatus(422);
+    }
+
+    public function test_package_sku_creates_without_product(): void
+    {
+        $admin = $this->makeAdmin();
+        Sanctum::actingAs($admin, ['admin']);
+
+        $code = 'SKU-OK-'.bin2hex(random_bytes(3));
+
+        $this->postJson('/api/v2/admin/sms/package-skus', [
+            'code' => $code,
+            'name' => '1000 条 / 30 天',
+            'count' => 1000,
+            'valid_days' => 30,
+            'price_cents' => 2900,
+        ])->assertOk()
+            ->assertJsonPath('code', 0)
+            ->assertJsonPath('data.price', '29.00')
+            ->assertJsonPath('data.purchasable', true);
+
+        // 独立售卖：货架项自带售价，且不产生任何商品行
+        $this->assertDatabaseHas('sms_package_skus', [
+            'code' => $code,
+            'price_cents' => 2900,
+        ]);
+        $this->assertDatabaseMissing('products', [
+            'name' => '1000 条 / 30 天',
+        ]);
+    }
+
+    /**
+     * 同一编码不能重复；不同货架项可以各自独立存在（不再受商品唯一性约束）。
+     */
+    public function test_package_sku_rejects_duplicate_code_but_allows_multiple_skus(): void
+    {
+        $admin = $this->makeAdmin();
+        Sanctum::actingAs($admin, ['admin']);
+
+        $code = 'SKU-DUP-'.bin2hex(random_bytes(3));
+        $payload = [
+            'code' => $code,
+            'name' => '重复包',
+            'count' => 1000,
+            'valid_days' => 30,
+            'price_cents' => 2900,
+        ];
+
+        $this->postJson('/api/v2/admin/sms/package-skus', $payload)->assertOk();
+
+        $this->postJson('/api/v2/admin/sms/package-skus', $payload)
+            ->assertStatus(422)
+            ->assertJsonPath('code', 42200);
+
+        // 换个编码即可并存，说明已无「一商品一包」限制。
+        // 注意用 array_merge 而不是 `+`：后者保留左侧同名键，code 根本不会变。
+        $this->postJson('/api/v2/admin/sms/package-skus', array_merge($payload, [
+            'code' => 'SKU-DUP2-'.bin2hex(random_bytes(3)),
+        ]))->assertOk();
+    }
+
+    private function makeSku(string $code, int $count, int $priceCents): SmsPackageSku
+    {
+        return SmsPackageSku::query()->create([
+            'code' => $code,
+            'name' => '1000 条 / 30 天',
+            'count' => $count,
+            'valid_days' => 30,
+            'price_cents' => $priceCents,
+            'status' => true,
+            'sort_order' => 0,
+            'description' => '测试货架项',
+        ]);
+    }
+
+    private function makePackForSku(User $user, SmsPackageSku $sku): SmsResourcePack
+    {
+        return SmsResourcePack::query()->create([
+            'user_id' => (int) $user->id,
+            'package_no' => 'PKG'.strtoupper(bin2hex(random_bytes(4))),
+            'sku_id' => (int) $sku->id,
+            'source' => SmsResourcePack::SOURCE_PURCHASE,
+            'name_snapshot' => (string) $sku->name,
+            'total_count' => (int) $sku->count,
+            'used_count' => 0,
+            'remaining_count' => (int) $sku->count,
+            'unit_price_cents' => (int) $sku->price_cents,
+            'status' => SmsResourcePack::STATUS_ACTIVE,
+            'effective_at' => now(),
+            'expires_at' => now()->addDays((int) $sku->valid_days),
+            'remark' => '',
+        ]);
+    }
+
+    /**
+     * 编辑货架项：改名/改量/改价生效，编码保持不可变（官网 /products/sms/{code} 靠它定位），
+     * 已发放的资源包用的是发放时快照，不会因改价改量而回溯。
+     */
+    public function test_package_sku_update_keeps_code_and_leaves_existing_packs_untouched(): void
+    {
+        $admin = $this->makeAdmin();
+        $tenant = $this->makeTenant();
+        Sanctum::actingAs($admin, ['admin']);
+
+        $sku = $this->makeSku('SKU-EDIT-'.bin2hex(random_bytes(3)), 1000, 2900);
+        $originalName = (string) $sku->name;
+        $pack = $this->makePackForSku($tenant, $sku);
+
+        $this->putJson('/api/v2/admin/sms/package-skus/'.$sku->id, [
+            // code 传了也不应生效：改码会让已发出去的链接全部失效
+            'code' => 'SKU-HACKED',
+            'name' => '2000 条 / 60 天',
+            'count' => 2000,
+            'valid_days' => 60,
+            'price_cents' => 3900,
+        ])->assertOk()
+            ->assertJsonPath('code', 0)
+            ->assertJsonPath('data.code', (string) $sku->code)
+            ->assertJsonPath('data.price', '39.00');
+
+        $fresh = $sku->fresh();
+        $this->assertSame(2000, (int) $fresh->count);
+        $this->assertSame(60, (int) $fresh->valid_days);
+        $this->assertSame(3900, (int) $fresh->price_cents);
+        $this->assertSame((string) $sku->code, (string) $fresh->code);
+
+        $pack->refresh();
+        $this->assertSame(1000, (int) $pack->total_count);
+        $this->assertSame(2900, (int) $pack->unit_price_cents);
+        $this->assertSame($originalName, (string) $pack->name_snapshot);
+    }
+
+    /**
+     * 没卖过的货架项：删除是真删，不留下废行。
+     */
+    public function test_package_sku_delete_removes_row_when_never_purchased(): void
+    {
+        $admin = $this->makeAdmin();
+        Sanctum::actingAs($admin, ['admin']);
+
+        $sku = $this->makeSku('SKU-DEL-'.bin2hex(random_bytes(3)), 1000, 2900);
+
+        $this->deleteJson('/api/v2/admin/sms/package-skus/'.$sku->id)
+            ->assertOk()
+            ->assertJsonPath('data.mode', 'deleted');
+
+        $this->assertDatabaseMissing('sms_package_skus', ['id' => $sku->id]);
+    }
+
+    /**
+     * 已有售出资源包：删除降级为下架，
+     * 既让货架不再展示，又保住 sku_id 关系（客服按包号溯源、运营统计销量都靠它）。
+     */
+    public function test_package_sku_delete_downgrades_to_offline_when_packs_exist(): void
+    {
+        $admin = $this->makeAdmin();
+        $tenant = $this->makeTenant();
+        Sanctum::actingAs($admin, ['admin']);
+
+        $sku = $this->makeSku('SKU-OFF-'.bin2hex(random_bytes(3)), 500, 1900);
+        $pack = $this->makePackForSku($tenant, $sku);
+
+        $this->deleteJson('/api/v2/admin/sms/package-skus/'.$sku->id)
+            ->assertOk()
+            ->assertJsonPath('data.mode', 'offline');
+
+        $fresh = $sku->fresh();
+        $this->assertNotNull($fresh);
+        $this->assertFalse((bool) $fresh->status);
+
+        // 存量包与快照完整保留
+        $this->assertDatabaseHas('sms_resource_packs', ['id' => $pack->id, 'sku_id' => $sku->id]);
+        $remaining = (int) $pack->fresh()->remaining_count;
+        $this->assertSame(500, $remaining);
     }
 }

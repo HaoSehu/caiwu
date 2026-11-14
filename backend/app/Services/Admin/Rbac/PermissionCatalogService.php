@@ -108,6 +108,7 @@ class PermissionCatalogService
             AdminPermissions::SCHEDULE_VIEW, AdminPermissions::SCHEDULE_TRIGGER, AdminPermissions::SCHEDULE_RETRY, AdminPermissions::SCHEDULE_QUEUE_MANAGE => 'system_schedule',
             AdminPermissions::SITE_VIEW, AdminPermissions::SITE_MANAGE => 'site_ops',
             AdminPermissions::LOG_LIST, AdminPermissions::LOG_MANAGE => 'system_audit',
+            AdminPermissions::SMS_ACCOUNT_LIST, AdminPermissions::SMS_ACCOUNT_MANAGE, AdminPermissions::SMS_PACKAGE_ADJUST, AdminPermissions::SMS_SIGNATURE_REVIEW, AdminPermissions::SMS_MONITOR_VIEW, AdminPermissions::SMS_CHANNEL_MANAGE, AdminPermissions::SMS_SETTINGS_MANAGE => 'sms_ops',
             default => $this->detectModule($permission),
         };
     }
@@ -141,6 +142,7 @@ class PermissionCatalogService
             'role' => '角色',
             'permission' => '权限',
             'privacy' => '隐私',
+            'sms' => '短信',
             'system' => '系统',
         ][$module] ?? $module;
     }
@@ -171,6 +173,7 @@ class PermissionCatalogService
             'system_schedule' => '自动化任务',
             'site_ops' => '站点展示',
             'system_audit' => '日志审计',
+            'sms_ops' => '短信运营',
         ][$group] ?? $group;
     }
 
@@ -205,6 +208,8 @@ class PermissionCatalogService
             'view_raw' => '查看原始隐私',
             'grant' => '定向发放',
             'high_value_grant' => '高额发放',
+            'review' => '审核',
+            'adjust' => '调整',
         ][$this->detectAction($permission)] ?? $this->detectAction($permission);
     }
 
@@ -232,9 +237,12 @@ class PermissionCatalogService
             AdminPermissions::VERIFICATION_UNBIND,
             AdminPermissions::COUPON_GRANT,
             AdminPermissions::COUPON_HIGH_VALUE_GRANT,
-            AdminPermissions::USER_LOGIN_AS => 'high',
+            AdminPermissions::USER_LOGIN_AS,
+            AdminPermissions::SMS_PACKAGE_ADJUST => 'high',
             AdminPermissions::SCHEDULE_RETRY => 'high',
             AdminPermissions::SCHEDULE_QUEUE_MANAGE => 'high',
+            // 签名审核要人工判断可用性，风险高于普通只读但低于资金写入
+            AdminPermissions::SMS_SIGNATURE_REVIEW => 'medium',
             default => (
                 str_ends_with($permission, '.manage')
                 || str_ends_with($permission, '.reply')

@@ -32,6 +32,11 @@ use App\Http\Controllers\Admin\V2\RoleController;
 use App\Http\Controllers\Admin\V2\ScheduleTaskController;
 use App\Http\Controllers\Admin\V2\ServiceController;
 use App\Http\Controllers\Admin\V2\SettingController;
+use App\Http\Controllers\Admin\V2\Sms\SmsAccountController;
+use App\Http\Controllers\Admin\V2\Sms\SmsChannelController;
+use App\Http\Controllers\Admin\V2\Sms\SmsMonitorController;
+use App\Http\Controllers\Admin\V2\Sms\SmsSettingsController;
+use App\Http\Controllers\Admin\V2\Sms\SmsSignatureController;
 use App\Http\Controllers\Admin\V2\StaffController;
 use App\Http\Controllers\Admin\V2\SupplierController;
 use App\Http\Controllers\Admin\V2\TicketController;
@@ -518,5 +523,72 @@ Route::middleware(['auth:sanctum', 'ensure.admin'])->group(function (): void {
         // 打款失败回退：仅审核通过的支付宝提现可标记，资金退回可提余额。
         Route::post('/referral-withdrawals/{withdrawal}/payment-failures', [ReferralWithdrawalController::class, 'failPayment'])
             ->middleware('throttle:10,1,admin-withdraw-fail');
+    });
+
+    /*
+     * 短信服务运营面（商品化短信）。
+     *
+     * 租户自助发送走 /api/v2/client/sms 与开放 API，不在这里；
+     * 管理端只做平台侧：账户调整、签名审核、全局监控、通道、全局配置。
+     * 每个写操作都挂专用权限码，`sms_package.adjust`（发放资源包）仅 super_admin。
+     */
+    Route::middleware(['permission:'.AdminPermissions::SMS_ACCOUNT_LIST])->group(function (): void {
+        Route::get('/sms/accounts', [SmsAccountController::class, 'index']);
+        Route::get('/sms/accounts/{user}', [SmsAccountController::class, 'show']);
+    });
+
+    Route::middleware(['permission:'.AdminPermissions::SMS_ACCOUNT_MANAGE])->group(function (): void {
+        Route::patch('/sms/accounts/{user}', [SmsAccountController::class, 'update']);
+    });
+
+    // 发放资源包属资产写入：专用权限码 + 独立限流，避免随账户管理静默提权
+    Route::middleware(['permission:'.AdminPermissions::SMS_PACKAGE_ADJUST])->group(function (): void {
+        Route::post('/sms/accounts/{user}/package-grants', [SmsAccountController::class, 'grant'])
+            ->middleware('throttle:20,1,admin-sms-adjust');
+    });
+
+    Route::middleware(['permission:'.AdminPermissions::SMS_SIGNATURE_REVIEW])->group(function (): void {
+        Route::get('/sms/signatures', [SmsSignatureController::class, 'index']);
+        Route::get('/sms/signatures/summary', [SmsSignatureController::class, 'summary']);
+        Route::get('/sms/signatures/{id}', [SmsSignatureController::class, 'show']);
+        Route::post('/sms/signatures/{id}/approvals', [SmsSignatureController::class, 'approve'])
+            ->middleware('throttle:60,1,admin-sms-signature-review');
+        Route::post('/sms/signatures/{id}/rejections', [SmsSignatureController::class, 'reject'])
+            ->middleware('throttle:60,1,admin-sms-signature-review');
+        Route::post('/sms/signatures/{id}/offlinings', [SmsSignatureController::class, 'offline'])
+            ->middleware('throttle:60,1,admin-sms-signature-review');
+    });
+
+    Route::middleware(['permission:'.AdminPermissions::SMS_MONITOR_VIEW])->group(function (): void {
+        Route::get('/sms/monitor/overview', [SmsMonitorController::class, 'overview']);
+        Route::get('/sms/monitor/trends', [SmsMonitorController::class, 'trends']);
+        Route::get('/sms/monitor/messages', [SmsMonitorController::class, 'messages']);
+        Route::get('/sms/monitor/messages/{message_id}', [SmsMonitorController::class, 'messageDetail']);
+        Route::get('/sms/monitor/anomalies', [SmsMonitorController::class, 'anomalies']);
+    });
+
+    Route::middleware(['permission:'.AdminPermissions::SMS_CHANNEL_MANAGE])->group(function (): void {
+        Route::get('/sms/channels', [SmsChannelController::class, 'index']);
+        Route::post('/sms/channels', [SmsChannelController::class, 'store'])
+            ->middleware('throttle:20,1,admin-sms-channel-write');
+        Route::put('/sms/channels/{id}', [SmsChannelController::class, 'update'])
+            ->middleware('throttle:20,1,admin-sms-channel-write');
+        Route::post('/sms/channels/{id}/disablings', [SmsChannelController::class, 'disable']);
+        Route::post('/sms/channels/{id}/enablings', [SmsChannelController::class, 'enable']);
+        Route::post('/sms/channels/{id}/test-sends', [SmsChannelController::class, 'testSend'])
+            ->middleware('throttle:10,1,admin-sms-channel-test');
+    });
+
+    Route::middleware(['permission:'.AdminPermissions::SMS_SETTINGS_MANAGE])->group(function (): void {
+        Route::get('/sms/settings/smart-check', [SmsSettingsController::class, 'smartCheck']);
+        Route::put('/sms/settings/smart-check', [SmsSettingsController::class, 'updateSmartCheck']);
+        Route::get('/sms/settings/smart-check/events', [SmsSettingsController::class, 'anomalyEvents']);
+        Route::get('/sms/pricing', [SmsSettingsController::class, 'pricing']);
+        Route::put('/sms/pricing', [SmsSettingsController::class, 'updatePricing']);
+        Route::get('/sms/package-skus', [SmsSettingsController::class, 'catalog']);
+        Route::post('/sms/package-skus', [SmsSettingsController::class, 'storeCatalog']);
+        // 编辑不接收 code（官网链接标识不可变）；删除时若有售出资源包会自动降级为下架
+        Route::put('/sms/package-skus/{sku}', [SmsSettingsController::class, 'updateCatalog']);
+        Route::delete('/sms/package-skus/{sku}', [SmsSettingsController::class, 'destroyCatalog']);
     });
 });

@@ -17,6 +17,11 @@ use App\Http\Controllers\Client\V2\ServiceBillingController;
 use App\Http\Controllers\Client\V2\ServiceConsoleController;
 use App\Http\Controllers\Client\V2\ServiceController;
 use App\Http\Controllers\Client\V2\ServiceNetworkController;
+use App\Http\Controllers\Client\V2\Sms\SmsMessageController;
+use App\Http\Controllers\Client\V2\Sms\SmsPackageController;
+use App\Http\Controllers\Client\V2\Sms\SmsSettingController;
+use App\Http\Controllers\Client\V2\Sms\SmsSignatureController;
+use App\Http\Controllers\Client\V2\Sms\SmsTestSendController;
 use App\Http\Controllers\Client\V2\TicketWorkflowController;
 use App\Http\Controllers\Client\V2\VerificationController;
 use Illuminate\Support\Facades\Route;
@@ -59,6 +64,66 @@ Route::middleware(['auth:sanctum', 'ensure.client'])->group(function (): void {
         ->middleware('throttle:10,1,client-auth-phone-verify');
     Route::post('/auth/email/verify-bound-code', [AuthController::class, 'verifyBoundEmailCode'])
         ->middleware('throttle:10,1,client-auth-email-verify');
+
+    /*
+     * 短信服务（商品化短信）：8 个模块。
+     *
+     * 与「平台通知短信」的区别：这里发出的是客户自己的业务短信，按条计费
+     * （先扣资源包、缺口按量扣余额）。平台自身的验证码/工单提醒仍走 SmsService，
+     * 不进本组路由，也不计费。
+     *
+     * 限流按「写操作独立桶」拆分：发送、签名写、购包、设置写各自的频率差异极大，
+     * 共用一个桶会让高频的发送把低频的设置写一起打满。
+     */
+    Route::prefix('sms')->group(function (): void {
+        // 1 概览
+        Route::get('/overview', [SmsMessageController::class, 'overview']);
+
+        // 2 在线发送测试（服务端硬限 10 个号码）
+        Route::get('/send-options', [SmsTestSendController::class, 'options']);
+        Route::post('/test-sends', [SmsTestSendController::class, 'store'])
+            ->middleware('throttle:10,1,client-sms-test-send');
+
+        // 3 签名管理
+        Route::get('/signatures', [SmsSignatureController::class, 'index']);
+        Route::post('/signatures', [SmsSignatureController::class, 'store'])
+            ->middleware('throttle:6,1,client-sms-signature-write');
+        Route::get('/signatures/{id}', [SmsSignatureController::class, 'show']);
+        Route::patch('/signatures/{id}', [SmsSignatureController::class, 'update'])
+            ->middleware('throttle:6,1,client-sms-signature-write');
+        Route::delete('/signatures/{id}', [SmsSignatureController::class, 'destroy']);
+        Route::post('/signatures/{id}/submissions', [SmsSignatureController::class, 'submit'])
+            ->middleware('throttle:6,1,client-sms-signature-write');
+        Route::post('/signatures/{id}/offlinings', [SmsSignatureController::class, 'offline']);
+
+        // 4 发送记录
+        Route::get('/messages', [SmsMessageController::class, 'index']);
+        Route::get('/messages/aggregates', [SmsMessageController::class, 'aggregates']);
+        Route::get('/messages/{message_id}', [SmsMessageController::class, 'show']);
+        Route::get('/messages/{message_id}/recipients', [SmsMessageController::class, 'recipients']);
+
+        // 5 资源包
+        Route::get('/packages/catalog', [SmsPackageController::class, 'catalog']);
+        Route::get('/packages', [SmsPackageController::class, 'index']);
+        Route::post('/packages/orders', [SmsPackageController::class, 'storeOrder'])
+            ->middleware('throttle:6,1,client-sms-package-order');
+        Route::get('/packages/{id}/transactions', [SmsPackageController::class, 'transactions']);
+
+        // 6 智能检查（告警型）
+        Route::get('/settings/smart-check', [SmsSettingController::class, 'smartCheck']);
+        Route::put('/settings/smart-check', [SmsSettingController::class, 'updateSmartCheck'])
+            ->middleware('throttle:10,1,client-sms-settings-write');
+        Route::get('/smart-check/events', [SmsSettingController::class, 'anomalyEvents']);
+
+        // 7 防刷设置（拦截型）
+        Route::get('/settings/anti-abuse', [SmsSettingController::class, 'antiAbuse']);
+        Route::put('/settings/anti-abuse', [SmsSettingController::class, 'updateAntiAbuse'])
+            ->middleware('throttle:10,1,client-sms-settings-write');
+        Route::get('/anti-abuse/events', [SmsSettingController::class, 'guardEvents']);
+
+        // 8 接入信息（只读；凭证操作复用 /api-keys）
+        Route::get('/access-info', [SmsSettingController::class, 'accessInfo']);
+    });
 
     Route::get('/verification/fee-config', [VerificationController::class, 'feeConfig']);
     Route::post('/verification/init', [VerificationController::class, 'init'])->middleware('throttle:client-verification-init');

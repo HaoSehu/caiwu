@@ -47,6 +47,29 @@ class IntegrationPluginSmsPresetsTest extends TestCase
         app(IntegrationPluginService::class)->smsTemplatePresets($plugin);
     }
 
+    /**
+     * 售卖上游（upstream 域）没有「发送测试短信」。
+     *
+     * 该 action 只属于 sms 域通知驱动；插件侧已不再实现 `sms.test`，
+     * 平台侧必须在派发前拒绝，否则任务接口会以「completed + Unsupported」假成功返回。
+     */
+    public function test_sms_test_rejects_upstream_domain_plugin(): void
+    {
+        $plugin = new IntegrationPlugin([
+            'domain' => PluginDomain::UPSTREAM,
+            'slug' => 'mcloud',
+            'plugin_key' => 'mcloud',
+            'name' => 'MC 云短信（售卖）',
+            'status' => IntegrationPlugin::STATUS_ENABLED,
+        ]);
+        $plugin->id = 9;
+
+        $this->expectException(BusinessException::class);
+        $this->expectExceptionMessage('售卖上游不支持插件级测试短信');
+
+        app(IntegrationPluginService::class)->testSms($plugin, ['phone' => '13800138000']);
+    }
+
     private function smsPlugin(): IntegrationPlugin
     {
         $plugin = new IntegrationPlugin([

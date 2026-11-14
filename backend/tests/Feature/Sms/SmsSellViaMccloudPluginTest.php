@@ -50,16 +50,13 @@ class SmsSellViaMccloudPluginTest extends TestCase
      * 但**插件行与通道行都是真的**，让解析走完整生产路径（而不是绕过它）。
      *
      * @param  array<string, mixed>  $config
+     * @param  int  $providerChannelId  0 表示不下发 channel_id（由上游选默认通道）
      */
-    private function bindRealPlugin(array $config = [], bool $enabled = true): SmsChannel
+    private function bindRealPlugin(array $config = [], bool $enabled = true, int $providerChannelId = 0): SmsChannel
     {
         $pluginConfig = array_merge([
             'uid' => '123456',
             'api_key' => 'mcloud-key',
-            'sign_name' => '测试站点',
-            'channel' => '',
-            'api_endpoint' => 'https://api.mcloud.test/api/v1/sms/send',
-            'timeout_seconds' => 5,
         ], $config);
 
         $service = new MccloudSmsService;
@@ -86,7 +83,7 @@ class SmsSellViaMccloudPluginTest extends TestCase
             slug: 'mcloud',
             key: 'mcloud',
             name: 'MC 云短信（售卖）',
-            version: '2.0.0',
+            version: '2.1.0',
             entryClass: MccloudPlugin::class,
             providerClass: null,
             capabilities: [ProvidesSmsSending::class],
@@ -102,7 +99,7 @@ class SmsSellViaMccloudPluginTest extends TestCase
             'slug' => 'mcloud',
             'plugin_key' => 'mcloud',
             'name' => 'MC 云短信（售卖）',
-            'version' => '2.0.0',
+            'version' => '2.1.0',
             'entry_class' => MccloudPlugin::class,
             'capabilities_json' => json_encode([ProvidesSmsSending::class]),
             'status' => $enabled ? 1 : 0,
@@ -117,7 +114,7 @@ class SmsSellViaMccloudPluginTest extends TestCase
             'code' => 'MC-'.strtoupper(bin2hex(random_bytes(3))),
             'name' => 'MC 云售卖通道',
             'provider_key' => 'mcloud',
-            'provider_channel_id' => 0,
+            'provider_channel_id' => $providerChannelId,
             'status' => true,
             'priority' => 10,
             'weight' => 100,
@@ -180,7 +177,7 @@ class SmsSellViaMccloudPluginTest extends TestCase
         $this->bindRealPlugin();
 
         Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
                 'code' => 0,
                 'data' => ['total' => 2, 'success' => 2, 'failed' => 0, 'blocked' => 0, 'message_id' => '2509150001'],
             ], 200),
@@ -218,13 +215,45 @@ class SmsSellViaMccloudPluginTest extends TestCase
         });
     }
 
+    /**
+     * 平台通道的 provider_channel_id 必须原样下发为上游 channel_id。
+     *
+     * 这条锁的是「插件不再保存默认发信通道」后的语义：通道只从平台通道来，
+     * provider_channel_id=0 表示不下发，非 0 必须透传。
+     */
+    public function test_sell_chain_forwards_platform_provider_channel_id(): void
+    {
+        [$user] = $this->makeReadyTenant();
+        $this->bindRealPlugin(providerChannelId: 37);
+
+        Http::fake([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
+                'code' => 0,
+                'data' => ['total' => 1, 'success' => 1, 'message_id' => 'CH-1'],
+            ], 200),
+        ]);
+
+        app(SmsSendService::class)->send($user, [
+            'phones' => ['13800138000'],
+            'content' => '正文',
+            'idempotency_key' => 'sell-e2e-channel',
+            'source' => SmsMessage::SOURCE_CONSOLE_TEST,
+        ]);
+
+        Http::assertSent(function ($request): bool {
+            parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+
+            return (string) ($query['channel_id'] ?? '') === '37';
+        });
+    }
+
     public function test_upstream_rejection_marks_batch_failed_without_billing(): void
     {
         [$user] = $this->makeReadyTenant();
         $this->bindRealPlugin();
 
         Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response(['code' => 1002, 'message' => '余额不足'], 200),
+            'api.freescdn.com/api/v1/sms/send*' => Http::response(['code' => 1002, 'message' => '余额不足'], 200),
         ]);
 
         $batch = app(SmsSendService::class)->send($user, [
@@ -247,7 +276,7 @@ class SmsSellViaMccloudPluginTest extends TestCase
         $this->bindRealPlugin();
 
         Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
                 'code' => 0,
                 'data' => ['total' => 1, 'success' => 0, 'blocked_count' => 1, 'blocked' => ['风控']],
             ], 200),

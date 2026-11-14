@@ -328,6 +328,8 @@ const FINANCE_LEDGER_EVENT_MAP: StatusMap = {
   referral_credit_cash: { label: "奖励转余额", tagType: "success", direction: "in" },
   system_adjustment: { label: "系统调账", tagType: "info", direction: "in" },
   verification_fee: { label: "实名认证费用", tagType: "danger", direction: "out" },
+  // 短信按量扣费：资源包不足时从余额扣的部分；购买资源包走 invoice_payment，不在此条。
+  sms_fee: { label: "短信费用", tagType: "danger", direction: "out" },
   // 文案与方向对齐后端 FinanceLedgerEventType::labels()/direction()：
   // 存量校准由财务内核切换与账本重建补记，开户初始余额由管理员建号写入，两者都是正向入账。
   calibration: { label: "存量校准", tagType: "info", direction: "in" },

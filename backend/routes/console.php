@@ -62,6 +62,14 @@ Schedule::command('messages:dispatch')
     ->name('message-dispatch')
     ->runInBackground();
 
+// 短信模块维护：智能检查（只告警）+ 购包补偿发放 + 资源包过期。
+// 5 分钟一轮：告警判定窗口是「本小时」，5 分钟延迟对告警语义无影响；
+// 补偿与过期都是幂等的，多跑一次不会重复发放或重复清零。
+Schedule::command('sms:maintain')
+    ->everyFiveMinutes()
+    ->name('sms-maintain')
+    ->runInBackground();
+
 if ($shouldUseScheduleMutex) {
     $heartbeat->withoutOverlapping(2);
 }

@@ -52,7 +52,7 @@ class SmsSyncSignaturesCommandTest extends TestCase
             'slug' => 'mcloud',
             'plugin_key' => 'mcloud',
             'name' => 'MC 云短信（售卖）',
-            'version' => '2.0.0',
+            'version' => '2.1.0',
             'entry_class' => MccloudPlugin::class,
             'capabilities_json' => [\App\Services\Upstream\Contracts\ProvidesSmsSending::class],
             'status' => 1,

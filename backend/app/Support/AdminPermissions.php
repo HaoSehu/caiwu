@@ -314,4 +314,28 @@ class AdminPermissions
             $permissions
         )));
     }
+
+    /*
+     * 短信服务（商品化短信）运营权限。
+     *
+     * 发送侧是租户自助能力（/v2/client/sms/*）与开放 API（scope），不占管理端权限码；
+     * 这里只覆盖平台运营面：账户、签名审核、全局监控、通道、全局配置与定价。
+     */
+    public const SMS_ACCOUNT_LIST = 'sms_account.list';
+
+    public const SMS_ACCOUNT_MANAGE = 'sms_account.manage';
+
+    /**
+     * 专用权限码：发放/扣减租户资源包属资金/资产写入，默认不下发任何内置角色，
+     * 避免随 sms_account.manage 静默提权（对齐 ORDER_MANUAL_ENTRY 口径）。
+     */
+    public const SMS_PACKAGE_ADJUST = 'sms_package.adjust';
+
+    public const SMS_SIGNATURE_REVIEW = 'sms_signature.review';
+
+    public const SMS_MONITOR_VIEW = 'sms_monitor.view';
+
+    public const SMS_CHANNEL_MANAGE = 'sms_channel.manage';
+
+    public const SMS_SETTINGS_MANAGE = 'sms_settings.manage';
 }

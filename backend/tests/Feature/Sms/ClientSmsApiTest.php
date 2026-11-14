@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Sms;
 
+use App\Models\Invoice;
 use App\Models\SmsAccount;
 use App\Models\SmsAnomalyEvent;
 use App\Models\SmsChannel;
@@ -332,13 +333,13 @@ class ClientSmsApiTest extends TestCase
         $this->activate($user);
         Sanctum::actingAs($user);
 
-        // 货架项：不绑商品时不可购买（价格来源是商品），列表里仍可见
+        // 短信独立售卖：货架项自持价格，不绑商品
         SmsPackageSku::query()->create([
-            'product_id' => null,
-            'code' => 'SKU-NO-PRODUCT',
-            'name' => '未绑商品包',
+            'code' => 'SKU-NO-PRICE',
+            'name' => '未配价包',
             'count' => 100,
             'valid_days' => 30,
+            'price_cents' => 0,
             'status' => true,
             'sort_order' => 0,
         ]);
@@ -347,11 +348,58 @@ class ClientSmsApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('code', 0);
 
-        $skuId = (int) SmsPackageSku::query()->where('code', 'SKU-NO-PRODUCT')->value('id');
+        // 未配价的货架项仍在列表里可见（运营要能看到并修正），但 purchasable=false
+        $list = (array) $this->getJson('/api/v2/client/sms/packages/catalog')->json('data.list');
+        $unpriced = null;
+        foreach ($list as $item) {
+            if ((string) ($item['code'] ?? '') === 'SKU-NO-PRICE') {
+                $unpriced = $item;
+                break;
+            }
+        }
+        $this->assertNotNull($unpriced);
+        $this->assertFalse((bool) $unpriced['purchasable']);
+
+        $skuId = (int) SmsPackageSku::query()->where('code', 'SKU-NO-PRICE')->value('id');
 
         $this->postJson('/api/v2/client/sms/packages/orders', ['sku_id' => $skuId])
             ->assertStatus(422)
             ->assertJsonPath('code', 42200);
+    }
+
+    /**
+     * 独立售卖的核心：不绑商品也能正常下单，价格来自 SKU 自身。
+     */
+    public function test_package_purchase_works_without_product(): void
+    {
+        $user = $this->makeUser();
+        $this->activate($user);
+        Sanctum::actingAs($user);
+
+        $sku = SmsPackageSku::query()->create([
+            'code' => 'SKU-STANDALONE-'.bin2hex(random_bytes(3)),
+            'name' => '1000 条 / 30 天',
+            'count' => 1000,
+            'valid_days' => 30,
+            'price_cents' => 1900,
+            'status' => true,
+            'sort_order' => 0,
+        ]);
+
+        $response = $this->postJson('/api/v2/client/sms/packages/orders', [
+            'sku_id' => (int) $sku->id,
+            'quantity' => 2,
+        ])->assertOk()->assertJsonPath('code', 0);
+
+        // 19.00 × 2 = 38.00
+        $this->assertSame('38.00', (string) $response->json('data.amount'));
+
+        // 发票不再关联商品
+        $invoiceId = (int) $response->json('data.invoice_id');
+        $this->assertNull(
+            Invoice::query()->whereKey($invoiceId)->value('product_id'),
+            '短信资源包账单不应再关联商品'
+        );
     }
 
     public function test_my_packages_separates_active_and_expired(): void

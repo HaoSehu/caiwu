@@ -43,6 +43,14 @@ class FinanceLedgerEventType
     public const VERIFICATION_FEE = 'verification_fee';
 
     /**
+     * 短信按量扣费（资源包不足时从余额扣的部分）。
+     *
+     * 与「购买资源包」区分：后者是 invoice_payment（预付）；本条只在发送结算时
+     * 对超出资源包的条数按单价扣现金，source_type=sms_message / source_id=批次主键。
+     */
+    public const SMS_FEE = 'sms_fee';
+
+    /**
      * 存量校准：财务内核切换/账本重建时，以账户余额为准补记历史差额（finance:rebuild）。
      * 补差为正向入账，文案与 shared/statusConfig.js 的 calibration 映射保持一致。
      */
@@ -107,6 +115,7 @@ class FinanceLedgerEventType
             self::SYSTEM_ADJUSTMENT => '系统调账',
             self::INITIAL_BALANCE => '开户初始余额',
             self::VERIFICATION_FEE => '实名认证费用',
+            self::SMS_FEE => '短信费用',
             self::CALIBRATION => '存量校准',
         ];
     }
@@ -116,7 +125,7 @@ class FinanceLedgerEventType
         $normalized = self::normalize($eventType);
 
         return match ($normalized) {
-            self::INVOICE_PAYMENT, self::MANUAL_DEDUCTION, self::VERIFICATION_FEE => self::DIRECTION_OUT,
+            self::INVOICE_PAYMENT, self::MANUAL_DEDUCTION, self::VERIFICATION_FEE, self::SMS_FEE => self::DIRECTION_OUT,
             self::INVOICE_REFUND, self::RECHARGE, self::MANUAL_RECHARGE, self::INITIAL_BALANCE, self::REFERRAL_CREDIT_CASH, self::CALIBRATION => self::DIRECTION_IN,
             default => $amount < 0 ? self::DIRECTION_OUT : self::DIRECTION_IN,
         };
@@ -126,7 +135,7 @@ class FinanceLedgerEventType
     {
         return match (self::normalize($eventType)) {
             self::INVOICE_PAYMENT, self::INVOICE_REFUND => self::CATEGORY_INVOICE,
-            self::RECHARGE, self::MANUAL_RECHARGE, self::MANUAL_DEDUCTION, self::SYSTEM_ADJUSTMENT, self::INITIAL_BALANCE, self::VERIFICATION_FEE, self::CALIBRATION => self::CATEGORY_BALANCE,
+            self::RECHARGE, self::MANUAL_RECHARGE, self::MANUAL_DEDUCTION, self::SYSTEM_ADJUSTMENT, self::INITIAL_BALANCE, self::VERIFICATION_FEE, self::SMS_FEE, self::CALIBRATION => self::CATEGORY_BALANCE,
             self::REFERRAL_CREDIT_CASH,
             self::REFERRAL_REWARD_FROZEN,
             self::REFERRAL_REWARD_RELEASED,
@@ -149,6 +158,7 @@ class FinanceLedgerEventType
             self::REFERRAL_CREDIT_CASH,
             self::SYSTEM_ADJUSTMENT,
             self::VERIFICATION_FEE,
+            self::SMS_FEE,
             self::CALIBRATION,
         ];
     }
