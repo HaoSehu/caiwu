@@ -62,6 +62,9 @@ class CustomerMenuProfile extends Model
             'coupons',
             'tickets',
             'notices',
+            // 帮助中心：控制台把 ClientHelp 映射到 'help'，默认键里缺它会让
+            // 「帮助中心」对全部客户从侧栏消失（菜单裁剪只认下发键）。
+            'help',
             'referral',
             'api-keys',
             'api-docs',

@@ -1649,6 +1649,9 @@ class ProductAdminService
                 'custom_display_name' => $customDisplayName,
                 'product_type' => $productTypeCode,
                 'console_template' => $this->normalizeConsoleTemplate($data['console_template'] ?? null),
+                // 购买页模板的按商品覆盖：StoreProductRequest 放行该字段，此处必须落到列上，
+                // 否则resolvePurchaseTemplateKey() 永远读到 null，运营的选择被静默丢弃。
+                'purchase_template_key' => $this->normalizePurchaseTemplateKey($data['purchase_template_key'] ?? null),
                 ...$this->hierarchyProductPayload($targetHierarchy),
                 'remark' => $this->normalizeNullableString($data['remark'] ?? null),
                 'pricing' => $pricing,
@@ -1667,6 +1670,21 @@ class ProductAdminService
             'binding_supplier' => $supplier,
             'upstream_product_id' => $upstreamProductId,
         ];
+    }
+
+    /**
+     * 购买页模板 key 的按商品覆盖：空值表示跟随产品类型默认（存 null）。
+     * 非空值必须是注册表里已登记的购买模板 key，写前即拒绝非法值。
+     */
+    private function normalizePurchaseTemplateKey(mixed $value): ?string
+    {
+        $key = $this->normalizeNullableString($value);
+
+        if ($key === null) {
+            return null;
+        }
+
+        return app(TemplateRegistry::class)->assertPurchaseKey($key);
     }
 
     private function normalizeConsoleTemplate(mixed $value): string

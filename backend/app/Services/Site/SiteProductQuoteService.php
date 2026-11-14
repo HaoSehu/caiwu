@@ -162,6 +162,13 @@ class SiteProductQuoteService
                 'setup_fee',
                 'config_options',
                 'purchase_requires',
+                // 发布版本指针：ReleaseResolver::resolve() 读这一列决定报价绑定哪一版。
+                // 漏选它会让 release_id 恒为 0，报价令牌记录的版本随之丢失，
+                // 下单时只能回落到「当前商品」，灰度窗口内的价格/配置就不再可复现。
+                'active_release_id',
+                // 模板覆盖：resolvePurchaseTemplateKey() 读它（null 时回落类型默认）
+                'console_template',
+                'purchase_template_key',
             ])
             ->whereKey($productId)
             ->first();

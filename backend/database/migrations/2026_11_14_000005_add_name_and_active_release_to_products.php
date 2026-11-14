@@ -41,6 +41,16 @@ return new class extends Migration
             });
         }
 
+        // 购买页模板的按商品覆盖：ProductTypeResolver::resolvePurchaseTemplateKey()
+        // 读的就是这一列（商品显式值 > 类型默认）。此前 StoreProductRequest 放行了
+        // purchase_template_key 但表里没有列，运营的选择会被静默丢弃。
+        if (! Schema::hasColumn('products', 'purchase_template_key')) {
+            Schema::table('products', function (Blueprint $table): void {
+                $table->string('purchase_template_key', 64)->nullable()->after('console_template')
+                    ->comment('购买页模板 key 的按商品覆盖；null=跟随产品类型默认');
+            });
+        }
+
         // 回填名称：只填空值，不覆盖运营已手工维护的 custom_display_name
         DB::table('products')
             ->where('name', '')
@@ -75,6 +85,12 @@ return new class extends Migration
         if (Schema::hasColumn('products', 'name')) {
             Schema::table('products', function (Blueprint $table): void {
                 $table->dropColumn('name');
+            });
+        }
+
+        if (Schema::hasColumn('products', 'purchase_template_key')) {
+            Schema::table('products', function (Blueprint $table): void {
+                $table->dropColumn('purchase_template_key');
             });
         }
     }

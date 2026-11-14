@@ -45,6 +45,7 @@ class Product extends Model
         'service_type_code',
         'product_type', 'type',
         'console_template',
+        'purchase_template_key',
         'name',
         'active_release_id',
         'custom_display_name', 'remark',

@@ -338,4 +338,39 @@ class ProductCatalogFixesTest extends TestCase
             '种类更新后首页聚合缓存未失效：首页 root_groups 会继续用旧名称与旧顺序'
         );
     }
+
+    /**
+     * 购买页模板的按商品覆盖必须真正落库：
+     * StoreProductRequest 放行 purchase_template_key，若 ProductAdminService 不把它写进
+     * products 列，ProductTypeResolver::resolvePurchaseTemplateKey() 永远读到 null，
+     * 运营在后台选的购买页模板会被静默丢弃（没有任何报错）。
+     */
+    public function test_product_purchase_template_key_is_persisted(): void
+    {
+        $first = $this->ensureFirstGroupByCode(ProductType::visibleValues()[0] ?? 'vps');
+        $second = $this->categoryService()->createCategory([
+            'level' => 2,
+            'name' => '购买模板二级-'.uniqid(),
+            'first_product_group_id' => (int) $first->id,
+        ]);
+        $third = $this->categoryService()->createCategory([
+            'level' => 3,
+            'name' => '购买模板三级-'.uniqid(),
+            'second_product_group_id' => (int) $second['id'],
+        ]);
+
+        $service = app(ProductAdminService::class);
+        $product = $service->createProduct([
+            'third_product_group_id' => (int) $third['id'],
+            'pricing' => ['monthly' => 100.00],
+            'purchase_template_key' => 'compute',
+        ]);
+
+        $this->assertSame('compute', $product->refresh()->getAttribute('purchase_template_key'));
+        $this->assertSame(
+            'compute',
+            app(\App\Services\ProductCatalog\ProductTypeResolver::class)->resolvePurchaseTemplateKey($product),
+            '按商品覆盖的购买模板 key 未生效'
+        );
+    }
 }

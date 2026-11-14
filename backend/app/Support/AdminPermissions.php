@@ -54,6 +54,16 @@ class AdminPermissions
 
     public const PRODUCT_SYNC = 'product.sync';
 
+    // 发布治理：编辑与发布分权。发布/回滚属高风险动作，需与 product.manage 分开授予，
+    // 否则任何能改商品的人都能绕过审批直接把配置推到线上。
+    public const RELEASE_LIST = 'release.list';
+
+    public const RELEASE_PUBLISH = 'release.publish';
+
+    public const RELEASE_ROLLBACK = 'release.rollback';
+
+    public const RELEASE_APPROVE = 'release.approve';
+
     // 券生命周期权限与商品目录解耦：运营只读岗可用 coupon.list，
     // 日常运营面 coupon.manage，定向发放与预留的高额发放独立审计。
     // 面额阈值体系后置，coupon.high_value_grant 先注册预留（暂不挂校验入口）。
@@ -216,6 +226,8 @@ class AdminPermissions
             self::STAFF_LIST,
             self::ROLE_LIST,
             self::PERMISSION_LIST,
+            // 短信只读监控：访客可看全局监控，但不含账户调整与签名审核
+            self::SMS_MONITOR_VIEW,
         ];
     }
 
@@ -239,6 +251,13 @@ class AdminPermissions
             self::REFERRAL_LIST,
             self::MEMBER_LEVEL_MANAGE,
             self::CONTENT_MANAGE,
+            // 短信运营面：账户管理、签名审核、通道与全局配置。
+            // sms_package.adjust（发放/扣减资源包）刻意不在此列，仅 super_admin 可授权。
+            self::SMS_ACCOUNT_LIST,
+            self::SMS_ACCOUNT_MANAGE,
+            self::SMS_SIGNATURE_REVIEW,
+            self::SMS_CHANNEL_MANAGE,
+            self::SMS_SETTINGS_MANAGE,
         ])));
     }
 
