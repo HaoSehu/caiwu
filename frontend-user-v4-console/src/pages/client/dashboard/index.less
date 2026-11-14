@@ -5,7 +5,13 @@
 .summary-grid {
   display: grid;
   grid-template-columns: minmax(22rem, 2fr) repeat(4, minmax(10rem, 1fr));
-  gap: var(--td-comp-margin-m);
+  gap: 0;
+  border-bottom: thin solid var(--td-component-stroke);
+}
+
+// 指标列之间用竖线分隔，不再各自成卡
+.summary-grid > .dashboard-card + .dashboard-card {
+  border-left: thin solid var(--td-component-stroke);
 }
 
 // 分区失败告警与 4 张指标卡同属 .summary-grid 的子元素。
@@ -17,32 +23,46 @@
 .dashboard-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(18rem, 24%);
-  gap: var(--td-comp-margin-m);
-  margin-top: var(--td-comp-margin-m);
+  gap: 0;
 }
 
 .dashboard-main,
 .dashboard-aside {
   display: flex;
   flex-direction: column;
-  gap: var(--td-comp-margin-m);
+  gap: 0;
   min-width: 0;
+}
+
+// 主区/侧栏内的分块之间用横线分隔（沿用待办事项的行分隔语言）
+.dashboard-main > * + *,
+.dashboard-aside > * + * {
+  border-top: thin solid var(--td-component-stroke);
+}
+
+.dashboard-aside {
+  border-left: thin solid var(--td-component-stroke);
 }
 
 .chart-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--td-comp-margin-m);
+  gap: 0;
+
+  > .chart-card + .chart-card {
+    border-left: thin solid var(--td-component-stroke);
+  }
 }
 
 .dashboard-card {
-  height: 100%;
+  // 同高由 grid 拉伸负责；不写 height:100%，否则主区纵向 flex 里每块都会撑满并留下空白
   background: var(--td-bg-color-container);
   border: thin solid var(--td-component-stroke);
   border-radius: var(--td-radius-medium);
   box-shadow: var(--td-shadow-1);
 }
 
+// 卡片标题右侧的说明文字：解释这些卡片会跳到另一个应用，避免用户以为还在本站内。
 .account-card {
   position: relative;
   overflow: hidden;
@@ -51,32 +71,41 @@
 // 装饰图只做氛围，不参与布局与命中测试；层级压在内容之下
 .account-card__decor {
   position: absolute;
-  top: -40px;
-  right: -32px;
+  top: -2.5rem;
+  right: -2rem;
   z-index: 0;
-  width: 220px;
-  height: 220px;
+  width: 13.75rem;
+  height: 13.75rem;
   opacity: 0.5;
   pointer-events: none;
   object-fit: contain;
 }
 
-.account-card__user,
-.account-card__actions {
-  position: relative;
-  z-index: 1;
-}
-
 @media (max-width: @screen-mobile-max) {
+  // 手机端缩小尺寸并保持右上角位置，降低不透明度
   .account-card__decor {
-    display: none;
+    top: -1.75rem;
+    right: -1.5rem;
+    width: 8.75rem;
+    height: 8.75rem;
+    opacity: 0.35;
   }
 }
 
 .account-card__user {
+  position: relative;
+  z-index: 1;
   display: flex;
   gap: var(--td-comp-margin-m);
   align-items: flex-start;
+}
+
+// 账户卡头像位改用与整页一致的品牌蓝实心图标
+.account-card__icon {
+  flex: 0 0 auto;
+  color: var(--td-brand-color);
+  font-size: 2.75rem;
+  line-height: 1;
 }
 
 .account-card__main {
@@ -98,15 +127,13 @@
   }
 }
 
-.account-card__tags,
-.account-card__actions {
+.account-card__tags {
   display: flex;
   flex-wrap: wrap;
   gap: var(--td-comp-margin-s);
   margin-top: var(--td-comp-margin-m);
 }
 
-.metric-card__label,
 .metric-card__note,
 .card-meta,
 .chart-summary {
@@ -114,26 +141,52 @@
   font: var(--td-font-body-small);
 }
 
+// 指标卡与账户卡同高：内容改为上（图标+标签）下（数值+说明）两段，
+// 数值贴底对齐，避免卡片被账户卡拉高后下方留下一大片空白。
+.metric-card {
+  display: flex;
+  flex-direction: column;
+
+  // TDesign 卡片在 body 外还包了一层 loading 容器，必须一并撑满，body 的 height:100% 才有参照
+  :deep(.t-loading__parent) {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+  }
+
+  :deep(.t-card__body) {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    height: 100%;
+    min-height: 0;
+  }
+}
+
 .metric-card__head {
   display: flex;
+  gap: var(--td-comp-margin-xs);
   align-items: center;
-  gap: var(--td-comp-margin-s);
   min-width: 0;
 }
 
+// 指标图标：实心字形 + 品牌蓝，不铺底板
 .metric-card__icon {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 1.625rem;
+  height: 1.625rem;
+  font-size: 1.5rem;
 
-  img {
-    width: 30px;
-    height: 30px;
-    object-fit: contain;
-  }
+  .icon-status-tones();
+}
+
+.metric-card__label {
+  color: var(--td-text-color-secondary);
+  font: var(--td-font-body-medium);
 }
 
 // D-08：原先这里有一份 .chart-load-failed（自绘的失败态容器），模板已统一改用 t-empty，
@@ -147,8 +200,12 @@
   justify-content: flex-end;
 }
 
+.metric-card__result {
+  padding-top: var(--td-comp-margin-s);
+}
+
 .metric-card__value {
-  margin-top: var(--td-comp-margin-xs);
+  margin-top: 0;
   color: var(--td-text-color-primary);
   font: var(--td-font-headline-medium);
   font-variant-numeric: tabular-nums;
@@ -169,11 +226,10 @@
 }
 
 // 分区骨架：首屏先渲染页面壳层与占位，数据到达后逐块替换（见 index.vue 的 *Ready 标记）。
-// D-07：占位块的尺寸必须贴着真实排版取值，否则数据到达时卡片内部会跳。三条规则分别对应
-// 指标卡（标题行高 + 说明行高，行间距压到 4 = --td-comp-margin-xs，与说明的 margin-top 同值）、
-// 产品格（最小高度 = 图标 48 + 上下内边距 16）、消息与待办（行高 = 文本行高，最小高度对齐单行卡片）。
+// 指标卡的 body 用 space-between 把「图标+标签」与「数值+说明」分置上下，骨架也落在同一位置，
+// 数据到达时卡片内部不出现二次跳动；其余两条规则分别对应产品格、消息与待办的占位高度。
 .metric-card__skeleton {
-  margin-top: var(--td-comp-margin-xs);
+  margin-top: 0;
 
   :deep(.t-skeleton__row) {
     margin-bottom: var(--td-comp-margin-xs);
@@ -203,7 +259,8 @@
 .product-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--td-comp-margin-s);
+  // 分隔线由格子边框绘制，避免项数不足时空白格露出底色
+  gap: 0;
 }
 
 .product-tile,
@@ -237,10 +294,25 @@
   min-width: 0;
   padding: var(--td-comp-paddingTB-m) var(--td-comp-paddingLR-m);
   text-align: left;
-  border-radius: var(--td-radius-medium);
+  border: 0;
+  border-right: thin solid var(--td-component-stroke);
+  border-bottom: thin solid var(--td-component-stroke);
+  border-radius: 0;
+  background: var(--td-bg-color-container);
+
+  &:nth-child(3n) {
+    border-right: 0;
+  }
+
+  &:last-child {
+    border-right: 0;
+  }
+
+  &:nth-last-child(-n + 3) {
+    border-bottom: 0;
+  }
 
   &:hover {
-    border-color: var(--td-brand-color);
     background: var(--td-brand-color-light);
   }
 }
@@ -254,56 +326,31 @@
   color: var(--td-text-color-secondary);
 }
 
-// 图标统一不铺底板，只用状态色区分类别；产品格与待办共用一份色板
+// 图标统一为品牌蓝实心字形，不铺底板、不按分类换色；
+// 状态色只保留在数字与告警徽标上，避免「分类色」被误读成「告警」。
 .icon-status-tones() {
-  &.is-brand {
-    color: var(--td-brand-color);
-  }
-
-  &.is-info {
-    color: var(--td-brand-color-7);
-  }
-
-  &.is-success {
-    color: var(--td-success-color-8);
-  }
-
-  &.is-warning {
-    color: var(--td-warning-color-8);
-  }
+  color: var(--td-brand-color);
 
   &.is-muted {
-    color: var(--td-text-color-secondary);
+    color: var(--td-brand-color);
   }
 }
 
 .product-tile__icon {
   width: 2.5rem;
   height: 2.5rem;
-  border-radius: var(--td-radius-medium);
-  background: transparent;
-  font-size: 22px;
+  font-size: 1.75rem;
 
   .icon-status-tones();
-
-  // 3D 配图统一 30px，占位盒只负责对齐
-  &.has-image img {
-    width: 30px;
-    height: 30px;
-    object-fit: contain;
-  }
 }
 
-// 待办图标尺寸略大于产品格，保持单行文字旁的视觉重量
+// 待办行高度有限，图标略小于产品格
 .todo-row__icon {
   width: 1.5rem;
   height: 1.5rem;
-  border-radius: 0;
-  background: transparent;
+  font-size: 1.25rem;
 
   .icon-status-tones();
-
-  font-size: 20px;
 }
 
 .product-tile__content {
@@ -354,6 +401,11 @@
 .todo-row {
   display: flex;
   align-items: center;
+}
+
+// D-08：图表骨架与真实图表同高，避免加载完成时卡片高度跳变（CLS）
+.chart-skeleton {
+  min-height: 11.25rem;
 }
 
 .bar-chart {
@@ -488,6 +540,11 @@
   &:hover {
     color: var(--td-brand-color);
   }
+
+  // 最后一行不再画底线，避免与下方区块的横线叠成双线
+  &:last-child {
+    border-bottom: 0;
+  }
 }
 
 .message-row__title {
@@ -509,6 +566,11 @@
   padding: var(--td-comp-paddingTB-s) 0;
   border-width: 0 0 thin;
   text-align: left;
+
+  // 列表最后一行不再画底线，避免与下方区块的横线叠成双线
+  &:last-child {
+    border-bottom: 0;
+  }
 
   &:hover {
     color: var(--td-brand-color);
@@ -541,7 +603,7 @@
 .quick-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--td-comp-margin-s);
+  gap: 0;
 }
 
 .quick-link {
@@ -554,7 +616,27 @@
   padding: var(--td-comp-paddingTB-m) var(--td-comp-paddingLR-s);
   text-align: center;
   text-decoration: none;
-  border-radius: var(--td-radius-medium);
+  border: 0;
+  border-right: thin solid var(--td-component-stroke);
+  border-bottom: thin solid var(--td-component-stroke);
+  border-radius: 0;
+  background: var(--td-bg-color-container);
+
+  &:nth-child(2n) {
+    border-right: 0;
+  }
+
+  &:last-child {
+    border-right: 0;
+  }
+
+  &:nth-last-child(-n + 2) {
+    border-bottom: 0;
+  }
+
+  svg {
+    font-size: 1.25rem;
+  }
 
   &:hover {
     border-color: var(--td-brand-color);
@@ -603,8 +685,15 @@
 }
 
 @media (max-width: @screen-lg-rem) {
+  // 双列/单列时不再用竖线分隔，恢复块间距
   .summary-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--td-comp-margin-s);
+    border-bottom: 0;
+  }
+
+  .summary-grid > .dashboard-card + .dashboard-card {
+    border-left: 0;
   }
 
   .account-card {
@@ -619,6 +708,12 @@
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     align-items: stretch;
+    border-top: thin solid var(--td-component-stroke);
+    border-left: 0;
+  }
+
+  .dashboard-aside > * + * {
+    border-top: 0;
   }
 }
 
@@ -628,8 +723,39 @@
     grid-template-columns: 1fr;
   }
 
+  .chart-grid > .chart-card + .chart-card {
+    border-left: 0;
+    border-top: thin solid var(--td-component-stroke);
+  }
+
   .product-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  // 两列时重排分隔线，避免沿用三列的 nth-child 规则
+  .product-tile {
+    border-right: thin solid var(--td-component-stroke);
+    border-bottom: thin solid var(--td-component-stroke);
+  }
+
+  .product-tile:nth-child(3n) {
+    border-right: thin solid var(--td-component-stroke);
+  }
+
+  .product-tile:nth-child(2n) {
+    border-right: 0;
+  }
+
+  .product-tile:last-child {
+    border-right: 0;
+  }
+
+  .product-tile:nth-last-child(-n + 3) {
+    border-bottom: thin solid var(--td-component-stroke);
+  }
+
+  .product-tile:nth-last-child(-n + 2) {
+    border-bottom: 0;
   }
 }
 
@@ -656,18 +782,8 @@
     font: var(--td-font-title-small);
   }
 
-  .account-card__tags,
-  .account-card__actions {
+  .account-card__tags {
     margin-top: var(--td-comp-margin-s);
-  }
-
-  .account-card__actions {
-    flex-direction: column;
-
-    :deep(.t-button) {
-      width: 100%;
-      margin-left: 0;
-    }
   }
 
   .metric-card__value {
@@ -680,12 +796,34 @@
 
   .quick-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: var(--td-comp-margin-xs);
   }
 
+  // 四列时重排分隔线
   .quick-link {
     min-height: 4.25rem;
     padding: var(--td-comp-paddingTB-s) var(--td-comp-paddingLR-xs);
+    border-right: thin solid var(--td-component-stroke);
+    border-bottom: thin solid var(--td-component-stroke);
+
+    &:nth-child(2n) {
+      border-right: thin solid var(--td-component-stroke);
+    }
+
+    &:nth-child(4n) {
+      border-right: 0;
+    }
+
+    &:last-child {
+      border-right: 0;
+    }
+
+    &:nth-last-child(-n + 2) {
+      border-bottom: thin solid var(--td-component-stroke);
+    }
+
+    &:nth-last-child(-n + 4) {
+      border-bottom: 0;
+    }
 
     span {
       overflow: hidden;
@@ -694,6 +832,11 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+  }
+
+  // 手机端快捷入口已有「加入售后群」，群二维码卡不再重复展示
+  .support-card {
+    display: none;
   }
 
   .message-row {
@@ -737,5 +880,26 @@
 @media (max-width: @screen-xxs-rem) {
   .quick-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  // 三列时重排分隔线，并保证第 9 项「加入售后群」正好补齐最后一行
+  .quick-link:nth-child(4n) {
+    border-right: thin solid var(--td-component-stroke);
+  }
+
+  .quick-link:nth-child(3n) {
+    border-right: 0;
+  }
+
+  .quick-link:last-child {
+    border-right: 0;
+  }
+
+  .quick-link:nth-last-child(-n + 4) {
+    border-bottom: thin solid var(--td-component-stroke);
+  }
+
+  .quick-link:nth-last-child(-n + 3) {
+    border-bottom: 0;
   }
 }

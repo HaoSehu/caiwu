@@ -1,3 +1,4 @@
+import { DialogPlugin } from 'tdesign-vue-next/es/dialog/plugin';
 import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { computed, onActivated, onBeforeUnmount, onDeactivated, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -378,8 +379,31 @@ export function useVerification() {
     }
   }
 
+  /**
+   * AC-07：关弹窗 ≠ 销毁会话。
+   *
+   * 原先「取消 / ESC / 点遮罩」都会 closeVerificationSession(true) —— 用户只是想收起弹窗
+   * 看一眼别处，回来却必须重新填姓名与身份证号。现在关闭只收起（会话与二维码保持不变），
+   * 真正销毁会话只由「关闭会话」按钮显式触发，并在销毁前二次确认。
+   */
   function handleVerificationDialogClose() {
-    void closeVerificationSession(true);
+    showVerificationDialog.value = false;
+  }
+
+  /** 显式销毁会话：属于不可逆操作（二维码立即失效、需重新提交资料），必须二次确认。 */
+  function confirmCloseVerificationSession() {
+    const dialog = DialogPlugin.confirm({
+      header: '关闭认证会话',
+      body: '关闭后当前二维码立即失效，需要重新填写姓名与身份证号发起认证。确定关闭吗？',
+      confirmBtn: { content: '关闭会话', theme: 'danger' },
+      cancelBtn: '取消',
+      onConfirm: async () => {
+        dialog.setConfirmLoading(true);
+        await closeVerificationSession(false);
+        dialog.hide();
+        dialog.destroy();
+      },
+    });
   }
 
   async function handleCallbackQuery() {
@@ -466,6 +490,7 @@ export function useVerification() {
     restartVerification,
     closeVerificationSession,
     handleVerificationDialogClose,
+    confirmCloseVerificationSession,
     handleCallbackQuery,
     stopPolling,
   };

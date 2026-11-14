@@ -20,7 +20,6 @@ export const MOBILE_VIEWPORT = { width: 375, height: 812 };
 const EXPECTED_MOBILE_VIEW: Record<string, 'card' | 'scroll' | 'detail' | 'form'> = {
   '/client/dashboard': 'card',
   '/client/services': 'card',
-  '/client/catalog': 'card',
   '/client/orders': 'card',
   '/client/invoices': 'card',
   '/client/recharge': 'form',
@@ -42,7 +41,6 @@ function isRuntimeError(text: string) {
 const ROUTES: Array<{ path: string; name: string }> = [
   { path: '/client/dashboard', name: '仪表盘' },
   { path: '/client/services', name: '服务管理' },
-  { path: '/client/catalog', name: '商品目录' },
   { path: '/client/orders', name: '订单' },
   { path: '/client/invoices', name: '账单' },
   { path: '/client/recharge', name: '充值' },
@@ -121,6 +119,15 @@ test.describe('控制台手机端适配', () => {
       });
     }
   }
+
+  // S-14：/client/catalog 已不再渲染页面，路由进入即整页跳官网产品目录。
+  // 因此不参与上面的「页面形态」矩阵，单独断言它确实是跳转而不是白屏。
+  test('商品目录路由直接跳官网产品目录', async ({ page }) => {
+    await page.goto('/client/catalog', { waitUntil: 'domcontentloaded' });
+    // 目标站可能再重定向到具体规格页（/products/cloud_server/31/33/82），
+    // 因此只断言「已落到官网的 /products 路径下」，不锁死末尾片段。
+    await expect.poll(() => page.url(), { timeout: 15_000 }).toMatch(/\/products(?:\/|$)/);
+  });
 
   test('手机端侧栏以抽屉形态展开', async ({ page }) => {
     await page.goto('/client/orders', { waitUntil: 'domcontentloaded' });

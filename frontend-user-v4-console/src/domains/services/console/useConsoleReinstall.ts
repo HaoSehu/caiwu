@@ -2,7 +2,7 @@ import { DialogPlugin } from 'tdesign-vue-next/es/dialog/plugin';
 import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { computed, reactive, ref } from 'vue';
 
-import clientApi from '@/api/client';
+import servicesApi from '@/api/domains/services';
 import type { ConsoleServiceDetail, ServiceReinstallOption } from '@/types/client';
 import { getErrorMessage } from '@/utils/error';
 
@@ -63,7 +63,7 @@ export function useConsoleReinstall(options: UseConsoleReinstallOptions) {
     reinstallState.os_group = '';
     reinstallState.os_id = '';
     try {
-      const res = await clientApi.serviceReinstallOptions(serviceId.value);
+      const res = await servicesApi.serviceReinstallOptions(serviceId.value);
       const payload = res.data || {};
       reinstallState.os = Array.isArray(payload.os) ? payload.os : [];
       const firstGroup = reinstallGroupedOptions.value[0];
@@ -112,7 +112,7 @@ export function useConsoleReinstall(options: UseConsoleReinstallOptions) {
 
     reinstallLoading.value = true;
     try {
-      const res = await clientApi.serviceReinstall(serviceId.value, { os_id: reinstallState.os_id });
+      const res = await servicesApi.serviceReinstall(serviceId.value, { os_id: reinstallState.os_id });
       const payload = res.data || {};
       setOperationStatus('reinstall', '重装系统中');
       reinstallVisible.value = false;

@@ -1,7 +1,12 @@
 <template>
   <section class="record-page client-orders" :data-mobile-view="isMobile ? 'card' : undefined">
+    <h1 class="sr-only">订单记录</h1>
     <!-- 快捷筛选标签 -->
-    <record-quick-filters v-model="filters.quickFilter" @change="applyQuickFilter" />
+    <record-quick-filters
+      v-model="filters.quickFilter"
+      :has-date-range="Boolean(filters.start_date || filters.end_date)"
+      @change="applyQuickFilter"
+    />
 
     <t-card class="record-card" :bordered="false">
       <div class="record-toolbar">
@@ -69,7 +74,7 @@
           </template>
           <template #product="{ row }">
             <div class="stack-cell">
-              <strong>{{ orderProductDisplay(row) }}</strong>
+              <strong>{{ vm(row).product }}</strong>
               <span v-if="row.service_name">{{ row.service_name }}</span>
             </div>
           </template>
@@ -83,9 +88,9 @@
             <status-tag :status-map="ORDER_STATUS_MAP" :status="Number(row.status)" />
           </template>
           <template #channel="{ row }">
-            <span class="order-channel">{{ orderChannelLabel(row) }}</span>
+            <span class="order-channel">{{ vm(row).channel }}</span>
           </template>
-          <template #created_at="{ row }">{{ formatDateTime(row.created_at) }}</template>
+          <template #created_at="{ row }">{{ vm(row).createdAt }}</template>
           <template #finished_at="{ row }">{{ vm(row).finishedAt }}</template>
           <template #operation="{ row }">
             <t-space>
@@ -118,31 +123,32 @@
         </t-table>
 
         <div v-else class="record-mobile-list">
+          <!--
+            O-04：卡片不再声明 role="link" / tabindex。
+            卡片里嵌着「详情 / 取消」等真实按钮，给外层再套一个交互角色会让读屏把
+            整张卡当链接播报、键盘却先落到内层按钮上，语义与顺序都对不上。
+            现在鼠标点整卡仍是快捷操作（纯增强），键盘与读屏走卡片内显式的「详情」按钮。
+          -->
           <article
             v-for="row in list"
             :key="row.id"
             class="record-mobile-card"
-            role="link"
-            tabindex="0"
-            :aria-label="`查看订单 ${row.order_no || row.id} 详情`"
             @click="router.push(`/client/orders/${row.id}`)"
-            @keydown.enter.self.prevent="router.push(`/client/orders/${row.id}`)"
-            @keydown.space.self.prevent="router.push(`/client/orders/${row.id}`)"
           >
             <div class="record-mobile-card__head">
               <strong>{{ row.order_no || '--' }}</strong>
               <status-tag :status-map="ORDER_STATUS_MAP" :status="Number(row.status)" />
             </div>
             <div class="stack-cell">
-              <strong>{{ orderProductDisplay(row) }}</strong>
+              <strong>{{ vm(row).product }}</strong>
               <span>{{ row.type_label || '--' }}</span>
               <!-- 优惠金额展示规范 1.1 / 3.2：订单页不出现原价与任何优惠拆分，只留实付金额 -->
               <span class="stack-money stack-money--paid">实付金额：{{ vm(row).paidAmount }}</span>
             </div>
             <div class="record-mobile-card__meta">
               <span>计费模式：{{ vm(row).billingMode }}</span>
-              <span>支付渠道：{{ orderChannelLabel(row) }}</span>
-              <span>创建时间：{{ formatDateTime(row.created_at) }}</span>
+              <span>支付渠道：{{ vm(row).channel }}</span>
+              <span>创建时间：{{ vm(row).createdAt }}</span>
               <span>结束时间：{{ vm(row).finishedAt }}</span>
             </div>
             <div class="record-mobile-card__actions">
@@ -253,6 +259,10 @@ interface OrderRowViewModel {
   billingMode: string;
   /** 结束时间：订单完成（支付）时间，未完成显示占位符 */
   finishedAt: string;
+  /** PR-19：以下三项原先在每个数据行里各调一次函数（双模板下每行算两遍） */
+  product: string;
+  channel: string;
+  createdAt: string;
   canPay: boolean;
   payWindowClosed: boolean;
   payUnavailable: boolean;
@@ -268,6 +278,9 @@ const rowViewModels = computed(() => {
       paidAmount: formatMoneyText(row.paid_amount || 0),
       billingMode: formatBillingCycle(row.billing_cycle),
       finishedAt: formatFinishTime(row.finished_at),
+      product: orderProductDisplay(row),
+      channel: orderChannelLabel(row),
+      createdAt: formatDateTime(row.created_at),
       canPay: canPayOrderRow(row),
       payWindowClosed: isPayWindowClosedOrderRow(row),
       payUnavailable: isPayUnavailableOrderRow(row),
@@ -283,6 +296,9 @@ const emptyRowViewModel: OrderRowViewModel = {
   paidAmount: '¥0.00',
   billingMode: '--',
   finishedAt: '--',
+  product: '--',
+  channel: '--',
+  createdAt: '--',
   canPay: false,
   payWindowClosed: false,
   payUnavailable: false,

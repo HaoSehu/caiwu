@@ -3,6 +3,7 @@ import type { RouteRecordRaw } from 'vue-router';
 
 import router, { fixedRouterList, homepageRouterList } from '@/router';
 import { store } from '@/store';
+import { useUserStore } from '@/store/modules/user';
 import type { MenuRoute } from '@/types/interface';
 
 function toMenuRoutes(routes: RouteRecordRaw[] = []): MenuRoute[] {
@@ -15,6 +16,42 @@ function toMenuRoutes(routes: RouteRecordRaw[] = []): MenuRoute[] {
     children: toMenuRoutes(route.children || []),
     meta: route.meta || {},
   }));
+}
+
+/**
+ * 后端菜单键与前端路由名的对应关系。
+ *
+ * 后端下发的是稳定业务键（dashboard/services/...），前端路由名是 ClientXxx；
+ * 映射集中在这里，新增页面时两边同步登记，不在页面里各自判断。
+ * 注意与后端 CustomerMenuProfile 的默认键清单保持一致：漏登记等于菜单静默消失。
+ */
+const MENU_KEY_BY_ROUTE_NAME: Record<string, string> = {
+  ClientDashboard: 'dashboard',
+  ClientServices: 'services',
+  ClientCatalog: 'services',
+  ClientSms: 'sms',
+  ClientSmsPackages: 'sms',
+  ClientSmsMessages: 'sms',
+  ClientSmsSignatures: 'sms',
+  ClientSmsSend: 'sms',
+  ClientSmsSettings: 'sms',
+  ClientOrders: 'orders',
+  ClientInvoices: 'invoices',
+  ClientRecharge: 'recharges',
+  ClientPayments: 'payments',
+  ClientCoupons: 'coupons',
+  ClientReferral: 'referral',
+  ClientTickets: 'tickets',
+  ClientNotices: 'notices',
+  ClientHelp: 'help',
+  ClientVerification: 'profile',
+  ClientProfile: 'profile',
+  ClientApiKeys: 'api-keys',
+  ClientApiDocs: 'api-docs',
+};
+
+function menuKeyOf(routeName: string): string {
+  return MENU_KEY_BY_ROUTE_NAME[routeName] || '';
 }
 
 export const usePermissionStore = defineStore('permission', {
@@ -30,7 +67,18 @@ export const usePermissionStore = defineStore('permission', {
       const clientRoute = ([...homepageRouterList, ...fixedRouterList, ...this.asyncRoutes] as RouteRecordRaw[]).find(
         (route: RouteRecordRaw) => route.path === '/client',
       );
-      this.routers = toMenuRoutes(clientRoute?.children || []);
+      const children = toMenuRoutes(clientRoute?.children || []);
+      // 菜单裁剪：后端下发 menu_keys（客户类型维度），前端按 key 过滤静态路由。
+      // 未下发时保持全量，避免登录信息未就绪时菜单闪空。
+      const menuKeys = useUserStore().userInfo?.menu_keys;
+      this.routers =
+        Array.isArray(menuKeys) && menuKeys.length > 0
+          ? children.filter((item: MenuRoute) => {
+              const key = menuKeyOf(String(item.name || '').trim());
+              // 无法映射到业务键的路由（详情页、控制台子页）不参与裁剪，始终保留
+              return key === '' || menuKeys.includes(key);
+            })
+          : children;
     },
     async buildAsyncRoutes() {
       try {

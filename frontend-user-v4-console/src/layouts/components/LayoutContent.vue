@@ -96,7 +96,9 @@ const router = useRouter();
 const settingStore = useSettingStore();
 const tabsRouterStore = useTabsRouterStore();
 const tabRouters = computed(() => tabsRouterStore.tabRouters.filter((route) => route.isAlive || route.isHome));
-const activeTabPath = ref('');
+// L-09：统一用 null 表示「没有打开的标签菜单」。原先 string / null / '' 三种值混用，
+// 判断处（如 === path）虽然侥幸正确，但类型与语义都对不上。
+const activeTabPath = ref<string | null>(null);
 
 // 每个标签的下拉配置预先生成并缓存对象引用：模板里写字面量会每次渲染产生新对象与新函数，
 // 让 t-dropdown 的 props 比较始终不相等，从而反复触发内部更新。
@@ -201,7 +203,7 @@ const handleTabMenuClick = (visible: boolean, ctx: PopupVisibleChangeContext, pa
 };
 
 const handleContextMenu = (e: MouseEvent, path: string) => {
-  activeTabPath.value = activeTabPath.value === path ? '' : path;
+  activeTabPath.value = activeTabPath.value === path ? null : path;
 };
 
 const handleTabMouseDown = (e: MouseEvent) => {
@@ -259,12 +261,13 @@ const handleDragend = (options: { currentIndex: number; targetIndex: number }) =
     opacity 0.2s,
     background-color 0.2s;
 
-  /* 视觉尺寸受标签高度限制：盒宽高是 --td-comp-size-xxs（--td-size-7 = 20），
-     用伪元素四边各外扩 0.25rem 把命中区补到 28 见方 */
+  /* 视觉尺寸受标签高度限制：盒宽高是 --td-comp-size-xxs（--td-size-7 = 20）。
+     C-07：伪元素外扩到 -0.75rem（12）后命中区 44 见方，达到触控基线；
+     外扩不会撑开标签布局（伪元素绝对定位、不参与流）。 */
   &::after {
     content: '';
     position: absolute;
-    inset: -0.25rem;
+    inset: -0.75rem;
   }
 
   &:hover {

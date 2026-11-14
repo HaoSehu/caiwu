@@ -17,7 +17,9 @@
             <search-field-button @search="handleSearch(activeTab)" />
           </template>
         </t-input>
-        <t-select v-model="currentState.status" clearable placeholder="全部状态" @change="handleSearch(activeTab)">
+        <!-- P-03：清空后用的是 clearable 的 placeholder；写成「全部状态」会让首屏默认的
+             「可用」筛选看起来没生效。这里改为与默认值一致的说明。 -->
+        <t-select v-model="currentState.status" clearable placeholder="可用" @change="handleSearch(activeTab)">
           <t-option v-for="item in currentStatusOptions" :key="item.value" :label="item.label" :value="item.value" />
         </t-select>
       </div>
@@ -64,8 +66,16 @@
                 </t-tag>
               </div>
               <div class="coupon-item__body">
-                <strong>{{ item.name || '优惠券' }}</strong>
-                <p>{{ item.description || item.status_reason || '满足条件后可在结算时直接抵扣' }}</p>
+                <!-- P-06：桌面端券名与规则单行截断，给完整文案补 tooltip，否则长券名永远读不全 -->
+                <t-tooltip :content="item.name || '优惠券'" placement="top-left">
+                  <strong>{{ item.name || '优惠券' }}</strong>
+                </t-tooltip>
+                <t-tooltip
+                  :content="item.description || item.status_reason || '满足条件后可在结算时直接抵扣'"
+                  placement="bottom-left"
+                >
+                  <p>{{ item.description || item.status_reason || '满足条件后可在结算时直接抵扣' }}</p>
+                </t-tooltip>
                 <div class="coupon-item__chips">
                   <span>{{ resolveThresholdText(item) }}</span>
                   <span>{{ resolveDiscountAmountText(item) }}</span>
@@ -136,8 +146,16 @@
                 </t-tag>
               </div>
               <div class="coupon-item__body">
-                <strong>{{ item.name || '优惠券' }}</strong>
-                <p>{{ item.description || item.status_reason || '领取后可在结算时使用' }}</p>
+                <!-- P-06：同上，领取列表也补 tooltip -->
+                <t-tooltip :content="item.name || '优惠券'" placement="top-left">
+                  <strong>{{ item.name || '优惠券' }}</strong>
+                </t-tooltip>
+                <t-tooltip
+                  :content="item.description || item.status_reason || '领取后可在结算时使用'"
+                  placement="bottom-left"
+                >
+                  <p>{{ item.description || item.status_reason || '领取后可在结算时使用' }}</p>
+                </t-tooltip>
                 <div class="coupon-item__chips">
                   <span>{{ resolveThresholdText(item) }}</span>
                   <span>{{ resolveDiscountAmountText(item) }}</span>
@@ -404,10 +422,12 @@ function mergeCouponProductHierarchy(data: CouponHierarchyItem[]): MergedCouponH
   // 手机上会撑破列宽并把整页顶出屏幕；显式归零让省略号真正生效
   min-width: 0;
   padding: var(--td-comp-paddingTB-l) var(--td-comp-paddingLR-l);
-  background: var(--td-bg-color-container);
-  border: thin solid var(--td-component-stroke);
-  border-radius: var(--td-radius-medium);
-  box-shadow: var(--td-shadow-1);
+  // 平面化：券不再各自成卡，靠留白与分隔线组织
+  background: transparent;
+  border: 0;
+  border-top: thin solid var(--td-component-stroke);
+  border-radius: 0;
+  box-shadow: none;
 }
 
 // P-01：券卡的「详情」按钮原先只有文字本身可点（约 0.8rem 高），鼠标落在卡片别处毫无反应。

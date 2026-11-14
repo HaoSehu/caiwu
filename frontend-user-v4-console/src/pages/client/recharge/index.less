@@ -210,10 +210,7 @@
   justify-content: space-between;
   width: 100%;
   padding: var(--td-comp-paddingTB-s) 0 0;
-
-  strong {
-    font-size: var(--td-font-size-title-large);
-  }
+  // W-06：字号与字重已在 .amount-payable strong 定义，这里只保留真正的布局差异
 }
 
 .mobile-method-list {
@@ -311,14 +308,23 @@
   padding: var(--td-comp-paddingTB-s) 0 0;
 }
 
+.mobile-pay-helper-trigger {
+  margin-top: var(--td-comp-margin-m);
+}
+
+// 弹窗自带容器，内容区不再重复画一层虚线框
+.mobile-pay-dialog {
+  width: min(92vw, 26rem);
+}
+
 .mobile-pay-helper {
   display: grid;
   gap: var(--td-comp-margin-s);
-  padding: var(--td-comp-paddingTB-m) var(--td-comp-paddingLR-m);
+  padding: 0;
   color: var(--td-brand-color);
-  background: var(--td-brand-color-light);
-  border: thin dashed var(--td-brand-color);
-  border-radius: var(--td-radius-medium);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
 
   p {
     margin: 0;
@@ -390,7 +396,7 @@
   overflow: hidden;
   background: var(--td-bg-color-container);
   border: thin solid var(--td-component-stroke);
-  border-radius: var(--td-radius-medium);
+  border-radius: 0;
   box-shadow: var(--td-shadow-2);
   transition:
     border-color @anim-duration-base @anim-time-fn-easing,
@@ -531,6 +537,7 @@
   padding: var(--td-comp-paddingTB-s) 0;
   color: var(--td-text-color-secondary);
   font: var(--td-font-body-small);
+  // W-10：语义断点线（总计 / 明细），与 invoice-detail 的 .summary-amount 同一写法
   border-bottom: thin dashed var(--td-component-stroke);
 
   strong {
@@ -563,9 +570,8 @@
 }
 
 @media (max-width: @screen-mobile-max) {
-  .recharge-panel {
-    grid-template-columns: 1fr;
-  }
+  // PB-22：.recharge-panel 的单列声明已由上面的 @screen-lg-rem（≤1200）覆盖，
+  // 这里不再重复写同一条，避免产物里出现两份相同规则。
 
   .recharge-stage :deep(.t-card__body) {
     padding: var(--td-comp-paddingTB-l) var(--td-comp-paddingLR-l);

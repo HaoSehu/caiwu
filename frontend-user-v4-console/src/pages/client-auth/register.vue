@@ -140,7 +140,7 @@
   </auth-shell>
 </template>
 <script setup lang="ts">
-import { toUserMessage } from '@caiwu/shared/runtime';
+import { toUserMessage } from '@caiwu/shared/runtime/http/userMessage';
 import { LockOnIcon } from 'tdesign-icons-vue-next';
 import type { FormInstanceFunctions, FormRule, FormValidateMessage, SubmitContext } from 'tdesign-vue-next';
 import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';

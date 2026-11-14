@@ -142,36 +142,52 @@
               </div>
             </div>
 
-            <div
+            <t-button
               v-if="qrCodeValue && !rechargePaid && !rechargeCancelled"
-              class="mobile-pay-helper"
-              :data-pay-target="mobilePayTarget"
+              class="mobile-pay-helper-trigger"
+              theme="primary"
+              variant="outline"
+              block
+              @click="payHelperVisible = true"
             >
-              <!-- 微信支付且不在微信内：公众号收银台只能由用户在微信里打开，
+              打开支付指引
+            </t-button>
+
+            <t-dialog
+              v-model:visible="payHelperVisible"
+              class="mobile-pay-dialog"
+              header="支付指引"
+              :footer="false"
+              :close-on-overlay-click="false"
+              @closed="scrollToPayHelper"
+            >
+              <div class="mobile-pay-helper" :data-pay-target="mobilePayTarget">
+                <!-- 微信支付且不在微信内：公众号收银台只能由用户在微信里打开，
                    不伪造 scheme 唤起（那会触发 invalid_source），改为展示链接 + 三步引导。 -->
-              <template v-if="mobileWechatManualCopy">
-                <p class="mobile-pay-helper__title">微信支付需要在微信中完成</p>
-                <ol class="mobile-pay-helper__steps">
-                  <li>点「复制支付链接」</li>
-                  <li>打开微信，粘贴到「文件传输助手」并发送</li>
-                  <li>点开发送出去的链接，即可进入付款页</li>
-                </ol>
-                <p class="mobile-pay-url" :title="mobilePayUrlText">{{ mobilePayUrlText }}</p>
-                <div class="mobile-pay-helper__actions">
-                  <t-button size="small" theme="primary" @click="copyPayUrl">复制支付链接</t-button>
-                </div>
-                <p class="mobile-pay-helper__tip">完成支付后返回本页，系统会自动确认到账。</p>
-              </template>
-              <template v-else>
-                <p>{{ mobilePayHelperText }}</p>
-                <div class="mobile-pay-helper__actions">
-                  <t-button size="small" theme="primary" @click="launchMobilePayment()">{{
-                    mobileLaunchButtonText
-                  }}</t-button>
-                  <t-button size="small" theme="primary" variant="outline" @click="copyPayUrl">复制支付链接</t-button>
-                </div>
-              </template>
-            </div>
+                <template v-if="mobileWechatManualCopy">
+                  <p class="mobile-pay-helper__title">微信支付需要在微信中完成</p>
+                  <ol class="mobile-pay-helper__steps">
+                    <li>点「复制支付链接」</li>
+                    <li>打开微信，粘贴到「文件传输助手」并发送</li>
+                    <li>点开发送出去的链接，即可进入付款页</li>
+                  </ol>
+                  <p class="mobile-pay-url" :title="mobilePayUrlText">{{ mobilePayUrlText }}</p>
+                  <div class="mobile-pay-helper__actions">
+                    <t-button size="small" theme="primary" @click="copyPayUrl">复制支付链接</t-button>
+                  </div>
+                  <p class="mobile-pay-helper__tip">完成支付后返回本页，系统会自动确认到账。</p>
+                </template>
+                <template v-else>
+                  <p>{{ mobilePayHelperText }}</p>
+                  <div class="mobile-pay-helper__actions">
+                    <t-button size="small" theme="primary" @click="launchMobilePayment()">{{
+                      mobileLaunchButtonText
+                    }}</t-button>
+                    <t-button size="small" theme="primary" variant="outline" @click="copyPayUrl">复制支付链接</t-button>
+                  </div>
+                </template>
+              </div>
+            </t-dialog>
           </div>
         </template>
 
@@ -312,7 +328,7 @@ import {
   LogoWechatpayFilledIcon,
 } from 'tdesign-icons-vue-next';
 import { DialogPlugin } from 'tdesign-vue-next/es/dialog/plugin';
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue';
 
 import { useDeviceLayout } from '@/composables/useDeviceLayout';
 import { RECHARGE_PRESET_AMOUNTS, useRecharge } from '@/domains/finance/useRecharge';
@@ -369,6 +385,28 @@ const gatewaysBusy = computed(() => submitting.value || confirmVisible.value);
 const mobileSubmitText = computed(() =>
   rechargePaid.value ? '继续充值' : rechargeCancelled.value ? '重新发起充值' : '立即充值',
 );
+// 支付指引改为弹窗：创建支付单后自动弹出；无法跳转 App 时页面自动下滑到支付区域，
+// 关闭弹窗后同样滚动到该区域，避免用户停留在顶部看不到二维码/支付状态。
+const payHelperVisible = ref(false);
+
+function scrollToPayHelper() {
+  void nextTick(() => {
+    const target = document.querySelector('.mobile-pay-helper-trigger');
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+}
+
+watch(
+  [qrCodeValue, rechargePaid, rechargeCancelled, isMobileScreen],
+  ([code, paid, cancelled, mobile]) => {
+    if (mobile && code && !paid && !cancelled) {
+      payHelperVisible.value = true;
+      window.setTimeout(scrollToPayHelper, 300);
+    }
+  },
+  { immediate: true },
+);
+
 const mobilePayHelperText = computed(() => {
   // 内置浏览器拦截（微信内打不开支付宝等）与微信外无法唤起微信支付，优先展示具体原因。
   if (mobilePayNotice.value) return mobilePayNotice.value;

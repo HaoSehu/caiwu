@@ -44,8 +44,32 @@
         </div>
 
         <div class="auth-guide">
+          <div class="auth-guide__visual" aria-hidden="true">
+            <img
+              src="/img/illustrations/decor/cloud-network.webp"
+              alt=""
+              width="420"
+              height="420"
+              loading="lazy"
+              decoding="async"
+            />
+          </div>
           <h2 class="auth-guide__title">{{ heroTitle }}</h2>
           <p class="auth-guide__description">{{ heroDescription }}</p>
+          <ul class="auth-guide__features">
+            <li>
+              <span class="auth-guide__feature-icon"><secured-icon /></span>
+              安全防护
+            </li>
+            <li>
+              <span class="auth-guide__feature-icon"><time-icon /></span>
+              稳定运行
+            </li>
+            <li>
+              <span class="auth-guide__feature-icon"><service-icon /></span>
+              专属服务
+            </li>
+          </ul>
           <router-link v-if="ctaText" class="auth-guide__cta" :to="ctaTo">{{ ctaText }}</router-link>
         </div>
       </section>
@@ -55,7 +79,7 @@
   </main>
 </template>
 <script setup lang="ts">
-import { ChevronLeftIcon } from 'tdesign-icons-vue-next';
+import { ChevronLeftIcon, SecuredIcon, ServiceIcon, TimeIcon } from 'tdesign-icons-vue-next';
 import { computed, onMounted, ref, watch } from 'vue';
 import type { RouteLocationRaw } from 'vue-router';
 import { useRouter } from 'vue-router';
@@ -123,7 +147,7 @@ onMounted(() => {
   // dvh 兜底：移动端地址栏收缩时避免底部裁切（与 layout.less 的双写策略一致）
   min-height: 100vh;
   min-height: 100dvh;
-  background: var(--td-bg-color-page);
+  background: var(--td-bg-color-container);
   color: var(--td-text-color-primary);
 }
 
@@ -225,18 +249,23 @@ onMounted(() => {
   display: grid;
   grid-template-columns: minmax(24rem, 26.25rem) minmax(20rem, 35rem);
   align-items: center;
-  gap: clamp(3rem, 7vw, 7.5rem);
+  // 平面分割：表单与引导之间一条竖线，不再用整块白卡
+  gap: 0;
   padding: clamp(3rem, 8vh, 5.5rem) 0 calc(var(--td-comp-margin-xxxxl) - var(--td-comp-margin-xs));
+}
+
+.auth-card-column {
+  padding-right: clamp(2rem, 4vw, 4rem);
+  border-right: thin solid var(--td-component-stroke);
 }
 
 .auth-card {
   width: 100%;
-  padding: var(--td-comp-margin-xxxl) var(--td-comp-margin-xxxl)
-    calc(var(--td-comp-margin-xxxl) - var(--td-comp-margin-xxs));
-  border: thin solid var(--td-component-stroke);
-  border-radius: var(--td-radius-medium);
-  background: var(--td-bg-color-container);
-  box-shadow: var(--td-shadow-1);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .auth-card__head {
@@ -289,6 +318,47 @@ onMounted(() => {
   align-items: flex-start;
   justify-content: center;
   padding-right: clamp(0rem, 4vw, 3rem);
+  padding-left: clamp(2rem, 4vw, 4rem);
+}
+
+.auth-guide__visual {
+  max-width: 16rem;
+  margin-bottom: var(--td-comp-margin-xxl);
+}
+
+.auth-guide__visual img {
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 18px 32px rgb(22 93 255 / 12%));
+}
+
+.auth-guide__features {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--td-comp-margin-s);
+  margin: var(--td-comp-margin-xl) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.auth-guide__features li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--td-comp-margin-xs);
+  padding: calc(var(--td-comp-margin-xs) - 2px) var(--td-comp-margin-s);
+  border: thin solid var(--td-component-stroke);
+  border-radius: 999px;
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-secondary);
+  font-size: var(--td-font-size-body-small);
+  line-height: 1.4;
+}
+
+.auth-guide__feature-icon {
+  display: inline-flex;
+  color: var(--td-brand-color);
+  font-size: var(--td-font-size-body-medium);
 }
 
 .auth-guide__title {
@@ -366,6 +436,11 @@ onMounted(() => {
     padding: var(--td-comp-margin-xxxl) 0 var(--td-comp-margin-xxl);
   }
 
+  .auth-card-column {
+    padding-right: 0;
+    border-right: 0;
+  }
+
   .auth-brand {
     gap: var(--td-comp-margin-m);
   }
@@ -417,10 +492,13 @@ onMounted(() => {
   .auth-guide {
     align-items: center;
     padding-right: 0;
+    padding-left: 0;
   }
 
   .auth-guide__title,
-  .auth-guide__description {
+  .auth-guide__description,
+  .auth-guide__visual,
+  .auth-guide__features {
     display: none;
   }
 
@@ -428,6 +506,8 @@ onMounted(() => {
     margin-top: 0;
   }
 
+  // A-08：平板及以下页脚跟随内容列左对齐（此时整页已切单列，居中页脚会与左对齐的
+  // 内容列和表单形成三条不同的轴线）。此前无注释，看起来像随手跳变。
   .auth-shell__footer {
     text-align: left;
   }

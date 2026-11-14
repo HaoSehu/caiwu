@@ -18,7 +18,14 @@
     <frame-page v-else />
   </div>
 
-  <t-loading v-else />
+  <!--
+    L-11：刷新时不再用「整块 t-loading 蒙层」——它会把页面整体替换成一片空白，
+    与全站页面内的骨架 / 三态语言不一致，刷新一次整页跳一下。
+    这里保留极简的行内提示（小尺寸 + 文案），并让容器高度不塌陷，避免布局抖动。
+  -->
+  <div v-else class="content-refreshing">
+    <t-loading size="small" text="刷新中…" />
+  </div>
 </template>
 <script setup lang="ts">
 import { computed } from 'vue';
@@ -53,6 +60,15 @@ const isFramePage = computed(() => {
 });
 </script>
 <style lang="less" scoped>
+// L-11：刷新期间占位保持与内容区同高，避免刷新一次整页高度跳动
+.content-refreshing {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 12rem;
+  padding-top: var(--td-comp-paddingTB-xxl);
+}
+
 .fade-leave-active,
 .fade-enter-active {
   transition: opacity @anim-duration-slow @anim-time-fn-easing;

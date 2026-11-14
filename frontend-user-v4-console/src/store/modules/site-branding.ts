@@ -1,4 +1,4 @@
-import { applyDocumentTitle, deriveInitials, syncDocumentTitle, updateFavicon } from '@caiwu/shared/runtime';
+import { applyDocumentTitle, deriveInitials, syncDocumentTitle, updateFavicon } from '@caiwu/shared/runtime/branding';
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 

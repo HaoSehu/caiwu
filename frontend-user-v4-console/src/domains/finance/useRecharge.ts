@@ -2,16 +2,11 @@ import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
-import clientApi from '@/api/client';
+import financeApi from '@/api/domains/finance';
 import { useUserStore } from '@/store';
-import type {
-  RechargeGatewayOption,
-  RechargeOrderPayload,
-  RechargeStatusPayload,
-  ServiceInstance,
-} from '@/types/client';
+import type { RechargeGatewayOption, RechargeOrderPayload, RechargeStatusPayload } from '@/types/client';
 import { getErrorMessage } from '@/utils/error';
-import { copyText, formatMoney, formatMoneyText } from '@/utils/format';
+import { copyText, formatMoney } from '@/utils/format';
 
 import type { PaymentChannel } from './paymentLaunch';
 import {
@@ -22,9 +17,6 @@ import {
   resolvePaymentLaunchPlan,
 } from './paymentLaunch';
 
-const ACTIVE_SERVICE_STATUS = 1;
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-
 export const RECHARGE_PRESET_AMOUNTS = [20, 50, 100, 200, 500];
 
 export function normalizeRechargeAmount(value: unknown) {
@@ -32,17 +24,6 @@ export function normalizeRechargeAmount(value: unknown) {
   if (!Number.isFinite(amount)) return 20;
   const clamped = Math.min(50000, Math.max(1, amount));
   return Number(clamped.toFixed(2));
-}
-
-function parseDateTime(value: unknown) {
-  const text = String(value || '').trim();
-  if (!text) return null;
-  const timestamp = new Date(text.replace(' ', 'T')).getTime();
-  return Number.isFinite(timestamp) ? timestamp : null;
-}
-
-function isRenewableService(service: ServiceInstance) {
-  return Number(service.status) === ACTIVE_SERVICE_STATUS && Number(service.id || 0) > 0;
 }
 
 function normalizePaymentGatewayOption(item: RechargeGatewayOption): RechargeGatewayOption | null {
@@ -97,14 +78,16 @@ export function useRecharge() {
   const router = useRouter();
   const userStore = useUserStore();
 
-  const amount = ref(10);
+  // W-07：amount 是 inputAmount 的提交镜像，由下方 immediate watcher 同步。
+  // 初值必须与 inputAmount 一致（同为 20），原先写 10 会让「首屏展示值」与「可提交值」
+  // 在 watcher 生效前的任何读取路径上不同源。
+  const amount = ref(20);
   const inputAmount = ref(20);
   const submitting = ref(false);
   const polling = ref(false);
   const rechargePaid = ref(false);
   // 支付单已被服务端取消（超时/窗口过期）：停止轮询并提示重新发起，避免对已取消单重复支付。
   const rechargeCancelled = ref(false);
-  const summaryLoading = ref(false);
   const paymentGatewaysLoading = ref(true);
   // C-04：支付方式加载失败原先只弹一条 MessagePlugin.error，页面剩下的是一句「暂无可用支付方式」，
   // 既说明不了失败原因也没有重试入口——充值页因此没有可用的错误态。这里保留失败文案供模板渲染重试。
@@ -181,22 +164,6 @@ export function useRecharge() {
     if (rechargeCancelled.value) return '该充值单已失效';
     return qrCodeValue.value ? `请使用${selectedPaymentGatewayName.value}扫码支付` : '支付二维码待生成';
   });
-  const summaryCards = computed(() => [
-    {
-      key: 'balance',
-      label: '当前余额',
-      value: formatMoneyText(rechargeSummary.cashBalance),
-      suffix: '',
-    },
-    {
-      key: 'renew-needed-7-days',
-      label: '续费需要',
-      value: formatMoneyText(rechargeSummary.renewNeeded7Days),
-      suffix: '',
-      hint: '检测 7 天内到期的续费金额',
-      quickFilter: 'expiring_7d',
-    },
-  ]);
 
   function selectPreset(value: number) {
     inputAmount.value = value;
@@ -352,7 +319,7 @@ export function useRecharge() {
         payload.payment_type = gateway.payment_type;
       }
 
-      const response = await clientApi.recharge(payload);
+      const response = await financeApi.recharge(payload);
       amount.value = targetAmount;
       inputAmount.value = targetAmount;
       paymentPayload.value = response.data || null;
@@ -384,7 +351,7 @@ export function useRecharge() {
 
     polling.value = true;
     try {
-      const response = await clientApi.rechargeStatus(pollPaymentNo, { poll_token: pollToken });
+      const response = await financeApi.rechargeStatus(pollPaymentNo, { poll_token: pollToken });
       pollFailureCount = 0;
       const payload = response.data || {};
       if (payload.paid) {
@@ -461,84 +428,12 @@ export function useRecharge() {
     }
   }
 
-  async function resolvePreviewRenewAmount(service: ServiceInstance) {
-    const serviceId = Number(service.id || 0);
-    if (serviceId <= 0) return 0;
-
-    try {
-      const response = await clientApi.serviceRenewPreview(serviceId);
-      const payload = response.data;
-      // renew_price 是目录基数（不含会员折扣），实际扣款取默认周期的折后应付价
-      const cycles = Array.isArray(payload?.cycles) ? payload.cycles : [];
-      const defaultCycle = cycles.find((cycle) => cycle?.billing_cycle === payload?.default_cycle) ?? cycles[0];
-      const renewPrice = Number(defaultCycle?.amount || 0);
-      return Number.isFinite(renewPrice) ? renewPrice : 0;
-    } catch {
-      return 0;
-    }
-  }
-
-  async function sumRenewAmounts(services: ServiceInstance[], chunkSize = 4) {
-    let totalAmount = 0;
-
-    for (let index = 0; index < services.length; index += chunkSize) {
-      const currentChunk = services.slice(index, index + chunkSize);
-      const amounts = await Promise.all(currentChunk.map((service) => resolvePreviewRenewAmount(service)));
-      totalAmount += amounts.reduce((sum, value) => sum + Number(value || 0), 0);
-    }
-
-    return totalAmount;
-  }
-
-  async function loadRechargeSummary() {
-    summaryLoading.value = true;
-
-    try {
-      const collectedServices: ServiceInstance[] = [];
-      let page = 1;
-      let total = 0;
-      let pageSize = 50;
-      const MAX_SCAN_PAGES = 3;
-
-      do {
-        const response = await clientApi.services({
-          page,
-          page_size: pageSize,
-          status_scope: 'active_pending',
-        });
-
-        const payload = response.data || { list: [], total: 0 };
-        const list = Array.isArray(payload.list) ? payload.list : [];
-        total = Number(payload.total || 0);
-        pageSize = Number(payload.page_size || pageSize || 50);
-        collectedServices.push(...list);
-        page += 1;
-      } while (collectedServices.length < total && page <= MAX_SCAN_PAGES);
-
-      const now = Date.now();
-      const sevenDaysLater = now + SEVEN_DAYS_MS;
-      const renewNeededServices = collectedServices.filter((service) => {
-        const expiresAt = parseDateTime(service.expires_at);
-        return isRenewableService(service) && expiresAt !== null && expiresAt >= now && expiresAt <= sevenDaysLater;
-      });
-      const renewNeeded7Days = await sumRenewAmounts(renewNeededServices);
-
-      rechargeSummary.cashBalance = Number(userStore.info?.cash_balance || 0);
-      rechargeSummary.renewNeeded7Days = Number(renewNeeded7Days || 0);
-    } catch (error: unknown) {
-      rechargeSummary.cashBalance = Number(userStore.info?.cash_balance || 0);
-      MessagePlugin.error(getErrorMessage(error, '加载充值摘要失败'));
-    } finally {
-      summaryLoading.value = false;
-    }
-  }
-
   async function loadPaymentGateways() {
     paymentGatewaysLoading.value = true;
     paymentGatewaysError.value = '';
 
     try {
-      const response = await clientApi.rechargeGateways();
+      const response = await financeApi.rechargeGateways();
       const list = Array.isArray(response.data?.list) ? response.data.list : [];
       paymentGateways.value = list
         .map((item) => normalizePaymentGatewayOption(item))
@@ -618,16 +513,6 @@ export function useRecharge() {
     });
   }
 
-  function openServiceQuickFilter(quickFilter: unknown) {
-    const targetFilter = String(quickFilter || '').trim();
-    if (!targetFilter) return;
-
-    router.push({
-      path: '/client/services',
-      query: { quick_filter: targetFilter },
-    });
-  }
-
   watch(
     inputAmount,
     (value) => {
@@ -663,7 +548,6 @@ export function useRecharge() {
     submitting,
     rechargePaid,
     rechargeCancelled,
-    summaryLoading,
     paymentGatewaysLoading,
     paymentGatewaysError,
     loadPaymentGateways,
@@ -685,7 +569,6 @@ export function useRecharge() {
     mobileLaunchButtonText,
     mobileWechatManualCopy,
     mobilePayUrlText,
-    summaryCards,
     selectPreset,
     selectPaymentGateway,
     handleAmountChange,
@@ -693,11 +576,9 @@ export function useRecharge() {
     pollRechargeStatus,
     startAutoPolling,
     clearPaymentPayload,
-    loadRechargeSummary,
     restoreRechargePoll,
     handleCreateOrder,
     launchMobilePayment,
     copyPayUrl,
-    openServiceQuickFilter,
   };
 }

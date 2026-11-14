@@ -6,18 +6,8 @@
           <div class="hero-copy">
             <h1>{{ config.pageTitle }}</h1>
             <p>{{ config.heroDescription }}</p>
-            <div class="hero-keywords">
-              <span>热门搜索：</span>
-              <t-button
-                v-for="item in heroKeywords"
-                :key="item"
-                theme="primary"
-                variant="text"
-                @click="applyKeyword(item)"
-              >
-                {{ item }}
-              </t-button>
-            </div>
+            <!-- N-01：删掉「热门搜索」预置关键词按钮。控制台内页不做营销式引导 chips，
+                 搜索能力由下方输入框单独承担（与订单/服务列表页的页面头同一形态）。 -->
           </div>
           <t-input
             v-model="keyword"
@@ -175,13 +165,11 @@ const {
   total,
   activeCategoryId,
   loadError,
-  heroKeywords,
   currentCategoryLabel,
   syncPage,
   selectCategory,
   updatePage,
   submitSearch,
-  applyKeyword,
   resetFilters,
   buildDetailRoute,
 } = useContentList(props.contentType);

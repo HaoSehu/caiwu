@@ -4,11 +4,11 @@
       v-for="item in options"
       :key="item.key"
       variant="light"
-      :theme="modelValue === item.key ? 'primary' : 'default'"
+      :theme="isActive(item) ? 'primary' : 'default'"
       class="quick-filter-tag"
       role="button"
       tabindex="0"
-      :aria-pressed="modelValue === item.key"
+      :aria-pressed="isActive(item)"
       @click="select(item.key)"
       @keydown.enter.prevent="select(item.key)"
       @keydown.space.prevent="select(item.key)"
@@ -21,14 +21,17 @@
 import type { QuickFilterOption } from '@/domains/finance/dateFilters';
 import { QUICK_FILTER_OPTIONS } from '@/domains/finance/dateFilters';
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     modelValue?: string;
     options?: QuickFilterOption[];
+    // 存在显式日期区间时，「全部」不再算选中（自定义区间没有任何标签可代表）
+    hasDateRange?: boolean;
   }>(),
   {
     modelValue: '',
     options: () => QUICK_FILTER_OPTIONS,
+    hasDateRange: false,
   },
 );
 
@@ -36,6 +39,10 @@ const emit = defineEmits<{
   (event: 'update:model-value', value: string): void;
   (event: 'change', value: string): void;
 }>();
+
+function isActive(item: QuickFilterOption) {
+  return props.modelValue === item.key && !(item.key === '' && props.hasDateRange);
+}
 
 function select(key: string) {
   emit('update:model-value', key);
@@ -53,7 +60,9 @@ function select(key: string) {
 .quick-filter-tag {
   display: inline-flex;
   align-items: center;
-  min-height: 2.75rem;
+  // O-09：桌面端与同行输入框/下拉同高（TDesign 默认控件 32 = --td-comp-size-m），
+  // 原先恒为 44 会与相邻控件上下不齐；手机端仍补回 44 触控基线（见下方媒体查询）。
+  min-height: var(--td-comp-size-m);
   cursor: pointer;
   user-select: none;
 }

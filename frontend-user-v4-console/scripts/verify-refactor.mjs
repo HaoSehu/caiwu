@@ -11,6 +11,8 @@ const expectedRoutes = [
   '/client/forgot-password',
   '/client/dashboard',
   '/client/profile',
+  '/client/account/api-keys',
+  '/client/api-docs',
   '/client/verification',
   '/client/order/create',
   '/client/checkout-resume',
@@ -143,13 +145,12 @@ function assertNoPlaceholderRoute() {
 // （如 order-detail 的实付金额条），裸扫全文会把说明文字当成违规，导致守卫长期红灯、
 // 开发者只能靠忽略它来推进——那等于门禁失效。剥离范围与源文件语法一致：
 // HTML 注释、CSS/JS 块注释、行注释（排除 http:// 这类协议前缀）。
+// 行尾不能写 `$`：Windows 工作区是 CRLF，`.*$` 匹配不到 \r，注释会整行残留、规则被误触发。
 function stripCommentsForPxScan(source) {
   return source
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/\/\*[\s\S]*?\*\//g, '')
-    .split('\n')
-    .map((line) => line.replace(/(^|[^:])\/\/.*$/, '$1'))
-    .join('\n');
+    .replace(/(^|[^:])\/\/.*/gm, '$1');
 }
 
 function assertNoFixedPxInMigratedClientCode() {

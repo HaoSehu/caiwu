@@ -2,7 +2,7 @@ import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { computed, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
-import clientApi from '@/api/client';
+import servicesApi from '@/api/domains/services';
 import type {
   ServiceTrafficPackageOption,
   ServiceTrafficPackagePreview,
@@ -44,7 +44,7 @@ export function useConsoleTrafficPackages(options: UseConsoleTrafficPackagesOpti
     trafficLoading.value = true;
     trafficQuote.value = null;
     try {
-      const res = await clientApi.serviceTrafficPackages(serviceId.value);
+      const res = await servicesApi.serviceTrafficPackages(serviceId.value);
       trafficData.value = res.data || null;
 
       const packages = Array.isArray(res.data?.packages) ? res.data.packages : [];
@@ -78,7 +78,7 @@ export function useConsoleTrafficPackages(options: UseConsoleTrafficPackagesOpti
 
     trafficQuoting.value = true;
     try {
-      const res = await clientApi.quoteTrafficPackage(serviceId.value, {
+      const res = await servicesApi.quoteTrafficPackage(serviceId.value, {
         target_value: targetValue,
       });
       if (requestSeq !== quoteRequestSeq) return;
@@ -112,7 +112,7 @@ export function useConsoleTrafficPackages(options: UseConsoleTrafficPackagesOpti
 
     trafficSubmitting.value = true;
     try {
-      const res = await clientApi.createTrafficPackageOrder(serviceId.value, {
+      const res = await servicesApi.createTrafficPackageOrder(serviceId.value, {
         target_value: targetValue,
       });
       const invoiceId = Number(res.data?.id || 0);

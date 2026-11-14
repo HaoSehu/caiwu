@@ -1,8 +1,9 @@
 import { DialogPlugin } from 'tdesign-vue-next/es/dialog/plugin';
 import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
-import { reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 
-import clientApi from '@/api/client';
+import financeApi from '@/api/domains/finance';
+import servicesApi from '@/api/domains/services';
 import type {
   ConsoleSelectOption,
   FinanceLedgerRecord,
@@ -107,7 +108,7 @@ export function useConsoleTabs(options: UseConsoleTabsOptions) {
     try {
       const params: Record<string, unknown> = { range: monitorState.range };
       if (force) params.fresh = 1;
-      const res = await clientApi.serviceMonitorBatch(serviceId.value, params, { timeout: 12000 });
+      const res = await servicesApi.serviceMonitorBatch(serviceId.value, params, { timeout: 12000 });
       if (requestSeq !== monitorRequestSeq) return false;
       const payload = res.data || {};
       monitorState.supported = payload.supported !== false;
@@ -129,7 +130,7 @@ export function useConsoleTabs(options: UseConsoleTabsOptions) {
     natState.loading = true;
     natState.error = '';
     try {
-      const res = await clientApi.serviceNatForwardings(serviceId.value);
+      const res = await servicesApi.serviceNatForwardings(serviceId.value);
       if (requestSeq !== natRequestSeq) return false;
       const payload = res.data || {};
       natState.supported = payload.supported !== false;
@@ -174,7 +175,7 @@ export function useConsoleTabs(options: UseConsoleTabsOptions) {
 
     natState.submitting = true;
     try {
-      const response = await clientApi.createNatForwarding(serviceId.value, {
+      const response = await servicesApi.createNatForwarding(serviceId.value, {
         name,
         ext_port: externalPort || undefined,
         int_port: internalPort,
@@ -205,7 +206,7 @@ export function useConsoleTabs(options: UseConsoleTabsOptions) {
         dialog.setConfirmLoading(true);
         natState.submitting = true;
         try {
-          const response = await clientApi.deleteNatForwarding(serviceId.value, forwardingId);
+          const response = await servicesApi.deleteNatForwarding(serviceId.value, forwardingId);
           const message = String((response.data as { message?: unknown } | undefined)?.message || '').trim();
           MessagePlugin.success(message || '端口转发删除成功');
           await loadNatForwardings();
@@ -229,6 +230,26 @@ export function useConsoleTabs(options: UseConsoleTabsOptions) {
     logsState.page = 1;
   }
 
+  /**
+   * SC-21：category / keyword 原先只存在于请求参数里、没有任何 UI 写入，属于死字段。
+   * 后端 ListServiceOperationLogsRequest 同时支持这两个筛选项，因此这里补齐 UI 侧的入口
+   * （日志 tab 的筛选条），而不是把字段删掉。
+   */
+  function handleLogsSearch() {
+    logsState.page = 1;
+    void loadLogs();
+  }
+
+  /** 清空筛选：关键词与分类一起复位，只发一次请求。 */
+  function resetLogsFilters() {
+    logsState.keyword = '';
+    logsState.category = '';
+    logsState.page = 1;
+    void loadLogs();
+  }
+
+  const logsHasActiveFilters = computed(() => Boolean(logsState.keyword.trim() || logsState.category));
+
   function handleFinancePageSizeChange() {
     financeState.page = 1;
   }
@@ -240,7 +261,7 @@ export function useConsoleTabs(options: UseConsoleTabsOptions) {
       const params: Record<string, unknown> = { page: logsState.page, page_size: logsState.page_size };
       if (logsState.category) params.category = logsState.category;
       if (logsState.keyword.trim()) params.keyword = logsState.keyword.trim();
-      const res = await clientApi.serviceOperationLogs(serviceId.value, params);
+      const res = await servicesApi.serviceOperationLogs(serviceId.value, params);
       if (requestSeq !== logsRequestSeq) return false;
       const payload: PagedList<ServiceOperationLogRecord> & { summary?: ServiceOperationLogSummary } = res.data || {
         list: [],
@@ -270,8 +291,8 @@ export function useConsoleTabs(options: UseConsoleTabsOptions) {
         service_id: serviceId.value,
       };
       const [listRes, summaryRes] = await Promise.all([
-        clientApi.financeLedger(params),
-        clientApi.financeLedgerSummary({ tab: 'invoices', service_id: serviceId.value }),
+        financeApi.financeLedger(params),
+        financeApi.financeLedgerSummary({ tab: 'invoices', service_id: serviceId.value }),
       ]);
       if (requestSeq !== financeRequestSeq) return false;
       const listPayload: PagedList<FinanceLedgerRecord> = listRes.data || { list: [], total: 0 };
@@ -306,6 +327,9 @@ export function useConsoleTabs(options: UseConsoleTabsOptions) {
     loadLogs,
     loadFinanceLogs,
     handleLogsPageSizeChange,
+    handleLogsSearch,
+    resetLogsFilters,
+    logsHasActiveFilters,
     handleFinancePageSizeChange,
   };
 }

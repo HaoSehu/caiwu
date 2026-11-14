@@ -2,7 +2,7 @@ import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { computed, reactive, ref, shallowRef } from 'vue';
 import { useRoute } from 'vue-router';
 
-import clientApi from '@/api/client';
+import servicesApi from '@/api/domains/services';
 import type { ConsoleServiceDetail } from '@/types/client';
 import { getErrorMessage } from '@/utils/error';
 
@@ -47,11 +47,20 @@ export function useConsoleDetail(_options?: UseConsoleDetailOptions) {
     return Number.isFinite(id) && id > 0 ? id : 0;
   });
 
-  // 后端 actions.vnc 为 false 时隐藏 VNC 标签：与取链接接口的准入判据同源，
-  // 避免「标签可点但一点必失败」。未下发该键（旧后端）时保持原行为展示。
+  // 破坏性重构：标签由后端 visible_screens 决定，前端不再按模板常量推断。
+  // 后端明确说「无控制台」（console_available=false）时必须 fail-closed：
+  // 不能回落到本地 compute/NAT 常量，否则用户会看到一个按钮全灰、
+  // 但每个标签点进去都报 422 的空壳控制台。
   const availableTabs = computed(() => {
-    const tabs = isNatConsole(detail.value) ? NAT_TABS : CLOUD_TABS;
-    return detail.value.actions?.vnc === false ? tabs.filter((tab) => tab !== 'vnc') : tabs;
+    if (detail.value.console_available === false) {
+      return [];
+    }
+
+    const fromServer = Array.isArray(detail.value.visible_screens) ? detail.value.visible_screens : [];
+    const fallback = isNatConsole(detail.value) ? NAT_TABS : CLOUD_TABS;
+    const tabs = fromServer.length > 0 ? fromServer : fallback;
+    const filtered = detail.value.actions?.vnc === false ? tabs.filter((tab) => tab !== 'vnc') : tabs;
+    return filtered.length > 0 ? filtered : [DEFAULT_TAB];
   });
   const canManageConsole = computed(
     () => Boolean(detail.value.actions?.module_status) || Number(detail.value.upstream?.host_id || 0) > 0,
@@ -99,7 +108,7 @@ export function useConsoleDetail(_options?: UseConsoleDetailOptions) {
     }
     detailLoading.value = true;
     try {
-      const res = await clientApi.serviceDetail(serviceId.value);
+      const res = await servicesApi.serviceDetail(serviceId.value);
       detail.value = normalizeConsoleDetail(res.data || {});
       detailError.value = '';
     } catch (error: unknown) {
@@ -113,7 +122,7 @@ export function useConsoleDetail(_options?: UseConsoleDetailOptions) {
   async function fetchConnectionInfo() {
     if (!serviceId.value) return;
     try {
-      const res = await clientApi.serviceConnection(serviceId.value);
+      const res = await servicesApi.serviceConnection(serviceId.value);
       const connection = res.data;
       // 只合并连接信息：整对象替换会覆盖 loadRemoteStatus 刚写入的实时状态
       if (connection) mergeDetail({ connection });
@@ -125,7 +134,7 @@ export function useConsoleDetail(_options?: UseConsoleDetailOptions) {
   async function loadRemoteStatus(silent = false) {
     if (!serviceId.value) return;
     try {
-      const res = await clientApi.serviceRemoteStatus(serviceId.value);
+      const res = await servicesApi.serviceRemoteStatus(serviceId.value);
       detail.value = mergeConsoleDetail(detail.value, res.data || {});
       if (!silent) MessagePlugin.success('实例状态已刷新');
     } catch (error: unknown) {
@@ -135,11 +144,11 @@ export function useConsoleDetail(_options?: UseConsoleDetailOptions) {
 
   async function refreshHostStatus() {
     if (detail.value.actions?.module_status) {
-      await clientApi.serviceModuleStatus(serviceId.value, { type: 'host' });
+      await servicesApi.serviceModuleStatus(serviceId.value, { type: 'host' });
     }
     // 电源状态实时刷新（上游 DCIM 面板），失败静默：module-status 快照仍可回退展示
     if (detail.value.actions?.power_status) {
-      await clientApi.servicePowerStatus(serviceId.value).catch(() => undefined);
+      await servicesApi.servicePowerStatus(serviceId.value).catch(() => undefined);
     }
     await loadRemoteStatus(true);
   }

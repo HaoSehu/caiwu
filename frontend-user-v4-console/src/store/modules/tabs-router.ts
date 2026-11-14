@@ -47,17 +47,25 @@ export const useTabsRouterStore = defineStore('tabsRouter', {
     appendTabRouterList(newRoute: TRouterInfo) {
       // 不要将判断条件newRoute.meta.keepAlive !== false修改为newRoute.meta.keepAlive，starter默认开启保活，所以meta.keepAlive未定义时也需要进行保活，只有显式说明false才禁用保活。
       const needAlive = !ignoreCacheRoutes.includes(newRoute.name as string) && newRoute.meta?.keepAlive !== false;
-      if (!this.tabRouters.some((route: TRouterInfo) => route.path === newRoute.path)) {
-        let nextList = this.tabRouterList.concat({ ...newRoute, isAlive: needAlive });
-        if (nextList.length > MAX_TAB_COUNT) {
-          // 从最旧的一端开始找可淘汰项：跳过首页与本条新页签
-          const evictIdx = nextList.findIndex((route: TRouterInfo) => !route.isHome && route.path !== newRoute.path);
-          if (evictIdx >= 0) {
-            nextList = nextList.slice(0, evictIdx).concat(nextList.slice(evictIdx + 1));
-          }
-        }
-        this.tabRouterList = nextList;
+      const existed = this.tabRouters.find((route: TRouterInfo) => route.path === newRoute.path);
+      if (existed) {
+        // L-03：同一 path 再次进入时刷新 query/title，而不是直接 return。
+        // 否则「先按待支付筛选、切走、再切回」会沿用上一次的 query——标签栏与地址栏不一致，
+        // 切标签时 LayoutContent 又按标签上存的 query 回推路由，等于把用户刚设的筛选丢掉。
+        existed.query = newRoute.query;
+        existed.title = newRoute.title;
+        if (newRoute.meta) existed.meta = newRoute.meta;
+        return;
       }
+      let nextList = this.tabRouterList.concat({ ...newRoute, isAlive: needAlive });
+      if (nextList.length > MAX_TAB_COUNT) {
+        // 从最旧的一端开始找可淘汰项：跳过首页与本条新页签
+        const evictIdx = nextList.findIndex((route: TRouterInfo) => !route.isHome && route.path !== newRoute.path);
+        if (evictIdx >= 0) {
+          nextList = nextList.slice(0, evictIdx).concat(nextList.slice(evictIdx + 1));
+        }
+      }
+      this.tabRouterList = nextList;
     },
     // 处理关闭当前
     subtractCurrentTabRouter(newRoute: TRouterInfo) {

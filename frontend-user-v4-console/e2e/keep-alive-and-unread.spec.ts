@@ -77,7 +77,7 @@ test('订单详情：同一组件在多个 id 之间切换时按新 id 重新拉
   await expect(page.getByText('E2E-KEEP-0001').first()).toBeVisible();
 
   // SPA 返回列表：keep-alive 会把订单详情实例留在缓存里，下一次进入会复用同一实例
-  await page.getByRole('button', { name: '返回列表' }).click();
+  await page.getByRole('button', { name: '返回订单列表' }).click();
   const secondRow = page.getByRole('row').filter({ hasText: 'E2E-KEEP-0002' });
   await expect(secondRow).toBeVisible();
 

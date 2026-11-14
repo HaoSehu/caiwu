@@ -80,6 +80,15 @@ watch(
   () => {
     appendNewRoute();
     scrollLayoutToTop();
+    // E-02：记住最近一个正常站内路径，供 404 页「返回控制台首页」回到用户实际所在位置。
+    // 404 自身不记录（否则会把自己写成目标），空路径跳过。
+    if (route.path && route.path !== '/' && !route.matched.some((item) => item.name === '404Page')) {
+      try {
+        window.sessionStorage.setItem('client:last-visited-path', route.fullPath);
+      } catch {
+        // 隐私模式 / 存储配额满：记不住就算了，404 页会回落到首页
+      }
+    }
   },
 );
 </script>

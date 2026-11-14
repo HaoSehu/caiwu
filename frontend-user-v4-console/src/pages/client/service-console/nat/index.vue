@@ -6,8 +6,8 @@
       :loading="detailLoading"
       :error="Boolean(detailError)"
       :error-text="detailError"
-      :empty="!detailLoading && !detailError && !Number(detail.id || 0)"
-      description="未找到该实例的控制台信息"
+      :empty="!detailLoading && !detailError && (!Number(detail.id || 0) || detail.console_available === false)"
+      :description="consoleUnavailableText"
       @retry="handleRetry"
     >
       <console-header />
@@ -43,6 +43,17 @@ provideServiceConsoleContext(serviceConsole);
 const { detail, detailError, detailLoading, availableTabs, bootstrap } = serviceConsole;
 // 标签集合随详情动态变化（actions.vnc=false 时隐藏 VNC），不能再用构建期常量
 const consoleNavItems = computed(() => resolveConsoleNavItems(availableTabs.value));
+
+// 后端 fail-closed 时给明确说明，不渲染空壳控制台
+const consoleUnavailableText = computed(() => {
+  if (!Number(detail.value.id || 0)) {
+    return '未找到该实例的控制台信息';
+  }
+
+  const reason = String(detail.value.console_unavailable_reason || '').trim();
+
+  return reason !== '' ? `暂不支持该实例的在线控制台：${reason}` : '暂不支持该实例的在线控制台';
+});
 
 function handleRetry() {
   void bootstrap();

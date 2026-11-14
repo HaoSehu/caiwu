@@ -82,7 +82,8 @@
       <div v-else class="verification-qrcode-panel">
         <qrcode-vue :value="verificationUrl" :size="qrcodeSize" level="H" render-as="svg" />
         <p>请使用手机扫描二维码完成认证</p>
-        <p class="verification-cancel-tip">关闭对话框会结束本次认证会话，需要重新填写信息提交。</p>
+        <!-- AC-07：收起弹窗不再销毁会话，只有「关闭会话」会，文案必须跟着改 -->
+        <p class="verification-cancel-tip">可以关闭对话框稍后再回来；只有点「关闭会话」才会结束本次认证。</p>
         <p class="verification-countdown" :class="{ expired: isVerificationQrExpired }">
           {{ isVerificationQrExpired ? '二维码已失效' : `二维码 ${verificationCountdownText} 后失效` }}
         </p>
@@ -98,7 +99,7 @@
           <t-button theme="primary" :loading="checkingStatus" @click="checkVerificationStatus(false)"
             >查询认证状态</t-button
           >
-          <t-button variant="outline" :loading="closingSession" @click="closeVerificationSession(false)"
+          <t-button variant="outline" :loading="closingSession" @click="confirmCloseVerificationSession"
             >关闭会话</t-button
           >
           <t-button
@@ -169,9 +170,9 @@ const {
   refreshVerificationLink,
   checkVerificationStatus,
   restartVerification,
-  closeVerificationSession,
   handleCallbackQuery,
   handleVerificationDialogClose,
+  confirmCloseVerificationSession,
 } = useVerification();
 
 // C-04：加载失败时提供重试入口，避免只弹一次 toast 就停在空骨架
@@ -277,15 +278,31 @@ onBeforeUnmount(() => {
   gap: var(--td-comp-margin-m);
 }
 
+// 信息格改用十字线分隔，不再各自成卡
 .verification-meta-grid {
   margin-top: var(--td-comp-margin-l);
+  gap: 0;
 }
 
 .verification-meta-item {
   padding: var(--td-comp-paddingTB-m) var(--td-comp-paddingLR-m);
-  background: var(--td-bg-color-container);
-  border: thin solid var(--td-component-stroke);
-  border-radius: var(--td-radius-medium);
+  background: transparent;
+  border: 0;
+  border-right: thin solid var(--td-component-stroke);
+  border-bottom: thin solid var(--td-component-stroke);
+  border-radius: 0;
+
+  &:nth-child(2n) {
+    border-right: 0;
+  }
+
+  &:last-child {
+    border-right: 0;
+  }
+
+  &:nth-last-child(-n + 2) {
+    border-bottom: 0;
+  }
 
   span {
     display: block;
@@ -389,6 +406,19 @@ onBeforeUnmount(() => {
   .verification-meta-grid,
   .verification-guide-grid {
     grid-template-columns: 1fr;
+  }
+
+  .verification-meta-item {
+    border-right: 0;
+    border-bottom: thin solid var(--td-component-stroke);
+
+    &:nth-last-child(-n + 2) {
+      border-bottom: thin solid var(--td-component-stroke);
+    }
+
+    &:last-child {
+      border-bottom: 0;
+    }
   }
 
   .verification-status-card__actions,

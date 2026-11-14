@@ -3,7 +3,7 @@ import { DialogPlugin } from 'tdesign-vue-next/es/dialog/plugin';
 import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { ref, shallowRef } from 'vue';
 
-import clientApi from '@/api/client';
+import financeApi from '@/api/domains/finance';
 import type { OrderRecord } from '@/types/client';
 import { getErrorMessage } from '@/utils/error';
 
@@ -79,7 +79,7 @@ export function useOrderList() {
     resetFilters,
     dateRange,
   } = useRecordList<OrderRecord>({
-    fetcher: (params) => clientApi.orders(params),
+    fetcher: (params) => financeApi.orders(params),
     errorMessage: '订单列表加载失败',
   });
 
@@ -101,7 +101,7 @@ export function useOrderList() {
         dialog.setConfirmLoading(true);
         cancelingIds.value.add(id);
         try {
-          await clientApi.cancelOrder(row.id);
+          await financeApi.cancelOrder(row.id);
           MessagePlugin.success('订单已取消');
           await loadList();
           dialog.hide();
@@ -162,7 +162,7 @@ export function useOrderDetail() {
     loadError.value = false;
     loadErrorText.value = '';
     try {
-      const res = await clientApi.orderDetail(validId);
+      const res = await financeApi.orderDetail(validId);
       if (seq !== requestSeq) {
         return;
       }
@@ -204,7 +204,7 @@ export function useOrderDetail() {
         dialog.setConfirmLoading(true);
         canceling.value = true;
         try {
-          await clientApi.cancelOrder(row.id);
+          await financeApi.cancelOrder(row.id);
           MessagePlugin.success('订单已取消');
           await loadDetail(row.id);
           onSuccess?.();

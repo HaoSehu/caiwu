@@ -1,5 +1,5 @@
 <template>
-  <section class="profile-page" :data-mobile-view="isMobile ? 'form' : undefined">
+  <section class="client-profile-page" :data-mobile-view="isMobile ? 'form' : undefined">
     <h1 class="sr-only">个人资料</h1>
 
     <!-- 账户中心导航只渲染一份（AC-24）：原先移动标签栏与桌面侧栏同时存在于 DOM，
@@ -473,7 +473,7 @@ function handlePasswordDialogClose() {
 }
 </script>
 <style scoped lang="less">
-.profile-page {
+.client-profile-page {
   display: grid;
   grid-template-columns: minmax(14rem, 18rem) minmax(0, 1fr);
   gap: var(--td-comp-margin-m);
@@ -495,6 +495,14 @@ function handlePasswordDialogClose() {
 
 .profile-main {
   min-width: 0;
+}
+
+// 桌面双栏（>991px）用一条竖线分隔导航与内容
+@media (min-width: @screen-md) {
+  .profile-main {
+    padding-left: var(--td-comp-margin-l);
+    border-left: thin solid var(--td-component-stroke);
+  }
 }
 
 // 资料加载失败提示跨满内容列
@@ -594,7 +602,7 @@ function handlePasswordDialogClose() {
 }
 
 @media (max-width: @screen-sm-max) {
-  .profile-page {
+  .client-profile-page {
     grid-template-columns: 1fr;
     gap: var(--td-comp-margin-s);
   }

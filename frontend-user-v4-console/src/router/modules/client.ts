@@ -1,25 +1,51 @@
-import {
-  CatalogIcon,
-  CouponIcon,
-  DashboardIcon,
-  FileIcon,
-  GiftIcon,
-  HelpCircleIcon,
-  NotificationIcon,
-  ServerIcon,
-  ServiceIcon,
-  UserCircleIcon,
-  UserSafetyIcon,
-  WalletIcon,
-} from 'tdesign-icons-vue-next';
-import { shallowRef } from 'vue';
+import type { Component } from 'vue';
+import { defineAsyncComponent, shallowRef } from 'vue';
 import type { RouteRecordRaw } from 'vue-router';
 
 import Layout from '@/layouts/index.vue';
 
 // 路由标题统一为纯中文文案（不再走 i18n 多语言对象）；保留 title() 作为声明式包装，避免改写 40 处调用点。
 const title = (value: string) => value;
-const icon = (component: unknown) => shallowRef(component);
+
+/**
+ * PB-01：侧栏图标改为按需异步加载。
+ *
+ * 路由表是入口模块的静态依赖，原先在这里 `import { DashboardIcon, ... } from 'tdesign-icons-vue-next'`
+ * 会把 13 个图标的 SVG 路径数据（每个都是一份带 mask/rect 的完整 path）全部打进首屏入口。
+ * 改成 name → () => import() 的形式后，图标各自成为独立小 chunk，首次渲染侧栏时才拉取。
+ *
+ * 图标名与 tdesign-icons-vue-next 的具名导出一一对应。
+ */
+const ICON_LOADERS: Record<string, () => Promise<Component>> = {
+  CatalogIcon: () => import('tdesign-icons-vue-next/esm/components/catalog.js').then((m) => m.default as Component),
+  ChatIcon: () => import('tdesign-icons-vue-next/esm/components/chat.js').then((m) => m.default as Component),
+  CouponIcon: () => import('tdesign-icons-vue-next/esm/components/coupon.js').then((m) => m.default as Component),
+  DashboardIcon: () => import('tdesign-icons-vue-next/esm/components/dashboard.js').then((m) => m.default as Component),
+  FileIcon: () => import('tdesign-icons-vue-next/esm/components/file.js').then((m) => m.default as Component),
+  GiftIcon: () => import('tdesign-icons-vue-next/esm/components/gift.js').then((m) => m.default as Component),
+  HelpCircleIcon: () =>
+    import('tdesign-icons-vue-next/esm/components/help-circle.js').then((m) => m.default as Component),
+  KeyIcon: () => import('tdesign-icons-vue-next/esm/components/key.js').then((m) => m.default as Component),
+  NotificationIcon: () =>
+    import('tdesign-icons-vue-next/esm/components/notification.js').then((m) => m.default as Component),
+  ServerIcon: () => import('tdesign-icons-vue-next/esm/components/server.js').then((m) => m.default as Component),
+  ServiceIcon: () => import('tdesign-icons-vue-next/esm/components/service.js').then((m) => m.default as Component),
+  UserCircleIcon: () =>
+    import('tdesign-icons-vue-next/esm/components/user-circle.js').then((m) => m.default as Component),
+  UserSafetyIcon: () =>
+    import('tdesign-icons-vue-next/esm/components/user-safety.js').then((m) => m.default as Component),
+  WalletIcon: () => import('tdesign-icons-vue-next/esm/components/wallet.js').then((m) => m.default as Component),
+};
+
+const iconCache = new Map<string, Component>();
+
+const icon = (name: keyof typeof ICON_LOADERS) => {
+  const cached = iconCache.get(name);
+  if (cached) return shallowRef(cached);
+  const component = defineAsyncComponent(ICON_LOADERS[name]);
+  iconCache.set(name, component);
+  return shallowRef(component);
+};
 
 export default [
   {
@@ -65,7 +91,7 @@ export default [
         path: '/client/overview',
         redirect: '/client/dashboard',
         // single: 侧边栏直接渲染为一级菜单项，省掉“首页 > 控制台”的二次点击
-        meta: { title: title('首页'), icon: icon(DashboardIcon), requireAuth: true, orderNo: 10, single: true },
+        meta: { title: title('首页'), icon: icon('DashboardIcon'), requireAuth: true, orderNo: 10, single: true },
         children: [
           {
             path: '/client/dashboard',
@@ -73,7 +99,7 @@ export default [
             component: () => import('@/pages/client/dashboard/index.vue'),
             meta: {
               title: title('控制台'),
-              icon: icon(DashboardIcon),
+              icon: icon('DashboardIcon'),
               requireAuth: true,
               robots: 'noindex,nofollow',
               orderNo: 10,
@@ -84,45 +110,93 @@ export default [
       {
         path: '/client/products',
         redirect: '/client/services',
-        meta: { title: title('产品与服务'), icon: icon(ServerIcon), requireAuth: true, orderNo: 20 },
+        meta: { title: title('产品与服务'), icon: icon('ServerIcon'), requireAuth: true, orderNo: 20 },
         children: [
           {
             path: '/client/services',
             name: 'ClientServices',
             component: () => import('@/pages/client/services/index.vue'),
-            meta: { title: title('我的服务'), icon: icon(ServerIcon), requireAuth: true, orderNo: 10 },
+            meta: { title: title('我的服务'), icon: icon('ServerIcon'), requireAuth: true, orderNo: 10 },
           },
           {
             path: '/client/catalog',
             name: 'ClientCatalog',
             component: () => import('@/pages/client/catalog/index.vue'),
-            meta: { title: title('产品目录'), icon: icon(CatalogIcon), requireAuth: true, orderNo: 20 },
+            // S-14：侧栏不再保留这个「点进去只有一张说明卡、再点一次才跳官网」的死入口。
+            // 路由本身保留（订单/账单/服务页的空态按钮、order-create 的 activeMenu 都还指向它），
+            // 改为进入即交给 public-redirect 的 /products（那个路由的 beforeEnter 会整页跳官网），
+            // 少一次无意义的中转点击。
+            beforeEnter: () => ({ path: '/products' }),
+            meta: { title: title('产品目录'), icon: icon('CatalogIcon'), requireAuth: true, orderNo: 20, hidden: true },
+          },
+        ],
+      },
+      {
+        path: '/client/sms-group',
+        redirect: '/client/sms',
+        meta: { title: title('短信服务'), icon: icon('ChatIcon'), requireAuth: true, orderNo: 25 },
+        children: [
+          {
+            path: '/client/sms',
+            name: 'ClientSms',
+            component: () => import('@/pages/client/sms/index.vue'),
+            meta: { title: title('短信概览'), icon: icon('ChatIcon'), requireAuth: true, orderNo: 10 },
+          },
+          {
+            path: '/client/sms/packages',
+            name: 'ClientSmsPackages',
+            component: () => import('@/pages/client/sms/packages.vue'),
+            meta: { title: title('资源包'), icon: icon('ChatIcon'), requireAuth: true, orderNo: 20 },
+          },
+          {
+            path: '/client/sms/messages',
+            name: 'ClientSmsMessages',
+            component: () => import('@/pages/client/sms/messages.vue'),
+            meta: { title: title('发送记录'), icon: icon('ChatIcon'), requireAuth: true, orderNo: 30 },
+          },
+          {
+            path: '/client/sms/signatures',
+            name: 'ClientSmsSignatures',
+            component: () => import('@/pages/client/sms/signatures.vue'),
+            meta: { title: title('短信签名'), icon: icon('ChatIcon'), requireAuth: true, orderNo: 40 },
+          },
+          {
+            path: '/client/sms/send',
+            name: 'ClientSmsSend',
+            component: () => import('@/pages/client/sms/send.vue'),
+            meta: { title: title('在线发送'), icon: icon('ChatIcon'), requireAuth: true, orderNo: 50 },
+          },
+          {
+            path: '/client/sms/settings',
+            name: 'ClientSmsSettings',
+            component: () => import('@/pages/client/sms/settings.vue'),
+            meta: { title: title('短信设置'), icon: icon('ChatIcon'), requireAuth: true, orderNo: 60 },
           },
         ],
       },
       {
         path: '/client/trade',
         redirect: '/client/orders',
-        meta: { title: title('交易记录'), icon: icon(FileIcon), requireAuth: true, orderNo: 30 },
+        meta: { title: title('交易记录'), icon: icon('FileIcon'), requireAuth: true, orderNo: 30 },
         children: [
           {
             path: '/client/orders',
             name: 'ClientOrders',
             component: () => import('@/pages/client/orders/index.vue'),
-            meta: { title: title('订单记录'), icon: icon(FileIcon), requireAuth: true, orderNo: 10 },
+            meta: { title: title('订单记录'), icon: icon('FileIcon'), requireAuth: true, orderNo: 10 },
           },
           {
             path: '/client/invoices',
             name: 'ClientInvoices',
             component: () => import('@/pages/client/invoices/index.vue'),
-            meta: { title: title('账单记录'), icon: icon(FileIcon), requireAuth: true, orderNo: 20 },
+            meta: { title: title('账单记录'), icon: icon('FileIcon'), requireAuth: true, orderNo: 20 },
           },
         ],
       },
       {
         path: '/client/wallet',
         redirect: '/client/recharge',
-        meta: { title: title('钱包与充值'), icon: icon(WalletIcon), requireAuth: true, orderNo: 40 },
+        meta: { title: title('钱包与充值'), icon: icon('WalletIcon'), requireAuth: true, orderNo: 40 },
         children: [
           {
             path: '/client/recharge',
@@ -130,7 +204,7 @@ export default [
             component: () => import('@/pages/client/recharge/index.vue'),
             meta: {
               title: title('账户充值'),
-              icon: icon(WalletIcon),
+              icon: icon('WalletIcon'),
               requireAuth: true,
               orderNo: 10,
               keepAlive: false,
@@ -140,72 +214,90 @@ export default [
             path: '/client/payments',
             name: 'ClientPayments',
             component: () => import('@/pages/client/payments/index.vue'),
-            meta: { title: title('充值记录'), icon: icon(WalletIcon), requireAuth: true, orderNo: 20 },
+            meta: { title: title('充值记录'), icon: icon('WalletIcon'), requireAuth: true, orderNo: 20 },
           },
         ],
       },
       {
         path: '/client/promo',
         redirect: '/client/coupons',
-        meta: { title: title('优惠与活动'), icon: icon(CouponIcon), requireAuth: true, orderNo: 50 },
+        meta: { title: title('优惠与活动'), icon: icon('CouponIcon'), requireAuth: true, orderNo: 50 },
         children: [
           {
             path: '/client/coupons',
             name: 'ClientCoupons',
             component: () => import('@/pages/client/coupons/index.vue'),
-            meta: { title: title('优惠券中心'), icon: icon(CouponIcon), requireAuth: true, orderNo: 10 },
+            meta: { title: title('优惠券中心'), icon: icon('CouponIcon'), requireAuth: true, orderNo: 10 },
           },
           {
             path: '/client/referral',
             name: 'ClientReferral',
             component: () => import('@/pages/client/referral/index.vue'),
-            meta: { title: title('推广大使'), icon: icon(GiftIcon), requireAuth: true, orderNo: 20 },
+            meta: { title: title('推广大使'), icon: icon('GiftIcon'), requireAuth: true, orderNo: 20 },
           },
         ],
       },
       {
         path: '/client/support',
         redirect: '/client/tickets',
-        meta: { title: title('帮助与支持'), icon: icon(ServiceIcon), requireAuth: true, orderNo: 90 },
+        meta: { title: title('帮助与支持'), icon: icon('ServiceIcon'), requireAuth: true, orderNo: 90 },
         children: [
           {
             path: '/client/tickets',
             name: 'ClientTickets',
             component: () => import('@/pages/client/tickets/index.vue'),
-            meta: { title: title('工单支持'), icon: icon(ServiceIcon), requireAuth: true, orderNo: 10 },
+            meta: { title: title('工单支持'), icon: icon('ServiceIcon'), requireAuth: true, orderNo: 10 },
           },
           {
             path: '/client/notices',
             name: 'ClientNotices',
             component: () => import('@/pages/client/notices/index.vue'),
-            meta: { title: title('系统公告'), icon: icon(NotificationIcon), requireAuth: true, orderNo: 20 },
+            meta: { title: title('系统公告'), icon: icon('NotificationIcon'), requireAuth: true, orderNo: 20 },
           },
           {
             path: '/client/help',
             name: 'ClientHelp',
             component: () => import('@/pages/client/help/index.vue'),
-            meta: { title: title('帮助中心'), icon: icon(HelpCircleIcon), requireAuth: true, orderNo: 30 },
+            meta: { title: title('帮助中心'), icon: icon('HelpCircleIcon'), requireAuth: true, orderNo: 30 },
           },
         ],
       },
       {
         path: '/client/account',
         redirect: '/client/verification',
-        meta: { title: title('账户设置'), icon: icon(UserCircleIcon), requireAuth: true, orderNo: 100 },
+        meta: { title: title('账户设置'), icon: icon('UserCircleIcon'), requireAuth: true, orderNo: 100 },
         children: [
           {
             path: '/client/verification',
             name: 'ClientVerification',
             component: () => import('@/pages/client/verification/index.vue'),
-            meta: { title: title('实名认证'), icon: icon(UserSafetyIcon), requireAuth: true, orderNo: 10 },
+            meta: { title: title('实名认证'), icon: icon('UserSafetyIcon'), requireAuth: true, orderNo: 10 },
           },
           {
             path: '/client/profile',
             name: 'ClientProfile',
             component: () => import('@/pages/client/profile/index.vue'),
-            meta: { title: title('个人资料'), icon: icon(UserCircleIcon), requireAuth: true, orderNo: 20 },
+            meta: { title: title('个人资料'), icon: icon('UserCircleIcon'), requireAuth: true, orderNo: 20 },
+          },
+          {
+            path: '/client/account/api-keys',
+            name: 'ClientApiKeys',
+            component: () => import('@/pages/client/api-keys/index.vue'),
+            meta: { title: title('API 密钥'), icon: icon('KeyIcon'), requireAuth: true, orderNo: 30 },
           },
         ],
+      },
+      {
+        // 接入文档挂在密钥页的「接入文档」入口，不进导航：隐藏路由 + activeMenu 指回密钥页。
+        path: 'api-docs',
+        name: 'ClientApiDocs',
+        component: () => import('@/pages/client/api-docs/index.vue'),
+        meta: {
+          title: title('开放 API 接入文档'),
+          requireAuth: true,
+          hidden: true,
+          activeMenu: '/client/account/api-keys',
+        },
       },
       {
         path: 'order/create',

@@ -35,7 +35,7 @@
   </auth-shell>
 </template>
 <script setup lang="ts">
-import { toUserMessage } from '@caiwu/shared/runtime';
+import { toUserMessage } from '@caiwu/shared/runtime/http/userMessage';
 import { CheckCircleIcon, ErrorCircleIcon, LoadingIcon } from 'tdesign-icons-vue-next';
 import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';

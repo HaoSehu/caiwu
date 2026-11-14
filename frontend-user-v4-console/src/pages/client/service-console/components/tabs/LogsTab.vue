@@ -4,6 +4,32 @@
       <template #actions>
         <t-button :loading="logsState.loading" @click="loadLogs">刷新</t-button>
       </template>
+
+      <!--
+        SC-21：category / keyword 此前只存在于请求参数里、没有 UI 入口，属死字段；
+        后端 ListServiceOperationLogsRequest 已支持这两个筛选项，这里补上。
+      -->
+      <div class="log-filters">
+        <t-select
+          v-model="logsState.category"
+          clearable
+          placeholder="全部类型"
+          class="log-filters__category"
+          @change="handleLogsSearch"
+        >
+          <t-option v-for="item in LOG_CATEGORY_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
+        </t-select>
+        <t-input
+          v-model="logsState.keyword"
+          clearable
+          placeholder="搜索操作内容"
+          class="log-filters__keyword"
+          @enter="handleLogsSearch"
+          @clear="handleLogsSearch"
+        />
+        <t-button variant="outline" @click="handleLogsSearch">查询</t-button>
+        <t-button v-if="logsHasActiveFilters" variant="text" @click="resetLogsFilters">重置</t-button>
+      </div>
       <div class="log-summary">
         <span>共 {{ logsState.summary.total || logsState.total || 0 }} 条</span>
         <span>今日 {{ logsState.summary.today_total || 0 }} 条</span>
@@ -47,5 +73,44 @@ import { logColumns } from '../../composables/useConsoleTables';
 import { useServiceConsoleContext } from '../context';
 
 const { isMobile } = useDeviceLayout();
-const { logsState, loadLogs, handleLogsPageSizeChange } = useServiceConsoleContext();
+const { logsState, loadLogs, handleLogsPageSizeChange, handleLogsSearch, resetLogsFilters, logsHasActiveFilters } =
+  useServiceConsoleContext();
+
+/** 与后端 ListServiceOperationLogsRequest 的 category 枚举一一对应。 */
+const LOG_CATEGORY_OPTIONS = [
+  { label: '电源操作', value: 'power' },
+  { label: '重置密码', value: 'password' },
+  { label: '重装系统', value: 'reinstall' },
+  { label: '续费', value: 'renew' },
+  { label: '端口转发', value: 'nat_forwarding' },
+  { label: '安全组', value: 'security_group' },
+  { label: '安全组规则', value: 'security_rule' },
+  { label: '服务变更', value: 'service' },
+];
 </script>
+<style scoped lang="less">
+.log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--td-comp-margin-s);
+  align-items: center;
+  margin-bottom: var(--td-comp-margin-m);
+
+  &__category {
+    width: 10rem;
+  }
+
+  &__keyword {
+    width: 16rem;
+  }
+}
+
+@media (max-width: @screen-mobile-max) {
+  .log-filters {
+    &__category,
+    &__keyword {
+      width: 100%;
+    }
+  }
+}
+</style>

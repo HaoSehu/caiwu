@@ -64,10 +64,13 @@ test('推广大使：金额带千分位，与 admin 同口径', async ({ page })
   await expect(page.locator('.referral-money').first()).toHaveText('¥9,876.50');
 });
 
-test('推广大使：被邀请人为空时展示空态文案', async ({ page }) => {
+test('推广大使：被邀请人为空时展示空态文案与可执行出口', async ({ page }) => {
   await mockAuthenticatedSession(page);
   await mockReferralPage(page, EMPTY_LIST);
   await page.goto('/client/referral', { waitUntil: 'domcontentloaded' });
 
-  await expect(page.getByText('暂无被邀请用户，复制上方推广链接邀请好友')).toBeVisible();
+  // P-11：核心表空态既要说明情况，也要有可直接做的事（复制推广链接），
+  // 不能只留一句「暂无可。」旧文案已把操作指引写进句子，现在拆成「说明 + 按钮」。
+  await expect(page.getByText('还没有被邀请用户')).toBeVisible();
+  await expect(page.getByRole('button', { name: '复制推广链接' })).toBeVisible();
 });

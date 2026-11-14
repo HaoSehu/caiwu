@@ -5,7 +5,6 @@ import {
   PAYMENT_STATUS_MAP,
   toSelectOptions,
 } from '@caiwu/shared/statusConfig';
-import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { computed, onActivated, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import type { LocationQuery } from 'vue-router';
 import { useRoute, useRouter } from 'vue-router';
@@ -128,6 +127,15 @@ const SNAPSHOT_LABEL_MAP: Record<string, string> = {
   period: '周期',
   remark: '备注',
   data_disk_size: '数据盘',
+  system_disk_size: '系统盘',
+  flow_limit: '流量上限',
+  network_type: '网络类型',
+  traffic_bill_type: '流量计费方式',
+  stock_reserved: '数量',
+  stock: '库存',
+  ip_count: 'IP数量',
+  memory_size: '内存',
+  cpu_count: 'CPU核数',
 };
 
 export function snapshotLabel(value: unknown) {
@@ -362,16 +370,15 @@ export function useRecordList<T>(options: RecordListOptions<T>) {
 
   function restoreFiltersFromQuery() {
     const query = route.query;
+    // 以 query 为准做「全量还原」：缺失字段回到默认值，避免上一次筛选在 URL 变化后残留
     const page = Number(query.page);
-    if (Number.isFinite(page) && page > 0) filters.page = page;
+    filters.page = Number.isFinite(page) && page > 0 ? page : 1;
     const pageSize = Number(query.page_size);
-    if (Number.isFinite(pageSize) && PAGE_SIZE_OPTIONS.includes(pageSize)) filters.page_size = pageSize;
-    if (typeof query.keyword === 'string') filters.keyword = query.keyword;
-    if (typeof query.status === 'string' && query.status !== '') {
-      const status = Number(query.status);
-      if (Number.isFinite(status)) filters.status = status;
-    }
-    if (typeof query.type === 'string') filters.type = query.type;
+    filters.page_size = Number.isFinite(pageSize) && PAGE_SIZE_OPTIONS.includes(pageSize) ? pageSize : defaultPageSize;
+    filters.keyword = typeof query.keyword === 'string' ? query.keyword : '';
+    const statusParam = typeof query.status === 'string' && query.status !== '' ? Number(query.status) : Number.NaN;
+    filters.status = Number.isFinite(statusParam) ? statusParam : '';
+    filters.type = typeof query.type === 'string' ? query.type : '';
     if (typeof query.quick === 'string' && query.quick) {
       // 快捷标签与显式状态冲突时（标签 pending 但 status 已被手动改为其它值），以显式状态为准、熄灭标签。
       // 「没选状态」既可能是空串（表单初值）也可能是 undefined（t-select 清空），两种都算未选，
@@ -398,12 +405,13 @@ export function useRecordList<T>(options: RecordListOptions<T>) {
         filters.end_date = range.end_date || '';
       }
     } else {
-      if (typeof query.start_date === 'string' && QUERY_DATE_PATTERN.test(query.start_date)) {
-        filters.start_date = query.start_date;
-      }
-      if (typeof query.end_date === 'string' && QUERY_DATE_PATTERN.test(query.end_date)) {
-        filters.end_date = query.end_date;
-      }
+      filters.start_date =
+        typeof query.start_date === 'string' && QUERY_DATE_PATTERN.test(query.start_date) ? query.start_date : '';
+      filters.end_date =
+        typeof query.end_date === 'string' && QUERY_DATE_PATTERN.test(query.end_date) ? query.end_date : '';
+      // 仅有显式日期的 URL（分享/回退/手工修改）也要反查到对应快捷标签，
+      // 否则会显示「全部」选中但实际按 7 天/本月过滤。
+      filters.quickFilter = matchQuickFilterByRange(filters.start_date, filters.end_date);
     }
   }
 
@@ -472,7 +480,9 @@ export function useRecordList<T>(options: RecordListOptions<T>) {
       loadErrorText.value = getErrorMessage(error, errorMessage);
       list.value = [];
       total.value = 0;
-      MessagePlugin.error(loadErrorText.value);
+      // O-13：列表失败只由 DataState 的错误态（含「重新加载」出口）呈现。
+      // 原先这里再弹一条同文案 toast，两者同时出现在屏幕上、互相遮挡，
+      // 且 toast 3 秒后消失，用户回头只看到错误页却不知道刚才弹过什么。
     } finally {
       if (seq === requestSeq) loading.value = false;
     }

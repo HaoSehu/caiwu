@@ -15,7 +15,7 @@
             <t-button
               class="vnc-action-window"
               variant="outline"
-              :loading="vncLoading"
+              :loading="vncWindowLoading"
               @click="handleOpenVnc('window')"
             >
               新窗口打开
@@ -58,7 +58,7 @@ import { resolveVncStatusLabel } from '@/domains/services/console/useConsoleVnc'
 
 import { useServiceConsoleContext } from '../context';
 
-const { vncUrl, vncStatus, vncStatusMessage, vncLoading, handleOpenVnc, handleDisconnectVnc } =
+const { vncUrl, vncStatus, vncStatusMessage, vncLoading, vncWindowLoading, handleOpenVnc, handleDisconnectVnc } =
   useServiceConsoleContext();
 
 const STATUS_THEMES: Record<VncStatus, 'default' | 'primary' | 'success' | 'warning' | 'danger'> = {

@@ -47,6 +47,8 @@ export interface ClientUserInfo {
   email?: string;
   phone?: string;
   status?: number | string;
+  customer_type?: string;
+  menu_keys?: string[] | null;
   cash_balance?: string | number;
   credit_limit?: string | number;
   referral_frozen_balance?: string | number;
@@ -267,6 +269,11 @@ export interface ConsoleServiceDetail extends ServiceInstance {
   traffic?: ConsoleTrafficInfo | null;
   connection?: ConsoleConnectionInfo | null;
   actions?: ConsoleActionFlags | null;
+  // 后端下发的可见屏与动作集：前端只消费，不再按模板常量推断
+  visible_screens?: string[] | null;
+  console_available?: boolean;
+  console_unavailable_reason?: string;
+  action_keys?: string[];
 }
 
 export interface ServiceInstance {
@@ -1372,3 +1379,76 @@ export interface TicketImageUploadPayload {
   url?: string;
   [key: string]: unknown;
 }
+
+// ── 开放 API 密钥（控制台 /client/account/api-keys） ──
+// 字段口径与后端 ApiKeyResource / ApiKeyCreatedResource / ApiCallLogResource 一一对应。
+// 明文 secret 只出现在 ApiKeyCreatedPayload（创建响应），列表与更新一律只有 secret_hint。
+
+/** 开放 API 权限范围枚举，与 config/open_api.scopes 同源。 */
+export type ApiKeyScope =
+  'service:read' | 'service:operate' | 'network:read' | 'network:write' | 'billing:read' | 'key:read';
+
+/** 权限模板：控制台只让用户在「只读 / 读写」两档里选，具体 scope 集合由后端展开。 */
+export type ApiKeyMode = 'read' | 'readwrite';
+
+export interface ApiKeyRecord {
+  id: number;
+  name: string;
+  api_id: string;
+  /** 密钥末 4 位，仅用于列表提示，不构成可用凭证。 */
+  secret_hint: string;
+  scopes: ApiKeyScope[];
+  /** 原始换行/逗号分隔文本；空表示不限制来源 IP。 */
+  allowed_ips: string | null;
+  rate_limit_per_minute: number;
+  expires_at: string | null;
+  last_used_at: string | null;
+  last_used_ip: string;
+  /** 非空表示已禁用。 */
+  disabled_at: string | null;
+  created_at: string | null;
+}
+
+/** 创建响应：在列表字段之上追加一次性明文与「仅此一次」提示。 */
+export interface ApiKeyCreatedPayload extends ApiKeyRecord {
+  secret: string;
+  secret_once: boolean;
+  secret_notice: string;
+}
+
+/** 创建/更新请求载荷（mode 由后端展开为 scopes）。 */
+export interface ApiKeySavePayload {
+  name?: string;
+  mode?: ApiKeyMode;
+  allowed_ips?: string | null;
+  rate_limit_per_minute?: number;
+  expires_at?: string | null;
+}
+
+export interface ApiCallLogRecord {
+  id: number;
+  method: string;
+  path: string;
+  status: number;
+  business_code: number;
+  ip_address: string;
+  duration_ms: number;
+  request_id: string;
+  created_at: string;
+}
+
+export interface ApiCallLogFilters {
+  page?: number;
+  page_size?: number;
+  method?: string;
+  path?: string;
+  status?: string | number;
+  start_date?: string;
+  end_date?: string;
+}
+
+export interface ApiKeyListPayload {
+  list: ApiKeyRecord[];
+}
+
+export type ApiKeyCallLogListPayload = PagedList<ApiCallLogRecord>;

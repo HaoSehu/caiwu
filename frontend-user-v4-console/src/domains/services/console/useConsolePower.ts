@@ -1,7 +1,7 @@
 import { DialogPlugin } from 'tdesign-vue-next/es/dialog/plugin';
 import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 
-import clientApi from '@/api/client';
+import servicesApi from '@/api/domains/services';
 import type { ConsoleRuntimeInfo, ConsoleServiceDetail } from '@/types/client';
 import { getErrorMessage } from '@/utils/error';
 
@@ -66,7 +66,7 @@ export function useConsolePower(options: UseConsolePowerOptions) {
         }
         powerLoading.value = true;
         try {
-          const res = await clientApi.servicePower(serviceId.value, { action });
+          const res = await servicesApi.servicePower(serviceId.value, { action });
           const payload = res.data || {};
           MessagePlugin.success(payload.message || `${label}指令已下发`);
           dialog.hide();
@@ -104,7 +104,7 @@ export function useConsoleAutoRenew(options: UseConsoleAutoRenewOptions) {
   async function handleToggleAutoRenew(value: boolean) {
     autoRenewLoading.value = true;
     try {
-      await clientApi.updateAutoRenew(serviceId.value, { auto_renew: value ? 1 : 0 });
+      await servicesApi.updateAutoRenew(serviceId.value, { auto_renew: value ? 1 : 0 });
       mergeDetail({ auto_renew: value ? 1 : 0 });
       MessagePlugin.success(`自动续费已${value ? '开启' : '关闭'}`);
     } catch (error: unknown) {

@@ -1,4 +1,4 @@
-import clientApi from '@/api/client';
+import contentApi from '@/api/domains/content';
 import { getErrorMessage } from '@/utils/error';
 
 import { createUnreadCounter } from './createUnreadCounter';
@@ -6,7 +6,7 @@ import { createUnreadCounter } from './createUnreadCounter';
 // 公告未读（只统计公告），与铃铛未读（公告+通知）是两个语义不同的数字，
 // 共用 createUnreadCounter 的 TTL/静默失败策略，但各自持有状态。
 const counter = createUnreadCounter(async () => {
-  const res = await clientApi.noticeUnreadCount();
+  const res = await contentApi.noticeUnreadCount();
   return Number(res.data?.count || 0);
 });
 
@@ -18,7 +18,7 @@ export function useNoticeReadStatus() {
 
   async function markAllRead() {
     try {
-      await clientApi.markAllNoticesRead();
+      await contentApi.markAllNoticesRead();
       setUnreadCount(0);
     } catch (error: unknown) {
       throw new Error(getErrorMessage(error, '批量标记已读失败'));

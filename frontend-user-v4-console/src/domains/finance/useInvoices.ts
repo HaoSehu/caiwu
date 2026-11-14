@@ -4,7 +4,7 @@ import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import clientApi from '@/api/client';
+import financeApi from '@/api/domains/finance';
 import { useUserStore } from '@/store';
 import type {
   InvoiceAlipayPaymentPayload,
@@ -167,7 +167,7 @@ export function useInvoiceList() {
     resetFilters,
     dateRange,
   } = useRecordList<InvoiceRecord>({
-    fetcher: (params) => clientApi.invoices(params),
+    fetcher: (params) => financeApi.invoices(params),
     errorMessage: '账单列表加载失败',
   });
 
@@ -186,7 +186,7 @@ export function useInvoiceList() {
         dialog.setConfirmLoading(true);
         canceling.value = true;
         try {
-          await clientApi.cancelInvoice(row.id);
+          await financeApi.cancelInvoice(row.id);
           MessagePlugin.success('账单已取消');
           await loadList();
           dialog.hide();
@@ -476,7 +476,7 @@ export function useInvoiceDetail() {
     loadError.value = false;
     loadErrorText.value = '';
     try {
-      const res = await clientApi.invoiceDetail(validId);
+      const res = await financeApi.invoiceDetail(validId);
       if (seq !== detailRequestSeq) {
         return;
       }
@@ -523,7 +523,7 @@ export function useInvoiceDetail() {
         dialog.setConfirmLoading(true);
         canceling.value = true;
         try {
-          await clientApi.cancelInvoice(invoiceId.value);
+          await financeApi.cancelInvoice(invoiceId.value);
           MessagePlugin.success('账单已取消');
           resetPaymentPayload();
           // 取消成功是本次操作的结果，刷新详情时不再弹"该账单已取消"提示
@@ -548,7 +548,7 @@ export function useInvoiceDetail() {
 
     paying.value = true;
     try {
-      const res = await clientApi.payInvoiceByBalance(invoiceId.value, {
+      const res = await financeApi.payInvoiceByBalance(invoiceId.value, {
         payment_session_token: sessionToken,
       });
       MessagePlugin.success('账单已支付');
@@ -661,13 +661,13 @@ export function useInvoiceDetail() {
       // 混付同样要透传用户所选渠道（M-22）：此前只传余额与 token，后端硬编码真支付宝，
       // 用户选「易支付-支付宝」时会被换成真支付宝下单，扫码付到错误商户。
       const res = shouldUseBalanceDeduction
-        ? await clientApi.payInvoiceByBalanceAndAlipay(invoiceId.value, {
+        ? await financeApi.payInvoiceByBalanceAndAlipay(invoiceId.value, {
             payment_session_token: sessionToken,
             balance_amount: autoDeductionAmount.value,
             gateway,
             ...(selectedPaymentType.value ? { payment_type: selectedPaymentType.value } : {}),
           })
-        : await clientApi.payInvoiceByAlipay(invoiceId.value, gatewayPayload);
+        : await financeApi.payInvoiceByAlipay(invoiceId.value, gatewayPayload);
       const payload = res.data;
       applyAlipayPayload(payload, shouldUseBalanceDeduction);
 
@@ -687,7 +687,7 @@ export function useInvoiceDetail() {
 
     polling.value = true;
     try {
-      const res = await clientApi.queryInvoiceAlipayStatus(invoiceId.value, {
+      const res = await financeApi.queryInvoiceAlipayStatus(invoiceId.value, {
         payment_no: alipayPaymentNo.value,
         poll_token: alipayPollToken.value,
         ...(alipayGateway.value ? { gateway: alipayGateway.value } : {}),

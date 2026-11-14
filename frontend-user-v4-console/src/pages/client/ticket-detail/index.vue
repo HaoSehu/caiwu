@@ -1,5 +1,6 @@
 <template>
   <section class="ticket-detail-page">
+    <h1 class="sr-only">工单详情</h1>
     <!--
       T-10：工具栏原先用 grid 三列（auto 1fr auto）把标题放在中间的弹性列里，
       左边「返回工单列表」文字长短一变，标题就跟着左右漂，和全站详情页
@@ -394,7 +395,7 @@ async function handleReplyUpload(event: Event) {
 .ticket-detail-shell {
   display: grid;
   grid-template-columns: minmax(17rem, 0.38fr) minmax(0, 1fr);
-  gap: var(--td-comp-margin-m);
+  gap: 0;
   min-height: 35rem;
 }
 
@@ -430,6 +431,8 @@ async function handleReplyUpload(event: Event) {
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
+  // 桌面双栏用一条竖线分隔工单信息与对话区
+  border-left: thin solid var(--td-component-stroke);
 }
 
 .mobile-ticket-tabs,
@@ -685,6 +688,10 @@ async function handleReplyUpload(event: Event) {
   .ticket-detail-shell {
     grid-template-columns: 1fr;
     min-height: 0;
+  }
+
+  .ticket-conversation-card {
+    border-left: 0;
   }
 
   .ticket-meta-card {

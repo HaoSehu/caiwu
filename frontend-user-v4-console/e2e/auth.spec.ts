@@ -83,9 +83,11 @@ test('登录壳层为纯浅色：无暗色残留、无玻璃拟态与发光装�
   });
 
   expect(measured.themeMode).not.toBe('dark');
-  // 卡片与壳层必须是实色底（不允许 rgba 半透明玻璃）
-  expect(measured.cardBackground).not.toMatch(/rgba\([^)]*,\s*(0?\.\d+|0)\)/);
+  // 壳层必须是实色底（不允许 rgba 半透明玻璃）。
+  // 卡片自平面化改造后是 transparent —— 那正是「不另起一张浮卡」的预期形态：
+  // 卡片不使用半透明背景，也不使用任何 backdrop-filter。
   expect(measured.shellBackground).not.toMatch(/rgba\([^)]*,\s*(0?\.\d+|0)\)/);
+  expect(measured.cardBackground === 'rgba(0, 0, 0, 0)' || measured.cardBackground === 'transparent').toBe(true);
   expect(measured.cardBackdropFilter === 'none' || measured.cardBackdropFilter === '').toBe(true);
   expect(measured.decorativeNodes).toBe(0);
   expect(measured.blurNodes).toBe(0);

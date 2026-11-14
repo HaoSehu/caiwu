@@ -1,5 +1,6 @@
 <template>
   <section class="payment-detail-page">
+    <h1 class="sr-only">支付详情</h1>
     <!-- 面包屑导航 -->
     <t-breadcrumb class="payment-breadcrumb">
       <!-- O-23：用组件自带的 to 而不是 @click，这样渲染成可聚焦的 <a>。 -->
@@ -7,17 +8,6 @@
       <t-breadcrumb-item to="/client/payments">充值记录</t-breadcrumb-item>
       <t-breadcrumb-item>充值详情</t-breadcrumb-item>
     </t-breadcrumb>
-
-    <!-- 操作栏 -->
-    <div class="detail-toolbar">
-      <t-button variant="outline" @click="router.push('/client/payments')">返回列表</t-button>
-      <div class="detail-toolbar__actions">
-        <t-button variant="outline" :loading="loading" @click="loadPayment">
-          <template #icon><refresh-icon /></template>
-          刷新
-        </t-button>
-      </div>
-    </div>
 
     <data-state
       :loading="loading"
@@ -108,11 +98,10 @@
 import { INVOICE_STATUS_MAP, PAYMENT_STATUS_MAP } from '@caiwu/shared/statusConfig';
 import DataState from '@caiwu/shared/user-v3/components/DataState.vue';
 import StatusTag from '@caiwu/shared/user-v3/components/StatusTag.vue';
-import { RefreshIcon } from 'tdesign-icons-vue-next';
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import clientApi from '@/api/client';
+import financeApi from '@/api/domains/finance';
 import { resolveInvoiceTypeLabel } from '@/domains/finance/constants';
 import type { PaymentRecord } from '@/types/client';
 import { getErrorMessage } from '@/utils/error';
@@ -146,7 +135,7 @@ async function loadPayment() {
   loadError.value = false;
   loadErrorText.value = '';
   try {
-    const res = await clientApi.paymentDetail(id);
+    const res = await financeApi.paymentDetail(id);
     if (seq !== requestSeq) return;
     detail.value = res.data || null;
   } catch (error: unknown) {
@@ -184,18 +173,6 @@ watch(
   margin-bottom: 0;
 }
 
-.detail-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 0;
-
-  &__actions {
-    display: flex;
-    gap: var(--td-comp-margin-s);
-  }
-}
-
 // O-20 / W-19：末卡不再多出一截底边距，间距由根容器的 gap 统一给。
 .payment-detail-card,
 .payment-related-card {
@@ -230,14 +207,34 @@ watch(
 
 // O-22：与 order-detail 同款，断点对齐控制台的 @screen-mobile-max。
 @media (max-width: @screen-mobile-max) {
+  // 移动端键值对改「标签左、值右」的紧凑行，行间一条细线
   .detail-kv-grid {
     grid-template-columns: 1fr;
+    gap: 0;
   }
 
-  .detail-toolbar {
-    flex-direction: column;
+  .detail-kv-item {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
     gap: var(--td-comp-margin-s);
-    align-items: flex-start;
+    padding: var(--td-comp-paddingTB-s) 0;
+    border-bottom: thin solid var(--td-component-stroke);
+
+    &:last-child {
+      border-bottom: 0;
+    }
+
+    span {
+      flex: 0 0 auto;
+    }
+
+    strong {
+      flex: 1;
+      text-align: right;
+    }
   }
+
+  // 空态图标与说明的尺寸已由全局空态规范（src/style/index.less）统一，页面内不再重复覆盖
 }
 </style>

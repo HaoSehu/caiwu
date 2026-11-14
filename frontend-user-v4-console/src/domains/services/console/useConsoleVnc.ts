@@ -1,7 +1,7 @@
 import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { onUnmounted, ref } from 'vue';
 
-import clientApi from '@/api/client';
+import servicesApi from '@/api/domains/services';
 import type { ServiceVncCredentials } from '@/types/client';
 import { getErrorMessage } from '@/utils/error';
 
@@ -38,6 +38,8 @@ function isVncStatus(value: unknown): value is VncStatus {
 
 export function useConsoleVnc(options: UseConsoleVncOptions) {
   const { serviceId, vncLoading, activeTab } = options;
+  // SC-23：「新窗口打开」的独立进行中标志
+  const vncWindowLoading = ref(false);
 
   const vncUrl = ref('');
   const vncStatus = ref<VncStatus>('idle');
@@ -98,7 +100,7 @@ export function useConsoleVnc(options: UseConsoleVncOptions) {
   }
 
   async function requestVncUrl(): Promise<string> {
-    const res = await clientApi.serviceVnc(serviceId.value, { silentError: true });
+    const res = await servicesApi.serviceVnc(serviceId.value, { silentError: true });
     const url = String(res.data?.url || '').trim();
     if (!url) throw new Error('未获取到可用的 VNC 地址');
     return attachVncCredentialsToFragment(decorateVncUrl(url), res.data?.vnc_credentials);
@@ -149,7 +151,10 @@ export function useConsoleVnc(options: UseConsoleVncOptions) {
       popup.opener = null;
     }
 
-    vncLoading.value = true;
+    // SC-23：两个入口各自转圈。「连接 VNC」与「新窗口打开」是两条独立动作，
+    // 原先共用 vncLoading，点一个另一个也变灰转圈，用户会以为两个都在执行。
+    if (mode === 'window') vncWindowLoading.value = true;
+    else vncLoading.value = true;
     // 重连不预先销毁旧 iframe：先拿到新地址再整体替换。取地址失败时（网络抖动、后端 422）
     // 既有会话继续可用，不会被一次失败的重连无条件掐断。
     const previousStatus = vncStatus.value;
@@ -182,7 +187,8 @@ export function useConsoleVnc(options: UseConsoleVncOptions) {
       }
       MessagePlugin.error(getErrorMessage(error, '获取 VNC 地址失败'));
     } finally {
-      vncLoading.value = false;
+      if (mode === 'window') vncWindowLoading.value = false;
+      else vncLoading.value = false;
     }
   }
 
@@ -198,6 +204,7 @@ export function useConsoleVnc(options: UseConsoleVncOptions) {
     vncStatus,
     vncStatusMessage,
     handleOpenVnc,
+    vncWindowLoading,
     handleDisconnectVnc,
   };
 }

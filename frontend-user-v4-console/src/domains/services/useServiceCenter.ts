@@ -3,7 +3,7 @@ import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { computed, onActivated, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import clientApi from '@/api/client';
+import servicesApi from '@/api/domains/services';
 import type {
   CouponOption,
   RenewCouponBindingInfo,
@@ -278,7 +278,7 @@ export function useServiceCenter() {
   async function loadOverview() {
     overviewLoading.value = true;
     try {
-      const res = await clientApi.groupedOverview();
+      const res = await servicesApi.groupedOverview();
       overview.value = { ...createEmptyOverview(), ...(res.data || {}) };
       error.value = null;
     } catch (requestError: unknown) {
@@ -313,7 +313,7 @@ export function useServiceCenter() {
       }
       if (filters.catalog_type) params.catalog_type = filters.catalog_type;
 
-      const res = await clientApi.services(params);
+      const res = await servicesApi.services(params);
       if (requestSeq !== listRequestSeq) return;
       list.value = Array.isArray(res.data?.list) ? res.data.list : [];
       total.value = Number(res.data?.total || 0);
@@ -434,7 +434,7 @@ export function useServiceCenter() {
 
     renewPreviewLoading.value = true;
     try {
-      const res = await clientApi.serviceRenewPreview(serviceId, {
+      const res = await servicesApi.serviceRenewPreview(serviceId, {
         billing_cycle: renewForm.billing_cycle || undefined,
         user_coupon_id: renewForm.user_coupon_id || undefined,
       });
@@ -479,7 +479,7 @@ export function useServiceCenter() {
     if (!renewTarget.value?.id || !renewForm.billing_cycle) return;
     renewSubmitting.value = true;
     try {
-      const res = await clientApi.createRenewOrder(renewTarget.value.id, {
+      const res = await servicesApi.createRenewOrder(renewTarget.value.id, {
         billing_cycle: renewForm.billing_cycle,
         user_coupon_id: renewForm.user_coupon_id || undefined,
       });
@@ -506,7 +506,7 @@ export function useServiceCenter() {
     if (!remarkTarget.value?.id) return;
     remarkSubmitting.value = true;
     try {
-      const res = await clientApi.updateServiceRemark(remarkTarget.value.id, { remark: remarkForm.remark });
+      const res = await servicesApi.updateServiceRemark(remarkTarget.value.id, { remark: remarkForm.remark });
       const updatedItem = res.data || ({} as ServiceInstance);
       const index = list.value.findIndex((item) => Number(item?.id || 0) === Number(remarkTarget.value?.id || 0));
       if (index >= 0) {

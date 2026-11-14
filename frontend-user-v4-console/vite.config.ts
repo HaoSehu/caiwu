@@ -520,7 +520,10 @@ export default ({ mode }: ConfigEnv): UserConfig => {
     },
     optimizeDeps: {
       noDiscovery: true,
-      include: ['vue', 'vue-router', 'pinia', 'axios', 'tdesign-icons-vue-next', 'nprogress'],
+      // PB-05：不要预打包 tdesign-icons-vue-next 的 barrel —— 它是 1.3 万条图标的全量导出，
+      // 预打包产物 13.5 MB，而运行时只用到 40 余个具名图标（各页面显式 import，Vite 会按需
+      // 预打包被引用的子模块）。vue-i18n 早已不在本工程依赖里，同样不再列入。
+      include: ['vue', 'vue-router', 'pinia', 'axios', 'nprogress'],
     },
   };
 };

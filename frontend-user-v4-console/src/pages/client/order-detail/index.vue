@@ -1,5 +1,6 @@
 <template>
   <section class="order-detail-page">
+    <h1 class="sr-only">订单详情</h1>
     <!-- 面包屑导航 -->
     <t-breadcrumb class="order-breadcrumb">
       <!-- O-23：用组件自带的 to 而不是 @click。@click 版渲染成 <span>，键盘不可聚焦、
@@ -9,14 +10,30 @@
       <t-breadcrumb-item>订单详情</t-breadcrumb-item>
     </t-breadcrumb>
 
-    <!-- 操作栏 -->
-    <div class="detail-toolbar">
-      <t-button variant="outline" @click="router.push('/client/orders')">返回列表</t-button>
+    <!--
+      返回入口必须与加载结果无关：原先只在 DataState 的 #empty-action 插槽里，
+      而那个插槽只有「空态」才渲染 —— 数据正常加载后详情页反而没有任何返回列表的按钮，
+      用户只能靠面包屑或浏览器后退（面包屑在移动端还会被隐藏）。
+    -->
+    <div class="detail-back">
+      <t-button variant="text" size="small" @click="router.push('/client/orders')">
+        <template #icon><chevron-left-icon /></template>
+        返回订单列表
+      </t-button>
+    </div>
+
+    <!-- 操作栏：无可执行动作时不渲染，否则移动端只留一条空的分隔线 -->
+    <div
+      v-if="
+        detail &&
+        (canPayOrderRow(detail) ||
+          isPayWindowClosedOrderRow(detail) ||
+          isPayUnavailableOrderRow(detail) ||
+          Number(detail.status) === 0)
+      "
+      class="detail-toolbar"
+    >
       <div class="detail-toolbar__actions">
-        <t-button variant="outline" :loading="loading" @click="loadDetail(orderId)">
-          <template #icon><refresh-icon /></template>
-          刷新
-        </t-button>
         <t-button
           v-if="detail && canPayOrderRow(detail)"
           theme="primary"
@@ -197,7 +214,9 @@
       </template>
 
       <template #empty-action>
-        <t-button variant="outline" @click="router.push('/client/orders')">返回订单列表</t-button>
+        <!-- 空态下（订单不存在/无权限）顶部返回按钮仍在，这里给一个更直接的动作入口，
+             文案区别于顶部按钮，避免测试与读屏出现两个同名按钮 -->
+        <t-button variant="outline" @click="router.push('/client/orders')">回到订单记录</t-button>
       </template>
     </data-state>
   </section>
@@ -206,7 +225,7 @@
 import { INVOICE_STATUS_MAP, ORDER_STATUS_MAP } from '@caiwu/shared/statusConfig';
 import DataState from '@caiwu/shared/user-v3/components/DataState.vue';
 import StatusTag from '@caiwu/shared/user-v3/components/StatusTag.vue';
-import { RefreshIcon } from 'tdesign-icons-vue-next';
+import { ChevronLeftIcon } from 'tdesign-icons-vue-next';
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
@@ -345,6 +364,17 @@ watch(
   margin-bottom: 0;
 }
 
+.detail-back {
+  display: flex;
+  justify-content: flex-start;
+  margin-bottom: calc(-1 * var(--td-comp-margin-s));
+
+  // 面包屑只在桌面显示，移动端靠这一个返回入口
+  :deep(.t-button) {
+    padding-left: 0;
+  }
+}
+
 .detail-toolbar {
   display: flex;
   justify-content: space-between;
@@ -373,9 +403,10 @@ watch(
   align-items: baseline;
   gap: var(--td-comp-margin-s);
   padding: var(--td-comp-paddingTB-l) var(--td-comp-paddingLR-xl);
-  background: var(--td-bg-color-secondarycontainer);
-  border: thin solid var(--td-component-border);
-  border-radius: var(--td-radius-medium);
+  background: transparent;
+  border: 0;
+  border-bottom: thin solid var(--td-component-stroke);
+  border-radius: 0;
 
   &__label {
     color: var(--td-text-color-secondary);
@@ -400,7 +431,7 @@ watch(
   // 上方卡片正文左基线 = 卡片 1px 边框 + 24px 内边距，区块要对齐同一条左基线，差 4px 肉眼可见
   padding: var(--td-comp-margin-l) var(--td-comp-paddingLR-xl);
   background: var(--td-bg-color-container);
-  border: thin solid var(--td-component-border);
+  border: thin solid var(--td-component-stroke);
   border-radius: var(--td-radius-large);
   box-shadow: var(--td-shadow-1);
 
@@ -575,14 +606,43 @@ watch(
 // O-22：详情页原先用 @screen-xs-rem（40rem），40rem 到 @screen-mobile-max 之间
 // 仍排桌面版，与控制台其余页面的移动断点不一致。
 @media (max-width: @screen-mobile-max) {
+  // 移动端键值对改「标签左、值右」的紧凑行，行间一条细线
   .detail-kv-grid {
     grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .detail-kv-item {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--td-comp-margin-s);
+    padding: var(--td-comp-paddingTB-s) 0;
+    border-bottom: thin solid var(--td-component-stroke);
+
+    &:last-child {
+      border-bottom: 0;
+    }
+
+    span {
+      flex: 0 0 auto;
+    }
+
+    strong {
+      flex: 1;
+      text-align: right;
+    }
   }
 
   .detail-toolbar {
-    flex-direction: column;
-    gap: var(--td-comp-margin-s);
-    align-items: flex-start;
+    justify-content: flex-end;
+    padding-bottom: var(--td-comp-margin-s);
+    border-bottom: thin solid var(--td-component-stroke);
+  }
+
+  .detail-toolbar__actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 
   .snapshot-line-item {

@@ -72,7 +72,11 @@ function calcHeight() {
   const contentPadding = readTokenPx('--td-comp-paddingTB-xxl', 24) * 2;
   const footerDom = document.querySelector('.t-layout__footer');
   const footerHeight = showFooter && footerDom ? getOuterHeight(footerDom) : 0;
-  const top = headerHeight + navHeight + breadcrumbHeight + contentPadding + footerHeight + 2;
+  // L-28：+2 是亚像素取整补偿。各段高度经 getBoundingClientRect / parseFloat 后可能是小数，
+  // 逐项相加再 floor 会在某些缩放比下比真实可用高度少 1–2px，iframe 底部露出一条缝。
+  // 命名为常量，避免后续有人当成笔误删掉。
+  const SUBPIXEL_ROUNDING_SLACK = 2;
+  const top = headerHeight + navHeight + breadcrumbHeight + contentPadding + footerHeight + SUBPIXEL_ROUNDING_SLACK;
   heightRef.value = window.innerHeight - top;
   iframe.style.height = `${document.documentElement.clientHeight - top}px`;
 }

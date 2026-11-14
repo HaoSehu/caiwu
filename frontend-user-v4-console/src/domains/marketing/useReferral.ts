@@ -8,7 +8,7 @@ import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { computed, onActivated, onMounted, reactive, ref } from 'vue';
 
 import { clientAuthApi } from '@/api/auth';
-import clientApi from '@/api/client';
+import marketingApi from '@/api/domains/marketing';
 import { useUserStore } from '@/store';
 import type {
   ClientAlipayAccount,
@@ -167,7 +167,7 @@ export function useReferral() {
   async function loadRewardsPage(page = 1) {
     const requestSeq = ++rewardsRequestSeq;
     try {
-      const res = await clientApi.referralRewards({ page, page_size: REFERRAL_PAGE_SIZE });
+      const res = await marketingApi.referralRewards({ page, page_size: REFERRAL_PAGE_SIZE });
       if (requestSeq !== rewardsRequestSeq) return;
       rewards.value = resolveList(res.data?.list);
       rewardsPagination.page = page;
@@ -181,7 +181,7 @@ export function useReferral() {
   async function loadAccountLogsPage(page = 1) {
     const requestSeq = ++accountLogsRequestSeq;
     try {
-      const res = await clientApi.referralAccountLogs({ page, page_size: REFERRAL_PAGE_SIZE });
+      const res = await marketingApi.referralAccountLogs({ page, page_size: REFERRAL_PAGE_SIZE });
       if (requestSeq !== accountLogsRequestSeq) return;
       accountLogs.value = resolveList(res.data?.list);
       accountLogsPagination.page = page;
@@ -195,7 +195,7 @@ export function useReferral() {
   async function loadWithdrawalsPage(page = 1) {
     const requestSeq = ++withdrawalsRequestSeq;
     try {
-      const res = await clientApi.referralWithdrawals({ page, page_size: REFERRAL_PAGE_SIZE });
+      const res = await marketingApi.referralWithdrawals({ page, page_size: REFERRAL_PAGE_SIZE });
       if (requestSeq !== withdrawalsRequestSeq) return;
       withdrawals.value = resolveList(res.data?.list);
       withdrawalsPagination.page = page;
@@ -209,7 +209,7 @@ export function useReferral() {
   async function loadDirectReferralsPage(page = 1) {
     const requestSeq = ++directReferralsRequestSeq;
     try {
-      const res = await clientApi.referralDirectReferrals({ page, page_size: REFERRAL_PAGE_SIZE });
+      const res = await marketingApi.referralDirectReferrals({ page, page_size: REFERRAL_PAGE_SIZE });
       if (requestSeq !== directReferralsRequestSeq) return;
       directReferrals.value = resolveList(res.data?.list);
       directReferralsPagination.page = page;
@@ -225,7 +225,7 @@ export function useReferral() {
     loadError.value = false;
     try {
       await Promise.all([
-        clientApi.referralOverview().then((res) => Object.assign(overview, res.data || {})),
+        marketingApi.referralOverview().then((res) => Object.assign(overview, res.data || {})),
         loadRewardsPage(1),
         loadAccountLogsPage(1),
         loadWithdrawalsPage(1),
@@ -285,10 +285,42 @@ export function useReferral() {
     bindDialogVisible.value = true;
   }
 
+  /**
+   * P-15：绑定提现账户的前端校验，逐条对齐后端 UpdateAlipayAccountRequest：
+   * real_name required|max:80、account 必须匹配 ^1[3-9]\d{9}$、code size:6、password min:6。
+   * 目的是把「填完四项才发现 422」提前到提交前，口径必须与后端一致，不能另立标准。
+   */
+  function validateBindForm(): string {
+    const realName = bindForm.real_name.trim();
+    const account = bindForm.account.trim();
+    const code = bindForm.code.trim();
+    const password = bindForm.password;
+
+    if (!realName) return '请输入支付宝实名姓名';
+    if (realName.length > 80) return '真实姓名不能超过 80 个字符';
+    if (!/^1[3-9]\d{9}$/.test(account)) return '请输入正确的 11 位支付宝绑定手机号';
+    if (!/^\d{6}$/.test(code)) return '请输入 6 位短信验证码';
+    if (password.length < 6) return '请输入登录密码（至少 6 位）';
+    return '';
+  }
+
   async function submitBindAlipay() {
+    if (bindSubmitting.value) return;
+
+    const invalidMessage = validateBindForm();
+    if (invalidMessage) {
+      MessagePlugin.warning(invalidMessage);
+      return;
+    }
+
     bindSubmitting.value = true;
     try {
-      const response = await clientAuthApi.updateAlipayAccount({ ...bindForm });
+      const response = await clientAuthApi.updateAlipayAccount({
+        real_name: bindForm.real_name.trim(),
+        account: bindForm.account.trim(),
+        code: bindForm.code.trim(),
+        password: bindForm.password,
+      });
       Object.assign(alipayAccount, response.data || {});
       alipayAccount.is_bound = Boolean(response.data?.is_bound && response.data?.account);
       bindDialogVisible.value = false;
@@ -324,7 +356,7 @@ export function useReferral() {
 
     withdrawSubmitting.value = true;
     try {
-      await clientApi.applyWithdrawal({
+      await marketingApi.applyWithdrawal({
         amount: withdrawForm.amount,
         method: 'alipay',
         account_name: alipayAccount.real_name,

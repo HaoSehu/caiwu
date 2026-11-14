@@ -99,6 +99,11 @@ export function normalizeConsoleDetail(payload: ConsoleDetailPatch = {}): Consol
     traffic: { ...base.traffic, ...(payload.traffic || {}) },
     connection: { ...base.connection, ...(payload.connection || {}) },
     actions: { ...base.actions, ...(payload.actions || {}) },
+    // 后端下发的屏与动作集：保留原始数组，缺失时为空（由调用方回落本地常量）
+    visible_screens: Array.isArray(payload.visible_screens) ? (payload.visible_screens as string[]) : [],
+    console_available: payload.console_available !== false,
+    console_unavailable_reason: String(payload.console_unavailable_reason || ''),
+    action_keys: Array.isArray(payload.action_keys) ? (payload.action_keys as string[]) : [],
     specs: Array.isArray(payload.specs) ? (payload.specs as ServiceSpecItem[]) : [],
   };
 }

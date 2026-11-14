@@ -11,7 +11,7 @@ import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { computed, onActivated, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import clientApi from '@/api/client';
+import supportApi from '@/api/domains/support';
 import type {
   TicketAttachment,
   TicketImageUploadPayload,
@@ -202,7 +202,7 @@ export function useTicketList() {
     loading.value = true;
     loadError.value = false;
     try {
-      const res = await clientApi.tickets({
+      const res = await supportApi.tickets({
         page: filters.page,
         page_size: filters.page_size,
         keyword: filters.keyword || undefined,
@@ -227,7 +227,7 @@ export function useTicketList() {
   async function loadServiceOptions() {
     serviceLoading.value = true;
     try {
-      const res = await clientApi.ticketServiceOptions({ limit: 50 });
+      const res = await supportApi.ticketServiceOptions({ limit: 50 });
       serviceOptions.value = Array.isArray(res.data) ? res.data : [];
     } catch (error: unknown) {
       MessagePlugin.error(getErrorMessage(error, '服务选项加载失败'));
@@ -279,7 +279,7 @@ export function useTicketList() {
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await clientApi.uploadTicketImage(formData);
+      const res = await supportApi.uploadTicketImage(formData);
       const payload = res.data;
       uploadFiles.value = [...uploadFiles.value, payload].slice(0, MAX_IMAGES);
       if (!silent) MessagePlugin.success('图片已上传');
@@ -314,7 +314,7 @@ export function useTicketList() {
 
     creating.value = true;
     try {
-      await clientApi.createTicket({
+      await supportApi.createTicket({
         department: createForm.department,
         subject: createForm.subject,
         content: createForm.content,
@@ -432,7 +432,7 @@ export function useTicketDetail() {
     loading.value = true;
     detailLoadError.value = '';
     try {
-      const res = await clientApi.ticketDetail(ticketId.value);
+      const res = await supportApi.ticketDetail(ticketId.value);
       if (seq !== detailRequestSeq) return;
       detail.value = res.data || null;
       if (!detail.value) {
@@ -461,7 +461,7 @@ export function useTicketDetail() {
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await clientApi.uploadTicketImage(formData);
+      const res = await supportApi.uploadTicketImage(formData);
       replyAttachments.value = [...replyAttachments.value, res.data || {}].slice(0, MAX_IMAGES);
       if (!silent) MessagePlugin.success('图片已上传');
       return { ok: true };
@@ -496,7 +496,7 @@ export function useTicketDetail() {
 
     replying.value = true;
     try {
-      await clientApi.replyTicket(ticketId.value, {
+      await supportApi.replyTicket(ticketId.value, {
         content: replyContent.value,
         attachments: replyAttachments.value.map((item) => item.path).filter(Boolean),
       });
@@ -518,7 +518,7 @@ export function useTicketDetail() {
     if (recallingIds.value.includes(replyId)) return false;
     recallingIds.value = [...recallingIds.value, replyId];
     try {
-      await clientApi.recallTicketReply(ticketId.value, reply.id);
+      await supportApi.recallTicketReply(ticketId.value, reply.id);
       MessagePlugin.success('消息已撤回');
       await loadDetail();
       return true;
@@ -542,7 +542,7 @@ export function useTicketDetail() {
         dialog.setConfirmLoading(true);
         closing.value = true;
         try {
-          await clientApi.closeTicket(ticketId.value);
+          await supportApi.closeTicket(ticketId.value);
           MessagePlugin.success('工单已关闭');
           await loadDetail();
           dialog.hide();

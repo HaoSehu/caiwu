@@ -1,5 +1,6 @@
 <template>
   <section class="invoice-detail-page">
+    <h1 class="sr-only">账单详情</h1>
     <!-- 面包屑导航 -->
     <t-breadcrumb class="invoice-breadcrumb">
       <!-- O-23：用组件自带的 to 而不是 @click，这样渲染成可聚焦的 <a>。 -->
@@ -8,27 +9,19 @@
       <t-breadcrumb-item>账单详情</t-breadcrumb-item>
     </t-breadcrumb>
 
-    <!-- 操作栏 -->
-    <div class="detail-toolbar">
-      <t-button variant="outline" @click="router.push('/client/invoices')">返回列表</t-button>
+    <!--
+      操作栏三态：可支付 →「去支付」；待支付但窗口已关闭 → 等宽提示；
+      其它状态（已支付/已取消/已退款）→ 必须给出该状态为何不能支付的说明。
+      不能只是把整块藏掉——按钮凭空消失会让用户不知道为何不能付、下一步该做什么
+      （与订单详情页 detail-toolbar 的三态同构）。
+    -->
+    <div v-if="detail" class="detail-toolbar">
       <div class="detail-toolbar__actions">
-        <t-button variant="outline" :loading="loading" @click="loadInvoice">
-          <template #icon><refresh-icon /></template>
-          刷新
-        </t-button>
-        <t-button
-          v-if="detail && isPayable(detail)"
-          theme="primary"
-          @click="router.push(`/client/invoices/${detail.id}/pay`)"
-        >
+        <t-button v-if="isPayable(detail)" theme="primary" @click="router.push(`/client/invoices/${detail.id}/pay`)">
           去支付
         </t-button>
-        <!-- 三态齐全：可支付 / 窗口已关闭 / 状态本身不支持支付（已支付、已取消、已退款）。
-             原先只有前两态，status !== 0 时操作区什么都不显示，用户看不出「为什么没有去支付」。 -->
-        <span v-else-if="detail && isPayWindowClosed(detail)" class="invoice-window-closed">支付窗口已关闭</span>
-        <span v-else-if="detail" class="invoice-window-closed">{{
-          resolveNonPayableInvoiceMessage(Number(detail.status))
-        }}</span>
+        <span v-else-if="payWindowClosed" class="invoice-window-closed">支付窗口已关闭</span>
+        <span v-else class="invoice-window-closed">{{ resolveNonPayableInvoiceMessage(Number(detail.status)) }}</span>
       </div>
     </div>
 
@@ -160,12 +153,11 @@
 import { INVOICE_STATUS_MAP, ORDER_STATUS_MAP, PAYMENT_STATUS_MAP } from '@caiwu/shared/statusConfig';
 import DataState from '@caiwu/shared/user-v3/components/DataState.vue';
 import StatusTag from '@caiwu/shared/user-v3/components/StatusTag.vue';
-import { RefreshIcon } from 'tdesign-icons-vue-next';
 import type { PrimaryTableCol } from 'tdesign-vue-next';
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import clientApi from '@/api/client';
+import financeApi from '@/api/domains/finance';
 import { resolveInvoiceTypeLabel } from '@/domains/finance/constants';
 import { isPayableInvoice, resolveNonPayableInvoiceMessage } from '@/domains/finance/useInvoices';
 import { formatBillingCycle } from '@/domains/finance/useRecords';
@@ -193,9 +185,11 @@ function isPayable(row: InvoiceRecord | null) {
   return row?.payment_security?.can_pay !== false;
 }
 
-function isPayWindowClosed(row: InvoiceRecord | null) {
-  return isPayableInvoice(row) && row?.payment_security?.can_pay === false;
-}
+// 待支付却拿不到支付会话凭证 = 支付窗口已关闭。按钮不能只是藏掉，
+// 必须显式说明原因，否则用户看到的是「待支付账单却没有支付入口」的死界面。
+const payWindowClosed = computed(
+  () => Boolean(detail.value) && isPayableInvoice(detail.value) && !isPayable(detail.value),
+);
 
 function billingCycleLabel(value?: string) {
   return formatBillingCycle(value);
@@ -242,7 +236,7 @@ async function loadInvoice() {
   loadError.value = false;
   loadErrorText.value = '';
   try {
-    const res = await clientApi.invoiceDetail(id);
+    const res = await financeApi.invoiceDetail(id);
     if (seq !== requestSeq) return;
     detail.value = res.data || null;
   } catch (error: unknown) {
@@ -278,14 +272,22 @@ watch(
 
 .detail-toolbar {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: center;
   margin-bottom: 0;
 
   &__actions {
     display: flex;
+    align-items: center;
     gap: var(--td-comp-margin-s);
   }
+}
+
+// 与账单列表页同一文案与同一灰阶（时效型阻塞不等于错误，不做红色告警）
+.invoice-window-closed {
+  color: var(--td-text-color-placeholder);
+  font: var(--td-font-body-small);
+  white-space: nowrap;
 }
 
 // I-03：紧凑金额摘要条（不是统计卡：单行、贴左、与页面同一基线）
@@ -298,9 +300,10 @@ watch(
   // 左右内边距取 24px 与下方卡片正文对齐：卡片正文左基线 = 卡片 1px 边框 + 24px 内边距 = 距页 25px，
   // 摘要条用 --td-comp-paddingLR-l（20px）+ 1px 边框会落在 21px，上下两块文字左边缘差 4px。
   padding: var(--td-comp-paddingTB-m) var(--td-comp-paddingLR-xl);
-  background: var(--td-bg-color-container);
-  border: thin solid var(--td-component-stroke);
-  border-radius: var(--td-radius-medium);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 
   &__main {
     display: flex;
@@ -404,20 +407,48 @@ watch(
 }
 
 @media (max-width: @screen-mobile-max) {
+  // 移动端键值对改「标签左、值右」的紧凑行，行间一条细线
   .detail-kv-grid {
     grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .detail-kv-item {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--td-comp-margin-s);
+    padding: var(--td-comp-paddingTB-s) 0;
+    border-bottom: thin solid var(--td-component-stroke);
+
+    &:last-child {
+      border-bottom: 0;
+    }
+
+    span {
+      flex: 0 0 auto;
+    }
+
+    strong {
+      flex: 1;
+      text-align: right;
+    }
   }
 
   .detail-toolbar {
-    flex-direction: column;
-    gap: var(--td-comp-margin-s);
-    align-items: flex-start;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--td-comp-margin-xs);
+    padding-bottom: var(--td-comp-margin-s);
+    border-bottom: thin solid var(--td-component-stroke);
   }
-}
 
-.invoice-window-closed {
-  color: var(--td-text-color-placeholder);
-  font: var(--td-font-body-small);
-  white-space: nowrap;
+  .detail-toolbar__actions {
+    flex: 1;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: var(--td-comp-margin-xs);
+  }
 }
 </style>

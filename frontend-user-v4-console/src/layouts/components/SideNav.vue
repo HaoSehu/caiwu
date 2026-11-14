@@ -35,7 +35,7 @@
             <span :class="brandLogoCls">
               <img
                 class="client-side-brand__logo"
-                :class="collapsed ? 'client-side-brand__logo--collapsed' : 'client-side-brand__logo--expanded'"
+                :style="brandLogoStyle"
                 :src="brandLogoSrc"
                 :alt="siteBranding.siteName"
                 loading="eager"
@@ -99,6 +99,12 @@ const { isMobile, isTablet } = useDeviceLayout();
 const collapsed = computed(() => (isMobile.value ? false : settingStore.isSidebarCompact));
 const menuAutoCollapsed = computed(() => settingStore.menuAutoCollapsed);
 const brandLogoSrc = computed(() => siteBranding.clientConsoleIcon || siteBranding.siteLogo);
+// 尺寸写在内联样式里：品牌图必须等比完整显示，一旦 scoped 样式因浏览器缓存旧 CSS 而失配，
+// object-fit 与宽高一起丢掉会让 1948px 宽的 SVG 按原始尺寸渲染，右侧「云」字与底部网址被裁掉。
+const brandLogoStyle = computed(() => {
+  const size = collapsed.value ? 'var(--td-comp-size-l)' : '112px';
+  return { width: size, height: 'var(--td-comp-size-l)', objectFit: 'contain' as const };
+});
 
 const active = computed(() => getActive());
 
@@ -288,10 +294,16 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   min-width: 0;
+  max-width: 100%;
+  // 品牌图宽高由下面两个修饰类固定；容器不再让图片溢出到菜单外，
+  // 窄屏/旧缓存样式下也只会等比缩小，不会裁掉「云」字或底部网址
   width: auto;
+  overflow: hidden;
 
   &__logo {
     display: block;
+    max-width: 100%;
+    max-height: 100%;
     object-fit: contain;
   }
 

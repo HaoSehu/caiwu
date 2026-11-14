@@ -147,8 +147,9 @@ const {
   h1 {
     margin: 0;
     color: var(--td-text-color-primary);
+    // N-13：字号与行高必须同一字阶（原 font 取 title-large、行高取 headline-medium，
+    // 把行距撑到约 2 倍）。--td-font-title-large 已自带配套行高，不再覆写。
     font: var(--td-font-title-large);
-    line-height: var(--td-line-height-headline-medium);
   }
 }
 
@@ -159,8 +160,10 @@ const {
   margin-top: var(--td-comp-margin-m);
   padding: var(--td-comp-paddingTB-s) var(--td-comp-paddingLR-m);
   color: var(--td-text-color-secondary);
+  // N-14：底色与描边不混用两个品牌色档（brand-1 底 + brand-2 描边两档极近、看不出边界），
+  // 统一为「brand-light 底 + 通用 component-stroke 描边」，与全站其它信息条一致。
   background: var(--td-brand-color-light);
-  border: thin solid var(--td-brand-color-focus);
+  border: thin solid var(--td-component-stroke);
   border-radius: var(--td-radius-medium);
   font: var(--td-font-body-small);
 }
@@ -271,8 +274,9 @@ const {
 
 .toc-row {
   width: 100%;
-  // 原纵向内边距偏小、行高约 28 未达触控基线，改为等比放大
-  min-height: var(--td-comp-size-l);
+  // C-07：目录行是可点元素，命中高度必须到 44（--td-comp-size-xxl=48），
+  // 原 min-height 用 comp-size-l（32）仍低于触控基线。
+  min-height: var(--td-comp-size-xxl);
   padding: var(--td-comp-paddingTB-s) 0;
   color: var(--td-text-color-secondary);
   background: transparent;

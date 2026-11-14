@@ -1,6 +1,6 @@
 import 'nprogress/nprogress.css';
 
-import { toUserMessage } from '@caiwu/shared/runtime';
+import { toUserMessage } from '@caiwu/shared/runtime/http/userMessage';
 import NProgress from 'nprogress';
 import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 

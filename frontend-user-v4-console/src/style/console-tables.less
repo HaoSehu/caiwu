@@ -54,7 +54,9 @@
 #app .client-tickets .ticket-table-shell th {
   color: var(--td-text-color-secondary);
   font: var(--td-font-body-small);
-  font-weight: 400;
+  // O-12：表头字重与 theme.css 的 #app .t-table th（600）保持一致。
+  // 原先这里写 400，导致列表页表头细、详情页内嵌表格表头粗，同站两种字重。
+  font-weight: 600;
 }
 
 #app .record-page .record-table td,

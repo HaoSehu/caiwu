@@ -2,7 +2,7 @@ import { DialogPlugin } from 'tdesign-vue-next/es/dialog/plugin';
 import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { computed, reactive, ref } from 'vue';
 
-import clientApi from '@/api/client';
+import servicesApi from '@/api/domains/services';
 import type { ConsoleSelectOption, SecurityGroupRecord, SecurityRuleRecord } from '@/types/client';
 import { getErrorMessage } from '@/utils/error';
 
@@ -120,7 +120,7 @@ export function useConsoleSecurity(options: UseConsoleSecurityOptions) {
     const requestSeq = ++securityGroupsRequestSeq;
     securityState.loading = true;
     try {
-      const res = await clientApi.serviceSecurityGroups(serviceId.value, fresh ? { fresh: true } : undefined);
+      const res = await servicesApi.serviceSecurityGroups(serviceId.value, fresh ? { fresh: true } : undefined);
       if (requestSeq !== securityGroupsRequestSeq) return false;
       const payload = res.data || {};
       securityState.supported = payload.supported !== false;
@@ -153,7 +153,7 @@ export function useConsoleSecurity(options: UseConsoleSecurityOptions) {
     const requestSeq = ++securityRulesRequestSeq;
     securityState.rulesLoading = true;
     try {
-      const res = await clientApi.serviceSecurityGroupRules(serviceId.value, groupId);
+      const res = await servicesApi.serviceSecurityGroupRules(serviceId.value, groupId);
       if (requestSeq !== securityRulesRequestSeq) return;
       securityState.rules = Array.isArray(res.data?.list) ? res.data.list : [];
     } catch (error: unknown) {
@@ -207,7 +207,7 @@ export function useConsoleSecurity(options: UseConsoleSecurityOptions) {
     }
     securityState.submitting = true;
     try {
-      const res = await clientApi.createSecurityGroup(serviceId.value, {
+      const res = await servicesApi.createSecurityGroup(serviceId.value, {
         name: groupForm.name.trim(),
         description: groupForm.description.trim(),
       });
@@ -257,7 +257,7 @@ export function useConsoleSecurity(options: UseConsoleSecurityOptions) {
     if (!confirmed) return;
     securityState.submitting = true;
     try {
-      const res = await clientApi.applySecurityGroup(serviceId.value, group.id);
+      const res = await servicesApi.applySecurityGroup(serviceId.value, group.id);
       MessagePlugin.success(resolveActionMessage(res.data, '安全组已应用'));
       await loadSecurityGroups();
     } catch (error: unknown) {
@@ -279,7 +279,7 @@ export function useConsoleSecurity(options: UseConsoleSecurityOptions) {
         dialog.setConfirmLoading(true);
         securityState.submitting = true;
         try {
-          const res = await clientApi.deleteSecurityGroup(serviceId.value, group.id);
+          const res = await servicesApi.deleteSecurityGroup(serviceId.value, group.id);
           MessagePlugin.success(resolveActionMessage(res.data, '安全组已删除'));
           await loadSecurityGroups();
           dialog.hide();
@@ -314,7 +314,7 @@ export function useConsoleSecurity(options: UseConsoleSecurityOptions) {
     securityState.submitting = true;
     try {
       const portValue = isNoPortProtocol ? ruleForm.port.trim() || '1-65535' : ruleForm.port.trim();
-      const res = await clientApi.createSecurityRule(serviceId.value, activeSecurityGroupId.value, {
+      const res = await servicesApi.createSecurityRule(serviceId.value, activeSecurityGroupId.value, {
         direction: ruleForm.direction,
         protocol: ruleForm.protocol,
         port: portValue,
@@ -343,7 +343,7 @@ export function useConsoleSecurity(options: UseConsoleSecurityOptions) {
         dialog.setConfirmLoading(true);
         securityState.submitting = true;
         try {
-          const res = await clientApi.deleteSecurityRule(serviceId.value, activeSecurityGroupId.value, rule.id);
+          const res = await servicesApi.deleteSecurityRule(serviceId.value, activeSecurityGroupId.value, rule.id);
           MessagePlugin.success(resolveActionMessage(res.data, '安全组规则已删除'));
           await loadSecurityGroupRules(activeSecurityGroupId.value);
           dialog.hide();

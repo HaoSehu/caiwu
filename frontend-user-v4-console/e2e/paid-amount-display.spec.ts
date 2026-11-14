@@ -92,7 +92,7 @@ const INVOICE_ROW = {
   },
 };
 
-/** 账单详情走 v2 嵌套结构（basic / financial / display），与 src/api/client.ts 的 normalizeV2InvoiceDetail 对齐。 */
+/** 账单详情走 v2 嵌套结构（basic / financial / display），与 src/api/domains/finance.ts 的 normalizeV2InvoiceDetail 对齐。 */
 function invoiceDetailPayload() {
   return envelope({
     invoice: {

@@ -45,7 +45,7 @@ function openProducts() {
   flex-direction: column;
   gap: var(--td-comp-margin-m);
   align-items: center;
-  padding: var(--td-comp-paddingTB-xl) var(--td-comp-paddingLR-xl);
+  // O-18：内边距只由全局 .t-card__body（TB/PR-xl，≤991px 12px）提供，这里不再叠一层
   text-align: center;
 
   h1 {
@@ -78,7 +78,6 @@ function openProducts() {
 
   .order-create-state {
     align-items: stretch;
-    padding: var(--td-comp-paddingTB-l) var(--td-comp-paddingLR-m);
     text-align: left;
   }
 

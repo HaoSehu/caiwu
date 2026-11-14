@@ -5,7 +5,8 @@
  */
 import { onActivated, onDeactivated, onUnmounted, ref } from 'vue';
 
-import clientApi from '@/api/client';
+import accountApi from '@/api/domains/account';
+import financeApi from '@/api/domains/finance';
 import type { BalanceLog, ContentArticleRecord, InvoiceRecord } from '@/types/client';
 
 export function resolvePagedList<T>(payload: { list?: T[] } | T[] | null | undefined): T[] {
@@ -170,7 +171,7 @@ export function useDashboardSecondary(fetchUnreadCount: (silent?: boolean) => Pr
           // 不传 tab：这张图是「近 7 天每日消费」，按 change_amount < 0 聚合。
           // tab=balance 只含充值/调整类事件，会把账单支付扣款（invoice_payment）
           // 整个排除，导致消费金额常年少报。
-          (params) => clientApi.financeLedger({ ...last7DaysRange(), ...params }),
+          (params) => financeApi.financeLedger({ ...last7DaysRange(), ...params }),
           {},
           10,
           'balance-daily',
@@ -199,7 +200,7 @@ export function useDashboardSecondary(fetchUnreadCount: (silent?: boolean) => Pr
       tasks.push(
         fetchAllPagedList<InvoiceRecord>(
           (params) =>
-            clientApi.invoices({
+            financeApi.invoices({
               status: 1,
               start_date: `${currentYear}-01-01`,
               end_date: `${currentYear}-12-31`,
@@ -233,7 +234,7 @@ export function useDashboardSecondary(fetchUnreadCount: (silent?: boolean) => Pr
     secondaryRequested = true;
     try {
       const [helpRes, _unreadRes] = await Promise.allSettled([
-        clientApi.helpArticles({ page: 1, page_size: 10 }),
+        accountApi.helpArticles({ page: 1, page_size: 10 }),
         fetchUnreadCount(true),
       ]);
 

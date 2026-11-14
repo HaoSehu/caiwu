@@ -8,7 +8,7 @@
         <t-card class="account-card dashboard-card" :bordered="false">
           <img
             class="account-card__decor"
-            src="/img/illustrations/decor/cloud-hero.webp"
+            src="/img/illustrations/decor/cloud-network.webp"
             alt=""
             aria-hidden="true"
             width="220"
@@ -28,7 +28,7 @@
             </div>
           </div>
           <div v-else class="account-card__user">
-            <t-avatar size="large">{{ avatarText }}</t-avatar>
+            <user-circle-filled-icon class="account-card__icon" aria-hidden="true" />
             <div class="account-card__main">
               <h2>{{ greetingText }}，{{ displayName }}</h2>
               <p>{{ todayDateText }}</p>
@@ -44,16 +44,6 @@
                 }}</t-tag>
               </div>
             </div>
-          </div>
-          <div class="account-card__actions">
-            <t-button theme="primary" @click="router.push('/client/recharge')">
-              <template #icon><wallet-icon /></template>
-              在线充值
-            </t-button>
-            <t-button variant="outline" @click="router.push('/client/payments')">
-              <template #icon><file-icon /></template>
-              充值记录
-            </t-button>
           </div>
         </t-card>
 
@@ -81,8 +71,8 @@
           :aria-label="`${item.label}：${item.value}，${item.note}`"
         >
           <div class="metric-card__head">
-            <span class="metric-card__icon">
-              <img :src="item.icon" alt="" width="30" height="30" loading="lazy" decoding="async" />
+            <span class="metric-card__icon" :class="item.tone">
+              <component :is="item.icon" />
             </span>
             <div class="metric-card__label">{{ item.label }}</div>
           </div>
@@ -104,10 +94,12 @@
             账务接口失败而优惠券成功时，余额/充值/消费三张卡会把 0.00 当成真实数据渲染出来。
           -->
           <template v-else>
-            <div class="metric-card__value" :class="{ 'is-warning': item.warning }">
-              {{ item.failed ? '--' : item.value }}
+            <div class="metric-card__result">
+              <div class="metric-card__value" :class="{ 'is-warning': item.warning }">
+                {{ item.failed ? '--' : item.value }}
+              </div>
+              <div class="metric-card__note">{{ item.failed ? '加载失败' : item.note }}</div>
             </div>
-            <div class="metric-card__note">{{ item.failed ? '加载失败' : item.note }}</div>
           </template>
         </t-card>
       </div>
@@ -157,17 +149,8 @@
                 class="product-tile"
                 :to="`/client/services?catalog_type=${item.key}`"
               >
-                <span class="product-tile__icon" :class="[item.tone, { 'has-image': item.image }]">
-                  <img
-                    v-if="item.image"
-                    :src="item.image"
-                    alt=""
-                    width="30"
-                    height="30"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                  <component :is="item.icon" v-else />
+                <span class="product-tile__icon" :class="item.tone">
+                  <component :is="item.icon" />
                 </span>
                 <span class="product-tile__content">
                   <strong>{{ item.title }}</strong>
@@ -189,9 +172,15 @@
                 </div>
               </template>
 
-              <t-loading :loading="!invoicesLoaded" text="加载中…">
-                <!-- D-08：失败态统一交给 t-empty（原先自绘 .chart-load-failed 与页内 4 处 t-empty 并存，
-                     同一个页面两种「没数据」的语言）。 -->
+              <!--
+                D-08：加载态与页面其它区块统一为骨架（此前这里是 t-loading 蒙层，
+                同一页出现「骨架 / 蒙层」两种等待语言）；失败态统一交给 t-empty。
+              -->
+              <div v-if="!invoicesLoaded" class="chart-skeleton" aria-busy="true" aria-label="图表加载中">
+                <t-skeleton animation="gradient" :row-col="CHART_SKELETON_ROWS" />
+              </div>
+              <template v-else>
+                <!-- 失败态统一交给 t-empty（原先自绘 .chart-load-failed 与页内 4 处 t-empty 并存） -->
                 <t-empty v-if="invoicesLoadFailed" size="small" type="fail" description="图表数据加载失败">
                   <template #action>
                     <t-button
@@ -232,7 +221,7 @@
                   </t-tooltip>
                 </div>
                 <t-empty v-else description="暂无今年消费数据" />
-              </t-loading>
+              </template>
             </t-card>
 
             <t-card class="dashboard-card chart-card" :bordered="false">
@@ -246,7 +235,10 @@
                 </div>
               </template>
 
-              <t-loading :loading="!balanceLogsLoaded" text="加载中…">
+              <div v-if="!balanceLogsLoaded" class="chart-skeleton" aria-busy="true" aria-label="图表加载中">
+                <t-skeleton animation="gradient" :row-col="CHART_SKELETON_ROWS" />
+              </div>
+              <template v-else>
                 <t-empty v-if="balanceLogsLoadFailed" size="small" type="fail" description="图表数据加载失败">
                   <template #action>
                     <t-button
@@ -283,7 +275,7 @@
                   </t-tooltip>
                 </div>
                 <t-empty v-else description="暂无消费记录" />
-              </t-loading>
+              </template>
             </t-card>
           </div>
 
@@ -392,14 +384,22 @@
           <t-card class="dashboard-card" :bordered="false">
             <template #title>快捷入口</template>
             <div class="quick-grid">
-              <router-link v-for="item in quickLinks" :key="item.path" :to="item.path" class="quick-link">
+              <component
+                :is="item.external ? 'a' : 'router-link'"
+                v-for="item in quickLinks"
+                :key="item.path"
+                v-bind="
+                  item.external ? { href: item.path, target: '_blank', rel: 'noopener noreferrer' } : { to: item.path }
+                "
+                class="quick-link"
+              >
                 <component :is="item.icon" />
                 <span>{{ item.label }}</span>
-              </router-link>
+              </component>
             </div>
           </t-card>
 
-          <t-card class="dashboard-card" :bordered="false">
+          <t-card class="dashboard-card support-card" :bordered="false">
             <template #title>{{ supportGroupTitle }}</template>
             <div class="support-box">
               <img
@@ -435,29 +435,34 @@
 <script setup lang="ts">
 import DataState from '@caiwu/shared/user-v3/components/DataState.vue';
 import {
-  CouponIcon,
-  DashboardIcon,
-  DesktopIcon,
+  ChartBarFilledIcon,
+  CouponFilledIcon,
+  Dashboard1FilledIcon,
+  Desktop1FilledIcon,
   ErrorCircleIcon,
-  FileIcon,
-  GamepadIcon,
-  GiftIcon,
-  GridViewIcon,
-  HelpCircleIcon,
-  InternetIcon,
-  MoneyIcon,
-  NotificationIcon,
-  PreciseMonitorIcon,
-  ServerIcon,
-  ServiceIcon,
-  WalletIcon,
+  FileFilledIcon,
+  GamepadFilledIcon,
+  GiftFilledIcon,
+  GridViewFilledIcon,
+  HelpCircleFilledIcon,
+  InternetFilledIcon,
+  LogoQqFilledIcon,
+  MoneyFilledIcon,
+  NotificationFilledIcon,
+  ServerFilledIcon,
+  ServiceFilledIcon,
+  UserCircleFilledIcon,
+  WalletFilledIcon,
 } from 'tdesign-icons-vue-next';
 import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import type { Component } from 'vue';
 import { computed, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
-import clientApi from '@/api/client';
+import contentApi from '@/api/domains/content';
+import financeApi from '@/api/domains/finance';
+import servicesApi from '@/api/domains/services';
+import supportApi from '@/api/domains/support';
 import { useDeviceLayout } from '@/composables/useDeviceLayout';
 import { useNoticeReadStatus } from '@/domains/content/useNoticeReadStatus';
 import { useSiteBrandingStore, useUserStore } from '@/store';
@@ -482,11 +487,11 @@ interface ProductCard {
   path: string;
   primaryServiceId: number;
   icon: Component;
-  image?: string;
   tone: string;
 }
 
 const router = useRouter();
+
 const userStore = useUserStore();
 const siteBranding = useSiteBrandingStore();
 const { unreadCount, fetchUnreadCount } = useNoticeReadStatus();
@@ -508,6 +513,10 @@ const {
 const loadError = ref(false);
 // 分区就绪标记：首屏不再等最慢接口，各块拿到数据即可独立渲染。
 const profileReady = ref(false);
+
+// D-08：图表骨架的几何与 .chart-skeleton 的 min-height（11.25rem = margin-xxxxl + margin-l 之和）同源，
+// 用令牌表达式而不是固定 px，避免字号/间距档位调整后骨架与真实图表错位。
+const CHART_SKELETON_ROWS = [{ width: '100%', height: 'calc(var(--td-comp-margin-xxxxl) + var(--td-comp-margin-l))' }];
 const productsReady = ref(false);
 const messagesReady = ref(false);
 const todosReady = ref(false);
@@ -564,31 +573,27 @@ function currentMonthRange() {
 // D-12：产品格图标只按后端下发的稳定标识解析，不再拿产品标题做中文 includes 匹配
 // （标题文案一改图标就错配，等于把业务命名耦进视图层）。
 // 标识优先级：product_type / key（一级菜单 code）→ 后端 icon 字符串 → 兜底。
-const PRODUCT_CODE_META: Record<string, { icon: Component; image?: string; tone: string }> = {
-  cloud_server: { icon: ServerIcon, image: '/img/illustrations/products/cloud-server.webp', tone: 'is-brand' },
-  physical_machine: {
-    icon: DashboardIcon,
-    image: '/img/illustrations/products/physical-machine.webp',
-    tone: 'is-success',
-  },
-  bare_metal: { icon: DashboardIcon, image: '/img/illustrations/products/physical-machine.webp', tone: 'is-success' },
-  game_cloud: { icon: GamepadIcon, image: '/img/illustrations/products/game-cloud.webp', tone: 'is-info' },
-  cloud_desktop: { icon: DesktopIcon, image: '/img/illustrations/products/cloud-desktop.webp', tone: 'is-info' },
-  web_hosting: { icon: ServiceIcon, image: '/img/illustrations/products/web-hosting.webp', tone: 'is-warning' },
-  cdn: { icon: InternetIcon, image: '/img/illustrations/products/cdn.webp', tone: 'is-warning' },
-  other_services: { icon: GridViewIcon, image: '/img/illustrations/products/other-services.webp', tone: 'is-muted' },
+const PRODUCT_CODE_META: Record<string, { icon: Component; tone: string }> = {
+  cloud_server: { icon: ServerFilledIcon, tone: 'is-brand' },
+  physical_machine: { icon: Dashboard1FilledIcon, tone: 'is-success' },
+  bare_metal: { icon: Dashboard1FilledIcon, tone: 'is-success' },
+  game_cloud: { icon: GamepadFilledIcon, tone: 'is-info' },
+  cloud_desktop: { icon: Desktop1FilledIcon, tone: 'is-info' },
+  web_hosting: { icon: ServiceFilledIcon, tone: 'is-warning' },
+  cdn: { icon: InternetFilledIcon, tone: 'is-warning' },
+  other_services: { icon: GridViewFilledIcon, tone: 'is-muted' },
 };
 
 // 后端 ProductType::iconOf() 的取值域（Platform/Gamepad/Desktop/Server/Node/Grid/Monitor）。
 // 它用的是自家图标命名，不是 tdesign 的组件名，必须显式对照，不能直接当组件用。
 const BACKEND_ICON_MAP: Record<string, Component> = {
-  Platform: ServerIcon,
-  Gamepad: GamepadIcon,
-  Desktop: DesktopIcon,
-  Server: ServerIcon,
-  Node: InternetIcon,
-  Grid: GridViewIcon,
-  Monitor: PreciseMonitorIcon,
+  Platform: ServerFilledIcon,
+  Gamepad: GamepadFilledIcon,
+  Desktop: Desktop1FilledIcon,
+  Server: ServerFilledIcon,
+  Node: InternetFilledIcon,
+  Grid: GridViewFilledIcon,
+  Monitor: Dashboard1FilledIcon,
 };
 
 function resolveProductMeta(item: ServiceOverviewGroup, key: string) {
@@ -597,12 +602,12 @@ function resolveProductMeta(item: ServiceOverviewGroup, key: string) {
   const codeMeta = PRODUCT_CODE_META[codeKey] ?? PRODUCT_CODE_META[key];
   const backendIcon = BACKEND_ICON_MAP[String(item.icon || '').trim()];
   if (codeMeta) {
-    return { icon: backendIcon ?? codeMeta.icon, image: codeMeta.image, tone: codeMeta.tone };
+    return { icon: backendIcon ?? codeMeta.icon, tone: codeMeta.tone };
   }
   if (backendIcon) {
     return { icon: backendIcon, tone: 'is-muted' };
   }
-  return { icon: ServerIcon, tone: 'is-muted' };
+  return { icon: ServerFilledIcon, tone: 'is-muted' };
 }
 
 const userInfo = computed<ClientUserInfo>(() => (userStore.info || {}) as ClientUserInfo);
@@ -611,9 +616,6 @@ const displayName = computed(() =>
     userInfo.value.display_name || userInfo.value.nickname || userInfo.value.email || userInfo.value.name || '客户账户',
   ),
 );
-// 头像只渲染首字：接口与 shared 均未下发头像地址，原先的 avatarUrl 恒为 '' ，
-// 绑定到 t-avatar 的 :image 永远不会生效，属留了一个假的扩展点（PR-36）。
-const avatarText = computed(() => displayName.value.slice(0, 1) || '客');
 const userIdText = computed(() => String(userInfo.value.id || '--'));
 const isVerified = computed(() => Number(userInfo.value.is_verified || 0) === 1);
 const isPhoneBound = computed(() => Boolean(String(userInfo.value.phone || '').trim()));
@@ -630,7 +632,8 @@ const summaryCards = computed(() => [
     label: '账户余额',
     value: formatMoneyText(financeSummary.value.cash_balance),
     note: `ID: ${userIdText.value}`,
-    icon: '/img/illustrations/metrics/balance.webp',
+    icon: WalletFilledIcon,
+    tone: 'is-brand',
     ready: financeGroupReady.value,
     failed: financeGroupFailed.value,
   },
@@ -639,7 +642,8 @@ const summaryCards = computed(() => [
     label: '本月充值',
     value: formatMoneyText(financeSummary.value.recharge_in),
     note: '财务入账汇总',
-    icon: '/img/illustrations/metrics/recharge.webp',
+    icon: MoneyFilledIcon,
+    tone: 'is-success',
     ready: financeGroupReady.value,
     failed: financeGroupFailed.value,
   },
@@ -648,7 +652,8 @@ const summaryCards = computed(() => [
     label: '本月消费',
     value: formatMoneyText(financeSummary.value.invoice_payment_out),
     note: '本月账单支出',
-    icon: '/img/illustrations/metrics/consumption.webp',
+    icon: ChartBarFilledIcon,
+    tone: 'is-warning',
     warning: true,
     ready: financeGroupReady.value,
     failed: financeGroupFailed.value,
@@ -659,7 +664,8 @@ const summaryCards = computed(() => [
     value: String(Number(couponSummary.value.available || 0)),
     unit: '张',
     note: `总计 ${Number(couponSummary.value.total || 0)} 张`,
-    icon: '/img/illustrations/metrics/coupon.webp',
+    icon: CouponFilledIcon,
+    tone: 'is-muted',
     ready: couponsGroupReady.value,
     failed: couponsGroupFailed.value,
   },
@@ -717,7 +723,6 @@ const productCards = computed<ProductCard[]>(() => {
         path: '/client/services',
         primaryServiceId: Number(item.primary_service_id || 0),
         icon: meta.icon,
-        image: meta.image,
         tone: meta.tone,
       };
     });
@@ -822,7 +827,7 @@ const todoItems = computed(() => [
     label: '待支付账单',
     count: Number(financeSummary.value.unpaid_count || 0),
     path: '/client/invoices',
-    icon: FileIcon,
+    icon: FileFilledIcon,
     tone: 'is-brand',
   },
   {
@@ -830,7 +835,7 @@ const todoItems = computed(() => [
     label: '待处理工单',
     count: openTicketCount.value,
     path: '/client/tickets',
-    icon: ServiceIcon,
+    icon: ServiceFilledIcon,
     tone: 'is-warning',
   },
   {
@@ -838,7 +843,7 @@ const todoItems = computed(() => [
     label: '即将到期服务',
     count: expiringServiceCount.value,
     path: '/client/services',
-    icon: ServerIcon,
+    icon: ServerFilledIcon,
     tone: 'is-success',
   },
   {
@@ -846,21 +851,29 @@ const todoItems = computed(() => [
     label: '未读公告',
     count: unreadCount.value,
     path: '/client/notices',
-    icon: NotificationIcon,
+    icon: NotificationFilledIcon,
     tone: 'is-muted',
   },
 ]);
 
-const quickLinks = [
-  { label: '我的服务', path: '/client/services', icon: ServerIcon },
-  { label: '账单记录', path: '/client/invoices', icon: FileIcon },
-  { label: '充值记录', path: '/client/payments', icon: MoneyIcon },
-  { label: '工单支持', path: '/client/tickets', icon: ServiceIcon },
-  { label: '账户充值', path: '/client/recharge', icon: WalletIcon },
-  { label: '帮助中心', path: '/client/help', icon: HelpCircleIcon },
-  { label: '优惠券', path: '/client/coupons', icon: CouponIcon },
-  { label: '推广大使', path: '/client/referral', icon: GiftIcon },
-];
+// 第 9 项「加入售后群」补齐手机端 3 列网格，避免最后一行空出一格；
+// 未配置群链接时退回帮助中心，保持可点击。
+const quickLinks = computed(() => [
+  { label: '我的服务', path: '/client/services', icon: ServerFilledIcon, external: false },
+  { label: '账单记录', path: '/client/invoices', icon: FileFilledIcon, external: false },
+  { label: '充值记录', path: '/client/payments', icon: MoneyFilledIcon, external: false },
+  { label: '工单支持', path: '/client/tickets', icon: ServiceFilledIcon, external: false },
+  { label: '账户充值', path: '/client/recharge', icon: WalletFilledIcon, external: false },
+  { label: '帮助中心', path: '/client/help', icon: HelpCircleFilledIcon, external: false },
+  { label: '优惠券', path: '/client/coupons', icon: CouponFilledIcon, external: false },
+  { label: '推广大使', path: '/client/referral', icon: GiftFilledIcon, external: false },
+  {
+    label: '加入售后群',
+    path: supportGroupLink.value || '/client/help',
+    icon: LogoQqFilledIcon,
+    external: Boolean(supportGroupLink.value),
+  },
+]);
 
 function resetSectionReady() {
   profileReady.value = false;
@@ -899,13 +912,13 @@ async function loadDashboard() {
     const monthRange = currentMonthRange();
     // 首屏核心数据：余额、服务概览、待办项、公告（优先加载）
     const [noticesRes, ticketsRes, financeRes, couponsRes, serviceOverviewRes] = await Promise.allSettled([
-      clientApi.notices({ page: 1, page_size: 5 }),
+      contentApi.notices({ page: 1, page_size: 5 }),
       // status='ongoing' 是后端聚合口径（未关闭三态），page_size=1 只是把响应压到最小：
       // 这一路要的只有 total，列表内容从不渲染。
-      clientApi.tickets({ page: 1, page_size: 1, status: 'ongoing' }),
-      clientApi.financeLedgerSummary(monthRange),
-      clientApi.couponsSummary(),
-      clientApi.groupedOverview(),
+      supportApi.tickets({ page: 1, page_size: 1, status: 'ongoing' }),
+      financeApi.financeLedgerSummary(monthRange),
+      financeApi.couponsSummary(),
+      servicesApi.groupedOverview(),
     ]);
 
     // 首屏全部失败时让 DataState 失败态可达（否则页面静默渲染全 0 数据）

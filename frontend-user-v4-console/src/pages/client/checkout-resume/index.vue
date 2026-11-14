@@ -47,7 +47,7 @@ import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import clientApi from '@/api/client';
+import financeApi from '@/api/domains/finance';
 import { formatBillingCycle } from '@/domains/finance/useRecords';
 import { getErrorMessage } from '@/utils/error';
 
@@ -87,9 +87,15 @@ const title = computed(() => {
   return '正在创建账单';
 });
 
+// I-17：失败态固定给一句人能照做的兜底话术，不把后端原始 message 直接上屏
+// （那可能是「Internal Server Error」这类技术文本）。具体原因只在开发期打日志，
+// 用户侧始终有「重新创建 / 返回商品页 / 前往资金中心」三条可执行出口。
+const FALLBACK_ERROR_TEXT =
+  '账单创建失败。请稍后重试；若反复失败，可前往资金中心查看是否已生成待支付账单，或联系客服协助。';
+
 const description = computed(() => {
   if (status.value === 'error') {
-    return errorMessage.value || '请稍后重试，或前往资金中心查看账单记录。';
+    return FALLBACK_ERROR_TEXT;
   }
   if (status.value === 'empty') {
     return '请从产品页重新选择规格并创建账单。';
@@ -224,7 +230,7 @@ async function resumeCheckout() {
   errorMessage.value = '';
 
   try {
-    const response = await clientApi.createInvoice(orderPayload.value, {
+    const response = await financeApi.createInvoice(orderPayload.value, {
       headers: pendingCheckout.value?.idempotencyKey
         ? { 'X-Idempotency-Key': pendingCheckout.value.idempotencyKey }
         : undefined,
@@ -235,7 +241,11 @@ async function resumeCheckout() {
     await router.replace(invoiceId > 0 ? `/client/invoices/${invoiceId}/pay` : '/client/invoices');
   } catch (error) {
     status.value = 'error';
+    // 技术原因仅进控制台，便于排查；用户看到的始终是 FALLBACK_ERROR_TEXT
     errorMessage.value = getErrorMessage(error, '账单创建失败，请稍后重试');
+    if (import.meta.env.DEV) {
+      console.error('[checkout-resume] 创建账单失败', error);
+    }
   } finally {
     retrying.value = false;
   }
@@ -280,7 +290,7 @@ onMounted(async () => {
   flex-direction: column;
   gap: var(--td-comp-margin-m);
   align-items: center;
-  padding: var(--td-comp-paddingTB-xl) var(--td-comp-paddingLR-xl);
+  // I-16：内边距只由全局 .t-card__body 提供，页面不再叠一层
   text-align: center;
 
   h1 {
@@ -348,7 +358,6 @@ onMounted(async () => {
 
   .checkout-resume-state {
     align-items: stretch;
-    padding: var(--td-comp-paddingTB-l) var(--td-comp-paddingLR-m);
     text-align: left;
   }
 

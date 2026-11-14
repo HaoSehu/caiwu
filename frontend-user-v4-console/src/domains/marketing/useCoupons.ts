@@ -1,7 +1,7 @@
 import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { computed, onActivated, onMounted, reactive, ref } from 'vue';
 
-import clientApi from '@/api/client';
+import financeApi from '@/api/domains/finance';
 import type { ApiEnvelope, CouponRecord, PagedList } from '@/types/client';
 import { getErrorMessage } from '@/utils/error';
 
@@ -89,7 +89,9 @@ export function useCoupons() {
   const ownedState = createTabState();
   const plazaState = createTabState();
 
-  // 默认筛选"可用"优惠券
+  // P-03：默认筛选「可用」优惠券，但下拉框必须把这一默认值显示出来。
+  // 原实现筛选生效而 placeholder 仍写「全部状态」，首屏展示与文案互相矛盾。
+  // 这里保留默认值，把「全部状态」改成可显式选择的空值选项（见 clearable 的 placeholder 文案）。
   ownedState.status = 'available';
 
   const currentState = computed(() => (activeTab.value === 'plaza' ? plazaState : ownedState));
@@ -118,7 +120,7 @@ export function useCoupons() {
 
   async function loadList(tab: CouponTab = activeTab.value) {
     const state = getState(tab);
-    const requestMethod = tab === 'plaza' ? clientApi.publicCoupons : clientApi.coupons;
+    const requestMethod = tab === 'plaza' ? financeApi.publicCoupons : financeApi.coupons;
     const requestSeq = tab === 'plaza' ? ++plazaRequestSeq : ++ownedRequestSeq;
     const isLatest = () => requestSeq === (tab === 'plaza' ? plazaRequestSeq : ownedRequestSeq);
 
@@ -166,7 +168,37 @@ export function useCoupons() {
     const tab = String(candidate || activeTab.value || 'owned') === 'plaza' ? 'plaza' : 'owned';
     activeTab.value = tab;
     const state = getState(tab);
-    if (!state.list.length && !state.loading) await loadList(tab);
+    if (state.loading) return;
+    // P-05：切回已加载过的 tab 也做一次静默刷新。券的可领取/剩余次数会被别的端改写，
+    // 只靠「无数据才加载」会让用户长时间看到过期的可用状态。
+    // 不改 loading（静默重拉）：列表已有内容时不闪骨架，失败也不打断当前视图。
+    if (!state.list.length) {
+      await loadList(tab);
+      return;
+    }
+    void loadListSilently(tab);
+  }
+
+  /** 静默重拉：不动 loading，失败时保留旧列表（避免切 tab 顺手把内容清空）。 */
+  async function loadListSilently(tab: CouponTab) {
+    const state = getState(tab);
+    const requestMethod = tab === 'plaza' ? financeApi.publicCoupons : financeApi.coupons;
+    const requestSeq = tab === 'plaza' ? ++plazaRequestSeq : ++ownedRequestSeq;
+    const isLatest = () => requestSeq === (tab === 'plaza' ? plazaRequestSeq : ownedRequestSeq);
+    try {
+      const response = await requestMethod({
+        page: state.page,
+        page_size: state.pageSize,
+        status: state.status || undefined,
+        keyword: state.keyword || undefined,
+      });
+      if (!isLatest()) return;
+      const payload = response.data || { list: [], total: 0 };
+      state.list = Array.isArray(payload.list) ? payload.list : [];
+      state.total = Number(payload.total || 0);
+    } catch {
+      // 静默刷新失败：保留现有列表，下次进入或切 tab 再试
+    }
   }
 
   function openCouponDetail(item: CouponRecord) {
@@ -179,7 +211,7 @@ export function useCoupons() {
     if (id <= 0 || claimingId.value) return;
     claimingId.value = id;
     try {
-      await clientApi.claimCoupon(id);
+      await financeApi.claimCoupon(id);
       MessagePlugin.success('领取成功');
       await Promise.all([loadList('owned'), loadList('plaza')]);
     } catch (error: unknown) {

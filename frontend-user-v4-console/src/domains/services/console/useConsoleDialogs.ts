@@ -1,7 +1,7 @@
 import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { reactive, ref } from 'vue';
 
-import clientApi from '@/api/client';
+import servicesApi from '@/api/domains/services';
 import type { ConsoleServiceDetail } from '@/types/client';
 import { getErrorMessage } from '@/utils/error';
 
@@ -40,7 +40,7 @@ export function useConsoleDialogs(options: UseConsoleDialogsOptions) {
   async function submitName() {
     nameSubmitting.value = true;
     try {
-      const res = await clientApi.updateServiceName(serviceId.value, { name: nameForm.name });
+      const res = await servicesApi.updateServiceName(serviceId.value, { name: nameForm.name });
       const payload = res.data || {};
       mergeDetail({
         name: payload.name || nameForm.name,
@@ -67,7 +67,7 @@ export function useConsoleDialogs(options: UseConsoleDialogsOptions) {
   async function submitRemark() {
     remarkSubmitting.value = true;
     try {
-      const res = await clientApi.updateServiceRemark(serviceId.value, { remark: remarkForm.remark });
+      const res = await servicesApi.updateServiceRemark(serviceId.value, { remark: remarkForm.remark });
       mergeDetail({ remark: String(res.data?.remark || remarkForm.remark).trim() });
       remarkVisible.value = false;
       MessagePlugin.success('备注已保存');
@@ -130,7 +130,7 @@ export function useConsoleDialogs(options: UseConsoleDialogsOptions) {
     }
     passwordLoading.value = true;
     try {
-      const res = await clientApi.serviceResetPassword(serviceId.value, {
+      const res = await servicesApi.serviceResetPassword(serviceId.value, {
         password: passwordForm.password,
         password_confirmation: passwordForm.password_confirmation,
       });

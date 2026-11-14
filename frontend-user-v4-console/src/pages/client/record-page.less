@@ -1,9 +1,12 @@
 .record-page {
   display: flex;
   flex-direction: column;
-  gap: var(--td-comp-margin-m);
+  gap: 0;
   // padding 由 Starter 布局层统一提供
 }
+
+// 筛选区与列表区之间的分隔线由 src/style/index.less 的平面化规则统一提供
+// （页面级选择器优先级低于带 #app 前缀的卡片重置，不能在这里写）。
 
 .record-card {
   background: var(--td-bg-color-container);
@@ -271,7 +274,9 @@
   }
 }
 
-@media (max-width: @screen-md-rem) {
+// O-11：四列最小宽合计约 760px。侧栏 232 + 页面边距 48 后，视口 < 1040px 时可用宽
+// 已不足 760，会挤成畸形列。断点从 992（@screen-md-rem）提到 1040，让这一区间直接走两列。
+@media (max-width: 65rem) {
   .record-toolbar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

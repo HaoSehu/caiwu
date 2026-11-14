@@ -1,4 +1,4 @@
-import { createHttpClient } from '@caiwu/shared/runtime';
+import { createHttpClient } from '@caiwu/shared/runtime/http/client';
 import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 
 import { getClientToken, removeClientToken } from '@/app/runtime/session';

@@ -1,6 +1,7 @@
 import { ref } from 'vue';
 
-import clientApi from '@/api/client';
+import accountApi from '@/api/domains/account';
+import contentApi from '@/api/domains/content';
 import { getErrorMessage } from '@/utils/error';
 
 import { createUnreadCounter } from './createUnreadCounter';
@@ -21,7 +22,7 @@ export interface InboxItem {
 // 铃铛未读 = 公告未读 + 个性化通知未读（GET /notifications/unread-count），
 // 与 useNoticeReadStatus 的「公告未读」不是同一个数字，禁止互相复用。
 const counter = createUnreadCounter(async () => {
-  const res = await clientApi.notificationUnreadCount();
+  const res = await accountApi.notificationUnreadCount();
   return Number((res as { data?: { count?: number } })?.data?.count ?? 0);
 });
 
@@ -35,7 +36,7 @@ export function useInbox() {
   async function fetchFeed(limit = 10) {
     feedLoading.value = true;
     try {
-      const res = await clientApi.notificationFeed(limit);
+      const res = await accountApi.notificationFeed(limit);
       const data = (res as { data?: { list: InboxItem[]; unread_count: number } })?.data;
       feedItems.value = data?.list ?? [];
       if (typeof data?.unread_count === 'number') {
@@ -55,10 +56,10 @@ export function useInbox() {
     if (item.read) return;
     try {
       if (item.source === 'message' && item.raw_id != null) {
-        await clientApi.markNotificationRead(item.raw_id);
+        await accountApi.markNotificationRead(item.raw_id);
       } else if (item.source === 'notice') {
         const noticeId = item.id.replace('notice-', '');
-        await clientApi.markNoticeRead(noticeId);
+        await contentApi.markNoticeRead(noticeId);
       }
       item.read = true;
       // 走 counter 的减一：它除了把数字减下去，还会清掉「最近一次拉取时间」，
@@ -71,7 +72,7 @@ export function useInbox() {
 
   async function markAllRead() {
     try {
-      await clientApi.markAllNotificationsRead();
+      await accountApi.markAllNotificationsRead();
       setUnreadCount(0);
       feedItems.value = feedItems.value.map((item) => ({ ...item, read: true }));
     } catch (error: unknown) {

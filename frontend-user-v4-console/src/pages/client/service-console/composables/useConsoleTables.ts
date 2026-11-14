@@ -9,7 +9,8 @@ export const securityColumns: PrimaryTableCol[] = [
   { colKey: 'port', title: '端口' },
   { colKey: 'ip', title: '来源' },
   { colKey: 'description', title: '说明' },
-  { colKey: 'operation', title: '操作', width: 96 },
+  // P-13：列宽统一用 rem 字符串（数字会被 TDesign 当 px，与全站令牌体系不一致）
+  { colKey: 'operation', title: '操作', width: '6rem' },
 ];
 
 export const natColumns: PrimaryTableCol[] = [
@@ -17,7 +18,8 @@ export const natColumns: PrimaryTableCol[] = [
   { colKey: 'external_address', title: '公网地址' },
   { colKey: 'internal_port', title: '内网端口' },
   { colKey: 'protocol_label', title: '协议' },
-  { colKey: 'operation', title: '操作', width: 96 },
+  // P-13：列宽统一用 rem 字符串（数字会被 TDesign 当 px，与全站令牌体系不一致）
+  { colKey: 'operation', title: '操作', width: '6rem' },
 ];
 
 export const logColumns: PrimaryTableCol[] = [

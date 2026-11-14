@@ -145,7 +145,7 @@ export function useServiceConsole() {
   });
 
   // VNC 远程
-  const { vncUrl, vncStatus, vncStatusMessage, handleOpenVnc, handleDisconnectVnc } = useConsoleVnc({
+  const { vncUrl, vncStatus, vncStatusMessage, handleOpenVnc, handleDisconnectVnc, vncWindowLoading } = useConsoleVnc({
     serviceId,
     vncLoading,
     activeTab,
@@ -197,6 +197,9 @@ export function useServiceConsole() {
     loadLogs,
     loadFinanceLogs,
     handleLogsPageSizeChange,
+    handleLogsSearch,
+    resetLogsFilters,
+    logsHasActiveFilters,
     handleFinancePageSizeChange,
   } = useConsoleTabs({ serviceId });
 
@@ -379,6 +382,7 @@ export function useServiceConsole() {
     powerLoading,
     reinstallLoading,
     vncLoading,
+    vncWindowLoading,
     passwordLoading,
     autoRenewLoading,
     showPassword,
@@ -500,6 +504,9 @@ export function useServiceConsole() {
     loadLogs,
     loadFinanceLogs,
     handleLogsPageSizeChange,
+    handleLogsSearch,
+    resetLogsFilters,
+    logsHasActiveFilters,
     handleFinancePageSizeChange,
     handleOpenVnc,
     handleDisconnectVnc,

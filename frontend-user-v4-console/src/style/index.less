@@ -4,3 +4,88 @@
 @import './reset.less';
 @import './console-tables.less';
 @import './nprogress.less';
+
+// 控制台内容区平面化：卡片不再投影，区块之间只用 1px 描边区分（腾讯云式平面感）。
+// 只作用于内容区，下拉、弹窗等 teleport 到 body 的浮层仍保留自身阴影。
+#app .tdesign-starter-layout {
+  --td-shadow-1: none;
+  --td-shadow-2: none;
+  --td-shadow-3: none;
+
+  // 内容区与卡片同底色，不再用卡片盒子划分区块；结构交给标题层级与横/竖细线
+  .tdesign-starter-content-layout {
+    background: var(--td-bg-color-container);
+  }
+
+  .t-card,
+  .dashboard-card,
+  .record-card,
+  .content-card,
+  .reader-card,
+  .profile-card,
+  .api-key-card,
+  .api-doc-card,
+  .catalog-card,
+  .coupon-card-shell,
+  .recharge-stage,
+  .order-create-card,
+  .checkout-resume-card,
+  .referral-card,
+  .ticket-filter-card,
+  .ticket-list-card,
+  .service-filter-card,
+  .service-table-card,
+  .verification-status-card,
+  .console-header-card,
+  .ticket-conversation-card,
+  .invoice-summary-card,
+  .payment-record-card,
+  .renew-info-card,
+  .order-info-card,
+  .order-fee-detail,
+  .ticket-meta-card {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  // 记录页筛选区与列表区各是一个 .record-card，平面化后两者之间保留一条横线。
+  // 必须写在这里：卡片重置规则带 ID 前缀，页面级 .record-card + .record-card 优先级不足会被 border: 0 覆盖。
+  .record-card + .record-card {
+    border-top: thin solid var(--td-component-stroke);
+  }
+
+  // 空态统一规格：图标 56px、标题/说明正文级字号，所有列表与详情共用
+  .t-empty {
+    padding: var(--td-comp-margin-xxl) 0;
+  }
+
+  .t-empty__image {
+    font-size: 3.5rem !important;
+  }
+
+  // 控制台空态只用一句说明：TDesign 默认标题「暂无数据」与 description 语义重复
+  .t-empty__title {
+    display: none;
+  }
+
+  .t-empty__description {
+    font: var(--td-font-body-medium);
+  }
+
+  // 同一页面内的一级区块之间用横线分隔（待办事项式行分隔），不再各自成卡
+  .order-fee-detail {
+    border-top: thin solid var(--td-component-stroke);
+  }
+
+  .client-tickets,
+  .referral-page,
+  .client-verification,
+  .content-main,
+  .reader-main {
+    > * + * {
+      border-top: thin solid var(--td-component-stroke);
+    }
+  }
+}

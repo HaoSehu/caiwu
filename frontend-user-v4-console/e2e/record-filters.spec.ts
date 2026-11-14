@@ -42,3 +42,47 @@ test('订单列表：清空状态筛选后空态回到「暂无订单记录」�
   await expect(page.getByText('未找到匹配结果')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '清除筛选条件' })).toHaveCount(0);
 });
+
+// 快捷标签与显式日期区间的双向一致：
+// - URL 只带 start_date/end_date 时，标签要按区间反查回写，不能默认点亮「全部」；
+// - 自定义区间没有对应标签时，四个标签都不选中。
+const fmtYmd = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+async function mockEmptyInvoices(page: Page) {
+  await page.route('**/api/v2/client/invoices*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(envelope(EMPTY_PAGE)),
+    });
+  });
+}
+
+test('账单列表：仅带日期区间的 URL 会反查高亮对应快捷标签', async ({ page }) => {
+  await mockAuthenticatedSession(page);
+  await mockEmptyInvoices(page);
+
+  const end = new Date();
+  const start = new Date();
+  start.setDate(end.getDate() - 6);
+  await page.goto(`/client/invoices?start_date=${fmtYmd(start)}&end_date=${fmtYmd(end)}`, {
+    waitUntil: 'domcontentloaded',
+  });
+
+  await expect(page.getByRole('button', { name: '最近7天' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: '全部', exact: true })).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('账单列表：自定义日期区间时四个快捷标签都不选中', async ({ page }) => {
+  await mockAuthenticatedSession(page);
+  await mockEmptyInvoices(page);
+
+  await page.goto('/client/invoices?start_date=2026-01-01&end_date=2026-01-15', {
+    waitUntil: 'domcontentloaded',
+  });
+
+  for (const label of ['全部', '最近7天', '本月', '待支付']) {
+    await expect(page.getByRole('button', { name: label, exact: true })).toHaveAttribute('aria-pressed', 'false');
+  }
+});

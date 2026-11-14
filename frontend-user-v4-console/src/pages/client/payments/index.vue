@@ -1,6 +1,11 @@
 <template>
   <section class="record-page client-payments" :data-mobile-view="isMobile ? 'card' : undefined">
-    <record-quick-filters v-model="filters.quickFilter" @change="applyQuickFilter" />
+    <h1 class="sr-only">充值记录</h1>
+    <record-quick-filters
+      v-model="filters.quickFilter"
+      :has-date-range="Boolean(filters.start_date || filters.end_date)"
+      @change="applyQuickFilter"
+    />
 
     <t-card class="record-card" :bordered="false">
       <div class="record-toolbar">
@@ -91,17 +96,9 @@
         </t-table>
 
         <div v-else class="record-mobile-list">
-          <article
-            v-for="row in list"
-            :key="row.id"
-            class="record-mobile-card"
-            role="link"
-            tabindex="0"
-            :aria-label="`查看支付记录 ${row.payment_no || row.id} 详情`"
-            @click="goToDetail(row)"
-            @keydown.enter.self.prevent="goToDetail(row)"
-            @keydown.space.self.prevent="goToDetail(row)"
-          >
+          <!-- O-04：卡片内嵌真实按钮，不再给整卡声明 role="link" / tabindex；
+               键盘与读屏走卡片内显式的「详情」按钮，鼠标点整卡仍作为快捷增强。 -->
+          <article v-for="row in list" :key="row.id" class="record-mobile-card" @click="goToDetail(row)">
             <div class="record-mobile-card__head">
               <strong>商家：{{ row.payment_no || '--' }}</strong>
               <status-tag :status-map="PAYMENT_STATUS_MAP" :status="Number(row.status)" />
@@ -121,6 +118,13 @@
                   {{ row.invoice_no }}
                 </button></span
               >
+            </div>
+            <!--
+              O-04：整卡不再声明 role="link"，键盘与读屏需要一个真实的详情入口。
+              明细只在桌面表格里可点会漏掉移动端用户。
+            -->
+            <div class="record-mobile-card__actions">
+              <t-button size="small" theme="primary" variant="text" @click.stop="goToDetail(row)"> 查看详情 </t-button>
             </div>
           </article>
         </div>
@@ -148,7 +152,7 @@ import type { PrimaryTableCol } from 'tdesign-vue-next';
 import { computed } from 'vue';
 import { useRouter } from 'vue-router';
 
-import clientApi from '@/api/client';
+import financeApi from '@/api/domains/finance';
 import SearchFieldButton from '@/components/common/SearchFieldButton.vue';
 import { useDeviceLayout } from '@/composables/useDeviceLayout';
 import { PAYMENT_GATEWAY_OPTIONS, PAYMENT_STATUS_OPTIONS, useRecordList } from '@/domains/finance/useRecords';
@@ -176,7 +180,7 @@ const {
   resetFilters,
   dateRange,
 } = useRecordList<PaymentRecord>({
-  fetcher: (params) => clientApi.payments(params),
+  fetcher: (params) => financeApi.payments(params),
   errorMessage: '充值记录加载失败',
 });
 

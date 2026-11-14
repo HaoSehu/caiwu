@@ -3,7 +3,8 @@ import { computed, ref, watch } from 'vue';
 import type { LocationQueryRaw, RouteLocationRaw } from 'vue-router';
 import { useRoute, useRouter } from 'vue-router';
 
-import clientApi from '@/api/client';
+import accountApi from '@/api/domains/account';
+import contentApi from '@/api/domains/content';
 import type {
   ApiEnvelope,
   ContentArticleRecord,
@@ -62,8 +63,8 @@ const CONTENT_CONFIG: Record<ContentType, ContentListConfig> = {
     routeBasePath: '/client/notices',
     detailRouteName: 'ClientNoticeDetail',
     overviewCategoryKey: 'notice_categories',
-    fetchList: clientApi.notices,
-    fetchDetail: clientApi.noticeDetail,
+    fetchList: contentApi.notices,
+    fetchDetail: contentApi.noticeDetail,
     keywordSuggestions: ['服务条款', '公告通知', '云服务器', '产品更新'],
   },
   help: {
@@ -79,8 +80,8 @@ const CONTENT_CONFIG: Record<ContentType, ContentListConfig> = {
     routeBasePath: '/client/help',
     detailRouteName: 'ClientHelpDetail',
     overviewCategoryKey: 'help_categories',
-    fetchList: clientApi.helpArticles,
-    fetchDetail: clientApi.helpDetail,
+    fetchList: accountApi.helpArticles,
+    fetchDetail: accountApi.helpDetail,
     keywordSuggestions: ['新手入门', '支付账单', '服务管理', '续费说明'],
   },
 };
@@ -148,14 +149,6 @@ export function useContentList(contentType: ContentType) {
   const activeCategoryId = ref(0);
   const loadError = ref('');
 
-  const heroKeywords = computed(() => {
-    const names = categories.value
-      .slice(0, 5)
-      .map((item) => String(item.name || ''))
-      .filter(Boolean);
-    return names.length ? names : [...config.keywordSuggestions];
-  });
-
   const currentCategoryLabel = computed(() => {
     const matched = categories.value.find((item) => Number(item.id) === activeCategoryId.value);
     return matched?.name || config.allCategoryLabel;
@@ -167,7 +160,7 @@ export function useContentList(contentType: ContentType) {
   let overviewLoaded = false;
   async function loadOverview() {
     if (overviewLoaded) return;
-    const response = await clientApi.contentOverview();
+    const response = await contentApi.contentOverview();
     categories.value = resolveCategories(response.data, config.overviewCategoryKey);
     overviewLoaded = true;
   }
@@ -254,11 +247,6 @@ export function useContentList(contentType: ContentType) {
     replaceListQuery({ ...route.query, keyword: keyword.value.trim() || undefined, page: undefined });
   }
 
-  function applyKeyword(value: string) {
-    keyword.value = value;
-    submitSearch();
-  }
-
   // N-06：空态需要一条能立刻脱离「无结果」的出口。分类与关键词一起复位，
   // 只发一次路由变更，避免 selectCategory + submitSearch 连写两次 replace 造成两条历史记录。
   function resetFilters() {
@@ -301,13 +289,11 @@ export function useContentList(contentType: ContentType) {
     total,
     activeCategoryId,
     loadError,
-    heroKeywords,
     currentCategoryLabel,
     syncPage,
     selectCategory,
     updatePage,
     submitSearch,
-    applyKeyword,
     resetFilters,
     buildDetailRoute,
   };
@@ -381,7 +367,7 @@ export function useContentDetail(contentType: ContentType) {
   );
 
   async function loadOverview() {
-    const response = await clientApi.contentOverview();
+    const response = await contentApi.contentOverview();
     categories.value = resolveCategories(response.data, config.overviewCategoryKey);
   }
 

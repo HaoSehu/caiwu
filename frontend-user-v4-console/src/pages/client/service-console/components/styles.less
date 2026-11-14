@@ -327,11 +327,6 @@
     font-weight: 600;
   }
 
-  .detail-cell .detail-cell-value.is-warning {
-    // SC-10：同上，正文色走深档，不用 -color 主色。
-    color: var(--td-warning-color-8);
-  }
-
   .detail-cell .detail-cell-value strong {
     flex: 1;
     min-width: 0;
@@ -500,7 +495,9 @@
       flex: none;
       color: var(--td-text-color-placeholder);
       font-size: var(--td-font-size-body-small);
-      line-height: 1.8;
+      // SC-12：原先 1.8 的行高与相邻 strong（1.2）首行基线差约 0.6 倍行高，
+      // 同一行的标签与数值看着不在一条线上。统一到 1.2，垂直位置交 aligned-items 控制。
+      line-height: 1.2;
     }
   }
 
@@ -538,7 +535,13 @@
 
   .monitor-chart-plot {
     position: relative;
-    height: 8.75rem;
+    // SC-13：图表 viewBox 是 320×140（比例约 2.29:1），SVG 用 preserveAspectRatio="none"
+    // 横向铺满容器。若高度写死、宽度随卡片变化，宽高比会被拉得越来越扁，折线拐角失真。
+    // 这里让高度按容器宽度与 320:140 的比例算，并保留上下限，避免超宽屏过高、窄屏过扁。
+    aspect-ratio: 320 / 140;
+    height: auto;
+    min-height: 7rem;
+    max-height: 10rem;
     overflow: visible;
     border-radius: var(--td-radius-small);
     background: linear-gradient(to top, var(--td-brand-color-1), transparent);
@@ -547,7 +550,7 @@
   .monitor-chart {
     display: block;
     width: 100%;
-    height: 8.75rem;
+    height: 100%;
     overflow: visible;
     cursor: crosshair;
 
@@ -564,7 +567,8 @@
   }
 
   .monitor-chart-axis {
-    stroke: var(--td-component-border);
+    // C-03：全站描边统一用 --td-component-stroke；--td-component-border 是另一套色阶
+    stroke: var(--td-component-stroke);
     stroke-width: 1;
     vector-effect: non-scaling-stroke;
   }
@@ -1165,9 +1169,16 @@
 
   .console-pagination {
     display: flex;
-    justify-content: flex-end;
+    // SC-30：不要用 justify-content: flex-end 配 overflow-x: auto ——
+    // 内容一旦超宽，flex 会把起始端推到不可滚动的一侧，滚动条与内容左边界对不齐。
+    // 改成 margin-left: auto 把分页推到右侧：内容放得下时同样靠右，放不下时从左端开始滚。
     margin-top: 1rem;
     overflow-x: auto;
+
+    > * {
+      margin-left: auto;
+      flex: none;
+    }
   }
 
   /* ---- 续费卡片按钮 ---- */
@@ -1679,10 +1690,18 @@
       min-height: 0;
     }
 
-    .monitor-y-axis,
-    .monitor-chart-plot,
-    .monitor-chart {
+    // 手机端仍按容器比例缩放，只用 clamp 限制高度区间（与 PC 同一套 aspect-ratio）
+    .monitor-y-axis {
       height: var(--console-plot-height);
+    }
+
+    .monitor-chart-plot {
+      height: auto;
+      min-height: var(--console-plot-height);
+    }
+
+    .monitor-chart {
+      height: 100%;
     }
 
     .monitor-y-axis span {
@@ -1765,8 +1784,12 @@
     }
 
     .console-pagination {
-      justify-content: flex-start;
       margin-top: var(--td-comp-margin-m);
+
+      // 手机端页码整行左起（上面用 margin-left: auto 靠右，这里抵消掉）
+      > * {
+        margin-left: 0;
+      }
 
       // 每页条数选择器在手机端占宽且低频，隐藏后页码区更宽松（与 record-page.less 同口径）
       .t-pagination__select {

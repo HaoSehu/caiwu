@@ -125,12 +125,12 @@ body.client-mobile-sidebar-locked {
 
     &-tabs-nav {
       max-width: 100%;
-      position: fixed;
+      // L-07：定位方式只保留一处。LayoutContent.vue 在模板上以行内 style 写 sticky，
+      // 而这里原先又写 position: fixed —— 滚动容器是 .tdesign-starter-layout 本身，
+      // fixed 会让页签栏脱离该容器、与内页滚动脱节，还得靠下面的 padding-top 补偿。
+      // 统一为 sticky（行内声明优先，这里不重复声明），并删掉为 fixed 预留的占位。
       overflow: visible;
       z-index: 100;
-    }
-    &-tabs-nav + .@{starter-prefix}-content-layout {
-      padding-top: var(--td-comp-paddingTB-xxl);
     }
 
     // C-23：滚动条宽度与拇指圆角改回令牌（8px = margin-s / 6px = radius-medium）

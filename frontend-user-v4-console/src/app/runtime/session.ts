@@ -1,4 +1,4 @@
-import { createSessionDriver, initSessionActivityTracking } from '@caiwu/shared/runtime';
+import { createSessionDriver, initSessionActivityTracking } from '@caiwu/shared/runtime/session';
 
 import { localStorageKeys, removeLocalStorage } from '@/utils/storage';
 

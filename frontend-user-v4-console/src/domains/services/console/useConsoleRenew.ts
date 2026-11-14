@@ -2,7 +2,7 @@ import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { computed, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
-import clientApi from '@/api/client';
+import servicesApi from '@/api/domains/services';
 import type { CouponOption, RenewCouponBindingInfo, RenewCycleOption, ServiceRenewPreview } from '@/types/client';
 import { getErrorMessage } from '@/utils/error';
 import { formatMoney } from '@/utils/format';
@@ -47,7 +47,7 @@ export function useConsoleRenew(options: UseConsoleRenewOptions) {
 
     renewLoading.value = true;
     try {
-      const res = await clientApi.serviceRenewPreview(serviceId.value, {
+      const res = await servicesApi.serviceRenewPreview(serviceId.value, {
         billing_cycle: renewForm.billing_cycle || undefined,
         user_coupon_id: renewForm.user_coupon_id || undefined,
       });
@@ -87,7 +87,7 @@ export function useConsoleRenew(options: UseConsoleRenewOptions) {
     if (!renewForm.billing_cycle) return;
     renewSubmitting.value = true;
     try {
-      const res = await clientApi.createRenewOrder(serviceId.value, {
+      const res = await servicesApi.createRenewOrder(serviceId.value, {
         billing_cycle: renewForm.billing_cycle,
         user_coupon_id: renewForm.user_coupon_id || undefined,
       });

@@ -1,7 +1,12 @@
 <template>
   <section class="record-page client-invoices" :data-mobile-view="isMobile ? 'card' : undefined">
+    <h1 class="sr-only">账单记录</h1>
     <!-- 快捷筛选标签 -->
-    <record-quick-filters v-model="filters.quickFilter" @change="applyQuickFilter" />
+    <record-quick-filters
+      v-model="filters.quickFilter"
+      :has-date-range="Boolean(filters.start_date || filters.end_date)"
+      @change="applyQuickFilter"
+    />
 
     <t-card class="record-card" :bordered="false">
       <div class="record-toolbar">
@@ -92,17 +97,9 @@
         </t-table>
 
         <div v-else class="record-mobile-list">
-          <article
-            v-for="row in list"
-            :key="row.id"
-            class="record-mobile-card"
-            role="link"
-            tabindex="0"
-            :aria-label="`查看账单 ${vm(row).no} 详情`"
-            @click="goToDetail(row)"
-            @keydown.enter.self.prevent="goToDetail(row)"
-            @keydown.space.self.prevent="goToDetail(row)"
-          >
+          <!-- O-04：卡片内嵌真实按钮，不再给整卡声明 role="link" / tabindex；
+               键盘与读屏走卡片内显式的「详情」按钮，鼠标点整卡仍作为快捷增强。 -->
+          <article v-for="row in list" :key="row.id" class="record-mobile-card" @click="goToDetail(row)">
             <div class="record-mobile-card__head">
               <strong>{{ vm(row).no }}</strong>
               <status-tag :status-map="INVOICE_STATUS_MAP" :status="Number(row.status)" />

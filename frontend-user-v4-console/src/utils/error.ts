@@ -1,4 +1,4 @@
-import { toUserMessage } from '@caiwu/shared/runtime';
+import { toUserMessage } from '@caiwu/shared/runtime/http/userMessage';
 
 /**
  * 统一的错误消息提取工具。

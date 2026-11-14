@@ -5,10 +5,10 @@
     <data-state v-if="loadError && !loading" error error-text="推广大使数据加载失败，请重试" @retry="loadAll" />
     <t-loading v-else :loading="loading" text="数据加载中…">
       <div class="referral-stats">
-        <t-card v-for="item in summaryCards" :key="item.key" class="referral-stat" :bordered="false">
+        <div v-for="item in summaryCards" :key="item.key" class="referral-stat">
           <span>{{ item.label }}</span>
           <strong :class="{ primary: item.primary }">{{ item.value }}</strong>
-        </t-card>
+        </div>
       </div>
 
       <t-card class="referral-card" :bordered="false">
@@ -72,8 +72,13 @@
               :loading="loading"
               @page-change="handleDirectReferralsPageChange"
             >
+              <!-- P-11：核心表空态给可执行出口，次要表保留默认空态 -->
               <template #empty>
-                <t-empty description="暂无被邀请用户，复制上方推广链接邀请好友" />
+                <t-empty description="还没有被邀请用户">
+                  <template #action>
+                    <t-button theme="primary" variant="outline" @click="copyReferralLink">复制推广链接</t-button>
+                  </template>
+                </t-empty>
               </template>
               <template #user="{ row }">{{ directVm(row).user }}</template>
               <template #referred_at="{ row }">{{ directVm(row).referredAt }}</template>
@@ -95,7 +100,11 @@
               @page-change="handleRewardsPageChange"
             >
               <template #empty>
-                <t-empty description="暂无奖励记录" />
+                <t-empty description="暂无奖励记录">
+                  <template #action>
+                    <t-button theme="primary" variant="outline" @click="copyReferralLink">复制推广链接</t-button>
+                  </template>
+                </t-empty>
               </template>
               <template #user="{ row }">{{ rewardVm(row).user }}</template>
               <template #product="{ row }">{{ rewardVm(row).product }}</template>
@@ -157,7 +166,15 @@
       </t-card>
     </t-loading>
 
-    <t-dialog v-model:visible="bindDialogVisible" header="绑定提现支付宝" width="min(30rem, calc(100vw - 2rem))">
+    <!-- P-15：提交中禁止关闭，避免「已提交成功但弹窗被关掉」的错觉 -->
+    <t-dialog
+      v-model:visible="bindDialogVisible"
+      header="绑定提现支付宝"
+      width="min(30rem, calc(100vw - 2rem))"
+      :close-btn="!bindSubmitting"
+      :close-on-esc-keydown="!bindSubmitting"
+      :close-on-overlay-click="!bindSubmitting"
+    >
       <t-form label-align="right">
         <p class="bind-dialog-tip">请填写实名、支付宝绑定手机号、短信验证码与登录密码，用于提现打款。</p>
         <t-form-item label="真实姓名"
@@ -172,7 +189,7 @@
         /></t-form-item>
       </t-form>
       <template #footer>
-        <t-button variant="outline" @click="bindDialogVisible = false">取消</t-button>
+        <t-button variant="outline" :disabled="bindSubmitting" @click="bindDialogVisible = false">取消</t-button>
         <t-button theme="primary" :loading="bindSubmitting" @click="submitBindAlipay">确定</t-button>
       </template>
     </t-dialog>
@@ -386,18 +403,34 @@ const logVm = (row: { id: number }) => logRowViewModels.value.get(row.id) ?? EMP
 .referral-stats {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: var(--td-comp-margin-s);
+  // 十字分隔由格子边框绘制，避免空白格露出底色
+  gap: 0;
 }
 
-.referral-card,
-.referral-stat {
+.referral-card {
   background: var(--td-bg-color-container);
-  border: thin solid var(--td-component-stroke);
-  border-radius: var(--td-radius-medium);
-  box-shadow: var(--td-shadow-1);
 }
 
 .referral-stat {
+  padding: var(--td-comp-paddingTB-m) var(--td-comp-paddingLR-m);
+  background: transparent;
+  border: 0;
+  border-right: thin solid var(--td-component-stroke);
+  border-bottom: thin solid var(--td-component-stroke);
+  border-radius: 0;
+
+  &:nth-child(6n) {
+    border-right: 0;
+  }
+
+  &:last-child {
+    border-right: 0;
+  }
+
+  &:nth-last-child(-n + 6) {
+    border-bottom: 0;
+  }
+
   span {
     color: var(--td-text-color-secondary);
     font: var(--td-font-body-small);
@@ -446,12 +479,55 @@ const logVm = (row: { id: number }) => logRowViewModels.value.get(row.id) ?? EMP
   .referral-stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+
+  .referral-stat {
+    border-right: thin solid var(--td-component-stroke);
+    border-bottom: thin solid var(--td-component-stroke);
+
+    &:nth-child(6n) {
+      border-right: thin solid var(--td-component-stroke);
+    }
+
+    &:nth-child(3n) {
+      border-right: 0;
+    }
+
+    &:last-child {
+      border-right: 0;
+    }
+
+    &:nth-last-child(-n + 6) {
+      border-bottom: thin solid var(--td-component-stroke);
+    }
+
+    &:nth-last-child(-n + 3) {
+      border-bottom: 0;
+    }
+  }
 }
 
 // 平板竖屏：6 项指标在 992px 以下三列仍偏窄，收成两列
 @media (max-width: @screen-md-rem) {
   .referral-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .referral-stat {
+    &:nth-child(3n) {
+      border-right: thin solid var(--td-component-stroke);
+    }
+
+    &:nth-child(2n) {
+      border-right: 0;
+    }
+
+    &:nth-last-child(-n + 3) {
+      border-bottom: thin solid var(--td-component-stroke);
+    }
+
+    &:nth-last-child(-n + 2) {
+      border-bottom: 0;
+    }
   }
 }
 
@@ -460,7 +536,8 @@ const logVm = (row: { id: number }) => logRowViewModels.value.get(row.id) ?? EMP
   // 推广链接行则收成单列，复制按钮整行。
   .referral-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--td-comp-margin-xs);
+    // 与桌面一致：分隔线由格子边框绘制，grid 不留间隙
+    gap: 0;
   }
 
   .referral-link-row {
@@ -468,7 +545,7 @@ const logVm = (row: { id: number }) => logRowViewModels.value.get(row.id) ?? EMP
     gap: var(--td-comp-margin-xs);
   }
 
-  .referral-stat :deep(.t-card__body) {
+  .referral-stat {
     padding: var(--td-comp-paddingTB-s) var(--td-comp-paddingLR-s);
   }
 

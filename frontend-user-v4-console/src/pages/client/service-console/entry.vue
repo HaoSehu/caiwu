@@ -8,7 +8,7 @@ import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import clientApi from '@/api/client';
+import servicesApi from '@/api/domains/services';
 import { useDeviceLayout } from '@/composables/useDeviceLayout';
 import { isNatConsole, normalizeConsoleDetail, rememberConsoleDetail } from '@/domains/services/console/useConsoleCore';
 import type { ConsoleServiceDetail } from '@/types/client';
@@ -29,7 +29,7 @@ onMounted(async () => {
   }
 
   try {
-    const response = await clientApi.serviceDetail(id);
+    const response = await servicesApi.serviceDetail(id);
     const service = normalizeConsoleDetail((response.data || {}) as ConsoleServiceDetail);
     // 类型判定已拿到完整详情，交给目标页复用，避免进入控制台时重复请求同一份详情
     rememberConsoleDetail(id, service);
