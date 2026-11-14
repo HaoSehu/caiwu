@@ -35,7 +35,7 @@
     "prepare": "husky",
     "lint:commit": "commitlint --edit",
     "dev:admin-v4": "npm run dev --workspace caiwu-admin-v4",
-    "build:admin-v4": "node backend/scripts/build_frontends.mjs --target=admin-v4",
+    "build:admin-v4": "node backend/scripts/build_frontends.mjs --target=admin",
     "typecheck:admin-v4": "npm run build:type --workspace caiwu-admin-v4",
     "lint:admin-v4": "npm run lint --workspace caiwu-admin-v4"
   },
