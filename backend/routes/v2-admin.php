@@ -599,6 +599,11 @@ Route::middleware(['auth:sanctum', 'ensure.admin'])->group(function (): void {
     Route::middleware(['permission:'.AdminPermissions::SMS_SIGNATURE_REVIEW])->group(function (): void {
         Route::get('/sms/signatures', [SmsSignatureController::class, 'index']);
         Route::get('/sms/signatures/summary', [SmsSignatureController::class, 'summary']);
+        // 同步上游审核结果：一次拉全量列表，不逐条打上游
+        Route::post('/sms/signatures/upstream-syncs', [SmsSignatureController::class, 'syncAll'])
+            ->middleware('throttle:12,1,admin-sms-signature-sync');
+        Route::post('/sms/signatures/{id}/upstream-syncs', [SmsSignatureController::class, 'syncUpstream'])
+            ->middleware('throttle:30,1,admin-sms-signature-sync');
         Route::get('/sms/signatures/{id}', [SmsSignatureController::class, 'show']);
         Route::post('/sms/signatures/{id}/approvals', [SmsSignatureController::class, 'approve'])
             ->middleware('throttle:60,1,admin-sms-signature-review');

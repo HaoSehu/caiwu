@@ -142,7 +142,11 @@ class SmsSyncSignaturesCommandTest extends TestCase
         $this->artisan('sms:sync-signatures', ['--plugin' => 'mcloud', '--execute' => true])
             ->assertExitCode(0);
 
-        $this->assertSame('', (string) $signature->fresh()->provider_sign_id, '未通过上游审核的签名不能回填');
+        $fresh = $signature->fresh();
+        // 上游 ID 仍然记录下来（后续按 ID 同步更准），但上游未通过 → 不可发送
+        $this->assertSame('7', (string) $fresh->provider_sign_id);
+        $this->assertSame(SmsSignature::PROVIDER_STATUS_PENDING, (string) $fresh->provider_status);
+        $this->assertFalse($fresh->isSendable(), '未通过上游审核的签名不能用于发送');
     }
 
     public function test_unmatched_signatures_are_untouched(): void

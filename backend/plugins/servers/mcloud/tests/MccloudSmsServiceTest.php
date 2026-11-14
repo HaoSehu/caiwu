@@ -235,6 +235,60 @@ class MccloudSmsServiceTest extends TestCase
         $this->assertSame('创欧云', $result['data']['signs'][0]['name']);
     }
 
+    /**
+     * 提交签名：payload 原样转成上游请求，data 回传上游 id 与状态。
+     */
+    public function test_apply_sign_submits_and_maps_status(): void
+    {
+        Http::fake([
+            'api.freescdn.com/api/v1/sms/signatures' => Http::response([
+                'code' => 0,
+                'data' => ['id' => 12, 'status' => 0, 'status_text' => '待审核'],
+            ], 200),
+        ]);
+
+        $result = $this->execute('sms.apply_sign', [
+            'name' => '创欧云',
+            'sign_type' => 'enterprise',
+            'remark' => '用于登录验证码短信',
+        ]);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame('12', $result['data']['provider_sign_id']);
+        $this->assertSame('pending', $result['data']['provider_status']);
+        $this->assertSame('待审核', $result['data']['provider_status_text']);
+    }
+
+    public function test_apply_sign_requires_name_and_remark(): void
+    {
+        Http::fake();
+
+        $result = $this->execute('sms.apply_sign', ['name' => '', 'remark' => '']);
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('config_incomplete', $result['data']['reason']);
+        Http::assertNothingSent();
+    }
+
+    public function test_apply_sign_propagates_upstream_failure(): void
+    {
+        Http::fake([
+            'api.freescdn.com/api/v1/sms/signatures' => Http::response([
+                'code' => 1001,
+                'message' => '签名名称已存在',
+            ], 200),
+        ]);
+
+        $result = $this->execute('sms.apply_sign', [
+            'name' => '创欧云',
+            'sign_type' => 'enterprise',
+            'remark' => '用于登录验证码短信',
+        ]);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('签名名称已存在', (string) $result['message']);
+    }
+
     public function test_channels_and_balance_report_unavailable_without_failing(): void
     {
         Http::fake([

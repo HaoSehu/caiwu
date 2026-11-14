@@ -41,6 +41,7 @@
           <span class="sms-summary"
             >已驳回 <strong>{{ summary.rejected }}</strong></span
           >
+          <a-button type="outline" size="small" :loading="syncingAll" @click="syncAll"> 同步运营商状态 </a-button>
         </a-space>
       </template>
 
@@ -58,7 +59,7 @@
           showPageSize: true,
           pageSizeOptions: PAGE_SIZE_OPTIONS,
         }"
-        :scroll="{ x: 1200 }"
+        :scroll="{ x: 1390 }"
         @page-change="onPageChange"
         @page-size-change="onPageSizeChange"
       >
@@ -87,8 +88,29 @@
             <span>{{ record.provider_sign_name || '--' }}</span>
           </div>
         </template>
+        <template #providerStatus="{ record }">
+          <div class="sms-sign">
+            <a-tag :color="providerReviewColor(record)" size="small">
+              {{ record.provider_review_label }}
+            </a-tag>
+            <span v-if="record.provider_review_required && record.provider_status_text">
+              {{ record.provider_status_text }}
+            </span>
+            <span v-if="record.provider_reason" class="sms-sign__reject">{{ record.provider_reason }}</span>
+            <span v-if="record.provider_synced_at">同步于 {{ record.provider_synced_at }}</span>
+          </div>
+        </template>
         <template #operations="{ record }">
           <a-space size="mini">
+            <a-button
+              v-if="canSyncProvider(record)"
+              type="text"
+              size="mini"
+              :loading="syncingId === record.id"
+              @click="syncRow(record)"
+            >
+              同步运营商
+            </a-button>
             <a-button v-if="record.status === 'pending'" type="text" size="mini" @click="openApprove(record)">
               通过
             </a-button>
@@ -121,15 +143,29 @@
         <a-form-item label="签名">
           <a-input :model-value="active?.name || ''" disabled />
         </a-form-item>
+        <a-form-item label="短信通道 / 签名类型">
+          <a-space size="mini">
+            <a-tag size="small">{{ active?.channel_type_label || '未填写' }}</a-tag>
+            <a-tag size="small">{{ active?.sign_type_label || '未填写' }}</a-tag>
+          </a-space>
+        </a-form-item>
+        <a-form-item label="申请说明" extra="租户填写的签名用途，报备上游时可参照">
+          <span class="sms-text">{{ active?.remark || '未填写' }}</span>
+        </a-form-item>
+        <a-form-item label="运营商审核">
+          <a-space size="mini">
+            <a-tag :color="providerReviewColor(active || undefined)" size="small">
+              {{ active?.provider_review_label || '未提交运营商' }}
+            </a-tag>
+            <span v-if="active?.provider_reason" class="sms-text">{{ active?.provider_reason }}</span>
+          </a-space>
+        </a-form-item>
         <a-form-item
           label="上游签名 ID"
           required
-          extra="运营需先在短信平台上完成签名报备，把平台返回的签名 ID 填在这里；为空则审核通过后仍不可发送"
+          extra="签名提交时已由上游返回时自动带入；未启用上游插件时，可手工填写在上游后台报备得到的签名 ID。为空则审核通过后仍不可发送"
         >
           <a-input v-model="approveForm.provider_sign_id" placeholder="如 123456" />
-        </a-form-item>
-        <a-form-item label="上游签名名称">
-          <a-input v-model="approveForm.provider_sign_name" placeholder="选填，短信平台上的签名文案" />
         </a-form-item>
         <a-form-item label="备注">
           <a-input v-model="approveForm.remark" />
@@ -190,10 +226,11 @@ const columns: TableColumnData[] = [
   { title: '签名', slotName: 'signature', width: 220 },
   { title: '租户', slotName: 'user', width: 200 },
   { title: '状态', slotName: 'status', width: 190 },
+  { title: '运营商审核', slotName: 'providerStatus', width: 190 },
   { title: '上游签名', slotName: 'provider', width: 180 },
   { title: '提交时间', dataIndex: 'submitted_at', width: 170 },
   { title: '审核时间', dataIndex: 'reviewed_at', width: 170 },
-  { title: '操作', slotName: 'operations', width: 150, fixed: 'right' },
+  { title: '操作', slotName: 'operations', width: 210, fixed: 'right' },
 ];
 
 function statusLabel(status: string): string {
@@ -214,6 +251,33 @@ function statusColor(status: string): string {
   if (status === 'rejected') return 'red';
 
   return 'gray';
+}
+
+function providerStatusColor(status: string): string {
+  if (status === 'approved') return 'green';
+  if (status === 'pending' || status === 'failed') return 'orange';
+  if (status === 'rejected' || status === 'deleted') return 'red';
+
+  return 'gray';
+}
+
+/**
+ * 「运营商审核」标签颜色：上游代报备（MC 云售卖）恒为「无需运营商审核」，用中性色，
+ * 避免和平台审核的绿/橙/红混在一起被误读成「已通过」。
+ */
+function providerReviewColor(record: SmsSignatureRecord | undefined): string {
+  if (!record) return 'gray';
+  if (!record.provider_review_required) return 'gray';
+
+  return providerStatusColor(record.provider_status);
+}
+
+function canSyncProvider(record: SmsSignatureRecord): boolean {
+  return (
+    record.provider_status === 'pending' ||
+    record.provider_status === 'failed' ||
+    (record.status === 'pending' && record.provider_key !== '')
+  );
 }
 
 async function loadList(): Promise<void> {
@@ -272,14 +336,52 @@ const approveVisible = ref(false);
 const rejectVisible = ref(false);
 const offlineVisible = ref(false);
 const submitting = ref(false);
+const syncingId = ref<number | null>(null);
+const syncingAll = ref(false);
 const active = ref<SmsSignatureRecord | null>(null);
-const approveForm = reactive({ provider_sign_id: '', provider_sign_name: '', remark: '' });
+const approveForm = reactive({ provider_sign_id: '', remark: '' });
 const reasonForm = reactive({ reason: '' });
 
+async function syncRow(row: SmsSignatureRecord): Promise<void> {
+  syncingId.value = row.id;
+  try {
+    await smsApi.syncSignature(row.id);
+    Message.success('已同步运营商审核状态');
+    await loadList();
+  } catch (err) {
+    Message.error(errorMessage(err, '同步失败'));
+  } finally {
+    syncingId.value = null;
+  }
+}
+
+async function syncAll(): Promise<void> {
+  syncingAll.value = true;
+  try {
+    const res = await smsApi.syncAllSignatures();
+    if (res?.configured === false) {
+      Message.warning('上游短信插件未启用，当前只能人工审核');
+    } else {
+      Message.success(`已检查 ${res?.checked ?? 0} 条，更新 ${res?.updated ?? 0} 条`);
+    }
+    await loadList();
+  } catch (err) {
+    Message.error(errorMessage(err, '同步失败'));
+  } finally {
+    syncingAll.value = false;
+  }
+}
+
 function openApprove(row: SmsSignatureRecord): void {
+  // 需要运营商审核的上游：还在审时先别放行，否则租户拿到一条运营商未通过的签名，
+  // 发送只会拿到原始错误。MC 云（售卖）无需运营商审核，平台审核即可。
+  if (row.provider_review_required && row.provider_status === 'pending') {
+    Message.warning('该签名仍在运营商审核中，请先点「同步运营商」确认结果');
+    return;
+  }
+
   active.value = row;
-  approveForm.provider_sign_id = '';
-  approveForm.provider_sign_name = '';
+  approveForm.provider_sign_id = row.provider_sign_id || '';
   approveForm.remark = '';
   approveVisible.value = true;
 }
@@ -310,7 +412,6 @@ async function submitApprove(): Promise<boolean> {
   try {
     await smsApi.approveSignature(row.id, {
       provider_sign_id: approveForm.provider_sign_id.trim(),
-      provider_sign_name: approveForm.provider_sign_name.trim() || undefined,
       remark: approveForm.remark.trim() || undefined,
     });
     Message.success('已审核通过');
@@ -400,5 +501,14 @@ onMounted(() => {
   &__reject {
     color: rgb(var(--danger-6));
   }
+}
+
+/* 审核弹窗里的纯文本展示（申请说明可能较长，用禁用输入框会被截断） */
+.sms-text {
+  display: block;
+  color: var(--color-text-1);
+  line-height: 22px;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 </style>

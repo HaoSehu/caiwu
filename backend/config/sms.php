@@ -57,4 +57,22 @@ return [
     'retention' => [
         'message_days' => (int) env('SMS_MESSAGE_RETENTION_DAYS', 180),
     ],
+
+    /*
+     * 签名提审上游：租户提交签名时直传哪家上游审核（upstream 域插件 key）。
+     *
+     * 默认 mcloud（MC 云）。留空或插件未启用时自动降级为平台人工审核，
+     * 不会让签名链路报错——部署早期上游账号还没开通是常态。
+     */
+    'signature' => [
+        'provider' => env('SMS_SIGNATURE_PROVIDER', 'mcloud'),
+        // 批量同步单次处理上限：一次拉全量上游列表，逐条匹配，避免 N 次请求。
+        'sync_limit' => (int) env('SMS_SIGNATURE_SYNC_LIMIT', 200),
+        /*
+         * 不需要「运营商审核」的上游：MC 云（售卖）自己完成运营商报备，
+         * 平台侧对这类上游的签名只展示「无需运营商审核」，不再透出上游审核结论。
+         * 不在名单里的上游（如自建通道 / 直连运营商）才走运营商审核状态机。
+         */
+        'no_carrier_review_providers' => ['mcloud'],
+    ],
 ];

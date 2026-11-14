@@ -16,15 +16,17 @@ use Illuminate\Support\Facades\DB;
  * 签名生命周期与发送侧解析。
  *
  * 状态机（不可跳级）：
- *   draft ──submit──▶ pending ──approve──▶ approved ──offline──▶ offline（终态）
- *                       └──────reject───▶ rejected ──submit──▶ pending
+ *   draft ──submit──▶ pending ──上游通过──▶ approved ──offline──▶ offline（终态）
+ *                       └──────上游驳回───▶ rejected ──submit──▶ pending
+ *
+ * 提审链路由 {@see SmsSignatureUpstreamService} 承接：submit 会把签名直传上游
+ * （MC 云 `POST /api/v1/sms/signatures`），上游结论由同步命令/手动刷新回写。
+ * 上游未配置时降级为平台人工审核（approve），行为与历史版本一致。
  *
  * 三条必须守住的规则：
  * 1. **改任何字段都打回 pending 并清空审核记录**：否则改完名还能拿旧审核结果发送；
- * 2. **approved 但上游签名信息（ID 或文本）全空不可发送**：上游只提供签名查询、
- *    没有创建/提审 API，平台审核通过时运营必须在上游后台建好并回填。
- *    MC 云（mcloud）只有签名文案、没有签名 ID，所以回填 provider_sign_name 即可；
- *    stay33 这类只认 ID 的上游仍回填 provider_sign_id；
+ * 2. **approved 但上游签名信息（ID 或文本）全空不可发送**：平台审核通过不等于
+ *    上游存在该签名，发送侧必须能看到上游标识；
  * 3. **归一化后同租户唯一**：`【签名】`、`〖签名〗`、`签名` 必须落到同一条，
  *    否则用户会建出三条互相不认的签名。
  */
@@ -33,6 +35,10 @@ class SmsSignatureService
     private const NAME_MIN_LENGTH = 2;
 
     private const NAME_MAX_LENGTH = 20;
+
+    public function __construct(
+        private readonly SmsSignatureUpstreamService $upstream,
+    ) {}
 
     /**
      * @return LengthAwarePaginator<int, SmsSignature>
@@ -60,8 +66,13 @@ class SmsSignatureService
         return $query->paginate($perPage);
     }
 
-    public function createForUser(User $user, string $name, string $remark = ''): SmsSignature
-    {
+    public function createForUser(
+        User $user,
+        string $name,
+        string $remark = '',
+        string $channelType = '',
+        string $signType = '',
+    ): SmsSignature {
         $raw = trim($name);
         $normalized = SmsSignature::normalizeName($raw);
 
@@ -81,6 +92,15 @@ class SmsSignatureService
             'name' => $raw,
             'normalized_name' => $normalized,
             'status' => SmsSignature::STATUS_DRAFT,
+            'channel_type' => $this->normalizeEnum($channelType, [
+                SmsSignature::CHANNEL_PERSONAL,
+                SmsSignature::CHANNEL_ENTERPRISE,
+            ], '短信通道'),
+            'sign_type' => $this->normalizeEnum($signType, [
+                SmsSignature::SIGN_TYPE_APP,
+                SmsSignature::SIGN_TYPE_WEBSITE,
+                SmsSignature::SIGN_TYPE_OTHER,
+            ], '签名类型'),
             'remark' => mb_substr(trim($remark), 0, 255),
             'reject_reason' => '',
             'provider_sign_id' => '',
@@ -91,9 +111,29 @@ class SmsSignatureService
     }
 
     /**
-     * 修改签名：任何字段变化都回到 pending，并清空上游签名信息与审核记录。
+     * 枚举字段归一：白名单外的非空值直接拒绝，空串原样返回（历史数据 / 同步命令可能没有该值）。
      *
-     * @param  array<string, mixed>  $data  name / remark / is_default
+     * @param  list<string>  $allowed
+     */
+    private function normalizeEnum(string $value, array $allowed, string $label): string
+    {
+        $value = trim($value);
+
+        if ($value === '') {
+            return '';
+        }
+
+        if (! in_array($value, $allowed, true)) {
+            throw new BusinessException($label.'取值无效', 42200, 422);
+        }
+
+        return $value;
+    }
+
+    /**
+     * 修改签名：改名、改通道或改类型都会回到 pending，并清空上游签名信息与审核记录。
+     *
+     * @param  array<string, mixed>  $data  name / channel_type / sign_type / remark / is_default
      */
     public function updateForUser(User $user, int $id, array $data): SmsSignature
     {
@@ -133,6 +173,30 @@ class SmsSignatureService
             }
         }
 
+        // 通道类型 / 签名类型变更同样让旧审核结论失效：运营已经按旧口径报备过上游了
+        $enumRules = [
+            'channel_type' => [
+                'label' => '短信通道',
+                'allowed' => [SmsSignature::CHANNEL_PERSONAL, SmsSignature::CHANNEL_ENTERPRISE],
+            ],
+            'sign_type' => [
+                'label' => '签名类型',
+                'allowed' => [SmsSignature::SIGN_TYPE_APP, SmsSignature::SIGN_TYPE_WEBSITE, SmsSignature::SIGN_TYPE_OTHER],
+            ],
+        ];
+
+        foreach ($enumRules as $field => $rule) {
+            if (! array_key_exists($field, $data)) {
+                continue;
+            }
+
+            $value = $this->normalizeEnum((string) $data[$field], $rule['allowed'], $rule['label']);
+            if ($value !== (string) $signature->{$field}) {
+                $updates[$field] = $value;
+                $statusChanged = true;
+            }
+        }
+
         if ($statusChanged) {
             // 改名后旧审核结论不再适用：必须重新走审核
             $updates['status'] = SmsSignature::STATUS_PENDING;
@@ -142,6 +206,12 @@ class SmsSignatureService
             $updates['reject_reason'] = '';
             $updates['provider_sign_id'] = '';
             $updates['provider_sign_name'] = '';
+            // 上游结论同样失效：不能拿旧的上游“已通过”去发改名后的签名
+            $updates['provider_status'] = '';
+            $updates['provider_status_text'] = '';
+            $updates['provider_reason'] = '';
+            $updates['provider_submitted_at'] = null;
+            $updates['provider_synced_at'] = null;
 
             // 改名让这条签名重新进入待审，它已不再是可发的默认签名。
             // 若保留 is_default，之后的「不指定签名的发送」会稳定命中一条待审签名
@@ -155,6 +225,12 @@ class SmsSignatureService
             $signature->forceFill($updates)->save();
         }
 
+        // 改名/改通道/改类型已把本地打回 pending：必须同步重新提上游，
+        // 否则签名会停在「本地待审、上游还是旧结论」，租户改完永远等不到结果。
+        if ($statusChanged) {
+            $signature = $this->pushToUpstream($signature->fresh() ?? $signature, true);
+        }
+
         if (array_key_exists('is_default', $data) && (bool) $data['is_default']) {
             $this->setDefault($user, (int) $signature->id);
         }
@@ -162,6 +238,16 @@ class SmsSignatureService
         return $signature->fresh() ?? $signature;
     }
 
+    /**
+     * 提交审核：本地进入 pending，同时直传上游（MC 云）审核。
+     *
+     * 上游未配置（插件未安装/未启用）时安全降级为平台人工审核：
+     * 只把本地置 pending，不阻断租户。
+     *
+     * 上游已配置但调用失败时：本地仍置 pending 并记 `provider_status=failed`
+     * + 原因，同时抛 502——租户能在列表里看到「提交上游失败」，
+     * 再次点提交即可重试，不会出现「点了没反应」。
+     */
     public function submit(User $user, int $id): SmsSignature
     {
         $signature = $this->findForUserOrFail($user, $id);
@@ -180,7 +266,67 @@ class SmsSignatureService
             'reject_reason' => '',
         ])->save();
 
+        return $this->pushToUpstream($signature->fresh() ?? $signature);
+    }
+
+    /**
+     * 把签名直传上游（MC 云）审核，并把上游回传字段落库。
+     *
+     * 上游未配置时直接返回（降级为平台人工审核）；调用失败时上游服务已写入
+     * `provider_status=failed` 与原因，这里只负责把异常交给调用方，
+     * 让租户在页面上看到具体原因并能重试。
+     *
+     * @param  bool  $force  本地字段刚改过：即使上游已有同名签名也要提交修改（不能直接采用旧记录）
+     */
+    private function pushToUpstream(SmsSignature $signature, bool $force = false): SmsSignature
+    {
+        $review = $this->upstream->requestReview($signature, $force);
+
+        if (($review['submitted'] ?? false) !== true) {
+            return $signature;
+        }
+
+        $signature->forceFill($this->providerFields($review))->save();
+
+        // 上游已有同名已通过签名（或上游即时通过）：直接落成可发送状态
+        if (($review['provider_status'] ?? '') === SmsSignature::PROVIDER_STATUS_APPROVED) {
+            $signature->forceFill([
+                'status' => SmsSignature::STATUS_APPROVED,
+                'reject_reason' => '',
+                'reviewed_at' => now(),
+                'reviewed_by' => null,
+            ])->save();
+        }
+
         return $signature->fresh() ?? $signature;
+    }
+
+    /**
+     * 从上游回传结构里挑出可写入模型的字段。
+     *
+     * @param  array<string, mixed>  $review
+     * @return array<string, mixed>
+     */
+    private function providerFields(array $review): array
+    {
+        $fields = [];
+
+        foreach ([
+            'provider_key',
+            'provider_sign_id',
+            'provider_sign_name',
+            'provider_status',
+            'provider_status_text',
+            'provider_reason',
+            'provider_submitted_at',
+            'provider_synced_at',
+        ] as $key) {
+            if (array_key_exists($key, $review)) {
+                $fields[$key] = $review[$key];
+            }
+        }
+
+        return $fields;
     }
 
     /**
@@ -209,6 +355,18 @@ class SmsSignatureService
             if ($signature->status !== SmsSignature::STATUS_PENDING) {
                 // CAS：并发重复审核直接拒绝，避免两次点击写出两份不同结论
                 throw new BusinessException('签名当前状态不允许审核通过', 40900, 409);
+            }
+
+            // 需要运营商审核的上游：待审/驳回/删除时不允许平台先放行，否则租户拿到
+            // 一条运营商没通过的签名，发送时只会得到上游原始错误（而且很难定位）。
+            // MC 云（售卖）代报备、无需运营商审核，平台审核即是唯一审核关口，不在这里拦。
+            if (SmsSignature::providerNeedsCarrierReview((string) $signature->provider_key)
+                && in_array((string) $signature->provider_status, [
+                    SmsSignature::PROVIDER_STATUS_PENDING,
+                    SmsSignature::PROVIDER_STATUS_REJECTED,
+                    SmsSignature::PROVIDER_STATUS_DELETED,
+                ], true)) {
+                throw new BusinessException('该签名仍在运营商审核中或已被运营商驳回，请先同步运营商状态或让租户重新提交', 40900, 409);
             }
 
             $signature->forceFill([
@@ -288,7 +446,11 @@ class SmsSignatureService
         }
 
         if ($signature->status === SmsSignature::STATUS_PENDING) {
-            throw new BusinessException('审核中的签名不能删除，请等待审核结果', 42200, 422);
+            // 只有「提上游失败」的待审行可以删：它实际上没进上游审核队列，
+            // 留着只会让租户盯着一条永远不会有结果的签名。
+            if ((string) $signature->provider_status !== SmsSignature::PROVIDER_STATUS_FAILED) {
+                throw new BusinessException('审核中的签名不能删除，请等待审核结果', 42200, 422);
+            }
         }
 
         $signature->delete();

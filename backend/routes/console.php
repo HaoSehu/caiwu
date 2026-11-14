@@ -70,6 +70,13 @@ Schedule::command('sms:maintain')
     ->name('sms-maintain')
     ->runInBackground();
 
+// 签名上游审核同步：MC 云异步审核，10 分钟一轮足够。
+// 插件未启用时命令以 --scheduled 静默成功（上游账号没开通是常态，不该每分钟记失败）。
+Schedule::command('sms:sync-signatures', ['--scheduled' => true, '--execute' => true])
+    ->everyTenMinutes()
+    ->name('sms-signature-sync')
+    ->runInBackground();
+
 if ($shouldUseScheduleMutex) {
     $heartbeat->withoutOverlapping(2);
 }

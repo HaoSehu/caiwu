@@ -58,6 +58,9 @@ export default {
   deleteSignature: (id: number | string) => request.delete(`/v2/client/sms/signatures/${id}`),
   submitSignature: (id: number | string) =>
     postEnvelope<SmsSignatureRecord>(`/v2/client/sms/signatures/${id}/submissions`, {}),
+  // 手动刷新上游审核结果（后端会打一次 MC 云签名列表）
+  syncSignature: (id: number | string) =>
+    postEnvelope<SmsSignatureRecord>(`/v2/client/sms/signatures/${id}/upstream-syncs`, {}),
   offlineSignature: (id: number | string) =>
     postEnvelope<SmsSignatureRecord>(`/v2/client/sms/signatures/${id}/offlinings`, {}),
 

@@ -97,11 +97,31 @@ export interface SmsSignatureRecord {
   normalized_name: string;
   status: string;
   status_label: string;
+  /** 短信通道：personal 个人 / enterprise 企业；空串=未填写（历史数据） */
+  channel_type: string;
+  channel_type_label: string;
+  /** 签名类型：app / website / other；空串=未填写 */
+  sign_type: string;
+  sign_type_label: string;
   is_default: boolean;
   reject_reason: string;
   remark: string;
   usage_count: number;
   sendable: boolean;
+  /** 上游/运营商是否已回填报备信息（有签名 ID 或签名文案即视为已报备） */
+  provider_synced: boolean;
+  /** 上游（MC 云）审核状态：空串=未提交，pending/approved/rejected/deleted/failed */
+  provider_status: string;
+  provider_status_label: string;
+  /** 该上游是否需要运营商审核；MC 云（售卖）代报备为 false */
+  provider_review_required: boolean;
+  /** 实际展示的运营商审核文案（无需运营商审核 / 运营商审核中 / 运营商审核通过 / 运营商驳回…） */
+  provider_review_label: string;
+  provider_status_text: string;
+  /** 上游驳回/失败原因原文 */
+  provider_reason: string;
+  provider_submitted_at: string | null;
+  provider_synced_at: string | null;
   submitted_at: string | null;
   reviewed_at: string | null;
   created_at: string | null;

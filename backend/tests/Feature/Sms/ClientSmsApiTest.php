@@ -188,6 +188,8 @@ class ClientSmsApiTest extends TestCase
 
         $created = $this->postJson('/api/v2/client/sms/signatures', [
             'name' => '【新签名】',
+            'channel_type' => 'enterprise',
+            'sign_type' => 'app',
             'remark' => '测试',
             'submit_now' => true,
         ])->assertOk()->assertJsonPath('code', 0);
@@ -195,6 +197,10 @@ class ClientSmsApiTest extends TestCase
         $id = (int) $created->json('data.id');
         $this->assertSame('pending', $created->json('data.status'));
         $this->assertSame('新签名', $created->json('data.normalized_name'));
+        $this->assertSame('enterprise', $created->json('data.channel_type'));
+        $this->assertSame('企业', $created->json('data.channel_type_label'));
+        $this->assertSame('app', $created->json('data.sign_type'));
+        $this->assertSame('APP', $created->json('data.sign_type_label'));
 
         $this->getJson('/api/v2/client/sms/signatures/'.$id)
             ->assertOk()
@@ -203,6 +209,23 @@ class ClientSmsApiTest extends TestCase
         $this->getJson('/api/v2/client/sms/signatures')
             ->assertOk()
             ->assertJsonPath('code', 0);
+    }
+
+    public function test_signature_requires_channel_type_and_sign_type(): void
+    {
+        $user = $this->makeUser();
+        $this->activate($user);
+        Sanctum::actingAs($user);
+
+        // 上游报备必须知道「个人/企业」与「APP/网站/其他」，缺了运营无法提交报备
+        $response = $this->postJson('/api/v2/client/sms/signatures', [
+            'name' => '【缺字段】',
+            'remark' => '测试说明',
+        ])->assertStatus(422)->assertJsonPath('code', 42200);
+
+        $errors = $response->json('data.errors');
+        $this->assertArrayHasKey('channel_type', $errors);
+        $this->assertArrayHasKey('sign_type', $errors);
     }
 
     public function test_signature_of_another_tenant_is_404(): void

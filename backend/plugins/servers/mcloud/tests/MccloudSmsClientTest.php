@@ -423,4 +423,101 @@ class MccloudSmsClientTest extends TestCase
         $this->assertFalse($result['success']);
         $this->assertFalse($result['available']);
     }
+
+    /**
+     * 提交签名：POST JSON，鉴权走 header，返回上游 id/status/status_text。
+     *
+     * 契约依据官方文档「提交签名 POST /sms/signatures」：
+     * body `{name, sign_type, remark, license_image?, channel_id?}`，
+     * 响应 `data{id,status,status_text}`。
+     */
+    public function test_submit_signature_posts_json_body_and_maps_response(): void
+    {
+        Http::fake([
+            'api.freescdn.com/api/v1/sms/signatures' => Http::response([
+                'code' => 0,
+                'message' => '签名已提交，等待审核',
+                'data' => ['id' => 12, 'status' => 0, 'status_text' => '待审核'],
+            ], 200),
+        ]);
+
+        $result = $this->client()->submitSignature([
+            'name' => '创欧云',
+            'sign_type' => 'enterprise',
+            'remark' => '用于登录验证码短信',
+        ]);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame('12', $result['id']);
+        $this->assertSame('pending', $result['status']);
+        $this->assertSame('待审核', $result['status_text']);
+
+        Http::assertSent(function (Request $request): bool {
+            $this->assertSame('POST', $request->method());
+            $this->assertSame('mcloud-key', $request->header('X-Api-Key')[0] ?? '');
+            $this->assertSame('123456', $request->header('X-Uid')[0] ?? '');
+
+            $body = $request->data();
+            $this->assertSame('创欧云', $body['name']);
+            $this->assertSame('enterprise', $body['sign_type']);
+            $this->assertSame('用于登录验证码短信', $body['remark']);
+            // 选填项为空时不下发，让上游用自己的默认值
+            $this->assertArrayNotHasKey('license_image', $body);
+            $this->assertArrayNotHasKey('channel_id', $body);
+
+            return true;
+        });
+    }
+
+    public function test_submit_signature_with_remote_id_means_modify(): void
+    {
+        Http::fake([
+            'api.freescdn.com/api/v1/sms/signatures' => Http::response([
+                'code' => 0,
+                'data' => ['id' => 12, 'status' => 0, 'status_text' => '待审核'],
+            ], 200),
+        ]);
+
+        $this->client()->submitSignature([
+            'id' => 12,
+            'name' => '创欧云',
+            'sign_type' => 'personal',
+            'remark' => '用于登录验证码短信',
+        ]);
+
+        Http::assertSent(function (Request $request): bool {
+            $body = $request->data();
+
+            return (int) $body['id'] === 12 && $body['sign_type'] === 'personal';
+        });
+    }
+
+    public function test_submit_signature_failure_returns_upstream_message(): void
+    {
+        Http::fake([
+            'api.freescdn.com/api/v1/sms/signatures' => Http::response([
+                'code' => 1001,
+                'message' => '签名名称已存在',
+            ], 200),
+        ]);
+
+        $result = $this->client()->submitSignature([
+            'name' => '创欧云',
+            'sign_type' => 'enterprise',
+            'remark' => '用于登录验证码短信',
+        ]);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('签名名称已存在', (string) $result['message']);
+    }
+
+    public function test_submit_signature_requires_name_and_remark(): void
+    {
+        Http::fake();
+
+        $result = $this->client()->submitSignature(['name' => '', 'remark' => '']);
+
+        $this->assertFalse($result['success']);
+        Http::assertNothingSent();
+    }
 }

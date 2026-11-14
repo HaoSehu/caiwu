@@ -12,6 +12,7 @@ use App\Http\Requests\Admin\V2\Sms\RejectSmsSignatureRequest;
 use App\Http\Resources\Admin\V2\Sms\AdminSmsSignatureResource;
 use App\Models\SmsSignature;
 use App\Services\Sms\SmsSignatureService;
+use App\Services\Sms\SmsSignatureUpstreamService;
 use App\Services\System\OperationLogService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -29,6 +30,7 @@ class SmsSignatureController extends Controller
 {
     public function __construct(
         private readonly SmsSignatureService $signatures,
+        private readonly SmsSignatureUpstreamService $upstream,
         private readonly OperationLogService $operationLogs,
     ) {}
 
@@ -85,6 +87,49 @@ class SmsSignatureController extends Controller
     public function show(int $id): JsonResponse
     {
         return $this->success((new AdminSmsSignatureResource($this->findOrFail($id)))->resolve());
+    }
+
+    /**
+     * 同步单条签名的上游审核结果。
+     */
+    public function syncUpstream(Request $request, int $id): JsonResponse
+    {
+        $signature = $this->findOrFail($id);
+        $result = $this->upstream->syncSignature($signature);
+
+        $fresh = $signature->fresh() ?? $signature;
+
+        $this->audit($request, 'sms.signature.upstream_sync', $fresh, [
+            'configured' => (bool) $result['configured'],
+            'updated' => (bool) $result['updated'],
+            'provider_status' => (string) $fresh->provider_status,
+        ]);
+
+        return $this->success((new AdminSmsSignatureResource($fresh))->resolve(), (string) $result['message']);
+    }
+
+    /**
+     * 批量同步待审签名的上游状态（列表页「同步上游」按钮）。
+     *
+     * 一次拉取上游全量列表再逐条匹配，不打 N 次上游；单次上限取配置，
+     * 避免一次点古把大租户的待审全扫一遍。
+     */
+    public function syncAll(Request $request): JsonResponse
+    {
+        $limit = max(1, min(500, (int) config('sms.signature.sync_limit', 200)));
+        $result = $this->upstream->syncPending(null, $limit);
+
+        $this->audit($request, 'sms.signature.upstream_sync_all', null, [
+            'configured' => (bool) $result['configured'],
+            'checked' => (int) $result['checked'],
+            'updated' => (int) $result['updated'],
+        ]);
+
+        return $this->success([
+            'configured' => (bool) $result['configured'],
+            'checked' => (int) $result['checked'],
+            'updated' => (int) $result['updated'],
+        ], (string) $result['message']);
     }
 
     public function approve(ApproveSmsSignatureRequest $request, int $id): JsonResponse
@@ -145,15 +190,17 @@ class SmsSignatureController extends Controller
     /**
      * @param  array<string, mixed>  $detail
      */
-    private function audit(Request $request, string $action, SmsSignature $signature, array $detail): void
+    private function audit(Request $request, string $action, ?SmsSignature $signature, array $detail): void
     {
         $this->operationLogs->write(
             userId: (int) $request->user()->id,
             userType: 'admin',
             action: $action,
             module: 'sms_signature',
-            targetId: (int) $signature->id,
-            detail: array_merge(['user_id' => (int) $signature->user_id], $detail),
+            targetId: $signature instanceof SmsSignature ? (int) $signature->id : null,
+            detail: $signature instanceof SmsSignature
+                ? array_merge(['user_id' => (int) $signature->user_id], $detail)
+                : $detail,
             ipAddress: (string) $request->ip(),
         );
     }

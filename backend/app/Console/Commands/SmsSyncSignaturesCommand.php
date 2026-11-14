@@ -8,43 +8,49 @@ use App\Models\IntegrationPlugin;
 use App\Models\SmsSignature;
 use App\Services\Integrations\Plugins\PluginDomain;
 use App\Services\Integrations\Plugins\PluginRuntimeRegistry;
+use App\Services\Sms\SmsSignatureUpstreamService;
 use App\Services\System\OperationLogService;
 use Illuminate\Console\Command;
 
 /**
- * 从短信插件同步签名 ID（售卖链路的前置缺口）。
+ * 从短信插件同步签名信息（售卖链路的前置缺口）。
  *
- * 背景：`SmsSignature::isSendable()` 要求 `provider_sign_id` 非空——上游只提供
- * 签名查询、没有创建/提审 API，所以平台审核通过的签名必须回填上游 ID 才能发送。
- * 在这之前，三个短信插件都实现了 `sms.fetch_signs`，但**平台侧没有任何调用方**，
- * 运营只能手工抄 ID，这是上线当天就会卡住售卖的缺口。
+ * 背景（2026-11 更新）：MC 云已提供「提交签名」接口，租户提交签名时平台会直传上游
+ * 审核（见 `SmsSignatureUpstreamService`）。本命令把上游的审核结论同步回本地：
+ * - 上游 approved → 本地 approved，并回填 provider_sign_id / provider_sign_name；
+ * - 上游 rejected → 本地 rejected，驳回原因取上游 reason；
+ * - 上游 deleted → 本地 offline；
+ * - 上游 pending → 只记录上游状态，不改变本地可用性。
  *
- * 生产者可能是 sms 域驱动（stay33/aliyun），也可能是 upstream 域的售卖上游
- * （mcloud），所以插件按 (sms|upstream) 两域查找，再按它真实所属域执行动作。
- *
- * 匹配规则：按归一化名称（去【】〖〗与空白）在租户已存在的签名里找。
- * 只回填**已有签名**的上游 ID，不凭空创建本地签名——签名主体由租户提交、
- * 平台审核，这条链路不能被同步命令绕过。
+ * 匹配规则：上游 ID 优先，归一化名称兜底。只处理本地已有签名，不凭空创建——
+ * 签名主体由租户提交、上游审核，这条链路不能被同步命令绕过。
  *
  * 默认 dry-run，显式 --execute 才写库，与 `plugins:backfill-source-hash` 同口径。
  */
 class SmsSyncSignaturesCommand extends Command
 {
     protected $signature = 'sms:sync-signatures
-        {--plugin=mcloud : 从哪个短信插件拉取签名（slug 或 key）}
+        {--plugin= : 从哪个短信插件拉取签名（slug 或 key），留空取 sms.signature.provider}
         {--user= : 只同步指定租户（user id），留空表示全部}
-        {--execute : 实际写入 provider_sign_id（默认仅比对）}
+        {--execute : 实际写入本地签名状态（默认仅比对）}
+        {--scheduled : 定时模式：插件未启用时静默成功，避免每分钟报错}
         {--json : 以 JSON 输出结果}';
 
-    protected $description = '从短信插件同步签名 ID 到本地签名（默认 dry-run）';
+    protected $description = '从短信插件同步签名审核状态（默认 dry-run）';
 
     public function handle(
         PluginRuntimeRegistry $runtime,
+        SmsSignatureUpstreamService $upstreamService,
         OperationLogService $operationLogs,
     ): int {
         $pluginKey = trim((string) $this->option('plugin'));
         $execute = (bool) $this->option('execute');
+        $scheduled = (bool) $this->option('scheduled');
         $onlyUser = (int) ($this->option('user') ?? 0);
+
+        if ($pluginKey === '') {
+            $pluginKey = trim((string) config('sms.signature.provider', 'mcloud'));
+        }
 
         if ($pluginKey === '') {
             $this->error('请通过 --plugin 指定短信插件。');
@@ -65,6 +71,13 @@ class SmsSyncSignaturesCommand extends Command
             ->first();
 
         if (! $plugin instanceof IntegrationPlugin || ! $plugin->isEnabled()) {
+            // 定时模式下这是常态（上游账号还没开通），不该每分钟记一次命令失败
+            if ($scheduled) {
+                $this->info(sprintf('短信插件 %s 未安装或未启用，跳过本轮同步。', $pluginKey));
+
+                return self::SUCCESS;
+            }
+
             $this->error(sprintf('短信插件 %s 未安装或未启用。', $pluginKey));
 
             return self::FAILURE;
@@ -84,66 +97,57 @@ class SmsSyncSignaturesCommand extends Command
             return self::FAILURE;
         }
 
-        $upstream = is_array($response['data']['signs'] ?? null) ? $response['data']['signs'] : [];
+        $signs = is_array($response['data']['signs'] ?? null) ? $response['data']['signs'] : [];
 
-        // 归一化名称 => 上游签名（只取已通过的：未通过的 ID 回填了也发不出去）
-        $approved = [];
-        foreach ($upstream as $sign) {
-            if (! is_array($sign)) {
-                continue;
-            }
+        if ($signs === []) {
+            $this->info('上游未返回任何签名，本轮无需同步。');
 
-            if ((string) ($sign['status'] ?? '') !== 'approved') {
-                continue;
-            }
-
-            $name = SmsSignature::normalizeName((string) ($sign['name'] ?? ''));
-            $id = trim((string) ($sign['id'] ?? ''));
-
-            if ($name === '' || $id === '') {
-                continue;
-            }
-
-            $approved[$name] = $id;
+            return self::SUCCESS;
         }
 
         $query = SmsSignature::query()
+            ->where('status', '!=', SmsSignature::STATUS_OFFLINE)
             ->when($onlyUser > 0, static fn ($builder) => $builder->where('user_id', $onlyUser))
             ->orderBy('id');
 
         $rows = [];
+        $updated = 0;
 
         foreach ($query->get() as $signature) {
-            $name = (string) $signature->normalized_name;
-            $upstreamId = $approved[$name] ?? '';
+            $match = $upstreamService->matchUpstreamSign($signature, $signs);
 
-            // 只处理「本地可用但缺上游 ID」的签名；其余状态交由人工审核流程
-            if ($upstreamId === '') {
+            // 上游没有对应签名：保持本地原状，等租户提交后再同步
+            if ($match === null) {
                 continue;
             }
 
-            if ((string) $signature->provider_sign_id === $upstreamId) {
-                $this->line(sprintf('  跳过 #%d %s（已是 %s）', (int) $signature->id, $name, $upstreamId));
+            $fromStatus = (string) $signature->provider_status;
+            $toStatus = (string) ($match['status'] ?? '');
+            $fromId = (string) $signature->provider_sign_id;
+            $toId = trim((string) ($match['id'] ?? ''));
 
+            if ($fromStatus === $toStatus && $fromId === $toId) {
                 continue;
             }
 
             $rows[] = [
                 'signature_id' => (int) $signature->id,
                 'user_id' => (int) $signature->user_id,
-                'name' => $name,
-                'from' => (string) $signature->provider_sign_id,
-                'to' => $upstreamId,
+                'name' => (string) $signature->normalized_name,
+                'from' => $fromStatus !== '' ? $fromStatus : '未提交',
+                'to' => $toStatus,
+                'provider_id' => $toId,
             ];
 
             if (! $execute) {
                 continue;
             }
 
-            $signature->forceFill([
-                'provider_sign_id' => mb_substr($upstreamId, 0, 120),
-                'provider_sign_name' => mb_substr((string) ($signature->name ?: $name), 0, 64),
-            ])->save();
+            if (! $upstreamService->applyUpstreamSign($signature, $match)) {
+                continue;
+            }
+
+            $updated++;
 
             $operationLogs->write(
                 userId: (int) $signature->user_id,
@@ -153,8 +157,8 @@ class SmsSyncSignaturesCommand extends Command
                 targetId: (int) $signature->id,
                 detail: [
                     'plugin' => $pluginKey,
-                    'from' => (string) $signature->getOriginal('provider_sign_id'),
-                    'to' => $upstreamId,
+                    'provider_status' => $toStatus,
+                    'provider_sign_id' => $toId,
                 ],
             );
         }
@@ -162,8 +166,9 @@ class SmsSyncSignaturesCommand extends Command
         $payload = [
             'plugin' => $pluginKey,
             'executed' => $execute,
-            'upstream_approved' => count($approved),
+            'upstream_signs' => count($signs),
             'matched' => count($rows),
+            'updated' => $updated,
             'changes' => $rows,
         ];
 
@@ -175,8 +180,8 @@ class SmsSyncSignaturesCommand extends Command
 
         if ($rows === []) {
             $this->info(sprintf(
-                '上游已通过签名 %d 个，本地无需回填（%s）。',
-                count($approved),
+                '上游签名 %d 条，本地无需同步（%s）。',
+                count($signs),
                 $execute ? '已执行写入' : 'dry-run'
             ));
 
@@ -184,20 +189,21 @@ class SmsSyncSignaturesCommand extends Command
         }
 
         $this->table(
-            ['签名 ID', '租户', '名称', '原上游 ID', '新上游 ID'],
+            ['签名 ID', '租户', '名称', '原上游状态', '新上游状态', '上游签名 ID'],
             array_map(static fn (array $row): array => [
                 $row['signature_id'],
                 $row['user_id'],
                 $row['name'],
-                $row['from'] !== '' ? $row['from'] : '—',
+                $row['from'],
                 $row['to'],
+                $row['provider_id'] !== '' ? $row['provider_id'] : '—',
             ], $rows)
         );
 
         if (! $execute) {
-            $this->warn(sprintf('dry-run：以上 %d 条待回填，加 --execute 才会写入。', count($rows)));
+            $this->warn(sprintf('dry-run：以上 %d 条待同步，加 --execute 才会写入。', count($rows)));
         } else {
-            $this->info(sprintf('已回填 %d 条签名的上游 ID。', count($rows)));
+            $this->info(sprintf('已同步 %d 条签名的上游状态。', $updated));
         }
 
         return self::SUCCESS;

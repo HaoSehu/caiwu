@@ -13,6 +13,7 @@ use App\Http\Resources\Client\V2\Sms\SmsSignatureResource;
 use App\Models\SmsSignature;
 use App\Models\User;
 use App\Services\Sms\SmsSignatureService;
+use App\Services\Sms\SmsSignatureUpstreamService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -27,6 +28,7 @@ class SmsSignatureController extends Controller
 {
     public function __construct(
         private readonly SmsSignatureService $signatures,
+        private readonly SmsSignatureUpstreamService $upstream,
     ) {}
 
     public function index(ListSmsSignaturesRequest $request): JsonResponse
@@ -42,7 +44,13 @@ class SmsSignatureController extends Controller
         $user = $this->user($request);
         $payload = $request->payload();
 
-        $signature = $this->signatures->createForUser($user, $payload['name'], $payload['remark']);
+        $signature = $this->signatures->createForUser(
+            $user,
+            $payload['name'],
+            $payload['remark'],
+            $payload['channel_type'],
+            $payload['sign_type'],
+        );
 
         // submit_now 只是省一次往返，不改变状态机（草稿 → 审核中仍是同一条规则）
         if ($payload['submit_now']) {
@@ -84,7 +92,30 @@ class SmsSignatureController extends Controller
     {
         $signature = $this->signatures->submit($this->user($request), $id);
 
-        return $this->success((new SmsSignatureResource($signature))->resolve(), '已提交审核');
+        $message = match ((string) $signature->provider_status) {
+            SmsSignature::PROVIDER_STATUS_NOT_REQUIRED => '签名已提交，无需运营商审核，等待平台审核',
+            SmsSignature::PROVIDER_STATUS_APPROVED => '签名已通过运营商审核',
+            SmsSignature::PROVIDER_STATUS_PENDING => '已提交运营商审核，请等待结果',
+            SmsSignature::PROVIDER_STATUS_FAILED => '签名已保存，但提交运营商失败，请稍后重新提交',
+            default => '已提交审核',
+        };
+
+        return $this->success((new SmsSignatureResource($signature))->resolve(), $message);
+    }
+
+    /**
+     * 手动刷新上游审核状态（租户点「刷新状态」）。
+     *
+     * 上游未配置时也返回 200 + 提示文案：这不是错误，只是当前只能平台人工审核。
+     */
+    public function syncUpstream(Request $request, int $id): JsonResponse
+    {
+        $signature = $this->signatures->findForUserOrFail($this->user($request), $id);
+        $result = $this->upstream->syncSignature($signature);
+
+        $fresh = $signature->fresh() ?? $signature;
+
+        return $this->success((new SmsSignatureResource($fresh))->resolve(), (string) $result['message']);
     }
 
     /**

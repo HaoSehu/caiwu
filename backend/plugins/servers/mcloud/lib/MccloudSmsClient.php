@@ -166,7 +166,7 @@ class MccloudSmsClient
     /**
      * 查询签名列表（GET /sms/signatures）。
      *
-     * 已核实：`data.list[]{id,name,status,status_text,carrier_ok}`，
+     * 已核实：`data.list[]{id,name,status,status_text,carrier_ok,reason,sign_type,channel_name}`，
      * status 0 待审 / 1 通过 / 2 拒绝 / 3 删除。
      *
      * @return array{success: bool, message?: string, signs?: list<array<string, mixed>>}
@@ -197,10 +197,78 @@ class MccloudSmsClient
                 'status' => $this->normalizeSignStatus($item['status'] ?? null),
                 'status_text' => (string) ($item['status_text'] ?? ''),
                 'carrier_ok' => (bool) ($item['carrier_ok'] ?? false),
+                'reason' => (string) ($item['reason'] ?? ''),
+                'sign_type' => (string) ($item['sign_type'] ?? ''),
+                'channel_name' => (string) ($item['channel_name'] ?? ''),
+                'created_at' => (string) ($item['created_at'] ?? ''),
             ];
         }
 
         return ['success' => true, 'signs' => $signs];
+    }
+
+    /**
+     * 提交签名申请（POST /sms/signatures）。
+     *
+     * 已核实契约：body `{id?, name, sign_type(personal|enterprise|other), remark,
+     * license_image?, channel_id?}`，响应 `data{id,status,status_text}`；
+     * 带 `id` 表示修改既有签名（会重新进入上游审核）。
+     *
+     * 失败时返回可读文案，不抛异常：提审失败要给租户看到原因并能重试，
+     * 抛异常会让上层只剩一句「提交失败」。
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array{success: bool, message?: string, id?: string, status?: string, status_text?: string}
+     */
+    public function submitSignature(array $payload): array
+    {
+        $name = trim((string) ($payload['name'] ?? ''));
+        $remark = trim((string) ($payload['remark'] ?? ''));
+
+        if ($name === '' || $remark === '') {
+            return ['success' => false, 'message' => '签名名称与申请说明不能为空'];
+        }
+
+        $body = [
+            'name' => $name,
+            'sign_type' => $this->normalizeSignType($payload['sign_type'] ?? null),
+            'remark' => mb_substr($remark, 0, 255),
+        ];
+
+        $licenseImage = trim((string) ($payload['license_image'] ?? ''));
+        if ($licenseImage !== '') {
+            $body['license_image'] = $licenseImage;
+        }
+
+        // channel_id 官方声明为 int：0/空表示交给上游用默认通道
+        $channelId = (int) ($payload['channel_id'] ?? 0);
+        if ($channelId > 0) {
+            $body['channel_id'] = $channelId;
+        }
+
+        // 带 id = 修改已提交的签名，避免同名签名在上游堆出多条
+        $remoteId = (int) ($payload['id'] ?? 0);
+        if ($remoteId > 0) {
+            $body['id'] = $remoteId;
+        }
+
+        $result = $this->postApi('signatures', $body);
+        if (! is_array($result)) {
+            return ['success' => false, 'message' => '签名提交请求失败，请稍后重试'];
+        }
+
+        if ((int) ($result['code'] ?? -1) !== 0) {
+            return ['success' => false, 'message' => $this->resolveFailureMessage($result['message'] ?? '')];
+        }
+
+        $data = is_array($result['data'] ?? null) ? $result['data'] : [];
+
+        return [
+            'success' => true,
+            'id' => (string) ($data['id'] ?? ''),
+            'status' => $this->normalizeSignStatus($data['status'] ?? null),
+            'status_text' => (string) ($data['status_text'] ?? ''),
+        ];
     }
 
     /**
@@ -268,7 +336,8 @@ class MccloudSmsClient
         return [
             'success' => true,
             'available' => true,
-            'balance' => (string) ($data['balance'] ?? $data['amount'] ?? ''),
+            // 官方文档（查询剩余条数）返回 {used,total,remaining}，兼容旧的 balance/amount 字段
+            'balance' => (string) ($data['remaining'] ?? $data['balance'] ?? $data['amount'] ?? ''),
             'currency' => (string) ($data['currency'] ?? 'CNY'),
         ];
     }
@@ -463,6 +532,53 @@ class MccloudSmsClient
     }
 
     /**
+     * 通用 POST 调用（JSON body），鉴权头与超时同上。
+     *
+     * 只用于签名/模板这类「申请」类接口：发送链路仍然固定走 GET /send，
+     * 不把提审接口与计费发送混在一个方法里。
+     *
+     * @param  array<string, mixed>  $body
+     * @return array<string, mixed>|false
+     */
+    private function postApi(string $resource, array $body): array|false
+    {
+        if ($this->authHeaders() === []) {
+            return false;
+        }
+
+        $url = $this->apiUrl($resource);
+
+        $request = $this->http()->acceptJson()->asJson()->timeout(self::TIMEOUT_SECONDS);
+        foreach ($this->authHeaders() as $name => $value) {
+            $request = $request->withHeaders([$name => $value]);
+        }
+
+        try {
+            $response = $request->post($url, $body);
+        } catch (\Throwable $exception) {
+            Log::warning('[MC短信] 提审接口请求异常', [
+                'endpoint' => $this->sanitizeEndpoint($url),
+                'message' => $exception->getMessage(),
+            ]);
+
+            return false;
+        }
+
+        if (! $response->successful()) {
+            Log::warning('[MC短信] 提审接口返回非 2xx', [
+                'endpoint' => $this->sanitizeEndpoint($url),
+                'status' => $response->status(),
+            ]);
+
+            return false;
+        }
+
+        $json = $response->json();
+
+        return is_array($json) ? $json : false;
+    }
+
+    /**
      * 发送请求：固定官方端点，传输层失败不重试、不切备端点。
      *
      * 端点、超时与 TLS 都是代码常量而非插件配置：售卖链路的传输参数不该由运营在
@@ -583,6 +699,23 @@ class MccloudSmsClient
             '2' => 'rejected',
             '3' => 'deleted',
             default => 'pending',
+        };
+    }
+
+    /**
+     * 签名类型归一：上游只认 personal / enterprise / other。
+     *
+     * 平台侧的 sign_type 是「APP / 网站 / 其他」（用途），与上游的「报备主体」
+     * 不是同一个维度；调用方应传 channel_type（个人/企业），未知一律报 other，
+     * 让上游按最严格口径审，不替租户“猜”成企业。
+     */
+    private function normalizeSignType(mixed $signType): string
+    {
+        $value = strtolower(trim((string) (is_scalar($signType) ? $signType : '')));
+
+        return match ($value) {
+            'personal', 'enterprise' => $value,
+            default => 'other',
         };
     }
 

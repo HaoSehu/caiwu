@@ -113,6 +113,9 @@ Route::middleware(['auth:sanctum', 'ensure.client'])->group(function (): void {
         Route::delete('/signatures/{id}', [SmsSignatureController::class, 'destroy']);
         Route::post('/signatures/{id}/submissions', [SmsSignatureController::class, 'submit'])
             ->middleware('throttle:6,1,client-sms-signature-write');
+        // 上游审核状态刷新：读型操作但会打上游，限流比写入宽一点
+        Route::post('/signatures/{id}/upstream-syncs', [SmsSignatureController::class, 'syncUpstream'])
+            ->middleware('throttle:12,1,client-sms-signature-sync');
         Route::post('/signatures/{id}/offlinings', [SmsSignatureController::class, 'offline']);
 
         // 4 发送记录

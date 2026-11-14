@@ -175,6 +175,29 @@ export default [
         ],
       },
       {
+        // 签名申请改成独立页（列表页只放表格与搜索），隐藏路由 + activeMenu 指回签名管理。
+        path: 'sms/signatures/create',
+        name: 'ClientSmsSignatureCreate',
+        component: () => import('@/pages/client/sms/signature-form.vue'),
+        meta: {
+          title: title('新增短信签名'),
+          requireAuth: true,
+          hidden: true,
+          activeMenu: '/client/sms/signatures',
+        },
+      },
+      {
+        path: 'sms/signatures/:id/edit',
+        name: 'ClientSmsSignatureEdit',
+        component: () => import('@/pages/client/sms/signature-form.vue'),
+        meta: {
+          title: title('编辑短信签名'),
+          requireAuth: true,
+          hidden: true,
+          activeMenu: '/client/sms/signatures',
+        },
+      },
+      {
         path: '/client/trade',
         redirect: '/client/orders',
         meta: { title: title('交易记录'), icon: icon('FileIcon'), requireAuth: true, orderNo: 30 },

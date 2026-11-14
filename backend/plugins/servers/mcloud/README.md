@@ -61,9 +61,10 @@ backend/plugins/servers/mcloud/
 | --- | --- | --- |
 | `sms.send_message` | 单号发送（售卖链路入口） | `data.status='success'` 或 `data.request_id` 非空即受理 |
 | `sms.send_batch` | 批量发送（开关打开时由售卖侧直调） | `data.raw.results[]` 逐号结果，含 `uncertain` |
-| `sms.fetch_signs` | 上游签名列表 | `data.signs[]{id,name,status,status_text,carrier_ok}` |
+| `sms.fetch_signs` | 上游签名列表（含审核状态与驳回原因） | `data.signs[]{id,name,status,status_text,reason,carrier_ok}` |
+| `sms.apply_sign` | 提交/修改签名审核（租户提交签名时直传上游） | `data.provider_sign_id/provider_status/provider_status_text` |
 | `sms.channels` | 上游通道 | `data.available` + `data.channels[]` |
-| `sms.balance` | 上游余额 | `data.available` + `data.balance` |
+| `sms.balance` | 上游剩余条数 | `data.available` + `data.balance`（取 `remaining`） |
 | `sms.account_info` | 上面三项聚合 | 含 `data.unavailable[]` |
 | 其它（验证码 / 运营商模板 / `sms.test`） | **显式 unsupported** | 验证码与模板属于 sms 域驱动；`sms.test` 已移除，通道连通性改走「短信 → 通道」 |
 
@@ -112,8 +113,11 @@ backend/plugins/servers/mcloud/
    通道连通性用「短信 → 通道」的测试发送验证，**需填写上游已审核通过的签名**。
 3. 插件源码变更后必须回填 `source_hash`：管理端「扫描 → 升级」或
    `php artisan plugins:backfill-source-hash --execute`，否则运行时会因包完整性校验被阻断。
-4. 签名仍需上游审核通过后在 `sms_signatures.provider_sign_id` 有值——售卖侧
-   `SmsSignature::isSendable()` 要求它非空。可用 `php artisan sms:sync-signatures --plugin=mcloud` 回填。
+4. 签名提审已自动化：租户在控制台点「提交审核」时，平台调用 `sms.apply_sign`
+   直传 MC 云（`POST /api/v1/sms/signatures`），上游结论由 `sms:sync-signatures`
+   每 10 分钟（或在管理端/控制台账点「刷新状态」）回写。
+   上游审核通过后 `sms_signatures.status=approved` 且 `provider_sign_id` 有值，
+   售卖侧 `SmsSignature::isSendable()` 才会放行。
 
 ### 2.1.0 配置收缩
 

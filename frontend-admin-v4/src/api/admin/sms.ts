@@ -35,10 +35,30 @@ export interface SmsSignatureRecord {
   name: string;
   normalized_name: string;
   status: string;
+  /** 短信通道：personal 个人 / enterprise 企业；空串=未填写（历史数据） */
+  channel_type: string;
+  channel_type_label: string;
+  /** 签名类型：app / website / other；空串=未填写 */
+  sign_type: string;
+  sign_type_label: string;
   remark: string;
   reject_reason: string;
   provider_sign_id: string;
   provider_sign_name: string;
+  /** 承接提审的上游插件 key（如 mcloud）；空=未提交上游 */
+  provider_key: string;
+  /** 上游审核状态：空串/pending/approved/rejected/deleted/failed */
+  provider_status: string;
+  provider_status_label: string;
+  /** 该上游是否需要运营商审核；MC 云（售卖）代报备为 false */
+  provider_review_required: boolean;
+  /** 列表实际展示的运营商审核文案（无需运营商审核 / 运营商审核中 / 运营商审核通过 / 运营商驳回…） */
+  provider_review_label: string;
+  provider_status_text: string;
+  /** 上游驳回/失败原因原文 */
+  provider_reason: string;
+  provider_submitted_at: string | null;
+  provider_synced_at: string | null;
   is_default: boolean;
   sendable: boolean;
   submitted_at: string | null;
@@ -187,6 +207,13 @@ export const smsApi = {
     request.post({ url: `/v2/admin/sms/signatures/${id}/rejections`, data }),
   offlineSignature: (id: number | string, data: Record<string, unknown>) =>
     request.post({ url: `/v2/admin/sms/signatures/${id}/offlinings`, data }),
+  // 上游审核状态同步：单条刷新 / 批量同步待审
+  syncSignature: (id: number | string) =>
+    request.post<SmsSignatureRecord>({ url: `/v2/admin/sms/signatures/${id}/upstream-syncs` }),
+  syncAllSignatures: () =>
+    request.post<{ configured: boolean; checked: number; updated: number }>({
+      url: '/v2/admin/sms/signatures/upstream-syncs',
+    }),
 
   // 全局监控
   monitorOverview: (params?: Record<string, unknown>) =>

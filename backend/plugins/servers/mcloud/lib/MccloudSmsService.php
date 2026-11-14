@@ -17,7 +17,8 @@ use App\Services\Upstream\Contracts\ProvidesSmsSending;
  * action 契约（返回值必须含 success 与 data，平台会 array_merge 覆盖归一化字段）：
  * - `sms.send_message` 单号发送（售卖链路入口）
  * - `sms.send_batch`   批量发送（仅在 batch_enabled 打开时由售卖侧直调）
- * - `sms.fetch_signs`  上游签名列表（签名回填运维用）
+ * - `sms.fetch_signs`  上游签名列表（签名回填与状态同步用）
+ * - `sms.apply_sign`   提交签名审核（租户提交签名时由平台直传上游）
  * - `sms.channels`     上游通道（端点未核实，失败即降级）
  * - `sms.balance`      上游余额（端点未核实，失败即降级）
  * - `sms.account_info` 上述三项聚合
@@ -50,6 +51,7 @@ class MccloudSmsService implements ProvidesSmsSending
             'sms.send_message' => $this->sendMessage($action, $payload, $config),
             'sms.send_batch' => $this->sendBatch($action, $payload, $config),
             'sms.fetch_signs' => $this->fetchSigns($action, $config),
+            'sms.apply_sign' => $this->applySign($action, $payload, $config),
             'sms.channels' => $this->channels($action, $config),
             'sms.balance' => $this->balance($action, $config),
             'sms.account_info' => $this->accountInfo($action, $config),
@@ -134,6 +136,47 @@ class MccloudSmsService implements ProvidesSmsSending
         }
 
         return $this->success($action, ['signs' => $result['signs'] ?? []]);
+    }
+
+    /**
+     * 提交签名审核。
+     *
+     * payload：name（必填）/ sign_type（personal|enterprise|other）/ remark（必填）/
+     * license_image（选填）/ channel_id（选填，0=上游默认）/ id（选填，带=修改）。
+     *
+     * data 回传上游签名 ID 与状态，平台据此写 `provider_sign_id` / `provider_status`。
+     *
+     * @param  array<string, mixed>  $payload
+     * @param  array<string, mixed>  $config
+     * @return array<string, mixed>
+     */
+    private function applySign(string $action, array $payload, array $config): array
+    {
+        $name = trim((string) ($payload['name'] ?? ''));
+        $remark = trim((string) ($payload['remark'] ?? ''));
+
+        if ($name === '' || $remark === '') {
+            return $this->failed($action, '缺少必要参数：name / remark', 'config_incomplete');
+        }
+
+        $result = $this->client($config)->submitSignature([
+            'name' => $name,
+            'sign_type' => (string) ($payload['sign_type'] ?? ''),
+            'remark' => $remark,
+            'license_image' => (string) ($payload['license_image'] ?? ''),
+            'channel_id' => (int) ($payload['channel_id'] ?? 0),
+            'id' => (int) ($payload['id'] ?? 0),
+        ]);
+
+        if (($result['success'] ?? false) !== true) {
+            return $this->failed($action, (string) ($result['message'] ?? '签名提交失败'), 'provider_error');
+        }
+
+        return $this->success($action, [
+            'provider_sign_id' => (string) ($result['id'] ?? ''),
+            'provider_status' => (string) ($result['status'] ?? 'pending'),
+            'provider_status_text' => (string) ($result['status_text'] ?? ''),
+        ]);
     }
 
     /**
