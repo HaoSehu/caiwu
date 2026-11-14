@@ -149,7 +149,7 @@
             <a-tag size="small">{{ active?.sign_type_label || '未填写' }}</a-tag>
           </a-space>
         </a-form-item>
-        <a-form-item label="申请说明" extra="租户填写的签名用途，报备上游时可参照">
+        <a-form-item label="申请说明" extra="租户填写的签名用途，报备运营商时可参照">
           <span class="sms-text">{{ active?.remark || '未填写' }}</span>
         </a-form-item>
         <a-form-item label="运营商审核">

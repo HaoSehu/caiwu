@@ -207,7 +207,7 @@ class SmsSignatureUpstreamService
             'configured' => true,
             'checked' => $signatures->count(),
             'updated' => $updated,
-            'message' => sprintf('已同步 %d 条签名的上游状态', $updated),
+            'message' => sprintf('已同步 %d 条签名的运营商审核状态', $updated),
         ];
     }
 
