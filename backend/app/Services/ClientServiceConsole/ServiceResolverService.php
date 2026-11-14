@@ -6,8 +6,8 @@ namespace App\Services\ClientServiceConsole;
 
 use App\Constants\ProductType;
 use App\Models\FirstProductGroup;
-use App\Models\Product;
 use App\Models\Service;
+use App\Services\ProductCatalog\ProductTypeResolver;
 
 /**
  * 服务属性解析共享服务（无外部依赖）
@@ -53,8 +53,16 @@ class ServiceResolverService
 
     public function resolveConsoleMode(Service $service): string
     {
-        return $service->product?->console_template === Product::CONSOLE_TEMPLATE_PORT_MAPPING
-            ? self::CONSOLE_MODE_NAT
-            : self::CONSOLE_MODE_DEFAULT;
+        // 破坏性重构：不再读二值 console_template。模板 key 由 ProductTypeResolver 解析，
+        // ConsoleActionPolicy 负责 fail-closed；这里保留 nat 语义供既有前端分支使用。
+        $product = $service->product;
+
+        if ($product === null) {
+            return self::CONSOLE_MODE_DEFAULT;
+        }
+
+        $key = app(ProductTypeResolver::class)->resolveConsoleTemplateKey($product);
+
+        return $key === 'port_mapping' ? self::CONSOLE_MODE_NAT : self::CONSOLE_MODE_DEFAULT;
     }
 }

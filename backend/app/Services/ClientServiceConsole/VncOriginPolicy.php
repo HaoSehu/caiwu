@@ -28,12 +28,11 @@ class VncOriginPolicy
             return false;
         }
 
-        $allowedOrigin = $this->normalizeOrigin((string) ($params['allowed_origin'] ?? ''));
-        if ($allowedOrigin === '') {
-            $allowedOrigin = $this->normalizeOrigin(PublicUrl::console());
-        }
-        if ($allowedOrigin !== '' && strcasecmp($allowedOrigin, $actualOrigin) === 0) {
-            return true;
+        foreach ($this->resolveBrowserOrigins($params) as $browserOrigin) {
+            $normalized = $this->normalizeOrigin($browserOrigin);
+            if ($normalized !== '' && strcasecmp($normalized, $actualOrigin) === 0) {
+                return true;
+            }
         }
 
         foreach ($this->resolveAppOrigins($params) as $appOrigin) {
@@ -44,6 +43,63 @@ class VncOriginPolicy
         }
 
         return false;
+    }
+
+    /**
+     * 浏览器端 Origin 白名单。
+     *
+     * 优先级：
+     * 1. 载荷中的 allowed_origins（复数）——多控制台场景，且与旧键同时存在时以它为准，
+     *    避免两份白名单互相放水；
+     * 2. 载荷中的 allowed_origin（单数）——升级前签发的旧 token；
+     * 3. 两者都缺时：idc.vnc_relay.allowed_browser_origins 配置；
+     * 4. 配置也为空时：PublicUrl::console() 签发的控制台域。
+     *
+     * @param  array<string, mixed>  $params
+     * @return list<string>
+     */
+    public function resolveBrowserOrigins(array $params = []): array
+    {
+        if (array_key_exists('allowed_origins', $params)) {
+            $origins = $this->normalizeOriginList($params['allowed_origins']);
+
+            if ($origins !== []) {
+                return $origins;
+            }
+        }
+
+        if (array_key_exists('allowed_origin', $params)) {
+            $single = $this->normalizeOriginList([$params['allowed_origin']]);
+
+            if ($single !== []) {
+                return $single;
+            }
+        }
+
+        $configured = $this->normalizeOriginList(config('idc.vnc_relay.allowed_browser_origins', []));
+
+        if ($configured !== []) {
+            return $configured;
+        }
+
+        $console = trim((string) PublicUrl::console());
+
+        return $console === '' ? [] : [$console];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function normalizeOriginList(mixed $origins): array
+    {
+        if (! is_array($origins)) {
+            return [];
+        }
+
+        return array_values(array_filter(
+            array_map(static fn (mixed $origin): string => trim((string) $origin), $origins),
+            static fn (string $origin): bool => $origin !== ''
+        ));
     }
 
     /**

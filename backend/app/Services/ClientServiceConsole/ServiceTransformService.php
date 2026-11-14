@@ -319,19 +319,113 @@ class ServiceTransformService
             ],
             'specs' => $this->buildSpecs($host, $provisionData, $specConfigOptions),
             'traffic' => $trafficPayload,
-            'actions' => [
-                'refresh' => true,
-                'power' => $canExecuteConsoleActions,
-                'module_status' => $this->canManageService($service),
-                'power_status' => $this->canManageService($service),
-                'password_reset' => $this->canResetPassword($service, $serviceStatus),
-                'reinstall' => $canExecuteConsoleActions,
-                'traffic_package' => $this->canManageService($service) && $trafficPackageEnabled,
-                // 用户端据此隐藏 VNC 标签：与 GET /v2/client/services/{id}/vnc 的准入判据保持同源，
-                // 避免「标签可点但取链接必失败」。旧前端不识别该键时按原行为展示。
-                'vnc' => $canExecuteConsoleActions,
-                'available' => array_keys(self::POWER_ACTIONS),
-            ],
+            ...$this->consolePolicyPayload(
+                $service,
+                $serviceStatus,
+                $runtimeState,
+                $canExecuteConsoleActions,
+                $this->canManageService($service),
+                $this->canResetPassword($service, $serviceStatus),
+                $trafficPackageEnabled,
+            ),
+            'actions' => $this->consoleActionsPayload(
+                $service,
+                $serviceStatus,
+                $runtimeState,
+                $canExecuteConsoleActions,
+                $this->canManageService($service),
+                $this->canResetPassword($service, $serviceStatus),
+                $trafficPackageEnabled,
+            ),
+        ];
+    }
+
+    /**
+     * 控制台动作与可见屏：唯一计算入口是 ConsoleActionPolicy。
+     *
+     * 破坏性重构后前端只消费这里下发的 allowed_actions / visible_screens；
+     * 未知模板返回空动作集与 console_unavailable，不回落 compute。
+     *
+     * @return array<string, mixed>
+     */
+    private function consolePolicyPayload(
+        Service $service,
+        string $serviceStatus,
+        string $runtimeState,
+        bool $canExecute,
+        bool $canManage,
+        bool $canResetPassword,
+        bool $trafficPackageEnabled,
+    ): array {
+        $policy = app(ConsoleActionPolicy::class)->resolve(
+            $service,
+            $serviceStatus,
+            $runtimeState,
+            $canManage && $canExecute,
+            $canResetPassword,
+            $trafficPackageEnabled,
+        );
+
+        return [
+            'console_template' => $policy['console_template'],
+            'console_available' => $policy['console_available'],
+            'console_unavailable_reason' => $policy['console_available'] ? '' : $policy['reason'],
+            'visible_screens' => $policy['visible_screens'],
+            'allowed_actions' => $policy['allowed_actions'],
+            'action_keys' => $policy['action_keys'],
+        ];
+    }
+
+    /**
+     * 兼容既有前端契约的 actions 形状：键名与语义保持不变，值来自策略结果。
+     *
+     * @return array<string, mixed>
+     */
+    private function consoleActionsPayload(
+        Service $service,
+        string $serviceStatus,
+        string $runtimeState,
+        bool $canExecute,
+        bool $canManage,
+        bool $canResetPassword,
+        bool $trafficPackageEnabled,
+    ): array {
+        $policy = app(ConsoleActionPolicy::class)->resolve(
+            $service,
+            $serviceStatus,
+            $runtimeState,
+            $canManage && $canExecute,
+            $canResetPassword,
+            $trafficPackageEnabled,
+        );
+
+        if (! $policy['console_available']) {
+            // fail-closed：无控制台时不下发任何可用动作
+            return [
+                'refresh' => false,
+                'power' => false,
+                'module_status' => false,
+                'power_status' => false,
+                'password_reset' => false,
+                'reinstall' => false,
+                'traffic_package' => false,
+                'vnc' => false,
+                'available' => [],
+            ];
+        }
+
+        $actions = (array) $policy['allowed_actions'];
+
+        return [
+            'refresh' => (bool) ($actions['refresh'] ?? false),
+            'power' => (bool) ($actions['power'] ?? false),
+            'module_status' => (bool) ($actions['module_status'] ?? false),
+            'power_status' => (bool) ($actions['power_status'] ?? false),
+            'password_reset' => (bool) ($actions['password_reset'] ?? false),
+            'reinstall' => (bool) ($actions['reinstall'] ?? false),
+            'traffic_package' => (bool) ($actions['traffic_package'] ?? false),
+            'vnc' => (bool) ($actions['vnc'] ?? false),
+            'available' => array_keys(self::POWER_ACTIONS),
         ];
     }
 
