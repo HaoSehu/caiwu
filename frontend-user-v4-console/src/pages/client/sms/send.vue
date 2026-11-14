@@ -28,16 +28,26 @@
             />
           </t-form-item>
 
+          <t-form-item label="模板" help="选择模板后正文以模板为准；含变量的模板需要在下方填写变量值">
+            <t-select
+              v-model="form.template_id"
+              :options="templateOptions"
+              placeholder="选择模板（可选）"
+              clearable
+              @change="onTemplateChange"
+            />
+          </t-form-item>
+
+          <t-form-item v-for="name in selectedTemplateVariables" :key="`var-${name}`" :label="`变量 ${name}`">
+            <t-input v-model="form.variables[name]" :placeholder="`请输入 ${name} 的值`" />
+          </t-form-item>
+
           <t-form-item label="号码" :help="`每行一个，或用逗号分隔，最多 ${options?.max_phones ?? 10} 个`">
             <t-textarea v-model="form.phones" :autosize="{ minRows: 3, maxRows: 6 }" placeholder="13800000000" />
           </t-form-item>
 
-          <t-form-item label="短信正文" help="与模板二选一；正文需包含签名内容">
+          <t-form-item label="短信正文" help="选择模板时以模板正文为准；不选模板则按这里的内容发送，正文需包含签名内容">
             <t-textarea v-model="form.content" :autosize="{ minRows: 3, maxRows: 6 }" :maxlength="2000" />
-          </t-form-item>
-
-          <t-form-item label="模板编码">
-            <t-input v-model="form.template_code" placeholder="选填，填写后优先按模板发送" />
           </t-form-item>
 
           <t-button theme="primary" :loading="sending" :disabled="!canSend" @click="send">发送测试</t-button>
@@ -129,13 +139,40 @@ const optionsError = ref('');
 
 const form = reactive({
   signature_id: undefined as number | undefined,
+  template_id: undefined as number | undefined,
   phones: '',
   content: '',
-  template_code: '',
+  variables: {} as Record<string, string>,
 });
 
 const sending = ref(false);
 const result = ref<SmsTestSendResult | null>(null);
+
+const templateOptions = computed(() =>
+  (options.value?.templates ?? []).map((item) => ({
+    label: `${item.name}（${item.is_platform ? '平台预置' : item.scene_label}）`,
+    value: item.id,
+  })),
+);
+
+/** 当前选中模板声明的变量：选中后直接渲染成输入框，不要求用户手敲 ${var} */
+const selectedTemplateVariables = computed(() => {
+  const selected = (options.value?.templates ?? []).find((item) => item.id === form.template_id);
+
+  return selected?.variables ?? [];
+});
+
+function onTemplateChange(value: unknown): void {
+  const id = Number(value);
+  const selected = (options.value?.templates ?? []).find((item) => item.id === id);
+
+  form.variables = {};
+
+  if (selected) {
+    // 正文以模板为准（后端同样以模板覆盖 content），这里只做展示
+    form.content = selected.content;
+  }
+}
 
 const signatureOptions = computed(() =>
   (options.value?.signatures ?? []).map((item) => ({
@@ -156,7 +193,7 @@ const canSend = computed(
   () =>
     parsedPhones.value.length > 0 &&
     parsedPhones.value.length <= (options.value?.max_phones ?? 10) &&
-    (form.content.trim() !== '' || form.template_code.trim() !== '') &&
+    (form.content.trim() !== '' || form.template_id !== undefined) &&
     !sending.value,
 );
 
@@ -189,8 +226,9 @@ async function send(): Promise<void> {
   try {
     const res = await smsApi.sendTest({
       phones: parsedPhones.value,
-      content: form.content.trim(),
-      template_code: form.template_code.trim(),
+      content: form.template_id ? '' : form.content.trim(),
+      template_id: form.template_id,
+      variables: form.variables,
       signature_id: form.signature_id,
       idempotency_key: buildIdempotencyKey(),
     });

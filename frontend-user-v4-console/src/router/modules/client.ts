@@ -164,13 +164,19 @@ export default [
             path: '/client/sms/send',
             name: 'ClientSmsSend',
             component: () => import('@/pages/client/sms/send.vue'),
-            meta: { title: title('在线发送'), icon: icon('ChatIcon'), requireAuth: true, orderNo: 50 },
+            meta: { title: title('在线发送'), icon: icon('ChatIcon'), requireAuth: true, orderNo: 60 },
+          },
+          {
+            path: '/client/sms/templates',
+            name: 'ClientSmsTemplates',
+            component: () => import('@/pages/client/sms/sms-templates.vue'),
+            meta: { title: title('模板管理'), icon: icon('ChatIcon'), requireAuth: true, orderNo: 50 },
           },
           {
             path: '/client/sms/settings',
             name: 'ClientSmsSettings',
             component: () => import('@/pages/client/sms/settings.vue'),
-            meta: { title: title('短信设置'), icon: icon('ChatIcon'), requireAuth: true, orderNo: 60 },
+            meta: { title: title('短信设置'), icon: icon('ChatIcon'), requireAuth: true, orderNo: 70 },
           },
         ],
       },
@@ -195,6 +201,29 @@ export default [
           requireAuth: true,
           hidden: true,
           activeMenu: '/client/sms/signatures',
+        },
+      },
+      {
+        // 模板申请同签名：列表页只放表格，申请走独立页
+        path: 'sms/templates/create',
+        name: 'ClientSmsTemplateCreate',
+        component: () => import('@/pages/client/sms/sms-template-form.vue'),
+        meta: {
+          title: title('新增短信模板'),
+          requireAuth: true,
+          hidden: true,
+          activeMenu: '/client/sms/templates',
+        },
+      },
+      {
+        path: 'sms/templates/:id/edit',
+        name: 'ClientSmsTemplateEdit',
+        component: () => import('@/pages/client/sms/sms-template-form.vue'),
+        meta: {
+          title: title('编辑短信模板'),
+          requireAuth: true,
+          hidden: true,
+          activeMenu: '/client/sms/templates',
         },
       },
       {
