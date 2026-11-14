@@ -47,6 +47,16 @@ location /assets/ {
 }
 ```
 
+点阵地球模型（`/models/world-globe.glb`，约 790KB）同样会在构建时生成 `.gz` / `.br`（gzip 约 473KB、brotli 约 245KB）。该目录不在 `/assets/` 下，需要单独开启静态预压缩：
+
+```nginx
+location /models/ {
+    gzip_static on;
+    brotli_static on;
+    expires 7d;
+}
+```
+
 预渲染产出的子目录页（`/products/index.html`、`/cloud-server/index.html` 等）与根 `index.html`、`404.html` 都会带对应的 `.gz` / `.br`，前提是上面 HTML 层的 `gzip_static` / `brotli_static` 没有漏配。
 
 ## 验证要求

@@ -12,7 +12,10 @@
             :src="logoSrc"
             :alt="appStore.siteName"
             class="logo-image"
+            width="148"
+            height="32"
             loading="eager"
+            decoding="async"
             @error="handleLogoError"
           />
           <span v-if="logoLoadFailed" class="logo-fallback">{{
@@ -30,7 +33,10 @@
             :key="item.to"
             :to="item.to"
             class="main-nav__link"
-            :class="{ 'is-active': isNavActive(item) }"
+            :class="{
+              'is-active': isNavActive(item),
+              'is-menu-open': item.menuId && activeMenuId === item.menuId,
+            }"
             @mouseenter="handleNavHover(item)"
             @focus="item.menuId && canHoverMegaMenu && openMegaMenu(item.menuId)"
             :aria-haspopup="item.menuId ? 'true' : undefined"
@@ -54,176 +60,199 @@
           >
             <div class="mega-menu__inner container">
               <template v-if="activeMenuId === 'products'">
-                <div class="mega-menu__types" role="group" aria-label="产品目录">
-                  <span class="mega-menu__level-label">产品目录</span>
-                  <button
-                    v-for="type in navProductTypes"
-                    :key="type.value"
-                    type="button"
-                    class="mega-type-btn"
-                    :class="{ active: navActiveTypeValue === type.value }"
-                    @mouseenter="navActivateType(type.value)"
-                    @focus="navActivateType(type.value)"
-                    @click="navActivateType(type.value)"
-                  >
-                    <span class="mega-type-btn__label">{{ type.label }}</span>
-                    <span class="mega-type-btn__count">{{
-                      type.product_count
-                    }}</span>
-                  </button>
+                <!-- 参考站结构：左侧一段说明（固定窄列）+ 右侧「tab + 4 列分组」，每列可竖向堆叠多个条目 -->
+                <div class="mega-menu__intro">
+                  <p class="mega-menu__intro-title">
+                    {{ productMegaIntro.title }}
+                  </p>
+                  <p class="mega-menu__intro-desc">
+                    {{ productMegaIntro.desc }}
+                  </p>
                 </div>
-                <div class="mega-menu__groups" role="group" aria-label="地区">
-                  <span class="mega-menu__level-label">地区</span>
-                  <router-link
-                    v-for="group in navActiveGroups"
-                    :key="group.id"
-                    :to="resolveGroupPath(group)"
-                    class="mega-group-card"
-                  >
-                    <span class="mega-group-card__name">{{ group.name }}</span>
-                    <span class="mega-group-card__desc">{{
-                      group.slogan || `${group.product_count} 款产品`
-                    }}</span>
-                  </router-link>
+                <div class="mega-menu__panel">
+                  <!-- 右侧顶部 tab：云计算 = 机器类产品目录；短信服务 = 独立售卖形态（资源包 + 按量），
+                       售卖链路完全不同，混在同一排条目里会让访客以为短信也是配置器产品 -->
+                  <div class="mega-tabs" role="group" aria-label="服务大类">
+                    <button
+                      v-for="tab in PRODUCT_MEGA_TABS"
+                      :key="tab.value"
+                      type="button"
+                      class="mega-tab"
+                      :class="{ 'is-active': productMegaTab === tab.value }"
+                      :aria-pressed="productMegaTab === tab.value"
+                      @click="productMegaTab = tab.value"
+                    >
+                      {{ tab.label }}
+                    </button>
+                  </div>
+
+                  <template v-if="productMegaTab === 'sms'">
+                    <div
+                      v-if="smsMegaColumns.length"
+                      class="mega-menu__columns"
+                      role="group"
+                      aria-label="短信资源包"
+                    >
+                      <div
+                        v-for="item in smsMegaColumns"
+                        :key="item.key"
+                        class="mega-col"
+                      >
+                        <router-link :to="item.to" class="mega-item">
+                          <span class="mega-item__title">{{ item.title }}</span>
+                          <span v-if="item.desc" class="mega-item__desc">{{
+                            item.desc
+                          }}</span>
+                        </router-link>
+                      </div>
+                    </div>
+                    <div v-else class="mega-menu__empty">
+                      {{ navSmsLoading ? "加载中…" : "暂无在售短信资源包" }}
+                    </div>
+                  </template>
+
                   <div
-                    v-if="!navActiveGroups.length && !navLoading"
-                    class="mega-menu__empty"
+                    v-else-if="productMegaColumns.length"
+                    class="mega-menu__columns"
+                    role="group"
+                    aria-label="产品类型"
                   >
-                    暂无产品分类
+                    <div
+                      v-for="col in productMegaColumns"
+                      :key="col.key"
+                      class="mega-col"
+                    >
+                      <button
+                        type="button"
+                        class="mega-item"
+                        @click="openProductType(col.value)"
+                      >
+                        <span class="mega-item__title">{{ col.title }}</span>
+                        <span v-if="col.desc" class="mega-item__desc">{{
+                          col.desc
+                        }}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div v-else class="mega-menu__empty">
+                    {{ navLoading ? "加载中…" : "暂无产品分类" }}
                   </div>
                 </div>
               </template>
 
               <template v-else-if="activeMenuId === 'notices'">
-                <div class="mega-menu__types">
-                  <button
-                    type="button"
-                    class="mega-type-btn"
-                    :class="{ active: !navNoticesActiveCategory }"
-                    @mouseenter="navNoticesActivateCategory(null)"
-                    @focus="navNoticesActivateCategory(null)"
-                    @click="navNoticesActivateCategory(null)"
-                  >
-                    <span class="mega-type-btn__label">全部公告</span>
-                    <span class="mega-type-btn__count">{{
-                      navNoticesItems.length
-                    }}</span>
-                  </button>
-                  <button
-                    v-for="cat in navNoticesCategories"
-                    :key="cat.label"
-                    type="button"
-                    class="mega-type-btn"
-                    :class="{ active: navNoticesActiveCategory === cat.label }"
-                    @mouseenter="navNoticesActivateCategory(cat.label)"
-                    @focus="navNoticesActivateCategory(cat.label)"
-                    @click="navNoticesActivateCategory(cat.label)"
-                  >
-                    <span class="mega-type-btn__label">{{ cat.label }}</span>
-                    <span class="mega-type-btn__count">{{ cat.count }}</span>
-                  </button>
-                  <router-link to="/notices" class="mega-type-more"
-                    >查看全部 →</router-link
-                  >
+                <div class="mega-menu__intro">
+                  <p class="mega-menu__intro-title">公告与平台动态</p>
+                  <p class="mega-menu__intro-desc">
+                    查看产品动态与平台公告，了解服务能力与联系方式，随时获取支持。
+                  </p>
                 </div>
-                <div class="mega-menu__groups">
-                  <router-link
-                    v-for="item in navNoticesFiltered"
-                    :key="item.id"
-                    :to="`/notices/${item.id}`"
-                    class="mega-group-card"
-                  >
-                    <span class="mega-group-card__name">{{ item.title }}</span>
-                    <span class="mega-group-card__desc">{{
-                      item.summary || formatDate(item.publish_at)
-                    }}</span>
-                  </router-link>
+                <div
+                  v-if="noticeMegaColumns.length"
+                  class="mega-menu__columns"
+                  role="group"
+                  aria-label="最新公告"
+                >
                   <div
-                    v-if="!navNoticesFiltered.length && !navNoticesLoading"
-                    class="mega-menu__empty"
+                    v-for="(col, index) in noticeMegaColumns"
+                    :key="`notice-col-${index}`"
+                    class="mega-col"
                   >
-                    暂无公告
+                    <router-link
+                      v-for="item in col"
+                      :key="item.id"
+                      :to="item.to"
+                      :title="item.title"
+                      class="mega-item"
+                    >
+                      <span class="mega-item__title">{{ item.title }}</span>
+                      <span v-if="item.desc" class="mega-item__desc">{{
+                        item.desc
+                      }}</span>
+                    </router-link>
                   </div>
+                </div>
+                <div v-else class="mega-menu__empty">
+                  {{ navNoticesLoading ? "加载中…" : "暂无公告" }}
                 </div>
               </template>
 
               <template v-else-if="activeMenuId === 'help'">
-                <div class="mega-menu__types">
-                  <button
-                    type="button"
-                    class="mega-type-btn"
-                    :class="{ active: !navHelpActiveCategory }"
-                    @mouseenter="navHelpActivateCategory(null)"
-                    @focus="navHelpActivateCategory(null)"
-                    @click="navHelpActivateCategory(null)"
-                  >
-                    <span class="mega-type-btn__label">全部文档</span>
-                    <span class="mega-type-btn__count">{{
-                      navHelpItems.length
-                    }}</span>
-                  </button>
-                  <button
-                    v-for="cat in navHelpCategories"
-                    :key="cat.label"
-                    type="button"
-                    class="mega-type-btn"
-                    :class="{ active: navHelpActiveCategory === cat.label }"
-                    @mouseenter="navHelpActivateCategory(cat.label)"
-                    @focus="navHelpActivateCategory(cat.label)"
-                    @click="navHelpActivateCategory(cat.label)"
-                  >
-                    <span class="mega-type-btn__label">{{ cat.label }}</span>
-                    <span class="mega-type-btn__count">{{ cat.count }}</span>
-                  </button>
-                  <router-link to="/help" class="mega-type-more"
-                    >查看全部 →</router-link
-                  >
+                <div class="mega-menu__intro">
+                  <p class="mega-menu__intro-title">
+                    文档、下载、服务保障与购买指引
+                  </p>
+                  <p class="mega-menu__intro-desc">
+                    提供帮助文档、工具下载与购买指引，配合工单与文档支持，让问题反馈和处理进度更清晰。
+                  </p>
                 </div>
-                <div class="mega-menu__groups">
-                  <router-link
-                    v-for="item in navHelpFiltered"
-                    :key="item.id"
-                    :to="`/help/${item.id}`"
-                    class="mega-group-card"
-                  >
-                    <span class="mega-group-card__name">{{ item.title }}</span>
-                    <span class="mega-group-card__desc">{{
-                      item.summary || "查看详情"
-                    }}</span>
-                  </router-link>
+                <div
+                  v-if="helpMegaColumns.length"
+                  class="mega-menu__columns"
+                  role="group"
+                  aria-label="帮助文档"
+                >
                   <div
-                    v-if="!navHelpFiltered.length && !navHelpLoading"
-                    class="mega-menu__empty"
+                    v-for="(col, index) in helpMegaColumns"
+                    :key="`help-col-${index}`"
+                    class="mega-col"
                   >
-                    暂无文档
+                    <router-link
+                      v-for="item in col"
+                      :key="item.id"
+                      :to="item.to"
+                      :title="item.title"
+                      class="mega-item"
+                    >
+                      <span class="mega-item__title">{{ item.title }}</span>
+                      <span v-if="item.desc" class="mega-item__desc">{{
+                        item.desc
+                      }}</span>
+                    </router-link>
                   </div>
+                </div>
+                <div v-else class="mega-menu__empty">
+                  {{ navHelpLoading ? "加载中…" : "暂无文档" }}
                 </div>
               </template>
 
               <template v-else-if="activeMenuId === 'about'">
-                <div class="mega-menu__types">
-                  <div class="mega-type-heading">关于我们</div>
-                  <div class="mega-type-desc">公司简介、服务能力与联系方式</div>
+                <div class="mega-menu__intro">
+                  <p class="mega-menu__intro-title">
+                    了解平台动态、资质与服务能力
+                  </p>
+                  <p class="mega-menu__intro-desc">
+                    查看产品动态与平台公告，了解服务能力与联系方式，随时获取支持。
+                  </p>
                 </div>
-                <div class="mega-menu__groups">
-                  <template v-for="link in aboutQuickLinks" :key="link.to">
+                <div
+                  class="mega-menu__columns"
+                  role="group"
+                  aria-label="关于与支持"
+                >
+                  <div
+                    v-for="link in aboutQuickLinks"
+                    :key="link.to"
+                    class="mega-col"
+                  >
                     <a
                       v-if="isConsolePath(link.to)"
                       :href="consoleUrl(link.to)"
-                      class="mega-group-card"
+                      class="mega-item"
                     >
-                      <span class="mega-group-card__name">{{
-                        link.title
+                      <span class="mega-item__title">{{ link.title }}</span>
+                      <span v-if="link.desc" class="mega-item__desc">{{
+                        link.desc
                       }}</span>
-                      <span class="mega-group-card__desc">{{ link.desc }}</span>
                     </a>
-                    <router-link v-else :to="link.to" class="mega-group-card">
-                      <span class="mega-group-card__name">{{
-                        link.title
+                    <router-link v-else :to="link.to" class="mega-item">
+                      <span class="mega-item__title">{{ link.title }}</span>
+                      <span v-if="link.desc" class="mega-item__desc">{{
+                        link.desc
                       }}</span>
-                      <span class="mega-group-card__desc">{{ link.desc }}</span>
                     </router-link>
-                  </template>
+                  </div>
                 </div>
               </template>
             </div>
@@ -460,20 +489,17 @@
                   <button
                     type="button"
                     class="mobile-second-level-item"
-                    :class="{ active: mobileExpandedType === type.value }"
-                    @click="
-                      mobileExpandedType =
-                        mobileExpandedType === type.value ? '' : type.value;
-                      navLoadGroupsForType(type.value);
-                    "
+                    @click="openProductType(type.value)"
                   >
                     <span class="mobile-second-level-label">{{
                       type.label
                     }}</span>
                     <span class="mobile-second-level-right">
+                      <span class="mobile-second-level-count"
+                        >{{ type.product_count }} 款</span
+                      >
                       <svg
-                        class="mobile-second-level-arrow"
-                        :class="{ expanded: mobileExpandedType === type.value }"
+                        class="mobile-second-level-arrow is-nav"
                         viewBox="0 0 10 6"
                         fill="none"
                         width="10"
@@ -490,24 +516,6 @@
                       </svg>
                     </span>
                   </button>
-                  <div
-                    v-if="
-                      mobileExpandedType === type.value &&
-                      navGetGroupsForType(type.value).length
-                    "
-                    class="mobile-third-level-list"
-                  >
-                    <div class="mobile-menu-section-label">地区</div>
-                    <router-link
-                      v-for="group in navGetGroupsForType(type.value)"
-                      :key="`m-group-${group.id}`"
-                      :to="resolveGroupPath(group)"
-                      class="mobile-third-level-item"
-                      @click="closeMobileMenu()"
-                    >
-                      {{ group.name }}
-                    </router-link>
-                  </div>
                 </div>
               </template>
               <div v-else-if="navLoading" class="mobile-menu-loading">
@@ -696,7 +704,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import {
   ChevronDownIcon,
   CloseCircleIcon,
@@ -708,17 +716,25 @@ import {
 import { useAppStore } from "@/app/stores/app";
 import { useUserStore } from "@/app/stores/user";
 import { buildConsoleUrl, isConsolePath } from "@/utils/consoleUrl";
-import { buildWebsiteProductGroupPath } from "@/utils/productRoute";
+import {
+  buildWebsiteProductGroupPath,
+  buildWebsiteSmsPackagePath,
+} from "@/utils/productRoute";
 import WebsiteFooter from "./components/WebsiteFooter.vue";
 import { useUserMenu } from "./composables/useUserMenu";
 import { useMegaMenu } from "./composables/useMegaMenu";
 import { useMobileNav } from "./composables/useMobileNav";
 import { useHeaderScroll } from "./composables/useHeaderScroll";
-import { navigationItems, aboutQuickLinks } from "./navigationData";
+import {
+  navigationItems,
+  aboutQuickLinks,
+} from "./navigationData";
 import { useNavProductMenu } from "./useNavProductMenu";
 import { useNavContentMenu } from "./useNavContentMenu";
+import { useNavSmsMenu } from "./useNavSmsMenu";
 
 const route = useRoute();
+const router = useRouter();
 const appStore = useAppStore();
 const userStore = useUserStore();
 
@@ -732,11 +748,8 @@ onMounted(() => {
 const navProductMenu = useNavProductMenu();
 const {
   productTypes: navProductTypes,
-  activeTypeValue: navActiveTypeValue,
-  activeGroups: navActiveGroups,
   getGroupsForType: navGetGroupsForType,
   loading: navLoading,
-  activateType: navActivateType,
   loadGroupsForType: navLoadGroupsForType,
   init: navProductInit,
 } = navProductMenu;
@@ -758,6 +771,109 @@ const {
   filteredItems: navHelpFiltered,
   activateCategory: navHelpActivateCategory,
 } = navHelpMenu;
+
+// 「产品」下拉的短信 tab：公开货架，切到该 tab 才拉一次
+const navSmsMenu = useNavSmsMenu();
+const {
+  items: navSmsItems,
+  loading: navSmsLoading,
+  init: navSmsInit,
+} = navSmsMenu;
+
+// 按行优先填满 4 列：条目少时（比如帮助只有 4 篇）也能一行铺满，
+// 不会出现「只有前两列有内容、右边空一大片」的失衡。
+const MEGA_MAX_ITEMS = 8;
+const MEGA_MAX_COLUMNS = 4;
+
+// 「产品」下拉右侧顶部的 tab：云计算（机器类产品目录）与短信服务（资源包 + 按量）。
+// 左侧说明文案跟随 tab 切换，避免出现「标题写着云服务器、下面列的却是短信资源包」的错位。
+const PRODUCT_MEGA_TABS = [
+  {
+    value: "cloud",
+    label: "云计算",
+    title: "量身定制场景化的服务器租用方案",
+    desc: "主流服务器配置，可根据客户行业和业务特点、需求及预算，个性化选择云服务器、游戏云、云电脑与裸金属产品。",
+  },
+  {
+    value: "sms",
+    label: "短信服务",
+    title: "按条计费的短信发送能力",
+    desc: "购买资源包后即可通过控制台或开放 API 发送业务短信，先扣资源包，不足部分按量从余额扣费。",
+  },
+];
+
+const productMegaTab = ref(PRODUCT_MEGA_TABS[0].value);
+const productMegaIntro = computed(
+  () =>
+    PRODUCT_MEGA_TABS.find((tab) => tab.value === productMegaTab.value) ||
+    PRODUCT_MEGA_TABS[0],
+);
+
+const productMegaColumns = computed(() =>
+  navProductTypes.value.map((type) => ({
+    key: type.value,
+    value: type.value,
+    title: type.label,
+    desc: [
+      type.product_count ? `${type.product_count} 款在售` : "",
+      type.group_count ? `${type.group_count} 个规格分组` : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  })),
+);
+
+// 短信 tab 的条目：一个资源包一行，路径统一为 /products/sms/{code}
+const smsMegaColumns = computed(() =>
+  navSmsItems.value.map((sku) => ({
+    key: sku.code,
+    to: buildWebsiteSmsPackagePath(sku.code),
+    title: sku.name || `${sku.count} 条短信包`,
+    desc: [
+      sku.count ? `${sku.count.toLocaleString()} 条` : "",
+      sku.valid_days ? `有效期 ${sku.valid_days} 天` : "",
+      sku.price ? `¥${sku.price}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  })),
+);
+
+// 只在「产品」下拉且停在短信 tab 时才拉货架：tab 选择会跨次打开保留，
+// 因此不能只看 tab 变化，菜单被重新打开时也要补一次初始化。
+
+function distributeMegaColumns(entries) {
+  const limited = entries.slice(0, MEGA_MAX_ITEMS);
+  const columnCount = Math.min(MEGA_MAX_COLUMNS, limited.length);
+  if (!columnCount) return [];
+  const columns = Array.from({ length: columnCount }, () => []);
+  limited.forEach((entry, index) => {
+    columns[index % columnCount].push(entry);
+  });
+  return columns;
+}
+
+const noticeMegaColumns = computed(() =>
+  distributeMegaColumns(
+    navNoticesItems.value.map((item) => ({
+      id: item.id,
+      to: `/notices/${item.id}`,
+      title: item.title,
+      desc: item.summary || formatDate(item.publish_at),
+    })),
+  ),
+);
+
+const helpMegaColumns = computed(() =>
+  distributeMegaColumns(
+    navHelpItems.value.map((item) => ({
+      id: item.id,
+      to: `/help/${item.id}`,
+      title: item.title,
+      desc: item.summary || formatDate(item.publish_at),
+    })),
+  ),
+);
 
 const logoLoadFailed = ref(false);
 
@@ -802,6 +918,18 @@ const {
   initHelp: navHelpMenu.init,
 });
 
+// 短信 tab 的货架按需加载：openMegaMenu 只认 products/notices/help 三个菜单，
+// 短信数据挂在产品菜单内部，故在这里跟 tab 与菜单开合一起判断。
+watch(
+  [activeMenuId, productMegaTab],
+  ([menuId, tab]) => {
+    if (menuId === "products" && tab === "sms") {
+      navSmsInit();
+    }
+  },
+  { immediate: true },
+);
+
 // 移动端抽屉：可见性、二级展开态、焦点陷阱与滚动锁
 const {
   mobileNavVisible,
@@ -828,6 +956,21 @@ function resolveGroupPath(group) {
     typeId: group.product_type,
     groupId: group.id,
   });
+}
+
+// 产品导航只列到「产品类型」：点进去自动落到该类型的第一个地区配置页
+// （地区/可用区在配置页里选，不在导航里逐条铺开）
+async function openProductType(typeValue) {
+  const value = String(typeValue || "");
+  if (!value) return;
+
+  await navLoadGroupsForType(value);
+  const groups = navGetGroupsForType(value);
+  const target = groups.length ? resolveGroupPath(groups[0]) : "/products";
+
+  closeMobileMenu();
+  closeMegaMenu();
+  await router.push(target);
 }
 
 function formatDate(value) {

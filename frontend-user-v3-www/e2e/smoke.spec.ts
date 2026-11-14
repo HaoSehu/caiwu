@@ -53,9 +53,11 @@ test("≤768 视口商品页移动抽屉弹出行选 @needs-backend", async ({ p
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/products", { waitUntil: "domcontentloaded" });
 
+  // 新布局里手机上的规格入口是「产品规格」这一行的触发器（与地区同一套列表行）
   const pickerTrigger = page
-    .locator(".mobile-picker-col", { hasText: "产品规格选择" })
-    .locator(".mobile-picker-trigger");
+    .locator(".qj-row", { hasText: "产品规格" })
+    .locator(".mobile-picker-trigger")
+    .first();
   await expect(pickerTrigger).toBeVisible();
   await pickerTrigger.click();
 

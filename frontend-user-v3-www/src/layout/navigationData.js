@@ -10,10 +10,11 @@ export const navigationItems = [
       'WwwProducts',
       'WwwProductsPurchase',
       'WwwProductsPurchaseWithChild',
-      'WwwProductDetail',
     ],
     menuId: 'products',
   },
+  // 短信服务不再占一级导航位：它已收进「产品」下拉的 tab 里，
+  // 顶部再留一个同名入口只会让访客在两条路径间犹豫。
   {
     to: '/notices',
     label: '公告',

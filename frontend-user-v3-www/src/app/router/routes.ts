@@ -66,6 +66,16 @@ export const clientRoutes: RouteRecordRaw[] = [
         },
       },
       {
+        path: 'sms',
+        name: 'WwwSms',
+        component: lazyRouteView(() => import('@/pages/website/sms/index.vue')),
+        meta: {
+          title: '短信服务',
+          description: '按条计费的短信发送能力，支持资源包与按量计费，适用于验证码、通知与营销短信。',
+          canonical: '/sms',
+        },
+      },
+      {
         path: 'products',
         name: 'WwwProducts',
         component: lazyRouteView(() => import('@/pages/website/products/index.vue')),
@@ -73,6 +83,20 @@ export const clientRoutes: RouteRecordRaw[] = [
           title: '产品与服务',
           description: '浏览创欧云云服务器、独立服务器、云电脑与 IDC 产品方案。',
           canonical: '/products',
+        },
+      },
+      {
+        // 短信资源包详情：货架项与机器类产品同挂 /products 下，路径为 /products/sms/{code}。
+        // 复用短信服务页（同一份公开货架 + 结算条），靠 code 参数预选对应资源包；
+        // 内容与 /sms 高度重复，故不进 sitemap 且 noindex，避免与概览页互相稀释。
+        path: 'products/sms/:code',
+        name: 'WwwProductsSmsPackage',
+        component: lazyRouteView(() => import('@/pages/website/sms/index.vue')),
+        meta: {
+          title: '短信资源包',
+          description: '短信资源包按「条数 × 有效期」售卖，先扣资源包，不足部分按量从余额扣费。',
+          noSitemap: true,
+          robots: 'noindex,follow',
         },
       },
       ...seoLandingRoutes,
@@ -110,12 +134,6 @@ export const clientRoutes: RouteRecordRaw[] = [
           noSitemap: true,
           robots: 'noindex,nofollow',
         },
-      },
-      {
-        path: 'products/:id',
-        name: 'WwwProductDetail',
-        component: lazyRouteView(() => import('@/pages/website/ProductDetail/index.vue')),
-        meta: { title: '商品详情' },
       },
       {
         path: 'about',

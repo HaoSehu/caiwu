@@ -104,53 +104,35 @@ test("桌面端首屏文案居左且不提供轮播暂停按钮", async ({ page 
   await expect(page.locator(".hero-dots__item").first()).toBeVisible();
 });
 
-// @needs-backend：结算条金额与可购买状态来自真实商品/价格接口。
-test("小视口(等效高缩放)下结算条作为覆盖层钉在费用栏底部保持可点 @needs-backend", async ({
+// @needs-backend：合计条金额与可购买状态来自真实商品/价格接口。
+test("矮视口下合计条的购买按钮完整可见且未被遮挡 @needs-backend", async ({
   page,
 }) => {
-  // 等价于浏览器 120% 缩放后的 CSS 视口：费用栏高度被 100dvh 钳制，
-  // 明细区超高时旧实现把购买按钮折叠进栏内滚动区，必须滚到底才露出。
-  // 修复后明细独立成滚动层，结算条(合计+购买)是它的覆盖层，滚动不位移。
+  // 等价于浏览器 120% 缩放后的 CSS 视口（1280×520）。合计条是 sticky 的，
+  // 任何「按钮被内容盖住 / 掉到首屏下方」的回归都会在这里暴露。
   await page.setViewportSize({ width: 1280, height: 520 });
   await page.goto("/products", { waitUntil: "domcontentloaded" });
 
-  const buyBtn = page.locator(".shop-cost .buy-btn");
-  const costTotal = page.locator(".shop-cost .cost-total");
-  const scrollLayer = page.locator(".shop-cost-scroll");
+  const buyBtn = page.locator(".allocation-footer .allocation-footer-action");
+  const total = page.locator(".allocation-footer .allocation-footer-num");
   await expect(buyBtn).toBeVisible({ timeout: 15_000 });
-
-  // 场景成立：明细滚动层确实进入内部溢出态
-  const metrics = await scrollLayer.evaluate((el) => ({
-    scrollHeight: el.scrollHeight,
-    clientHeight: el.clientHeight,
-  }));
-  expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight);
-
-  // 不滚动明细层，按钮与合计行也必须完整落在视口内
   await expect(buyBtn).toBeInViewport();
-  await expect(costTotal).toBeInViewport();
+  await expect(total).toBeInViewport();
 
-  // 几何中心命中测试：命中结果必须是按钮自身（未被遮挡或折叠）
-  const hitTestButton = () =>
-    page.evaluate(() => {
-      const btn = document.querySelector(
-        ".shop-cost .buy-btn",
-      ) as HTMLElement;
-      if (!btn) return "missing";
-      const rect = btn.getBoundingClientRect();
-      const el = document.elementFromPoint(
-        rect.left + rect.width / 2,
-        rect.top + rect.height / 2,
-      );
-      return el && (el === btn || btn.contains(el)) ? "btn" : "other";
-    });
-
-  // 明细层滚到底：覆盖层不随之位移，按钮保持可见可点
-  await scrollLayer.evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
+  // 几何中心命中测试：命中结果必须是按钮自身（未被遮挡）
+  const hit = await page.evaluate(() => {
+    const btn = document.querySelector(
+      ".allocation-footer .allocation-footer-action",
+    ) as HTMLElement | null;
+    if (!btn) return "missing";
+    const rect = btn.getBoundingClientRect();
+    const el = document.elementFromPoint(
+      rect.left + rect.width / 2,
+      rect.top + rect.height / 2,
+    );
+    return el && (el === btn || btn.contains(el)) ? "btn" : "other";
   });
-  await expect(buyBtn).toBeInViewport();
-  expect(await hitTestButton()).toBe("btn");
+  expect(hit).toBe("btn");
 });
 
 test("官网产品层级文案统一为产品目录/地区/可用区", async ({ page }) => {
@@ -204,9 +186,9 @@ test("官网产品层级文案统一为产品目录/地区/可用区", async ({ 
 
   await page.setViewportSize({ width: 1280, height: 800 });
 
-  // 选购页：一级「产品目录」侧边栏
+  // 选购页：一级分类是「产品类型」区块（与导航的一级同名）
   await page.goto("/products", { waitUntil: "domcontentloaded" });
-  await expect(page.locator(".sidebar-head-text")).toHaveText("产品目录");
+  await expect(page.locator(".qj-label").first()).toHaveText("产品类型");
 
   // 导航：一级「产品目录」、二级「地区」
   await page.goto("/", { waitUntil: "domcontentloaded" });
@@ -290,68 +272,6 @@ test("商品页目录加载期间显示加载态而非空白", async ({ page }) 
   // 加载态不得与失败态/空态同时出现
   await expect(page.locator(".catalog-error")).toHaveCount(0);
   await expect(page.locator(".t-empty")).toHaveCount(0);
-});
-
-// 商品详情页的加载遮罩从 v-loading 指令改为 <t-loading> 组件包裹：
-// TDesign 的 v-loading 指令需要 app.use(Loading) 注册才生效，本站为首屏体积没有全量注册插件。
-// 这条用例钉住改造后的契约——加载期间 .pd-page 仍是页面根节点（版式类挂在包裹层上），
-// 遮罩层 .t-loading--full 铺满整页；加载结束后遮罩必须撤掉，不能残留挡住操作。
-test("商品详情页加载态用 t-loading 遮罩铺满整页且结束后撤除", async ({ page }) => {
-  // 用可控闸门挂住详情接口，稳定停在加载态；断言完再放行
-  let releaseDetail = () => undefined as void;
-  const detailGate = new Promise<void>((resolve) => {
-    releaseDetail = () => resolve();
-  });
-
-  await page.route("**/api/v2/site/products/123*", async (route) => {
-    await detailGate;
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        code: 0,
-        message: "ok",
-        data: {
-          product: {
-            id: 123,
-            name: "E2E 加载态云服务器",
-            // h1 走 resolveProductDisplayName(product)，读的是 display_name 系列字段；
-            // name 只用于运行时注入 meta title。二者都补齐才能同时覆盖标题与遮罩撤除。
-            display_name: "E2E 加载态云服务器",
-            description: "E2E 商品描述文案",
-            price: 100,
-            billing_cycles: [],
-            config: [],
-            siblings: [],
-          },
-        },
-      }),
-    });
-  });
-
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto("/products/123", { waitUntil: "domcontentloaded" });
-
-  const shell = page.locator(".pd-page");
-  await expect(shell).toBeVisible();
-  // .pd-page 落在 t-loading 的包裹层上（class 被 mergeProps 合并到 .t-loading__parent）
-  await expect(page.locator(".t-loading__parent.pd-page")).toHaveCount(1);
-
-  const overlay = page.locator(".pd-page > .t-loading--full");
-  await expect(overlay).toBeVisible();
-  expect(await overlay.evaluate((el) => getComputedStyle(el).zIndex)).toBe("3500");
-
-  const shellBox = await shell.boundingBox();
-  const overlayBox = await overlay.boundingBox();
-  expect(shellBox && overlayBox).toBeTruthy();
-  // 遮罩铺满整页：宽度一致、高度覆盖根节点
-  expect(Math.abs(overlayBox!.width - shellBox!.width)).toBeLessThanOrEqual(1);
-  expect(overlayBox!.height).toBeGreaterThanOrEqual(shellBox!.height - 1);
-
-  releaseDetail();
-  await expect(overlay).toHaveCount(0, { timeout: 15_000 });
-  // 加载结束后页面正常渲染商品名，说明遮罩撤除且数据已接入
-  await expect(page.getByText("E2E 加载态云服务器").first()).toBeVisible();
 });
 
 // 页脚四列原本是 h3，整页没有 h2 父级，读屏/大纲会认为跳档（h1→h3）。
@@ -534,10 +454,8 @@ test("侧栏重试的文字按钮可键盘聚焦且有可见焦点环", async ({
   // 迁移前是 link 型按钮，迁移后改 t-button variant="text"：文字按钮最容易在换组件体系时
   // 丢掉焦点可见性（WCAG 2.4.7）。这里让侧栏接口失败以渲染「重试」，再键盘聚焦它。
   await mockArticleList(page, 6);
-  await page.route("**/api/v2/site/help-articles/hot*", (route) =>
-    route.fulfill({ status: 500, body: "" }),
-  );
-  await page.route("**/api/v2/site/help-articles/latest*", (route) =>
+  // 侧栏分类与热门/最新都来自同一个 overview 接口，失败一次即可覆盖两栏重试入口
+  await page.route("**/api/v2/site/content/overview*", (route) =>
     route.fulfill({ status: 500, body: "" }),
   );
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -572,7 +490,24 @@ test("优惠券下拉的清空图标能重置为未选并触发原价询价", as
     effective_product_group_id: 31,
     effective_product_group_level: 2,
     children: [],
-    items_by_group: [],
+    items_by_group: [
+      {
+        effective_product_group_id: 31,
+        products: [
+          {
+            id: 123,
+            name: "E2E 清空优惠券",
+            display_name: "E2E 清空优惠券",
+            product_type: "cloud_server",
+            first_product_group_code: "vps",
+            effective_product_group_id: 31,
+            pricing_entries: [
+              { cycle: "monthly", label: "月付", amount: "48.00" },
+            ],
+          },
+        ],
+      },
+    ],
   };
   await page.route("**/api/v2/site/product-purchase-context*", (route) =>
     route.fulfill({
@@ -608,14 +543,16 @@ test("优惠券下拉的清空图标能重置为未选并触发原价询价", as
         code: 0,
         message: "操作成功",
         data: {
-          id: 123,
-          name: "E2E 清空优惠券",
-          display_name: "E2E 清空优惠券",
-          price: 48,
-          pricing_entries: [{ cycle: "monthly", label: "月付", amount: "48.00" }],
-          billing_cycles: [],
-          config: [],
-          siblings: [],
+          product: {
+            id: 123,
+            name: "E2E 清空优惠券",
+            display_name: "E2E 清空优惠券",
+            price: 48,
+            pricing_entries: [{ cycle: "monthly", label: "月付", amount: "48.00" }],
+            billing_cycles: [],
+            config: [],
+            siblings: [],
+          },
         },
       }),
     }),
@@ -661,7 +598,8 @@ test("优惠券下拉的清空图标能重置为未选并触发原价询价", as
   await expect(couponSelect.locator("input")).toHaveValue("新客立减 · 立减 ¥10");
   await expect.poll(() => quoteCouponIds[quoteCouponIds.length - 1]).toBe(501);
 
-  // hover 才显示清空图标，先移进去再点
+  // hover 才显示清空图标，先移进去再点（清空是即时动作，不带二次确认；
+  // 二次确认只挂在移动端抽屉的「移除」按钮上）
   await couponSelect.hover();
   const clearIcon = couponSelect.locator(".t-input__suffix-clear");
   await expect(clearIcon).toBeVisible();
@@ -783,8 +721,7 @@ test("顶栏 /about 入口标签与 /help 不重复", async ({ page }) => {
   expect(normalized).not.toContain("支持");
 });
 
-// 手写按钮圆角此前 2/4/6/8px 四档并存，同语义跨页不一致（最典型：products 与
-// ProductDetail 的吸底结算按钮一个是 4px、一个是 10px）。令牌化后按按钮体量分档
+// 手写按钮圆角此前 2/4/6/8px 四档并存，同语义跨页不一致。令牌化后按按钮体量分档
 // （-sm 4px 购买/结算/落地页 CTA、默认 6px 对话式 CTA、-lg 8px 矮控件），
 // 这里钉住三档的真实渲染值，避免以后又飘回裸写。
 test("手写按钮圆角按体量分档且跨页一致", async ({ page }) => {
@@ -839,10 +776,9 @@ test("内容列表空结果与侧栏空数据向读屏播报", async ({ page }) 
   await expect(sidebarEmpty.first()).toHaveAttribute("role", "status");
   await expect(sidebarEmpty.first()).toHaveAttribute("aria-live", "polite");
 });
-// 选购页的「地区 / 可用区」两级目录在迁移后由 TDesign Tabs 的 :list 驱动渲染
-// （上一版组件体系是子组件声明式写法）。:list 驱动时标签文案、激活态
-// 与点击后的切换请求都走 TDesign 自己的实现，任何一处接错都会让分类点击失效。
-test("选购页地区与可用区用 TDesign Tabs 渲染并可切换分组", async ({ page }) => {
+// 选购页的「地区 / 可用区」是两级横向选项块（.qj-chip），文案与激活态都由
+// 目录数据驱动。标签渲染、激活态与点击后的切换请求任一处接错，分类点击就会失效。
+test("选购页地区与可用区以选项块渲染并可切换分组", async ({ page }) => {
   const groups = [
     {
       id: 31,
@@ -940,28 +876,25 @@ test("选购页地区与可用区用 TDesign Tabs 渲染并可切换分组", asy
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/products", { waitUntil: "domcontentloaded" });
 
-  const regionTabs = page.locator(".catalog-tabs").first();
-  const regionItems = regionTabs.locator(".t-tabs__nav-item");
+  // 第一行是「地区」选项块（.qj-chip），激活态用 is-active + aria-pressed 表达
+  const regionRow = page.locator(".qj-row", { hasText: "地区" }).first();
+  const regionItems = regionRow.locator(".qj-chip");
   await expect(regionItems).toHaveCount(2);
   await expect(regionItems.nth(0)).toContainText("襄阳");
   await expect(regionItems.nth(1)).toContainText("华南");
-  // 激活态由 TDesign 用 t-is-active 标记，样式挂在同一条目上
-  await expect(regionItems.nth(0)).toHaveClass(/t-is-active/);
+  await expect(regionItems.nth(0)).toHaveClass(/active/);
+  await expect(regionItems.nth(0)).toHaveAttribute("aria-pressed", "true");
 
-  // 可用区是第二级 Tabs，来自首个分组的 children
-  const childTabs = page.locator(".catalog-tabs--child");
-  await expect(childTabs.locator(".t-tabs__nav-item")).toHaveCount(1);
-  await expect(childTabs.locator(".t-tabs__nav-item").first()).toContainText(
-    "高宽",
-  );
+  // 可用区是第二行，来自首个分组的 children
+  const childRow = page.locator(".qj-row", { hasText: "可用区" }).first();
+  await expect(childRow.locator(".qj-chip")).toHaveCount(1);
+  await expect(childRow.locator(".qj-chip").first()).toContainText("高宽");
 
   await regionItems.nth(1).click();
-  await expect(regionItems.nth(1)).toHaveClass(/t-is-active/);
-  await expect(regionItems.nth(0)).not.toHaveClass(/t-is-active/);
+  await expect(regionItems.nth(1)).toHaveClass(/active/);
+  await expect(regionItems.nth(0)).not.toHaveClass(/active/);
   await expect.poll(() => groupCatalogRequests).toBeGreaterThan(0);
-  await expect(childTabs.locator(".t-tabs__nav-item").first()).toContainText(
-    "深圳",
-  );
+  await expect(childRow.locator(".qj-chip").first()).toContainText("深圳");
 });
 // 费用栏的优惠券选择在迁移前是子组件声明式写法，迁移后改为 t-select
 // 的 options 数据驱动（label 由「名称 · 折扣」拼接）。这条用例钉住下拉能展开、
@@ -1101,9 +1034,9 @@ test("选购页优惠券用 TDesign Select 渲染并回传所选券", async ({ p
     .poll(() => quoteCouponIds[quoteCouponIds.length - 1])
     .toBe(501);
 });
-// 移除优惠券是「不可撤销 + 立刻改价」的破坏性操作，迁移前走上一版组件体系的确认弹框，
-// 迁移后是 DialogPlugin.confirm。两者 DOM 与返回语义完全不同（Promise resolve vs 回调），
-// 这条用例钉住三条契约：确认后真的移除并重新按原价询价、取消后券保持不变、弹层用完即销毁。
+// 移除优惠券是「不可撤销 + 立刻改价」的破坏性操作，入口是合计条下拉的清空图标，
+// 二次确认走 DialogPlugin.confirm。这条用例钉住三条契约：确认后真的移除并重新按原价询价、
+// 取消后券保持不变、弹层用完即销毁。
 test("移除优惠券的二次确认走 TDesign Dialog 且确认与取消语义正确", async ({ page }) => {
   const catalog = {
     effective_product_group_id: 31,
@@ -1222,25 +1155,31 @@ test("移除优惠券的二次确认走 TDesign Dialog 且确认与取消语义�
   await expect.poll(() => quoteCouponIds[quoteCouponIds.length - 1]).toBe(501);
 
   const dialog = page.locator(".t-dialog");
-  const clearBtn = page.locator(".coupon-clear-btn");
+  // 二次确认挂在移动端抽屉的「移除」按钮上：切到手机视口打开优惠券抽屉
+  await page.setViewportSize({ width: 375, height: 812 });
+  const couponDrawerBtn = page.locator(".allocation-footer-coupon-btn");
+  await expect(couponDrawerBtn).toBeVisible();
+  await expect(couponDrawerBtn).toContainText("优惠券 -¥10.00");
 
   // 取消：券必须原封不动，也不该触发重新询价
   const quotesBeforeCancel = quoteCouponIds.length;
-  await clearBtn.click();
+  await couponDrawerBtn.click();
+  await page.locator(".ms-drawer .coupon-clear-btn").click();
   await expect(dialog).toBeVisible();
   await expect(dialog.locator(".t-dialog__header")).toContainText("移除优惠券");
   await dialog.getByRole("button", { name: "取消" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(couponSelect.locator("input")).toHaveValue("新客立减 · 立减 ¥10");
+  await expect(couponDrawerBtn).toContainText("优惠券 -¥10.00");
   expect(quoteCouponIds.length).toBe(quotesBeforeCancel);
 
-  // 确认：移除成功、按钮消失、按原价重新询价
-  await clearBtn.click();
+  // 确认：移除成功、按钮恢复为「使用优惠券」、按原价重新询价
+  // 取消时抽屉保持打开，直接再点一次「移除」即可；确认成功后抽屉会收起
+  await page.locator(".ms-drawer .coupon-clear-btn").click();
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "移除" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(couponSelect.locator("input")).toHaveValue("");
-  await expect(page.locator(".coupon-clear-btn")).toHaveCount(0);
+  await expect(page.locator(".ms-drawer .ms")).toHaveCount(0, { timeout: 5_000 });
+  await expect(couponDrawerBtn).toContainText("使用优惠券");
   await expect.poll(() => quoteCouponIds[quoteCouponIds.length - 1]).toBe(0);
 });
 // 底部弹层（t-drawer）在 TDesign 里不做滚动锁，也不做焦点管理：
@@ -1329,11 +1268,11 @@ test("移动端底部弹层打开时锁背景滚动且焦点不逃出弹层 @nee
 });
 
 
-// 购买要求提示条（t-alert）在两处渲染：商品详情页侧栏与选购页费用栏。
-// 迁移时曾把文案放进 #message 槽位，导致同一句「购买要求：…」在详情页是粗体一级标题、
-// 在选购页变成灰色说明文字（.t-alert__title 是 600 字重 primary 色，
-// .t-alert__description 是 secondary 灰）。这条用例钉住两处都走 #title 槽位、
-// 都带 role="alert"（读屏播报），且不会因 t-empty 式的双行叠字多出一条描述行。
+// 购买要求（t-alert）来自商品详情接口的 purchase_requires，选购页把它渲染在
+// 「费用明细」抽屉里（合计条只有金额与动作，放不下整句提示）。
+// 迁移时曾把文案放进 #message 槽位，标题位与描述位的字号字重会互换
+// （.t-alert__title 是 600 primary，.t-alert__description 是 secondary 灰）。
+// 这条用例钉住它走 #title 槽位、带 role="alert"（读屏播报），且不会多出一条描述行。
 test("购买要求提示条统一走 Alert 标题槽位并带 alert 语义", async ({ page }) => {
   const catalog = {
     effective_product_group_id: 31,
@@ -1408,18 +1347,19 @@ test("购买要求提示条统一走 Alert 标题槽位并带 alert 语义", asy
   );
 
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto("/products/123", { waitUntil: "domcontentloaded" });
+  await page.goto("/products", { waitUntil: "domcontentloaded" });
 
-  const detailAlert = page.locator(".purchase-guard-alert");
-  await expect(detailAlert).toBeVisible({ timeout: 15_000 });
-  await expect(detailAlert).toHaveAttribute("role", "alert");
+  // 桌面形态下「费用明细」在合计条上方就地展开（手机才是底部抽屉）
+  await page.locator(".allocation-footer-detail-btn", { hasText: "费用明细" }).click();
+  const target = page.locator(".footer-panel .cost-detail__alert");
+  await expect(target).toBeVisible({ timeout: 15_000 });
+  await expect(target).toHaveAttribute("role", "alert");
   // 文案在标题槽位：标题有内容、描述位是空壳。
   // TDesign 的 renderDescription 无条件创建 .t-alert__description 容器
   // （alert.mjs:110-134），所以只能断言它为空，不能断言它不存在。
-  await expect(detailAlert.locator(".t-alert__title")).toContainText("购买要求：");
-  await expect(detailAlert.locator(".t-alert__description")).toBeEmpty();
+  await expect(target.locator(".t-alert__title")).toContainText("购买要求：");
+  await expect(target.locator(".t-alert__description")).toBeEmpty();
   // 文案来自 productPurchaseRequirements 的 description 拼接
-  await expect(detailAlert).toContainText("购买前需完成实名认证");
-  await expect(detailAlert).toContainText("购买前需先绑定手机号");
+  await expect(target).toContainText("购买前需完成实名认证");
+  await expect(target).toContainText("购买前需先绑定手机号");
 });
-

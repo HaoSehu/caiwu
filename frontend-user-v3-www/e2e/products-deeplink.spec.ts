@@ -75,7 +75,6 @@ function makeProduct(id: number, name: string, price: string) {
     instance_spec_value: "gscs_nat",
     instance_spec_text: name.replace(/-\d.*$/, ""),
     instance_spec_alias: "",
-    instance_spec_note: "NAT通用共享",
     cpu_display: "2 vCPU",
     memory_display: "1G",
     cpu_memory_display: name,

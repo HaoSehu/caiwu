@@ -17,6 +17,7 @@ import {
 // 与 nginx `gzip_static on; brotli_static on;` 配合使用的扩展名白名单。
 const compressionExtensions = new Set([
   ".css",
+  ".glb",
   ".html",
   ".js",
   ".json",

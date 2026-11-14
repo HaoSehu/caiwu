@@ -42,7 +42,8 @@ export function useNavContentMenu(contentType) {
     }
 
     loading.value = true
-    pending[contentType] = fetcher({ page: 1, page_size: 6 })
+    // 导航下拉按「4 列 × 2 条」铺满，因此每次取 8 条，避免只有 6 条时第 4 列空着。
+    pending[contentType] = fetcher({ page: 1, page_size: 8 })
       .then((res) => {
         const list = (res.data?.list || res.data?.items || []).map(normalizeItem)
         caches[contentType] = { data: list, timestamp: Date.now() }
