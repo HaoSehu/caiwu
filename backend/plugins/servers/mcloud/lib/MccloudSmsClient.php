@@ -272,6 +272,109 @@ class MccloudSmsClient
     }
 
     /**
+     * 查询模板列表（GET /sms/templates）。
+     *
+     * 已核实：`data.list[]{id,name,scene,status,status_text,content,reason,created_at,channel_name}`，
+     * status 0 待审 / 1 通过 / 2 拒绝 / 3 删除；scene 为 verify/notify/marketing。
+     *
+     * @return array{success: bool, message?: string, templates?: list<array<string, mixed>>}
+     */
+    public function queryTemplates(): array
+    {
+        $result = $this->callApi('templates');
+        if (! is_array($result)) {
+            return ['success' => false, 'message' => '模板列表请求失败，请稍后重试'];
+        }
+
+        if ((int) ($result['code'] ?? -1) !== 0) {
+            return ['success' => false, 'message' => $this->resolveFailureMessage($result['message'] ?? '')];
+        }
+
+        $data = is_array($result['data'] ?? null) ? $result['data'] : [];
+        $list = is_array($data['list'] ?? null) ? $data['list'] : [];
+
+        $templates = [];
+        foreach ($list as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+
+            $templates[] = [
+                'id' => (string) ($item['id'] ?? ''),
+                'name' => (string) ($item['name'] ?? ''),
+                'scene' => (string) ($item['scene'] ?? ''),
+                'status' => $this->normalizeSignStatus($item['status'] ?? null),
+                'status_text' => (string) ($item['status_text'] ?? ''),
+                'content' => (string) ($item['content'] ?? ''),
+                'reason' => (string) ($item['reason'] ?? ''),
+                'channel_name' => (string) ($item['channel_name'] ?? ''),
+                'created_at' => (string) ($item['created_at'] ?? ''),
+            ];
+        }
+
+        return ['success' => true, 'templates' => $templates];
+    }
+
+    /**
+     * 提交模板申请（POST /sms/templates）。
+     *
+     * 已核实契约：body `{id?, name, scene(verify|notify|marketing), content, remark?, sample_image?}`，
+     * 响应 `data{id,status}`；带 `id` 表示修改既有模板（重新进入运营商审核）。
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array{success: bool, message?: string, id?: string, status?: string, status_text?: string}
+     */
+    public function submitTemplate(array $payload): array
+    {
+        $name = trim((string) ($payload['name'] ?? ''));
+        $content = trim((string) ($payload['content'] ?? ''));
+
+        if ($name === '' || $content === '') {
+            return ['success' => false, 'message' => '模板名称与正文不能为空'];
+        }
+
+        $body = [
+            'name' => $name,
+            'scene' => $this->normalizeTemplateScene($payload['scene'] ?? null),
+            'content' => $content,
+        ];
+
+        $remark = trim((string) ($payload['remark'] ?? ''));
+        if ($remark !== '') {
+            $body['remark'] = mb_substr($remark, 0, 255);
+        }
+
+        $sampleImage = trim((string) ($payload['sample_image'] ?? ''));
+        if ($sampleImage !== '') {
+            $body['sample_image'] = $sampleImage;
+        }
+
+        // 带 id = 修改已提交的模板，避免同名模板在上游堆出多条
+        $remoteId = (int) ($payload['id'] ?? 0);
+        if ($remoteId > 0) {
+            $body['id'] = $remoteId;
+        }
+
+        $result = $this->postApi('templates', $body);
+        if (! is_array($result)) {
+            return ['success' => false, 'message' => '模板提交请求失败，请稍后重试'];
+        }
+
+        if ((int) ($result['code'] ?? -1) !== 0) {
+            return ['success' => false, 'message' => $this->resolveFailureMessage($result['message'] ?? '')];
+        }
+
+        $data = is_array($result['data'] ?? null) ? $result['data'] : [];
+
+        return [
+            'success' => true,
+            'id' => (string) ($data['id'] ?? ''),
+            'status' => $this->normalizeSignStatus($data['status'] ?? null),
+            'status_text' => (string) ($data['status_text'] ?? ''),
+        ];
+    }
+
+    /**
      * 查询可用通道。
      *
      * **端点未经核实**：官方文档在本机不可达。这里按 `GET /sms/channels` 探测，
@@ -716,6 +819,21 @@ class MccloudSmsClient
         return match ($value) {
             'personal', 'enterprise' => $value,
             default => 'other',
+        };
+    }
+
+    /**
+     * 模板场景归一：上游只认 verify / notify / marketing。
+     *
+     * 未知场景一律按 notify 提交（通知类审核口径最稳），不替租户猜成营销。
+     */
+    private function normalizeTemplateScene(mixed $scene): string
+    {
+        $value = strtolower(trim((string) (is_scalar($scene) ? $scene : '')));
+
+        return match ($value) {
+            'verify', 'notify', 'marketing' => $value,
+            default => 'notify',
         };
     }
 

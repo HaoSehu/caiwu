@@ -14,7 +14,10 @@ use Caiwu\Plugins\Servers\Mccloud\MccloudPlugin;
  * - 因此本插件与 stay33 可以同时启用，且启用本插件不会改变平台通知走哪家。
  *
  * 这是破坏性重构后的契约：不再声明 `driver_binding`（sms_driver），
- * 也不再实现验证码/运营商模板动作——那些是 sms 域驱动的职责。
+ * 也不再实现验证码动作——那些是 sms 域驱动的职责。
+ *
+ * 模板能力是售卖链路自己的：`sms.fetch_templates`（GET /sms/templates）与
+ * `sms.apply_template`（POST /sms/templates），与 `sms.templates.*`（平台通知模板）不是同一套。
  */
 return [
     'info' => [

@@ -62,11 +62,13 @@ backend/plugins/servers/mcloud/
 | `sms.send_message` | 单号发送（售卖链路入口） | `data.status='success'` 或 `data.request_id` 非空即受理 |
 | `sms.send_batch` | 批量发送（开关打开时由售卖侧直调） | `data.raw.results[]` 逐号结果，含 `uncertain` |
 | `sms.fetch_signs` | 上游签名列表（含审核状态与驳回原因） | `data.signs[]{id,name,status,status_text,reason,carrier_ok}` |
-| `sms.apply_sign` | 提交/修改签名审核（租户提交签名时直传上游） | `data.provider_sign_id/provider_status/provider_status_text` |
+| `sms.apply_sign` | 提交/修改签名审核（租户提交签名时直传上游，缺省落到通道 #1） | `data.provider_sign_id/provider_status/provider_status_text` |
+| `sms.fetch_templates` | 上游模板列表（含审核状态与驳回原因） | `data.templates[]{id,name,scene,status,status_text,content,reason}` |
+| `sms.apply_template` | 提交/修改模板审核（租户提交模板时直传上游） | `data.provider_template_id/provider_status/provider_status_text` |
 | `sms.channels` | 上游通道 | `data.available` + `data.channels[]` |
 | `sms.balance` | 上游剩余条数 | `data.available` + `data.balance`（取 `remaining`） |
 | `sms.account_info` | 上面三项聚合 | 含 `data.unavailable[]` |
-| 其它（验证码 / 运营商模板 / `sms.test`） | **显式 unsupported** | 验证码与模板属于 sms 域驱动；`sms.test` 已移除，通道连通性改走「短信 → 通道」 |
+| 其它（验证码 / `sms.templates.*` / `sms.test`） | **显式 unsupported** | 验证码与平台通知模板属于 sms 域驱动；`sms.test` 已移除，通道连通性改走「短信 → 通道」 |
 
 ## 协议要点
 

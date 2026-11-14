@@ -19,6 +19,8 @@ use App\Services\Upstream\Contracts\ProvidesSmsSending;
  * - `sms.send_batch`   批量发送（仅在 batch_enabled 打开时由售卖侧直调）
  * - `sms.fetch_signs`  上游签名列表（签名回填与状态同步用）
  * - `sms.apply_sign`   提交签名审核（租户提交签名时由平台直传上游）
+ * - `sms.fetch_templates` 上游模板列表（模板回填与状态同步用）
+ * - `sms.apply_template`  提交模板审核（租户提交模板时由平台直传上游）
  * - `sms.channels`     上游通道（端点未核实，失败即降级）
  * - `sms.balance`      上游余额（端点未核实，失败即降级）
  * - `sms.account_info` 上述三项聚合
@@ -26,6 +28,12 @@ use App\Services\Upstream\Contracts\ProvidesSmsSending;
 class MccloudSmsService implements ProvidesSmsSending
 {
     private ?MccloudSmsClient $client = null;
+
+    /**
+     * 签名提审缺省落到的上游通道：平台只对接通道 #1（个人/网站签名通道）。
+     * 0 表示不传、交回上游默认通道，这里刻意不用 0。
+     */
+    private const DEFAULT_SIGN_CHANNEL_ID = 1;
 
     public function key(): string
     {
@@ -52,6 +60,8 @@ class MccloudSmsService implements ProvidesSmsSending
             'sms.send_batch' => $this->sendBatch($action, $payload, $config),
             'sms.fetch_signs' => $this->fetchSigns($action, $config),
             'sms.apply_sign' => $this->applySign($action, $payload, $config),
+            'sms.fetch_templates' => $this->fetchTemplates($action, $config),
+            'sms.apply_template' => $this->applyTemplate($action, $payload, $config),
             'sms.channels' => $this->channels($action, $config),
             'sms.balance' => $this->balance($action, $config),
             'sms.account_info' => $this->accountInfo($action, $config),
@@ -142,7 +152,11 @@ class MccloudSmsService implements ProvidesSmsSending
      * 提交签名审核。
      *
      * payload：name（必填）/ sign_type（personal|enterprise|other）/ remark（必填）/
-     * license_image（选填）/ channel_id（选填，0=上游默认）/ id（选填，带=修改）。
+     * license_image（选填）/ channel_id（选填，缺省落到通道 #1）/ id（选填，带=修改）。
+     *
+     * 上游的签名申请表单是按通道配置的，不指定通道时取「可用通道第一个」，
+     * 默认通道一旦漂移，签名就会落到别的表单上被拒（如通道 #1 只收网站签名）。
+     * 平台当前只对接通道 #1，故缺省按 #1 提交；调用方可显式覆盖。
      *
      * data 回传上游签名 ID 与状态，平台据此写 `provider_sign_id` / `provider_status`。
      *
@@ -164,16 +178,74 @@ class MccloudSmsService implements ProvidesSmsSending
             'sign_type' => (string) ($payload['sign_type'] ?? ''),
             'remark' => $remark,
             'license_image' => (string) ($payload['license_image'] ?? ''),
-            'channel_id' => (int) ($payload['channel_id'] ?? 0),
+            'channel_id' => (int) ($payload['channel_id'] ?? self::DEFAULT_SIGN_CHANNEL_ID),
             'id' => (int) ($payload['id'] ?? 0),
         ]);
 
-        if (($result['success'] ?? false) !== true) {
+        if (! $result['success']) {
             return $this->failed($action, (string) ($result['message'] ?? '签名提交失败'), 'provider_error');
         }
 
         return $this->success($action, [
             'provider_sign_id' => (string) ($result['id'] ?? ''),
+            'provider_status' => (string) ($result['status'] ?? 'pending'),
+            'provider_status_text' => (string) ($result['status_text'] ?? ''),
+        ]);
+    }
+
+    /**
+     * 上游模板列表（GET /sms/templates）。
+     *
+     * @param  array<string, mixed>  $config
+     * @return array<string, mixed>
+     */
+    private function fetchTemplates(string $action, array $config): array
+    {
+        $result = $this->client($config)->queryTemplates();
+
+        if ($result['success'] !== true) {
+            return $this->failed($action, (string) ($result['message'] ?? '获取模板列表失败'), 'provider_error');
+        }
+
+        return $this->success($action, ['templates' => $result['templates'] ?? []]);
+    }
+
+    /**
+     * 提交模板审核（POST /sms/templates）。
+     *
+     * payload：name（必填）/ scene（verify|notify|marketing）/ content（必填）/
+     * remark（选填）/ sample_image（选填）/ id（选填，带=修改）。
+     *
+     * data 回传上游模板 ID 与状态，平台据此写 `provider_template_id` / `provider_status`。
+     *
+     * @param  array<string, mixed>  $payload
+     * @param  array<string, mixed>  $config
+     * @return array<string, mixed>
+     */
+    private function applyTemplate(string $action, array $payload, array $config): array
+    {
+        $name = trim((string) ($payload['name'] ?? ''));
+        $content = trim((string) ($payload['content'] ?? ''));
+
+        if ($name === '' || $content === '') {
+            return $this->failed($action, '缺少必要参数：name / content', 'config_incomplete');
+        }
+
+        $result = $this->client($config)->submitTemplate([
+            'name' => $name,
+            'scene' => (string) ($payload['scene'] ?? ''),
+            'content' => $content,
+            'remark' => (string) ($payload['remark'] ?? ''),
+            'sample_image' => (string) ($payload['sample_image'] ?? ''),
+            'id' => (int) ($payload['id'] ?? 0),
+        ]);
+
+        if (! $result['success']) {
+            return $this->failed($action, (string) ($result['message'] ?? '模板提交失败'), 'provider_error');
+        }
+
+        return $this->success($action, [
+            'provider_template_id' => (string) ($result['id'] ?? ''),
             'provider_status' => (string) ($result['status'] ?? 'pending'),
             'provider_status_text' => (string) ($result['status_text'] ?? ''),
         ]);

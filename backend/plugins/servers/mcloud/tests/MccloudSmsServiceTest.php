@@ -329,12 +329,12 @@ class MccloudSmsServiceTest extends TestCase
     }
 
     /**
-     * 售卖上游没有运营商模板库：模板类动作一律显式拒绝。
+     * `sms.templates.*` 属于 sms 域驱动（stay33/aliyun）的旧 action 命名，售卖插件仍显式拒绝。
      *
-     * 模板生命周期属于 sms 域驱动（stay33/aliyun）的职责；售卖插件按正文直发，
-     * 保留这些动作只会让管理端误以为「这个上游也能管模板」。
+     * 售卖插件自己的模板能力走 `sms.fetch_templates` / `sms.apply_template`（见下方用例），
+     * 两套命名必须分开，否则会把平台通知短信的模板生命周期接到售卖链路上。
      */
-    public function test_template_actions_are_explicitly_unsupported(): void
+    public function test_legacy_template_actions_are_still_explicitly_unsupported(): void
     {
         foreach (['sms.templates.defaults', 'sms.templates.pull', 'sms.templates.push', 'sms.templates.update'] as $action) {
             $result = $this->execute($action, ['content' => '正文']);
@@ -342,6 +342,79 @@ class MccloudSmsServiceTest extends TestCase
             $this->assertFalse($result['success'], "{$action} 不应被售卖上游支持");
             $this->assertSame('unsupported', $result['data']['reason']);
         }
+    }
+
+    public function test_fetch_templates_returns_list(): void
+    {
+        Http::fake([
+            'api.freescdn.com/api/v1/sms/templates' => Http::response([
+                'code' => 0,
+                'data' => ['list' => [
+                    ['id' => 8, 'name' => '登录验证码', 'scene' => 'verify', 'status' => 1, 'status_text' => '已通过', 'content' => '您的验证码是 ${code}，5 分钟内有效。'],
+                    ['id' => 9, 'name' => '付款提醒', 'scene' => 'notify', 'status' => 0, 'status_text' => '待审核', 'content' => '您的订单 ${no} 已付款。'],
+                ]],
+            ], 200),
+        ]);
+
+        $result = $this->execute('sms.fetch_templates');
+
+        $this->assertTrue($result['success']);
+        $this->assertCount(2, $result['data']['templates']);
+        $this->assertSame('登录验证码', $result['data']['templates'][0]['name']);
+        $this->assertSame('approved', $result['data']['templates'][0]['status']);
+        $this->assertSame('pending', $result['data']['templates'][1]['status']);
+    }
+
+    public function test_apply_template_submits_and_maps_status(): void
+    {
+        Http::fake([
+            'api.freescdn.com/api/v1/sms/templates' => Http::response([
+                'code' => 0,
+                'data' => ['id' => 21, 'status' => 0, 'status_text' => '待审核'],
+            ], 200),
+        ]);
+
+        $result = $this->execute('sms.apply_template', [
+            'name' => '登录验证码',
+            'scene' => 'verify',
+            'content' => '您的验证码是 ${code}',
+            'remark' => '用于网站登录',
+        ]);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame('21', $result['data']['provider_template_id']);
+        $this->assertSame('pending', $result['data']['provider_status']);
+        $this->assertSame('待审核', $result['data']['provider_status_text']);
+    }
+
+    public function test_apply_template_requires_name_and_content(): void
+    {
+        Http::fake();
+
+        $result = $this->execute('sms.apply_template', ['name' => '', 'content' => '']);
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('config_incomplete', $result['data']['reason']);
+        Http::assertNothingSent();
+    }
+
+    public function test_apply_template_propagates_upstream_failure(): void
+    {
+        Http::fake([
+            'api.freescdn.com/api/v1/sms/templates' => Http::response([
+                'code' => 1001,
+                'message' => '模板内容含敏感词',
+            ], 200),
+        ]);
+
+        $result = $this->execute('sms.apply_template', [
+            'name' => '登录验证码',
+            'scene' => 'verify',
+            'content' => '您的验证码是 ${code}',
+        ]);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('模板内容含敏感词', (string) $result['message']);
     }
 
     public function test_unknown_action_is_rejected(): void
