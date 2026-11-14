@@ -245,6 +245,18 @@ class IntegrationPluginService
             throw new BusinessException('插件未启用，无法发送测试短信', 42200);
         }
 
+        // 只有 sms 域（平台通知短信驱动）有验证码测试契约。
+        // upstream 域的售卖上游不再实现 sms.test——它的每次发送都要平台下发的签名与通道，
+        // 插件层造不出合法请求；若放行，任务接口会以「completed + Unsupported」的
+        // 假成功返回，调用方读不出问题。
+        if ((string) $plugin->domain !== PluginDomain::SMS) {
+            throw new BusinessException(
+                '售卖上游不支持插件级测试短信，请在「短信 → 通道」按通道测试（需填写上游已审核签名）',
+                42200,
+                422,
+            );
+        }
+
         return $this->runtimeRegistry->execute(
             domain: (string) $plugin->domain,
             slugOrKey: (string) $plugin->slug,
