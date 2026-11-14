@@ -9,6 +9,7 @@ use App\Models\SmsSignature;
 use App\Models\User;
 use App\Support\SchemaMetadataCache;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -20,8 +21,10 @@ use Illuminate\Support\Facades\DB;
  *
  * 三条必须守住的规则：
  * 1. **改任何字段都打回 pending 并清空审核记录**：否则改完名还能拿旧审核结果发送；
- * 2. **approved 但缺 provider_sign_id 不可发送**：上游只提供签名查询、没有创建/提审
- *    API，平台审核通过时运营必须在上游后台建好并回填 ID；
+ * 2. **approved 但上游签名信息（ID 或文本）全空不可发送**：上游只提供签名查询、
+ *    没有创建/提审 API，平台审核通过时运营必须在上游后台建好并回填。
+ *    MC 云（mcloud）只有签名文案、没有签名 ID，所以回填 provider_sign_name 即可；
+ *    stay33 这类只认 ID 的上游仍回填 provider_sign_id；
  * 3. **归一化后同租户唯一**：`【签名】`、`〖签名〗`、`签名` 必须落到同一条，
  *    否则用户会建出三条互相不认的签名。
  */
@@ -88,7 +91,7 @@ class SmsSignatureService
     }
 
     /**
-     * 修改签名：任何字段变化都回到 pending，并清空上游签名 ID 与审核记录。
+     * 修改签名：任何字段变化都回到 pending，并清空上游签名信息与审核记录。
      *
      * @param  array<string, mixed>  $data  name / remark / is_default
      */
@@ -181,13 +184,19 @@ class SmsSignatureService
     }
 
     /**
-     * 管理端审核通过：必须同时回填上游签名 ID（否则该签名不可发送）。
+     * 管理端审核通过：必须回填上游签名信息，否则该签名不可发送。
+     *
+     * 上游签名文本与签名 ID 至少填一个：MC 云（mcloud）没有签名 ID，只有签名文案，
+     * 发送时下发的正是这段文本；stay33 这类老上游则给 ID。两条都留空等于「审过了但发不出去」，
+     * 直接拒绝审核，避免租户拿到一个永远 42202 的签名。
      */
     public function approve(int $id, string $providerSignId, string $providerSignName, ?int $adminId): SmsSignature
     {
         $providerSignId = trim($providerSignId);
-        if ($providerSignId === '') {
-            throw new BusinessException('请填写上游签名 ID（需先在短信平台后台创建签名）', 42200, 422);
+        $providerSignName = trim($providerSignName);
+
+        if ($providerSignId === '' && $providerSignName === '') {
+            throw new BusinessException('请填写上游签名文本（MC 云只有签名文本，没有签名 ID）', 42200, 422);
         }
 
         return DB::transaction(function () use ($id, $providerSignId, $providerSignName, $adminId): SmsSignature {
@@ -205,7 +214,7 @@ class SmsSignatureService
             $signature->forceFill([
                 'status' => SmsSignature::STATUS_APPROVED,
                 'provider_sign_id' => mb_substr($providerSignId, 0, 120),
-                'provider_sign_name' => mb_substr(trim($providerSignName), 0, 64),
+                'provider_sign_name' => mb_substr($providerSignName, 0, 64),
                 'reject_reason' => '',
                 'reviewed_by' => $adminId,
                 'reviewed_at' => now(),
@@ -239,6 +248,7 @@ class SmsSignatureService
                 'reviewed_by' => $adminId,
                 'reviewed_at' => now(),
                 'provider_sign_id' => '',
+                'provider_sign_name' => '',
             ])->save();
 
             return $signature->fresh() ?? $signature;
@@ -291,7 +301,6 @@ class SmsSignatureService
     {
         $signature = $this->findForUserOrFail($user, $id);
 
-
         return DB::transaction(function () use ($user, $signature): SmsSignature {
             SmsSignature::query()
                 ->where('user_id', (int) $user->id)
@@ -308,9 +317,9 @@ class SmsSignatureService
     /**
      * 发送侧解析：显式 ID 优先，其次按名称匹配，最后回落到默认签名。
      *
-     * 三条路径都必须满足「本租户 + approved + 有上游签名 ID」，任一不满足统一 42202：
-     * 对调用方来说这些都是「签名不可用」，细分原因只写管理端日志（避免把
-     * 「别人的签名存在」这类信息泄露给调用方）。
+     * 三条路径都必须满足「本租户 + approved + 上游签名 ID/文本至少一个」，
+     * 任一不满足统一 42202：对调用方来说这些都是「签名不可用」，
+     * 细分原因只写管理端日志（避免把「别人的签名存在」这类信息泄露给调用方）。
      */
     public function resolveForSend(User $user, ?int $signatureId, ?string $signatureName): SmsSignature
     {
@@ -326,18 +335,14 @@ class SmsSignatureService
             // 默认签名可能因改名重新进入待审（is_default 保留但已不可发）。
             // 此时不能直接报错：租户往往还有别的可用签名，让「默认」把整条发送链路卡死
             // 只会表现为「签名不可用」而无可操作线索。按「可用默认 → 任意可用」降级。
-            $signature = (clone $query)
+            $signature = $this->whereHasUpstreamSign(clone $query)
                 ->where('is_default', true)
                 ->where('status', SmsSignature::STATUS_APPROVED)
-                ->whereNotNull('provider_sign_id')
-                ->where('provider_sign_id', '!=', '')
                 ->first();
 
             if (! $signature instanceof SmsSignature) {
-                $signature = (clone $query)
+                $signature = $this->whereHasUpstreamSign(clone $query)
                     ->where('status', SmsSignature::STATUS_APPROVED)
-                    ->whereNotNull('provider_sign_id')
-                    ->where('provider_sign_id', '!=', '')
                     ->orderByDesc('usage_count')
                     ->orderByDesc('id')
                     ->first();
@@ -349,6 +354,20 @@ class SmsSignatureService
         }
 
         return $signature;
+    }
+
+    /**
+     * 限定「已有上游签名信息」的签名：ID 或文本任一非空即可。
+     *
+     * MC 云（mcloud）只有签名文本，历史行则可能只有 ID，因此不能只查
+     * provider_sign_id，否则 MC 云审核通过的签名永远进不了兜底候选。
+     */
+    private function whereHasUpstreamSign(Builder $query): Builder
+    {
+        return $query->where(static function ($builder): void {
+            $builder->where('provider_sign_id', '!=', '')
+                ->orWhere('provider_sign_name', '!=', '');
+        });
     }
 
     /**
