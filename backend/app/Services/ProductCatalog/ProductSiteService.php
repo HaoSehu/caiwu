@@ -32,6 +32,15 @@ class ProductSiteService
         private readonly ?ProductDisplayNameResolver $productDisplayNameResolver = null,
     ) {}
 
+    /**
+     * 商品种类/一级分组的增删改与排序会改到首页内嵌的 root_groups，
+     * 这些入口不在分类服务里，需由调用方显式触发同一套失效。
+     */
+    public function flushSiteCatalogCache(): void
+    {
+        $this->forgetSiteCatalogCache();
+    }
+
     public function siteProductTypes(): array
     {
         return $this->rememberSitePayload(
@@ -45,6 +54,8 @@ class ProductSiteService
 
                 $firstGroups = FirstProductGroup::query()
                     ->whereIn('code', $visibleProductTypes)
+                    ->orderBy('sort_order')
+                    ->orderBy('id')
                     ->get()
                     ->keyBy('code');
 
@@ -70,7 +81,24 @@ class ProductSiteService
                     ->groupBy('first_product_groups.code')
                     ->pluck('product_count', 'product_type');
 
+                // 首页产品分类顺序跟随管理端一级分类的 sort_order；
+                // 未建分组记录的常量项按常量清单顺序兜底排在其后。
+                // 兜底哨兵用 10 位定值而不是 PHP_INT_MAX：后者是 19 位，会撑破 %010d 的定宽，
+                // 只剩首位字符 '9' 大于常规序号的 '0' 这一个偶然条件在支撑排序正确性。
+                $firstGroupOrder = $firstGroups->keys()->flip();
+                $constantOrder = array_flip($visibleProductTypes);
+                $sentinel = 9999999999;
+
                 return collect(ProductType::visibleItems())
+                    ->sortBy(function (array $item) use ($firstGroupOrder, $constantOrder, $sentinel): string {
+                        $value = (string) ($item['value'] ?? '');
+
+                        return sprintf(
+                            '%010d-%010d',
+                            (int) $firstGroupOrder->get($value, $sentinel),
+                            (int) ($constantOrder[$value] ?? $sentinel),
+                        );
+                    })
                     ->map(function (array $item) use ($firstGroups, $groupCounts, $productCounts) {
                         $value = (string) ($item['value'] ?? '');
                         $firstGroup = $firstGroups->get($value);
@@ -403,7 +431,6 @@ class ProductSiteService
             'instance_spec_value' => (string) ($instanceSpec['instance_spec_value'] ?? ''),
             'instance_spec_text' => $instanceSpecText,
             'instance_spec_alias' => (string) ($instanceSpec['instance_spec_alias'] ?? ''),
-            'instance_spec_note' => (string) ($instanceSpec['instance_spec_note'] ?? ''),
             'cpu_display' => $cpuDisplay,
             'memory_display' => $memoryDisplay,
             ...$this->resolveCpuModelPayload($product),

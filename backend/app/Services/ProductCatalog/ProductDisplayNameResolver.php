@@ -213,9 +213,16 @@ class ProductDisplayNameResolver
         $nameFallback = $customDisplayName !== ''
             ? $customDisplayName
             : $this->resolveProductNameFallbackText($product, $configSnapshot);
-        $productSpecDisplay = $instanceSpecText !== ''
-            ? $instanceSpecText
-            : ($cpuMemoryDisplay !== '' ? $cpuMemoryDisplay : ($nameFallback !== '' ? $nameFallback : '未配置规格 #'.(int) $product->id));
+        // 规格基底不再取「实例规格目录文本」：那是商品族前缀（gscs / gscs-nat …），
+        // 会让同族的每个规格都长成「gscs-2vcpu-2gib」。改为 CPU/内存规格段
+        // （2vcpu-2gib）作基底，族前缀只在拿不到规格时兜底。
+        $productSpecDisplay = $cpuMemorySlugDisplay !== ''
+            ? $cpuMemorySlugDisplay
+            : ($cpuMemoryDisplay !== ''
+                ? $cpuMemoryDisplay
+                : ($instanceSpecText !== ''
+                    ? $instanceSpecText
+                    : ($nameFallback !== '' ? $nameFallback : '未配置规格 #'.(int) $product->id)));
         $productSpecDisplay = $this->normalizeDisplayNameText($productSpecDisplay);
         $combinedSpecDisplayName = $this->buildCombinedDisplayName($productSpecDisplay, $cpuDisplay, $memoryDisplay);
         $productDisplayName = $customDisplayName !== ''

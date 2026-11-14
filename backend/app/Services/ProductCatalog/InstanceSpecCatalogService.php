@@ -8,7 +8,6 @@ use App\Exceptions\BusinessException;
 use App\Models\Product;
 use App\Models\Setting;
 use App\Services\ProductCatalog\Concerns\HandlesCatalogBindings;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 class InstanceSpecCatalogService
@@ -18,8 +17,6 @@ class InstanceSpecCatalogService
     public const SETTING_GROUP = 'product';
 
     public const SETTING_KEY = 'instance_spec_catalog';
-
-    private const SITE_CATALOG_CACHE_KEY = 'catalog:site:instance_spec:v1';
 
     public function __construct(
         private readonly ?ProductDisplayNameResolver $productDisplayNameResolver = null,
@@ -111,7 +108,6 @@ class InstanceSpecCatalogService
                     'instance_spec_value' => trim((string) ($spec['value'] ?? '')),
                     'instance_spec_text' => $specText,
                     'instance_spec_alias' => trim((string) ($spec['alias'] ?? '')),
-                    'instance_spec_note' => trim((string) ($spec['note'] ?? '')),
                     'instance_spec_status' => trim((string) ($spec['status'] ?? '')),
                 ];
             }
@@ -167,14 +163,13 @@ class InstanceSpecCatalogService
                 'value' => $value,
                 'text' => $text,
                 'alias' => $this->limitText((string) ($item['alias'] ?? ''), 80),
-                'note' => $this->limitText((string) ($item['note'] ?? ''), 255),
                 'status' => $this->normalizeStatus($item['status'] ?? '仅文本'),
                 'sort_order' => $index + 1,
                 'bindings' => $this->normalizeBindings($item['bindings'] ?? [], $text, $strict, $displayProducts),
             ];
         }
 
-        return array_values($normalizedItems);
+        return $normalizedItems;
     }
 
     /**
@@ -304,7 +299,9 @@ class InstanceSpecCatalogService
 
     private function forgetSiteCatalogCache(): void
     {
-        Cache::forget(self::SITE_CATALOG_CACHE_KEY);
+        // 实例规格会进入商品详情与官网目录响应，保存后必须走站点目录的统一失效路径。
+        // 原先只 forget 一个从未写入过的 'catalog:site:instance_spec:v1'，属于空操作。
+        app(ProductSiteService::class)->flushSiteCatalogCache();
     }
 
     private function normalizeId(mixed $id, int $index): string
@@ -342,7 +339,6 @@ class InstanceSpecCatalogService
             $haystacks = [
                 (string) ($item['text'] ?? ''),
                 (string) ($item['alias'] ?? ''),
-                (string) ($item['note'] ?? ''),
                 (string) ($item['value'] ?? ''),
             ];
 

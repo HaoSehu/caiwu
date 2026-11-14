@@ -51,6 +51,11 @@ class CheckoutSecurityService
             'billing_cycle' => $billingCycle,
             'quantity' => max((int) ($quotePayload['quantity'] ?? 1), 1),
             'config_hash' => $this->hashPayload($config),
+            // 发布版本绑定：灰度/发布窗口内同一商品可能并存两版价格与配置，
+            // 令牌必须记录报价时的版本，下单按它复现，而不是重新取「当前商品」。
+            'release_id' => (int) ($context['release_id'] ?? 0),
+            'template_key' => trim((string) ($context['template_key'] ?? '')),
+            'schema_version' => (int) ($context['schema_version'] ?? 0),
             'original_amount' => Money::format($quotePayload['subtotal_amount'] ?? $quotePayload['total_amount'] ?? 0),
             'amount' => Money::format($quotePayload['total_amount'] ?? 0),
             'base_amount' => Money::format($quotePayload['base_amount'] ?? 0),

@@ -3,24 +3,28 @@
 namespace App\Http\Requests\Admin\V2\Product;
 
 use App\Http\Requests\Admin\V2\Common\AdminFormRequest;
-use App\Models\Product;
 use App\Models\ThirdProductGroup;
+use App\Services\ProductCatalog\TemplateRegistry;
 use Illuminate\Validation\Rule;
 
 class StoreProductRequest extends AdminFormRequest
 {
     public function rules(): array
     {
+        // 破坏性重构：控制台/购买页模板改为注册表白名单，不再写死两个常量。
+        // 未注册 key 在请求层即被拒绝，避免写入后再被读取侧 fail-closed。
+        $registry = app(TemplateRegistry::class);
+        $consoleKeys = array_keys($registry->consoleOptions());
+        $purchaseKeys = array_keys($registry->purchaseOptions());
+
         return [
-            'name' => ['nullable', 'string', 'max:255'],
+            'name' => ['nullable', 'string', 'max:190'],
             'display_name' => ['nullable', 'string', 'max:255'],
             'custom_display_name' => ['nullable', 'string', 'max:255'],
             'product_type' => ['nullable', 'string', 'max:50'],
             'service_type_code' => ['nullable', 'string', 'max:50'],
-            'console_template' => ['nullable', 'string', Rule::in([
-                Product::CONSOLE_TEMPLATE_COMPUTE,
-                Product::CONSOLE_TEMPLATE_PORT_MAPPING,
-            ])],
+            'console_template' => ['nullable', 'string', Rule::in($consoleKeys)],
+            'purchase_template_key' => ['nullable', 'string', Rule::in($purchaseKeys)],
             'first_product_group_id' => ['nullable', 'integer', 'min:1'],
             'second_product_group_id' => ['nullable', 'integer', 'min:1'],
             'third_product_group_id' => ['required', 'integer', 'min:1', Rule::exists((new ThirdProductGroup)->getTable(), 'id')],

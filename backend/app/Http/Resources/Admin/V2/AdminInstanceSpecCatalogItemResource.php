@@ -21,7 +21,6 @@ class AdminInstanceSpecCatalogItemResource extends JsonResource
             'value' => (string) ($item['value'] ?? ''),
             'text' => (string) ($item['text'] ?? ''),
             'alias' => (string) ($item['alias'] ?? ''),
-            'note' => (string) ($item['note'] ?? ''),
             'status' => (string) ($item['status'] ?? ''),
             'sort_order' => (int) ($item['sort_order'] ?? 0),
             'bindings' => $this->bindings($item['bindings'] ?? null),

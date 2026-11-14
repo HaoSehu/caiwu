@@ -20,7 +20,10 @@ use App\Models\Product;
 use App\Models\User;
 use App\Services\ProductCatalog\ProductDisplayNameResolver;
 use App\Services\ProductCatalog\ProductSiteService;
+use App\Services\ProductCatalog\ProductTypeResolver;
 use App\Services\ProductCatalog\ProductV2QueryService;
+use App\Services\ProductCatalog\ReleaseResolver;
+use App\Services\ProductCatalog\TemplateRegistry;
 use App\Services\Site\SiteProductQuoteService;
 use App\Services\Site\SiteProductReadService;
 use Illuminate\Http\JsonResponse;
@@ -36,6 +39,9 @@ class ProductController extends Controller
         private readonly SiteProductQuoteService $siteProductQuoteService,
         private readonly ProductDisplayNameResolver $displayNameResolver,
         private readonly ProductSiteService $productSiteService,
+        private readonly ProductTypeResolver $typeResolver,
+        private readonly TemplateRegistry $templateRegistry,
+        private readonly ReleaseResolver $releaseResolver,
     ) {}
 
     public function types(ListProductTypesRequest $request): JsonResponse
@@ -64,6 +70,9 @@ class ProductController extends Controller
                 $this->products->findSiteProduct($product),
                 $this->displayNameResolver,
                 $this->productSiteService,
+                $this->typeResolver,
+                $this->templateRegistry,
+                $this->releaseResolver,
             ))->resolve(),
         ]);
     }

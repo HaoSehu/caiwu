@@ -3,11 +3,16 @@
 namespace App\Services\Site;
 
 use App\Constants\ProductType;
+use App\Exceptions\BusinessException;
 use App\Models\Product;
+use App\Models\User;
 use App\Services\Finance\CheckoutSecurityService;
 use App\Services\Finance\CheckoutService;
 use App\Services\Finance\CouponService;
 use App\Services\Pricing\MemberGroupDiscountService;
+use App\Services\ProductCatalog\AttributeSchemaValidator;
+use App\Services\ProductCatalog\ProductTypeResolver;
+use App\Services\ProductCatalog\ReleaseResolver;
 use Illuminate\Database\Eloquent\Builder;
 
 class SiteProductQuoteService
@@ -33,8 +38,36 @@ class SiteProductQuoteService
     public function quote(Product $product, array $validated, array $requestContext = []): array
     {
         $billingCycle = (string) $validated['billing_cycle'];
-        $quantity = max((int) ($validated['quantity'] ?? 1), 1);
+        $typeResolver = app(ProductTypeResolver::class);
+        $productType = $typeResolver->resolveForProduct($product);
+        $isOneTime = $typeResolver->isOneTime($productType);
+
+        // 数量口径统一：实例型商品一次只能买一个实例（与建单约束一致，报价即拒绝，
+        // 不再「报价允许 1-10、建单强制 1」）；权益型/一次性商品允许 1-10。
+        $requestedQuantity = (int) ($validated['quantity'] ?? 1);
+
+        if (! $isOneTime && $requestedQuantity > 1) {
+            throw new BusinessException('当前商品一次只能购买一个实例，请分次下单', 42202);
+        }
+
+        $quantity = $isOneTime ? max($requestedQuantity, 1) : 1;
+
+        $releaseResolver = app(ReleaseResolver::class);
         $userId = (int) ($requestContext['user_id'] ?? 0);
+        $user = $userId > 0 ? User::query()->find($userId) : null;
+        $release = $releaseResolver->resolve($product, $user, (string) ($requestContext['release_salt'] ?? ''));
+
+        $releaseId = (int) ($release['release_id'] ?? 0);
+        $templateKey = (string) ($typeResolver->resolvePurchaseTemplateKey($product) ?? '');
+        // 属性 Schema 版本取发布包冻结值；无发布包时为 0
+        $schemaVersion = (int) $releaseResolver->manifestValue($release['release'], 'attribute_schema.version', 0);
+
+        // 属性 Schema 校验：声明式必填/范围/枚举/依赖；无 Schema 时放行
+        app(AttributeSchemaValidator::class)->validate(
+            $productType,
+            (array) ($validated['config'] ?? [])
+        );
+
         $normalizedConfig = $this->checkoutService->normalizeConfig($product, (array) ($validated['config'] ?? []));
         $quote = $this->checkoutService->quote($product, $billingCycle, $normalizedConfig, $quantity);
         // 会员折扣层：目录价先按「等级 × 营销组」折算，优惠券以折后价为基数
@@ -93,6 +126,10 @@ class SiteProductQuoteService
                 'request_id' => (string) ($requestContext['request_id'] ?? ''),
                 'ip_address' => (string) ($requestContext['ip_address'] ?? ''),
                 'user_id' => $userId,
+                // 报价令牌绑定发布版本与模板：下单按令牌复现，不重新取当前商品
+                'release_id' => $releaseId,
+                'template_key' => $templateKey,
+                'schema_version' => $schemaVersion,
             ]
         );
 

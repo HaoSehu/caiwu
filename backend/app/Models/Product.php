@@ -45,6 +45,8 @@ class Product extends Model
         'service_type_code',
         'product_type', 'type',
         'console_template',
+        'name',
+        'active_release_id',
         'custom_display_name', 'remark',
         'pricing',
         'setup_fee', 'config_options', 'purchase_requires', 'stock', 'status',
@@ -63,6 +65,7 @@ class Product extends Model
             'sort_order' => 'integer',
             'auto_setup' => 'integer',
             'product_group_id' => 'integer',
+            'active_release_id' => 'integer',
         ];
     }
 
@@ -70,14 +73,16 @@ class Product extends Model
 
     public function getProductTypeAttribute(mixed $value): string
     {
-        [$firstGroup] = $this->resolvedProductGroupHierarchy();
-        if ($firstGroup instanceof FirstProductGroup) {
-            return ProductType::businessValueForFirstGroup($firstGroup, $value);
-        }
-
+        // 破坏性重构：数据库列是权威值（已按一级分组回填）。这里不再用一级分组覆盖
+        // 已存储的值——那会让「同一业务类型下多个一级目录」静默漂移。
         $normalized = trim((string) ($value ?? ''));
         if ($normalized !== '') {
             return ProductType::normalizeBusinessValue($normalized);
+        }
+
+        [$firstGroup] = $this->resolvedProductGroupHierarchy();
+        if ($firstGroup instanceof FirstProductGroup) {
+            return ProductType::businessValueForFirstGroup($firstGroup, $value);
         }
 
         $serviceTypeCode = trim((string) ($this->attributes['service_type_code'] ?? ''));
@@ -105,11 +110,9 @@ class Product extends Model
 
     public function getConsoleTemplateAttribute(mixed $value): string
     {
-        $normalized = strtolower(trim((string) $value));
-
-        return $normalized === self::CONSOLE_TEMPLATE_PORT_MAPPING
-            ? self::CONSOLE_TEMPLATE_PORT_MAPPING
-            : self::CONSOLE_TEMPLATE_COMPUTE;
+        // 破坏性重构：不再静默把未知值归一为 compute。未注册模板由 TemplateRegistry /
+        // ConsoleActionPolicy 判定并 fail-closed；这里只做去空白，保留原始 key。
+        return strtolower(trim((string) $value));
     }
 
     public function getSupplierProductNameAttribute(mixed $value): ?string
@@ -171,10 +174,9 @@ class Product extends Model
 
     public function setConsoleTemplateAttribute(mixed $value): void
     {
-        $normalized = strtolower(trim((string) $value));
-        $this->attributes['console_template'] = $normalized === self::CONSOLE_TEMPLATE_PORT_MAPPING
-            ? self::CONSOLE_TEMPLATE_PORT_MAPPING
-            : self::CONSOLE_TEMPLATE_COMPUTE;
+        // 破坏性重构：保留原始 key，不再把未知值静默改写成 compute。
+        // 白名单校验由 StoreProductRequest + TemplateRegistry 在写入前完成。
+        $this->attributes['console_template'] = strtolower(trim((string) $value));
     }
 
     public function getFirstProductGroupIdAttribute(): ?int

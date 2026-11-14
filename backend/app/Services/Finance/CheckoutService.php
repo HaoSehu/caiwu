@@ -16,6 +16,8 @@ use App\Models\Invoice;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\Product;
+use App\Models\ProductTypeRecord;
+use App\Models\ProductUpstreamBinding;
 use App\Models\User;
 use App\Services\Finance\Core\FinanceIdempotencyService;
 use App\Services\Order\Concerns\HandlesOrderCalculation;
@@ -23,6 +25,8 @@ use App\Services\Pricing\MemberGroupDiscountService;
 use App\Services\ProductCatalog\ProductCatalogService;
 use App\Services\ProductCatalog\ProductDisplayNameResolver;
 use App\Services\ProductCatalog\ProductFullPathResolver;
+use App\Services\ProductCatalog\ProductTypeResolver;
+use App\Services\Provisioning\ProvisionPlanBuilder;
 use App\Services\System\NotificationService;
 use App\Services\System\OperationLogService;
 use App\Services\User\AccountPolicyService;
@@ -143,7 +147,23 @@ class CheckoutService
 
         throw_if($productId <= 0, new BusinessException('商品信息错误'));
         throw_if($billingCycle === '', new BusinessException('计费周期不能为空'));
-        throw_if($quantity !== 1, new BusinessException('当前暂不支持一次购买多个服务实例，请分次下单'));
+
+        // 数量口径统一：实例型商品一次只能买一个实例；权益型/一次性商品按商品类型允许批量。
+        // 判定走 ProductTypeResolver，与报价侧同一真源，避免「报价 1-10、建单强制 1」。
+        $checkoutProduct = Product::query()->find($productId);
+        $checkoutType = $checkoutProduct instanceof Product
+            ? app(ProductTypeResolver::class)->resolveForProduct($checkoutProduct)
+            : ProductType::OTHER;
+        $checkoutOneTime = app(ProductTypeResolver::class)->isOneTime($checkoutType);
+
+        throw_if(
+            ! $checkoutOneTime && $quantity !== 1,
+            new BusinessException('当前暂不支持一次购买多个服务实例，请分次下单')
+        );
+        throw_if(
+            $checkoutOneTime && $quantity > 10,
+            new BusinessException('单次最多购买 10 份')
+        );
         throw_if($quoteToken === '', new BusinessException('报价凭证已失效，请刷新配置后重试'));
         throw_if($idempotencyKey === '', new BusinessException('请求缺少幂等标识，请刷新页面后重试'));
 
@@ -215,6 +235,7 @@ class CheckoutService
 
                     $quote = $this->quote($product, $billingCycle, $normalizedConfig, $quantity);
                     $amount = (float) ($quote['total_amount'] ?? 0);
+
                     $configPricingSnapshot = $this->buildConfigPricingSnapshot($product, $billingCycle, $normalizedConfig, $quantity);
                     $displayNamePayload = $this->resolveProductDisplayNameResolver()->resolveForProduct($product, $normalizedConfig);
                     $productDisplayName = $this->resolveCheckoutProductDisplayName($displayNamePayload);
@@ -234,13 +255,19 @@ class CheckoutService
                     $discountAmount = (float) ($couponPayload['discount_amount'] ?? 0);
                     $payableAmount = max($couponBaseAmount - $discountAmount, 0);
 
-                    $this->checkoutSecurityService->assertQuoteToken(
+                    $tokenPayload = $this->checkoutSecurityService->assertQuoteToken(
                         $quoteToken, $product->id, $billingCycle, $quantity, $normalizedConfig,
                         $this->formatAmount($amount), $this->formatAmount($payableAmount),
                         $couponPayload['user_coupon_id'] ?? $userCouponId,
                         $memberDiscount === null ? null : $this->formatAmount($memberDiscountAmount),
                         (int) $userId
                     );
+
+                    // 发布版本以令牌冻结值为准；令牌缺失（旧报价）时取商品当前活动指针。
+                    $tokenReleaseId = (int) ($tokenPayload['release_id'] ?? 0);
+                    $orderReleaseId = $tokenReleaseId > 0
+                        ? $tokenReleaseId
+                        : (int) ($product->active_release_id ?? 0);
 
                     $invoice = Invoice::query()->create([
                         'invoice_no' => Invoice::generateInvoiceNo(),
@@ -269,7 +296,7 @@ class CheckoutService
 
                     // 创建 shadow Order 记录：不对用户展示，仅供上游开通链路使用。
                     // Invoice 是用户侧唯一业务凭证；Order 是内部基础设施。
-                    $this->createShadowOrderForInvoice(
+                    $shadowOrder = $this->createShadowOrderForInvoice(
                         $invoice,
                         $userId,
                         $product,
@@ -283,6 +310,9 @@ class CheckoutService
                         $couponPayload,
                         (string) ($context['trace_id'] ?? '')
                     );
+
+                    // 冻结履约计划：option_id → value 与上游标识从此固定，履约只读它。
+                    $this->freezeProvisionPlan($shadowOrder, $product, $invoiceConfigSnapshot, $billingCycle, $orderReleaseId);
                     $this->checkoutSecurityService->rememberCreatedInvoice(
                         $userId, $idempotencyKey, $fingerprint, (int) $invoice->id
                     );
@@ -586,6 +616,108 @@ class CheckoutService
         }
 
         return '';
+    }
+
+    /**
+     * 冻结履约计划：在订单侧保存 option_id → 上游值的映射。
+     *
+     * 一旦冻结，履约只读这份计划；运营后续删选项、改 option id 或回滚发布包
+     * 都不会改变已付订单的开通参数。
+     */
+    private function freezeProvisionPlan(Order $order, Product $product, array $configSnapshot, string $billingCycle, int $releaseId = 0): void
+    {
+        // 只有实例型商品需要履约计划；权益型/人工交付不产生上游实例参数。
+        $typeResolver = app(ProductTypeResolver::class);
+        $productType = $typeResolver->resolveForProduct($product);
+        $fulfillmentMode = $typeResolver->fulfillmentMode($productType);
+
+        if ($fulfillmentMode !== ProductTypeRecord::FULFILLMENT_PROVISIONING) {
+            return;
+        }
+
+        try {
+
+            $hostname = trim((string) ($configSnapshot['hostname'] ?? ''));
+
+            $upstreamBinding = ProductUpstreamBinding::query()
+                ->where('product_id', $product->id)
+                ->orderByDesc('status')
+                ->orderByDesc('id')
+                ->first();
+
+            $plan = app(ProvisionPlanBuilder::class)->build(
+                $product,
+                array_merge($configSnapshot, [
+                    '__upstream_product_id' => (string) ($upstreamBinding->upstream_product_id ?? ''),
+                    '__supplier_binding_id' => (int) ($upstreamBinding->supplier_plugin_binding_id ?? 0),
+                ]),
+                $hostname,
+                $releaseId > 0 ? $releaseId : (int) ($product->active_release_id ?? 0),
+                $productType,
+                fn (array $item): int => $this->provisionOptionId($item),
+                fn (array $item, mixed $selected): ?int => $this->provisionSubId($item, $selected),
+                fn (array $item): string => $this->parseField($item),
+                self::RANGE_TYPES,
+            );
+
+            $plan['billing_cycle'] = $billingCycle;
+
+            $order->forceFill(['provision_plan_json' => $plan])->save();
+        } catch (\Throwable $exception) {
+            // 计划生成失败不应阻断下单（历史数据/异常配置），但必须显式记录以便收敛。
+            Log::error('[购买链路] 履约计划生成失败，订单将以无计划状态履约', [
+                'order_id' => (int) $order->id,
+                'product_id' => (int) $product->id,
+                'message' => $exception->getMessage(),
+            ]);
+        }
+    }
+
+    private function provisionOptionId(array $item): int
+    {
+        foreach ([
+            $item['id'] ?? null,
+            $item['config_id'] ?? null,
+            $item['extra']['id'] ?? null,
+            $item['extra']['config_id'] ?? null,
+        ] as $candidate) {
+            if (is_numeric($candidate) && (int) $candidate > 0) {
+                return (int) $candidate;
+            }
+        }
+
+        foreach ([(array) ($item['sub'] ?? []), (array) ($item['extra']['sub'] ?? [])] as $subList) {
+            foreach ($subList as $sub) {
+                $configId = $sub['config_id'] ?? $sub['configid'] ?? null;
+
+                if (is_numeric($configId) && (int) $configId > 0) {
+                    return (int) $configId;
+                }
+            }
+        }
+
+        return 0;
+    }
+
+    private function provisionSubId(array $item, mixed $selected): ?int
+    {
+        $selected = trim((string) $selected);
+
+        if ($selected === '') {
+            return null;
+        }
+
+        foreach ((array) ($item['sub'] ?? []) as $sub) {
+            $subId = (int) ($sub['id'] ?? 0);
+            $optionNameFirst = trim((string) ($sub['option_name_first'] ?? ''));
+            $optionName = trim((string) ($sub['option_name'] ?? ''));
+
+            if ($selected === (string) $subId || $selected === $optionNameFirst || $selected === $optionName) {
+                return $subId > 0 ? $subId : null;
+            }
+        }
+
+        return is_numeric($selected) ? (int) $selected : null;
     }
 
     private function assertPurchaseRequires(Product $product, int $userId): void

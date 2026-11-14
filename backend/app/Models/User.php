@@ -28,7 +28,7 @@ class User extends Authenticatable
 
     protected $fillable = [
         'email', 'password', 'phone', 'status',
-        'nickname', 'company', 'qq', 'admin_note',
+        'nickname', 'company', 'qq', 'admin_note', 'customer_type',
         'referral_code', 'referrer_user_id', 'referred_at', 'member_level_id', 'total_sales_amount',
         'promotion_ambassador_id',
         'is_verified', 'real_name', 'id_card', 'verification_status', 'verification_message', 'verification_certify_id', 'verified_at',

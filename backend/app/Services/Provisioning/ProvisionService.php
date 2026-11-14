@@ -1163,7 +1163,7 @@ class ProvisionService
             $password = $this->generateProvisionPassword();
         }
 
-        $configOptionMap = $this->buildUpstreamConfigOptionMap($product, $configSnapshot);
+        $configOptionMap = $this->buildUpstreamConfigOptionMap($product, $configSnapshot, $order);
 
         return [
             'product_id' => $this->resolveUpstreamProductId($product, $service),
@@ -1175,8 +1175,29 @@ class ProvisionService
         ];
     }
 
-    private function buildUpstreamConfigOptionMap(Product $product, array $configSnapshot): array
+    /**
+     * 上游 configoption 映射。
+     *
+     * 破坏性重构：优先读订单冻结的 provision_plan_json，不再遍历「当前」商品配置。
+     * 订单没有计划时（历史单）才回落到当前商品重建，并在日志里标记，便于收敛。
+     */
+    private function buildUpstreamConfigOptionMap(Product $product, array $configSnapshot, ?Order $order = null): array
     {
+        $plan = $order instanceof Order
+            ? app(ProvisionPlanBuilder::class)->fromOrder($order)
+            : null;
+
+        if (is_array($plan) && is_array($plan['option_map'] ?? null)) {
+            return array_map('intval', (array) $plan['option_map']);
+        }
+
+        if ($order instanceof Order) {
+            Log::warning('[自动开通] 订单缺少履约计划，回落到当前商品配置重建（历史单）', [
+                'order_id' => (int) $order->id,
+                'product_id' => (int) $product->id,
+            ]);
+        }
+
         $result = [];
 
         foreach ((array) ($product->config_options ?? []) as $item) {

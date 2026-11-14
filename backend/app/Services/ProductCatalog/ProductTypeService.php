@@ -20,6 +20,16 @@ class ProductTypeService
         $this->hierarchyService = $hierarchyService ?? app(ProductGroupHierarchyService::class);
     }
 
+    /**
+     * 种类增删改与排序会改写一级分组的 name/sort_order/is_visible，
+     * 而官网分类顺序与首页 root_groups 都读自这些字段，必须在同步后一并失效站点缓存。
+     */
+    private function syncProductTypesAndFlushSiteCache(): void
+    {
+        $this->hierarchyService->syncProductTypes();
+        app(ProductSiteService::class)->flushSiteCatalogCache();
+    }
+
     public function list(): array
     {
         // 读接口不承担全量同步写库副作用：syncProductTypes 会用类型清单覆盖一级分组的
@@ -151,7 +161,7 @@ class ProductTypeService
         ];
 
         ProductType::saveItems($items);
-        $this->hierarchyService->syncProductTypes();
+        $this->syncProductTypesAndFlushSiteCache();
 
         return $this->findOrFail($value);
     }
@@ -188,7 +198,7 @@ class ProductTypeService
         }
 
         ProductType::saveItems($items);
-        $this->hierarchyService->syncProductTypes();
+        $this->syncProductTypesAndFlushSiteCache();
 
         return $this->findOrFail($normalizedValue);
     }
@@ -241,7 +251,7 @@ class ProductTypeService
         ));
 
         ProductType::saveItems($items);
-        $this->hierarchyService->syncProductTypes();
+        $this->syncProductTypesAndFlushSiteCache();
     }
 
     public function reorder(array $values): array
@@ -270,7 +280,7 @@ class ProductTypeService
             ->all();
 
         ProductType::saveItems($reorderedItems);
-        $this->hierarchyService->syncProductTypes();
+        $this->syncProductTypesAndFlushSiteCache();
 
         return $this->list();
     }

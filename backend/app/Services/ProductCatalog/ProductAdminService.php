@@ -7,6 +7,7 @@ namespace App\Services\ProductCatalog;
 use App\Constants\ProductType;
 use App\Constants\ServiceStatus;
 use App\Exceptions\BusinessException;
+use App\Models\AdminUser;
 use App\Models\FirstProductGroup;
 use App\Models\Product;
 use App\Models\SecondProductGroup;
@@ -319,6 +320,12 @@ class ProductAdminService
                 $data['console_template'] = $product->console_template;
             }
 
+            // 破坏性重构：商品保存即生成一条不可变发布包，并切为活动指针。
+            // 编辑不再直接改变线上读到的配置——读路径以发布包为准。
+            if (! array_key_exists('name', $data) || trim((string) ($data['name'] ?? '')) === '') {
+                $data['name'] = $product->name !== '' ? $product->name : '商品 #'.$product->id;
+            }
+
             $prepared = $this->prepareProductPayload(array_replace($data, [
                 'id' => (int) $product->id,
             ]));
@@ -339,6 +346,13 @@ class ProductAdminService
                 $prepared['binding_supplier'],
                 $prepared['upstream_product_id'],
             );
+
+            // 保存即冻结为不可变发布包，并切为活动指针；发布历史由 release_events 留痕。
+            $actor = auth('admin')->user();
+            $actorId = $actor instanceof AdminUser ? (int) $actor->id : 0;
+            $actorName = $actor instanceof AdminUser ? (string) $actor->display_name : '';
+
+            app(ProductReleaseService::class)->snapshotFromProduct($product, $actorId, $actorName);
 
             return $this->loadProductSnapshot($product);
         });
@@ -1657,9 +1671,15 @@ class ProductAdminService
 
     private function normalizeConsoleTemplate(mixed $value): string
     {
-        return $this->normalizeNullableString($value) === Product::CONSOLE_TEMPLATE_PORT_MAPPING
-            ? Product::CONSOLE_TEMPLATE_PORT_MAPPING
-            : Product::CONSOLE_TEMPLATE_COMPUTE;
+        // 破坏性重构：注册表校验替代二值写死。空值按产品类型默认模板补齐；
+        // 非法 key 直接抛业务异常，不再静默归一为 compute。
+        $key = $this->normalizeNullableString($value);
+
+        if ($key === null) {
+            return '';
+        }
+
+        return app(TemplateRegistry::class)->assertConsoleKey($key);
     }
 
     private function deriveInternalProductName(array $data): string

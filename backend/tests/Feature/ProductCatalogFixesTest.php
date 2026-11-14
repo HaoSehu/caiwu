@@ -13,8 +13,12 @@ use App\Services\ProductCatalog\ProductAdminService;
 use App\Services\ProductCatalog\ProductCategoryService;
 use App\Services\ProductCatalog\ProductGroupHierarchyService;
 use App\Services\ProductCatalog\ProductGroupV2QueryService;
+use App\Services\ProductCatalog\ProductSiteService;
 use App\Services\ProductCatalog\ProductTypeService;
+use App\Support\CacheKey;
+use App\Support\SiteHomeCacheVersion;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Cache;
 use Tests\TestCase;
 
 /**
@@ -303,5 +307,35 @@ class ProductCatalogFixesTest extends TestCase
             ->all();
         $this->assertContains((int) $source->id, $updatedIds, '源商品自身变体应命中源商品');
         $this->assertContains((int) $existingVariant->id, $updatedIds, '既有拆分变体应通过索引命中');
+    }
+
+    /**
+     * 首页分类顺序读自一级分组的 sort_order，而种类改名/隐藏会改写这些字段。
+     * 若不同时失效站点目录与首页聚合缓存，官网会继续展示旧名称与旧顺序，
+     * 最长要等 900s / 600s 的 TTL 才恢复。
+     */
+    public function test_product_type_update_invalidates_site_and_home_caches(): void
+    {
+        Cache::flush();
+        $firstGroup = $this->ensureFirstGroupByCode(ProductType::visibleValues()[0] ?? 'vps');
+        $typeValue = (string) $firstGroup->code;
+
+        // 先让两份缓存都建立版本基线
+        app(ProductSiteService::class)->siteProductTypes();
+        $catalogVersionBefore = (int) Cache::get(CacheKey::siteCatalogSplitVersion(), 1);
+        $homeVersionBefore = SiteHomeCacheVersion::current();
+
+        app(ProductTypeService::class)->update($typeValue, '回归改名-'.$typeValue, false);
+
+        $this->assertGreaterThan(
+            $catalogVersionBefore,
+            (int) Cache::get(CacheKey::siteCatalogSplitVersion(), 1),
+            '种类更新后站点目录版本号未递增：官网分类顺序会继续读旧缓存'
+        );
+        $this->assertGreaterThan(
+            $homeVersionBefore,
+            SiteHomeCacheVersion::current(),
+            '种类更新后首页聚合缓存未失效：首页 root_groups 会继续用旧名称与旧顺序'
+        );
     }
 }

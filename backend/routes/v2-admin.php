@@ -24,6 +24,8 @@ use App\Http\Controllers\Admin\V2\MessageSceneController;
 use App\Http\Controllers\Admin\V2\OrderController;
 use App\Http\Controllers\Admin\V2\ProductController;
 use App\Http\Controllers\Admin\V2\ProductGroupController;
+use App\Http\Controllers\Admin\V2\ProductRegistryController;
+use App\Http\Controllers\Admin\V2\ProductReleaseController;
 use App\Http\Controllers\Admin\V2\ProductTypeController;
 use App\Http\Controllers\Admin\V2\PromotionAmbassadorController;
 use App\Http\Controllers\Admin\V2\ReferralController;
@@ -299,6 +301,46 @@ Route::middleware(['auth:sanctum', 'ensure.admin'])->group(function (): void {
 
     Route::middleware(['permission:'.AdminPermissions::PRODUCT_SYNC])->group(function (): void {
         Route::post('/products/traffic-package-pulls', [ProductController::class, 'pullTrafficPackageCatalog']);
+    });
+
+    // 发布中心：编辑与发布分权。读走 release.list，发布/回滚/审批各自独立权限码，
+    // 避免 product.manage 同时拥有「改配置」与「推上线」两种能力。
+    Route::middleware(['permission:'.AdminPermissions::RELEASE_LIST])->group(function (): void {
+        Route::get('/product-releases', [ProductReleaseController::class, 'approvals']);
+        Route::get('/products/{product}/releases', [ProductReleaseController::class, 'index']);
+        Route::get('/products/{product}/release-events', [ProductReleaseController::class, 'events']);
+    });
+
+    Route::middleware(['permission:'.AdminPermissions::RELEASE_PUBLISH])->group(function (): void {
+        Route::post('/product-releases/{release}/submissions', [ProductReleaseController::class, 'submit']);
+        Route::post('/product-releases/{release}/publications', [ProductReleaseController::class, 'publish']);
+        Route::put('/product-releases/{release}/rollouts', [ProductReleaseController::class, 'rollout']);
+    });
+
+    Route::middleware(['permission:'.AdminPermissions::RELEASE_APPROVE])->group(function (): void {
+        Route::post('/product-approvals/{approval}/approvals', [ProductReleaseController::class, 'approve']);
+        Route::post('/product-approvals/{approval}/rejections', [ProductReleaseController::class, 'reject']);
+    });
+
+    Route::middleware(['permission:'.AdminPermissions::RELEASE_ROLLBACK])->group(function (): void {
+        Route::post('/products/{product}/release-rollbacks', [ProductReleaseController::class, 'rollback']);
+    });
+
+    // 注册表：产品类型、体验模板、属性 Schema、客户菜单模板。
+    // 读走 product.list（与商品目录同域），写走 product.manage。
+    Route::middleware(['permission:'.AdminPermissions::PRODUCT_LIST])->group(function (): void {
+        Route::get('/product-registry/types', [ProductRegistryController::class, 'types']);
+        Route::get('/product-registry/templates', [ProductRegistryController::class, 'templates']);
+        Route::get('/product-registry/attribute-schemas/{code}', [ProductRegistryController::class, 'attributeSchema']);
+        Route::get('/product-registry/menu-profiles', [ProductRegistryController::class, 'menuProfiles']);
+    });
+
+    Route::middleware(['permission:'.AdminPermissions::PRODUCT_MANAGE])->group(function (): void {
+        Route::put('/product-registry/types/{code}', [ProductRegistryController::class, 'updateType']);
+        Route::post('/product-registry/templates', [ProductRegistryController::class, 'storeTemplate']);
+        Route::put('/product-registry/templates/{template}', [ProductRegistryController::class, 'updateTemplate']);
+        Route::post('/product-registry/attribute-schemas/{code}', [ProductRegistryController::class, 'storeAttributeSchema']);
+        Route::put('/product-registry/menu-profiles/{customerType}', [ProductRegistryController::class, 'saveMenuProfile']);
     });
 
     Route::middleware(['permission:'.AdminPermissions::LOG_LIST])->group(function (): void {

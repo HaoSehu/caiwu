@@ -16,7 +16,6 @@ class SaveInstanceSpecCatalogRequest extends AdminFormRequest
             'list.*.value' => ['nullable', 'string', 'max:60'],
             'list.*.text' => ['required', 'string', 'max:80'],
             'list.*.alias' => ['nullable', 'string', 'max:80'],
-            'list.*.note' => ['nullable', 'string', 'max:255'],
             'list.*.status' => ['nullable', 'string', 'max:30'],
             'list.*.bindings' => ['nullable', 'array'],
             'list.*.bindings.*.product_id' => ['required', 'integer', 'min:1'],

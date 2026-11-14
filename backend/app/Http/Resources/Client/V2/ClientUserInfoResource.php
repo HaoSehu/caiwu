@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Resources\Client\V2;
 
+use App\Models\CustomerMenuProfile;
 use App\Models\User;
 use App\Support\SensitiveDataSanitizer;
 use Illuminate\Http\Request;
@@ -50,6 +51,8 @@ class ClientUserInfoResource extends JsonResource
                 'renewal_reward_rate' => $promotionAmbassador->renewal_reward_rate,
             ] : null,
             'status' => $this->status,
+            'customer_type' => (string) ($this->customer_type ?? 'personal'),
+            'menu_keys' => CustomerMenuProfile::menuKeysFor((string) ($this->customer_type ?? 'personal')),
             'is_verified' => $this->is_verified,
             'real_name' => $this->real_name,
             'id_card_masked' => $this->maskIdCard((string) $this->id_card),

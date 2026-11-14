@@ -3073,12 +3073,6 @@ parameters:
 			path: app/Services/ProductCatalog/InstanceSpecCatalogService.php
 
 		-
-			message: '#^Parameter \#1 \$array \(list\<array\{id\: string, value\: string, text\: string, alias\: string, note\: string, status\: string, sort_order\: int, bindings\: array\<int, array\<string, mixed\>\>\}\>\) of array_values is already a list, call has no effect\.$#'
-			identifier: arrayValues.list
-			count: 1
-			path: app/Services/ProductCatalog/InstanceSpecCatalogService.php
-
-		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\:\:inCurrentProductGroup\(\)\.$#'
 			identifier: method.notFound
 			count: 1

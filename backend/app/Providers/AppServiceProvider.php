@@ -8,6 +8,9 @@ use App\Services\Auth\LegacyPasswordVerifier;
 use App\Services\Automation\Heartbeat\HeartbeatTaskRegistry;
 use App\Services\ProductCatalog\ProductDisplayNameResolver;
 use App\Services\ProductCatalog\ProductFullPathResolver;
+use App\Services\ProductCatalog\ProductTypeResolver;
+use App\Services\ProductCatalog\ReleaseResolver;
+use App\Services\ProductCatalog\TemplateRegistry;
 use App\Services\System\UploadedAssetReferenceService;
 use Carbon\CarbonInterface;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -55,6 +58,10 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(HeartbeatTaskRegistry::class);
 
         $this->app->singleton(ProductDisplayNameResolver::class);
+        // 进程内缓存类型注册表，避免同一请求内反复查 product_types
+        $this->app->singleton(ProductTypeResolver::class);
+        $this->app->singleton(TemplateRegistry::class);
+        $this->app->singleton(ReleaseResolver::class);
         $this->app->singleton(ProductFullPathResolver::class);
     }
 
@@ -63,7 +70,10 @@ class AppServiceProvider extends ServiceProvider
         $this->loadSiteNameFromSettings();
 
         // 公开询价接口按 IP 收敛阈值：默认 throttle:60,1 不足以限制竞品批量抓取价格。
-        RateLimiter::for('product-quote', fn (Request $request) => Limit::perMinute(10)->by('product-quote:'.$request->ip()));
+        // 但阈值也不能压太低：配置页每次改系统/版本/带宽都会触发询价，
+        // 10/分钟会让正常用户连续选配置就被 429 打断（表现为价格error + 操作卡顿），
+        // 这里取 60/分钟（约 1 次/秒），仍低于批量抓取的可持续速率。
+        RateLimiter::for('product-quote', fn (Request $request) => Limit::perMinute(60)->by('product-quote:'.$request->ip()));
 
         // 公开目录/详情/库存接口按 IP 收敛：这些端点会联动上游实时库存拉取（浏览覆盖），
         // 过高的单 IP 频率会放大为对供应商接口的请求压力。60/分钟远高于正常浏览节奏。
@@ -89,7 +99,6 @@ class AppServiceProvider extends ServiceProvider
         // 匿名键沿用原来的 `api:{IP}` 前缀：改名会让滚动发布期间新旧实例各用一个桶，
         // 同一 IP 的匿名额度短暂翻倍；键名本身不承载语义，保持原值即可平滑升级。
         RateLimiter::for('api', function (Request $request) {
-
             // 开放 API 由 AuthenticateOpenApi 在验签通过后按密钥计数（§2.4），
             // 因此不能落进这里的匿名 IP 桶，否则会与「每密钥独立配额」冲突；
             // 判定只看 URL，不依赖中间件顺序（ThrottleRequests 早于自定义路由中间件）。
@@ -100,6 +109,7 @@ class AppServiceProvider extends ServiceProvider
             if ($request->is('api/open/v1', 'api/open/v1/*')) {
                 return Limit::perMinute(120)->by('open-api-ip:'.$request->ip());
             }
+
             $userId = (int) ($request->user()?->getAuthIdentifier() ?? 0);
 
             return $userId > 0

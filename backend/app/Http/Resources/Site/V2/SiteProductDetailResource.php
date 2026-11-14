@@ -7,8 +7,12 @@ namespace App\Http\Resources\Site\V2;
 use App\Constants\ProductType;
 use App\Http\Resources\Concerns\StripsSensitiveResourceData;
 use App\Models\Product;
+use App\Models\User;
 use App\Services\ProductCatalog\ProductDisplayNameResolver;
 use App\Services\ProductCatalog\ProductSiteService;
+use App\Services\ProductCatalog\ProductTypeResolver;
+use App\Services\ProductCatalog\ReleaseResolver;
+use App\Services\ProductCatalog\TemplateRegistry;
 use App\Support\ProductGroupHierarchyFields;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -31,6 +35,9 @@ class SiteProductDetailResource extends JsonResource
         $resource,
         private readonly ProductDisplayNameResolver $displayNameResolver,
         private readonly ProductSiteService $productSiteService,
+        private readonly ProductTypeResolver $typeResolver,
+        private readonly TemplateRegistry $templateRegistry,
+        private readonly ReleaseResolver $releaseResolver,
     ) {
         parent::__construct($resource);
     }
@@ -63,6 +70,7 @@ class SiteProductDetailResource extends JsonResource
             'product_type' => $productType,
             'type' => $productType,
             'type_label' => ProductType::businessLabelOf($productType),
+            ...$this->experiencePayload($product, $request),
             ...$hierarchy,
             'pricing' => $pricing,
             'pricing_entries' => $this->pricingEntries($pricing, $product),
@@ -76,6 +84,37 @@ class SiteProductDetailResource extends JsonResource
             'group' => $this->groupPayload($hierarchy, $productType, $display),
             'config_options' => $this->trimConfigOptions($product->config_options),
             'siblings' => [],
+        ];
+    }
+
+    /**
+     * 购买体验契约：前端按 purchase_template_key 选页面，按 release_id 复现报价。
+     *
+     * 模板未注册时 purchase_available=false，前端必须展示「暂不支持在线购买」，
+     * 不允许回落到任意默认页。
+     *
+     * @return array<string, mixed>
+     */
+    private function experiencePayload(Product $product, Request $request): array
+    {
+        $user = $request->user();
+        $resolved = $this->releaseResolver->resolve($product, $user instanceof User ? $user : null);
+        $release = $resolved['release'];
+        $templateKey = $this->typeResolver->resolvePurchaseTemplateKey($product);
+
+        $registered = $templateKey !== null && $this->templateRegistry->purchase($templateKey) !== null;
+        $productType = $this->typeResolver->resolveForProduct($product);
+
+        return [
+            'purchase_template_key' => $templateKey,
+            'purchase_available' => $registered,
+            'purchase_unavailable_reason' => $registered ? '' : '该商品暂不支持在线购买，请联系销售',
+            'billing_mode' => $this->typeResolver->billingMode($productType),
+            'fulfillment_mode' => $this->typeResolver->fulfillmentMode($productType),
+            'release_id' => $resolved['release_id'],
+            'release_version' => $release?->version,
+            'schema_version' => (int) $this->releaseResolver->manifestValue($release, 'attribute_schema.version', 0),
+            'capabilities' => $this->typeResolver->capabilities($productType),
         ];
     }
 

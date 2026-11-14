@@ -13,6 +13,7 @@ use App\Support\SiteConfigPayload;
 use App\Support\SiteHomeCacheVersion;
 use App\Support\UploadUrl;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
@@ -45,7 +46,10 @@ class SiteHomeService
             function () use ($groupLimit, $noticeLimit, $helpLimit): array {
                 $contentOverview = $this->contentArticleService->publishedOverview($noticeLimit, $helpLimit);
                 $productTypes = $this->siteProductReadService->productTypes()['list'] ?? [];
-                $allRootGroups = collect($this->siteProductReadService->productGroups()['list'] ?? []);
+                $allRootGroups = $this->sortRootGroupsByProductType(
+                    collect($this->siteProductReadService->productGroups()['list'] ?? []),
+                    $productTypes,
+                );
 
                 $catalogRootGroups = $groupLimit > 0
                     ? $this->selectRootGroupsForHome($allRootGroups, $productTypes, $groupLimit)
@@ -69,6 +73,36 @@ class SiteHomeService
                 ];
             }
         );
+    }
+
+    /**
+     * 首页商品分组按产品类型接口顺序稳定排序：同一类型内保持原有分组顺序，
+     * 未匹配到类型的组排在最后。产品类型顺序由管理端一级分类顺序决定。
+     *
+     * @param  SupportCollection<int, array<string, mixed>>  $rootGroups
+     * @param  array<int, array<string, mixed>>  $productTypes
+     * @return SupportCollection<int, array<string, mixed>>
+     */
+    private function sortRootGroupsByProductType(SupportCollection $rootGroups, array $productTypes): SupportCollection
+    {
+        $typeOrder = collect($productTypes)
+            ->map(fn (array $type): string => $this->typeValue($type))
+            ->filter(fn (string $value): bool => $value !== '')
+            ->unique()
+            ->values()
+            ->flip();
+        // 与商品类型列表一致：10 位定值哨兵，避免 PHP_INT_MAX 撑破 %010d 定宽
+        $sentinel = 9999999999;
+
+        return $rootGroups
+            ->values()
+            ->sortBy(function (array $group, int $index) use ($typeOrder, $sentinel): string {
+                $type = $this->groupProductType($group);
+                $order = $typeOrder->get($type, $sentinel);
+
+                return sprintf('%010d-%010d', $order, $index);
+            })
+            ->values();
     }
 
     /**
@@ -96,7 +130,7 @@ class SiteHomeService
     /**
      * 首页 tab 来自产品类型，卡片来自二级分组；优先保证每个 tab 至少有一个可展示分组。
      *
-     * @param  \Illuminate\Support\Collection<int, array<string, mixed>>  $rootGroups
+     * @param  SupportCollection<int, array<string, mixed>>  $rootGroups
      * @param  array<int, array<string, mixed>>  $productTypes
      * @return array<int, array<string, mixed>>
      */

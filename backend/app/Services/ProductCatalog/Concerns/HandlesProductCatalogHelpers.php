@@ -8,6 +8,7 @@ use App\Exceptions\BusinessException;
 use App\Models\Product;
 use App\Support\CacheKey;
 use App\Support\Concerns\NormalizesNullableString;
+use App\Support\SiteHomeCacheVersion;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -52,6 +53,9 @@ trait HandlesProductCatalogHelpers
             // 站点商品缓存由 bumpSiteCatalogCacheVersion() 的版本号统一控制失效，
             // 无需单独清理带 tag 的缓存键（且整个仓库从未向 tag 写入任何键）。
             $this->bumpSiteCatalogCacheVersion();
+
+            // 首页聚合缓存内嵌 root_groups（含分类顺序），分类排序/移动后必须一并失效。
+            SiteHomeCacheVersion::bump();
         });
     }
 

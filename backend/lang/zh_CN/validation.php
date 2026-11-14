@@ -449,7 +449,7 @@ return [
         'slides.*.shape' => '形状',
         'slides.*.title' => '标题',
         'slides.*.video' => '视频',
-        'slogan' => '标语',
+        'slogan' => '产品说明',
         'slug' => '别名',
         'sort' => '排序',
         'sort_order' => '排序',

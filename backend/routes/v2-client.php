@@ -25,6 +25,8 @@ use App\Http\Controllers\Client\V2\Sms\SmsSignatureController;
 use App\Http\Controllers\Client\V2\Sms\SmsTestSendController;
 use App\Http\Controllers\Client\V2\TicketWorkflowController;
 use App\Http\Controllers\Client\V2\VerificationController;
+use App\Models\CustomerMenuProfile;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1,client-auth-login');
@@ -52,6 +54,22 @@ Route::get('/vnc-tokens/{token}', [ServiceConsoleController::class, 'vncToken'])
 
 Route::middleware(['auth:sanctum', 'ensure.client'])->group(function (): void {
     Route::get('/auth/info', [AuthController::class, 'info']);
+    // 控制台菜单：后端按客户类型下发菜单键，前端按 key 映射静态路由。
+    // 菜单隐藏不等于授权，动作仍由 ConsoleActionPolicy 判定。
+    Route::get('/menu', function (Request $request) {
+        $user = $request->user();
+        $customerType = (string) ($user?->customer_type ?? 'personal');
+
+        return response()->json([
+            'code' => 0,
+            'message' => 'ok',
+            'data' => [
+                'customer_type' => $customerType,
+                'menu_keys' => CustomerMenuProfile::menuKeysFor($customerType),
+                'action_whitelist' => CustomerMenuProfile::actionWhitelistFor($customerType),
+            ],
+        ]);
+    });
     Route::post('/auth/logout', [AuthController::class, 'logout']);
     Route::put('/password', [AuthController::class, 'updatePassword'])->middleware('throttle:client-password');
     Route::put('/auth/profile', [AuthController::class, 'updateProfile']);
