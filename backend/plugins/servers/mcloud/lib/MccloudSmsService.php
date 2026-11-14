@@ -21,7 +21,6 @@ use App\Services\Upstream\Contracts\ProvidesSmsSending;
  * - `sms.channels`     上游通道（端点未核实，失败即降级）
  * - `sms.balance`      上游余额（端点未核实，失败即降级）
  * - `sms.account_info` 上述三项聚合
- * - `sms.test`         管理端「发送测试短信」（拼接一条测试正文直发上游）
  */
 class MccloudSmsService implements ProvidesSmsSending
 {
@@ -48,7 +47,6 @@ class MccloudSmsService implements ProvidesSmsSending
         $config = is_array($request['config'] ?? null) ? $request['config'] : [];
 
         return match ($action) {
-            'sms.test' => $this->sendTestMessage($action, $payload, $config),
             'sms.send_message' => $this->sendMessage($action, $payload, $config),
             'sms.send_batch' => $this->sendBatch($action, $payload, $config),
             'sms.fetch_signs' => $this->fetchSigns($action, $config),
@@ -82,25 +80,6 @@ class MccloudSmsService implements ProvidesSmsSending
         $result = $this->client($config)->sendMessage($phone, $content, $options);
 
         return $this->fromSendResult($action, $result, $payload);
-    }
-
-    /**
-     * 管理端连通性测试：直接用给定正文发一条，不写售卖批次、不计费。
-     *
-     * @param  array<string, mixed>  $payload
-     * @param  array<string, mixed>  $config
-     * @return array<string, mixed>
-     */
-    private function sendTestMessage(string $action, array $payload, array $config): array
-    {
-        $phone = trim((string) ($payload['phone'] ?? ''));
-        if ($phone === '') {
-            return $this->failed($action, '请填写测试手机号', 'config_incomplete');
-        }
-
-        $result = $this->client($config)->sendMessage($phone, '短信通道连通性测试，请忽略。', []);
-
-        return $this->fromSendResult($action, $result);
     }
 
     /**

@@ -33,6 +33,9 @@ class MccloudSmsClient
     /** 官方文档中的发送端点 */
     public const DEFAULT_ENDPOINT = 'https://api.freescdn.com/api/v1/sms/send';
 
+    /** 单次上游请求超时（秒）：售卖批次按片串行请求，整批耗时约为「片数 × 超时」 */
+    public const TIMEOUT_SECONDS = 10;
+
     /**
      * @param  array<string, mixed>  $config
      */
@@ -42,6 +45,10 @@ class MccloudSmsClient
 
     /**
      * 单号码发送（售卖链路的默认路径）。
+     *
+     * 签名与通道**只从 options 取**：售卖侧由 `SmsSendService::deliverOne` 按
+     * 租户签名与平台通道下发，插件不再保存默认值——否则升级后库里残留的旧默认值
+     * 会盖过平台下发的真实签名/通道。
      *
      * @param  array<string, mixed>  $options  sign_name / channel / template_code
      * @return array<string, mixed> 统一结构：success / status / request_id / raw / reason / upstream_code
@@ -55,7 +62,7 @@ class MccloudSmsClient
             return $this->failure('config_incomplete', '短信发送参数不完整');
         }
 
-        $signature = $this->normalizeSignName($this->optionString($options, 'sign_name', $this->configString('sign_name')));
+        $signature = $this->normalizeSignName($this->optionString($options, 'sign_name'));
         $channel = $this->resolveChannel($options);
 
         return $this->performSend($phone, $content, $signature, $channel);
@@ -88,7 +95,7 @@ class MccloudSmsClient
             return $this->failure('config_incomplete', '短信发送参数不完整');
         }
 
-        $signature = $this->normalizeSignName($this->optionString($options, 'sign_name', $this->configString('sign_name')));
+        $signature = $this->normalizeSignName($this->optionString($options, 'sign_name'));
         $channel = $this->resolveChannel($options);
 
         $chunkSize = max(1, min(1000, (int) $this->configValue('batch_chunk_size', 100)));
@@ -423,7 +430,7 @@ class MccloudSmsClient
     }
 
     /**
-     * 通用 GET 调用：复用主备端点、鉴权头与超时。
+     * 通用 GET 调用：复用固定端点、鉴权头与超时。
      *
      * @return array<string, mixed>|false
      */
@@ -435,7 +442,7 @@ class MccloudSmsClient
 
         $url = $this->apiUrl($resource);
 
-        $request = $this->http()->acceptJson()->timeout($this->timeout());
+        $request = $this->http()->acceptJson()->timeout(self::TIMEOUT_SECONDS);
         foreach ($this->authHeaders() as $name => $value) {
             $request = $request->withHeaders([$name => $value]);
         }
@@ -456,87 +463,55 @@ class MccloudSmsClient
     }
 
     /**
-     * 发送请求：主端点失败切备端点（仅传输层失败才切，业务失败不重试）。
+     * 发送请求：固定官方端点，传输层失败不重试、不切备端点。
+     *
+     * 端点、超时与 TLS 都是代码常量而非插件配置：售卖链路的传输参数不该由运营在
+     * 后台改写——改错一个端点或关掉证书校验，影响的是一整批计费短信。
      *
      * @param  array<string, mixed>  $params
      * @return array<string, mixed>|false
      */
     private function request(array $params): array|false
     {
-        $lastError = null;
-
-        foreach ($this->endpoints() as $endpoint) {
-            $request = $this->http()->acceptJson()->timeout($this->timeout());
-            foreach ($this->authHeaders() as $name => $value) {
-                $request = $request->withHeaders([$name => $value]);
-            }
-
-            try {
-                $response = $request->get($endpoint, $params);
-            } catch (\Throwable $exception) {
-                // 传输层失败（连接/超时）：换备端点再试一次
-                $lastError = $exception;
-                Log::warning('[MC短信] 端点请求异常，尝试备端点', [
-                    'endpoint' => $this->sanitizeEndpoint($endpoint),
-                    'message' => $exception->getMessage(),
-                ]);
-
-                continue;
-            }
-
-            if (! $response->successful()) {
-                // HTTP 层失败也算传输失败，允许切备端点
-                Log::warning('[MC短信] 端点返回非 2xx', [
-                    'endpoint' => $this->sanitizeEndpoint($endpoint),
-                    'status' => $response->status(),
-                ]);
-
-                continue;
-            }
-
-            $json = $response->json();
-
-            if (! is_array($json)) {
-                continue;
-            }
-
-            return $json;
+        $request = $this->http()->acceptJson()->timeout(self::TIMEOUT_SECONDS);
+        foreach ($this->authHeaders() as $name => $value) {
+            $request = $request->withHeaders([$name => $value]);
         }
 
-        if ($lastError instanceof \Throwable) {
-            Log::warning('[MC短信] 全部端点请求失败', ['message' => $lastError->getMessage()]);
+        try {
+            $response = $request->get(self::DEFAULT_ENDPOINT, $params);
+        } catch (\Throwable $exception) {
+            // 传输层失败（连接/超时）：不重试，避免重复发送
+            Log::warning('[MC短信] 发送端点请求异常', [
+                'endpoint' => $this->sanitizeEndpoint(self::DEFAULT_ENDPOINT),
+                'message' => $exception->getMessage(),
+            ]);
+
+            return false;
         }
 
-        return false;
+        if (! $response->successful()) {
+            Log::warning('[MC短信] 发送端点返回非 2xx', [
+                'endpoint' => $this->sanitizeEndpoint(self::DEFAULT_ENDPOINT),
+                'status' => $response->status(),
+            ]);
+
+            return false;
+        }
+
+        $json = $response->json();
+
+        return is_array($json) ? $json : false;
     }
 
     /**
-     * 由发送端点推导同域资源地址：…/api/v1/sms/send → …/api/v1/sms/{resource}。
+     * 由官方发送端点推导同域资源地址：…/api/v1/sms/send → …/api/v1/sms/{resource}。
      */
     private function apiUrl(string $resource): string
     {
-        $endpoint = rtrim($this->configString('api_endpoint', self::DEFAULT_ENDPOINT), '/');
-        $base = preg_replace('#/send$#', '', $endpoint) ?? $endpoint;
+        $base = preg_replace('#/send$#', '', self::DEFAULT_ENDPOINT) ?? self::DEFAULT_ENDPOINT;
 
         return $base.'/'.trim($resource, '/');
-    }
-
-    /**
-     * 主备端点：默认只启用主端点，管理员可用配置覆盖或补备端点。
-     *
-     * @return list<string>
-     */
-    private function endpoints(): array
-    {
-        $endpoints = [
-            $this->configString('api_endpoint', self::DEFAULT_ENDPOINT),
-            $this->configString('backup_endpoint'),
-        ];
-
-        return array_values(array_unique(array_filter(
-            $endpoints,
-            static fn (string $endpoint): bool => $endpoint !== ''
-        )));
     }
 
     /**
@@ -698,7 +673,8 @@ class MccloudSmsClient
      */
     private function resolveChannel(array $options): string
     {
-        return $this->optionString($options, 'channel', $this->configString('channel'));
+        // 通道同理：只认调用方下发的 provider_channel_id，不回落插件配置。
+        return $this->optionString($options, 'channel');
     }
 
     private function firstPhone(string $phones): string
@@ -772,11 +748,6 @@ class MccloudSmsClient
         return $this->config[$key] ?? $default;
     }
 
-    private function timeout(): int
-    {
-        return max(1, min(60, (int) $this->configValue('timeout_seconds', 10)));
-    }
-
     private function http(): PendingRequest
     {
         return Http::withOptions([
@@ -784,14 +755,31 @@ class MccloudSmsClient
         ]);
     }
 
+    /**
+     * TLS 校验策略与 stay33 / aliyun 保持同一口径：由系统配置 `idc.sms` 决定，
+     * 不进插件表单，避免运营在插件后台关掉证书校验。
+     *
+     * 有效 `ca_bundle` 作为 cafile 下发；路径不存在时退回 verify_peer 开关值，
+     * 不把无效路径交给 cURL 触发 77（那只会表现为一句笼统的「请求失败」）。
+     */
     private function sslVerifyOption(): bool|string
     {
-        $caBundle = trim((string) $this->configValue('ca_bundle', ''));
+        $caBundle = $this->resolveCaBundle();
 
-        if ($caBundle !== '') {
+        if ($this->resolveSslVerify() && $caBundle !== '' && is_file($caBundle)) {
             return $caBundle;
         }
 
-        return (bool) $this->configValue('ssl_verify', true);
+        return $this->resolveSslVerify();
+    }
+
+    private function resolveSslVerify(): bool
+    {
+        return filter_var(config('idc.sms.ssl_verify', true), FILTER_VALIDATE_BOOL);
+    }
+
+    private function resolveCaBundle(): string
+    {
+        return trim((string) config('idc.sms.ca_bundle', ''));
     }
 }

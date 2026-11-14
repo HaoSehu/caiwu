@@ -38,11 +38,6 @@ class MccloudSmsClientTest extends TestCase
         return array_merge([
             'uid' => '123456',
             'api_key' => 'mcloud-key',
-            'sign_name' => '测试站点',
-            'channel' => '10',
-            'api_endpoint' => 'https://api.mcloud.test/api/v1/sms/send',
-            'backup_endpoint' => 'https://backup.mcloud.test/api/v1/sms/send',
-            'timeout_seconds' => 5,
         ], $overrides);
     }
 
@@ -68,13 +63,16 @@ class MccloudSmsClientTest extends TestCase
     public function test_sends_with_header_auth_and_signature_param(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
                 'code' => 0,
                 'data' => ['total' => 1, 'success' => 1, 'failed' => 0, 'blocked' => 0, 'message_id' => '2509150001'],
             ], 200),
         ]);
 
-        $result = $this->client()->sendMessage('13800138000', '您的验证码为 ${code}');
+        $result = $this->client()->sendMessage('13800138000', '您的验证码为 ${code}', [
+            'sign_name' => '测试站点',
+            'channel' => '10',
+        ]);
 
         $this->assertTrue($result['success']);
         $this->assertSame('2509150001', $result['request_id']);
@@ -99,13 +97,14 @@ class MccloudSmsClientTest extends TestCase
     public function test_channel_empty_is_not_sent(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
                 'code' => 0,
                 'data' => ['total' => 1, 'success' => 1],
             ], 200),
         ]);
 
-        $this->client(['channel' => ''])->sendMessage('13800138000', '正文');
+        // 未下发 channel（或下发空值）时不带 channel_id，由上游选默认通道
+        $this->client()->sendMessage('13800138000', '正文', ['sign_name' => '测试站点']);
 
         Http::assertSent(function (Request $request): bool {
             parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
@@ -114,10 +113,65 @@ class MccloudSmsClientTest extends TestCase
         });
     }
 
+    /**
+     * 插件不再保存默认签名/通道：库里残留的旧配置值不得参与发送。
+     *
+     * 这条锁的是升级场景——config_json 在显式保存前不会被重写，
+     * 若客户端仍回落配置，界面上已移除的字段会继续悄悄生效。
+     */
+    public function test_saved_config_defaults_are_ignored(): void
+    {
+        Http::fake([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
+                'code' => 0,
+                'data' => ['total' => 1, 'success' => 1],
+            ], 200),
+        ]);
+
+        $this->client(['sign_name' => '残留签名', 'channel' => '77'])
+            ->sendMessage('13800138000', '正文', ['sign_name' => '本次签名']);
+
+        Http::assertSent(function (Request $request): bool {
+            parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+
+            return $query['signature'] === '本次签名'
+                && ! array_key_exists('channel_id', $query);
+        });
+    }
+
+    /**
+     * TLS 校验策略与 stay33 同源：读系统配置 `idc.sms`，插件表单不再有开关。
+     *
+     * 锁两件事：库内残留的 ssl_verify 不生效；无效 ca_bundle 不被直接交给 cURL。
+     */
+    public function test_ssl_policy_comes_from_system_config_not_plugin_config(): void
+    {
+        $method = new \ReflectionMethod(MccloudSmsClient::class, 'sslVerifyOption');
+        $method->setAccessible(true);
+
+        config(['idc.sms.ssl_verify' => true, 'idc.sms.ca_bundle' => '']);
+        $this->assertTrue($method->invoke($this->client(['ssl_verify' => false])), '插件残留配置不得关闭证书校验');
+
+        // 无效路径退回 verify_peer 开关值，而不是把无效路径交给 cURL 触发 77
+        config(['idc.sms.ca_bundle' => 'E:/definitely/not/a/ca.pem']);
+        $this->assertTrue($method->invoke($this->client()));
+
+        // 有效路径作为 cafile 生效
+        $caFile = tempnam(sys_get_temp_dir(), 'mcloud-ca-');
+        try {
+            file_put_contents($caFile, "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n");
+            config(['idc.sms.ca_bundle' => $caFile]);
+            $this->assertSame($caFile, $method->invoke($this->client()));
+        } finally {
+            @unlink($caFile);
+            config(['idc.sms.ca_bundle' => '']);
+        }
+    }
+
     public function test_signature_brackets_are_stripped(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
                 'code' => 0,
                 'data' => ['total' => 1, 'success' => 1],
             ], 200),
@@ -135,7 +189,7 @@ class MccloudSmsClientTest extends TestCase
     public function test_upstream_business_code_non_zero_is_failure(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
                 'code' => 1002,
                 'message' => '余额不足',
             ], 200),
@@ -152,7 +206,7 @@ class MccloudSmsClientTest extends TestCase
     public function test_code_zero_but_all_blocked_is_failure(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
                 'code' => 0,
                 'data' => ['total' => 1, 'success' => 0, 'failed' => 0, 'blocked_count' => 1, 'blocked' => ['风控']],
             ], 200),
@@ -167,7 +221,7 @@ class MccloudSmsClientTest extends TestCase
     public function test_partial_delivery_reports_partial_status(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
                 'code' => 0,
                 'data' => ['total' => 2, 'success' => 1, 'failed' => 1, 'blocked' => 0, 'message_id' => 'M-1'],
             ], 200),
@@ -182,7 +236,7 @@ class MccloudSmsClientTest extends TestCase
     public function test_compact_response_without_counts_is_treated_as_success(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
                 'code' => 0,
                 'data' => ['message_id' => 'M-2'],
             ], 200),
@@ -194,25 +248,36 @@ class MccloudSmsClientTest extends TestCase
         $this->assertSame('M-2', $result['request_id']);
     }
 
-    public function test_transport_failure_falls_back_to_backup_endpoint(): void
+    /**
+     * 端点固定为官方地址：配置里写什么都不得改变出站目标。
+     */
+    public function test_endpoint_cannot_be_overridden_by_config(): void
     {
         Http::fake([
-            'backup.mcloud.test/api/v1/sms/send*' => Http::response([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
                 'code' => 0,
                 'data' => ['total' => 1, 'success' => 1, 'message_id' => 'M-3'],
             ], 200),
         ]);
 
-        $result = $this->client()->sendMessage('13800138000', '正文');
+        $result = $this->client([
+            'api_endpoint' => 'https://attacker.example/api/v1/sms/send',
+            'backup_endpoint' => 'https://backup.attacker.example/api/v1/sms/send',
+        ])->sendMessage('13800138000', '正文');
 
         $this->assertTrue($result['success']);
         $this->assertSame('M-3', $result['request_id']);
+
+        Http::assertSentCount(1);
+        Http::assertSent(function (Request $request): bool {
+            return str_starts_with($request->url(), MccloudSmsClient::DEFAULT_ENDPOINT);
+        });
     }
 
     public function test_international_phone_is_preserved(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
                 'code' => 0,
                 'data' => ['total' => 1, 'success' => 1],
             ], 200),
@@ -230,7 +295,7 @@ class MccloudSmsClientTest extends TestCase
     public function test_mainland_country_code_is_stripped(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
                 'code' => 0,
                 'data' => ['total' => 1, 'success' => 1],
             ], 200),
@@ -248,7 +313,7 @@ class MccloudSmsClientTest extends TestCase
     public function test_batch_splits_into_chunks_and_marks_uncertain_without_detail(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
                 'code' => 0,
                 'data' => ['total' => 2, 'success' => 2, 'failed' => 0, 'blocked' => 0, 'message_id' => 'B-1'],
             ], 200),
@@ -274,7 +339,7 @@ class MccloudSmsClientTest extends TestCase
     public function test_batch_uses_upstream_detail_when_available(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
                 'code' => 0,
                 'data' => [
                     'total' => 2,
@@ -304,7 +369,7 @@ class MccloudSmsClientTest extends TestCase
     public function test_batch_all_chunks_failing_reports_failure(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response(['code' => 1003, 'message' => '账号被冻结'], 200),
+            'api.freescdn.com/api/v1/sms/send*' => Http::response(['code' => 1003, 'message' => '账号被冻结'], 200),
         ]);
 
         $result = $this->client()->sendBatch(['13800138000'], '正文');
@@ -316,7 +381,7 @@ class MccloudSmsClientTest extends TestCase
     public function test_query_signatures_maps_official_response(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/signatures' => Http::response([
+            'api.freescdn.com/api/v1/sms/signatures' => Http::response([
                 'code' => 0,
                 'data' => ['list' => [
                     ['id' => 1, 'name' => '创欧云', 'status' => 1, 'status_text' => '已通过', 'carrier_ok' => true],
@@ -337,7 +402,7 @@ class MccloudSmsClientTest extends TestCase
     public function test_channels_degrades_gracefully_when_endpoint_missing(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/channels' => Http::response('Not Found', 404),
+            'api.freescdn.com/api/v1/sms/channels' => Http::response('Not Found', 404),
         ]);
 
         $result = $this->client()->channels();
@@ -350,7 +415,7 @@ class MccloudSmsClientTest extends TestCase
     public function test_balance_degrades_gracefully_when_endpoint_missing(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/balance' => Http::response('Not Found', 404),
+            'api.freescdn.com/api/v1/sms/balance' => Http::response('Not Found', 404),
         ]);
 
         $result = $this->client()->balance();

@@ -40,12 +40,18 @@ backend/plugins/servers/mcloud/
 | --- | --- | --- | --- |
 | `uid` | 是 | 否 | MC 云账号 UID（控制台右上角） |
 | `api_key` | 是 | 是 | 「访问控制 → API 密钥」创建；已配置时不回显 |
-| `sign_name` | 否 | 否 | 默认签名（不含【】），售卖侧以租户签名为准 |
-| `channel` | 否 | 否 | 默认通道 ID，仅兜底；售卖批次以平台通道的 `provider_channel_id` 为准 |
 | `batch_enabled` | 否 | 否 | **批量开关，默认关闭** |
 | `batch_chunk_size` | 否 | 否 | 批量每片号码数，默认 100 |
-| `api_endpoint` / `backup_endpoint` | 否 | 否 | 端点与备端点 |
-| `ssl_verify` / `ca_bundle` / `timeout_seconds` | 否 | 否 | 传输层参数 |
+
+> 签名与发信通道**不是插件配置项**。售卖链路每次发送都由平台下发：
+> 签名取租户签名（`SmsSignature`），通道取平台通道的 `provider_channel_id`。
+> 插件不再保存默认值，避免升级后库里残留的旧默认值盖过平台下发值。
+>
+> **端点、超时、TLS 也不是插件配置项**（与 ZJMF 财务接口同一口径）：发送端点固定为
+> 官方 `https://api.freescdn.com/api/v1/sms/send`，超时固定 10 秒，TLS 校验策略读系统
+> 配置 `idc.sms.ssl_verify` / `idc.sms.ca_bundle`（与 stay33、aliyun 同源），
+> 插件表单里改不了出站目标。`idc.sms.ca_bundle` 必须是**绝对路径且可读的 PEM**：
+> `is_file()` 按 PHP 进程工作目录解析相对路径，路径无效时只会退回系统证书链并告警。
 
 ## action 契约
 
@@ -55,24 +61,24 @@ backend/plugins/servers/mcloud/
 | --- | --- | --- |
 | `sms.send_message` | 单号发送（售卖链路入口） | `data.status='success'` 或 `data.request_id` 非空即受理 |
 | `sms.send_batch` | 批量发送（开关打开时由售卖侧直调） | `data.raw.results[]` 逐号结果，含 `uncertain` |
-| `sms.test` | 管理端「发送测试短信」 | 直接发一条探测正文，不写售卖批次 |
 | `sms.fetch_signs` | 上游签名列表 | `data.signs[]{id,name,status,status_text,carrier_ok}` |
 | `sms.channels` | 上游通道 | `data.available` + `data.channels[]` |
 | `sms.balance` | 上游余额 | `data.available` + `data.balance` |
 | `sms.account_info` | 上面三项聚合 | 含 `data.unavailable[]` |
-| 其它（验证码 / 运营商模板） | **显式 unsupported** | 这些职责属于 sms 域驱动 |
+| 其它（验证码 / 运营商模板 / `sms.test`） | **显式 unsupported** | 验证码与模板属于 sms 域驱动；`sms.test` 已移除，通道连通性改走「短信 → 通道」 |
 
 ## 协议要点
 
-- 发送端点 `GET https://api.freescdn.com/api/v1/sms/send`，参数走 query；
+- 发送端点固定为 `GET https://api.freescdn.com/api/v1/sms/send`（代码常量，不可配置），参数走 query；
 - 鉴权走请求头 `X-Api-Key` + `X-Uid`，**凭据不进 URL**（避免进上游与代理日志）；
 - 号码 `phones`（换行或英文逗号分隔），只剥大陆 `+86/0086/86` 前缀，国际号码原样保留；
-- 正文 `content`，变量 `${code}`；签名走 `signature` 参数（可不带【】）；
-- `channel_id` 为 int，空值不发送（否则会被当成通道 0）；
+- 正文 `content`，变量 `${code}`；签名走 `signature` 参数（可不带【】），
+  **只从调用方 options 取**，没有插件级默认值；
+- `channel_id` 为 int，空值不发送（否则会被当成通道 0），同样只从 options 取；
 - 响应 `{code, message, data:{total, success, failed, blocked[], blocked_count, consumed, message_id}}`；
 - **成功判定分两层**：`code===0` 只是接口调用成功；`data.success` 才是受理数。
   全部被拦截时仍是 `code=0`，不能记成功；
-- 传输层失败（连接/超时/非 2xx）切备端点；**业务失败不重试**，避免重复发送。
+- 传输层失败（连接/超时/非 2xx）**直接判失败、不切备端点、不重试**；业务失败同样不重试，避免重复发送。
 
 ## 批量发送与「不确定」
 
@@ -100,13 +106,26 @@ backend/plugins/servers/mcloud/
 
 ## 启用步骤（破坏性重构后的新流程）
 
-1. 管理端「集成插件 → **上游开通**」扫描 → 安装 `mcloud` → 填写 `uid` / `api_key` / 默认签名。
+1. 管理端「集成插件 → **上游开通**」扫描 → 安装 `mcloud` → 填写 `uid` / `api_key`。
 2. 管理端「短信 → 通道」新建通道，`provider_key` 填 `mcloud`。
    **通道是必需的**：没有可用通道，售卖发送直接 42207，不会让上游用默认通道兜底。
+   通道连通性用「短信 → 通道」的测试发送验证，**需填写上游已审核通过的签名**。
 3. 插件源码变更后必须回填 `source_hash`：管理端「扫描 → 升级」或
    `php artisan plugins:backfill-source-hash --execute`，否则运行时会因包完整性校验被阻断。
 4. 签名仍需上游审核通过后在 `sms_signatures.provider_sign_id` 有值——售卖侧
    `SmsSignature::isSendable()` 要求它非空。可用 `php artisan sms:sync-signatures --plugin=mcloud` 回填。
+
+### 2.1.0 配置收缩
+
+`sign_name` / `channel` / `ssl_verify` / `api_endpoint` / `backup_endpoint` / `ca_bundle` / `timeout_seconds`
+七个配置项已移除：
+
+- 签名与通道改由售卖链路按租户/通道下发，插件不再兜底；
+- 端点、超时写死为代码常量；TLS 策略改读系统配置 `idc.sms.ssl_verify` / `idc.sms.ca_bundle`；
+- 库里残留的旧值会在下一次保存插件配置时被自动丢弃（`PluginConfigRepository::save`
+  按当前 schema 重建 `config_json`），运行期也不会再读它们。
+
+升级后需在管理端「扫描 → 升级」同步 `manifest_hash`，并回填 `source_hash`。
 
 ### 从旧版（sms 域）升级
 
@@ -127,6 +146,7 @@ vendor/bin/phpunit plugins/servers/mcloud/tests
 ```
 
 覆盖：配置缺失前置失败、header 鉴权、签名去括号、`channel_id` 空值不发、
-`code≠0`、`code=0 但全部被拦截`、部分成功、精简响应兼容、备端点切换、
+`code≠0`、`code=0 但全部被拦截`、部分成功、精简响应兼容、
 国际号码保留、批量分片与 uncertain 标记、逐号明细优先、签名/通道/余额降级、
+**库内残留的默认签名/通道/`ssl_verify` 不生效**、**端点不可被配置改写**、
 以及「插件出参能被平台 `PluginUpstreamSmsDriver` 解析」的跨边界契约。

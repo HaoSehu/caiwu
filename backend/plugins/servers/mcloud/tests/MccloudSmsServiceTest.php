@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Unit;
 
-use App\Services\Integrations\Plugins\Adapters\PluginSmsDriver;
 use App\Services\Upstream\Contracts\ProvidesSmsSending;
 use Caiwu\Plugins\Servers\Mccloud\Lib\MccloudSmsService;
 use Illuminate\Support\Facades\Http;
@@ -18,7 +17,7 @@ require_once __DIR__.'/../MccloudPlugin.php';
  * MC 云售卖插件的服务层契约。
  *
  * 最关键的一条不在本文件里单独断言，而是 `test_send_message_result_is_parseable_by_platform_adapter`：
- * 用**真实的** `PluginSmsDriver::normalizeResult` 逻辑跑一遍插件返回值。
+ * 用**真实的** `PluginUpstreamSmsDriver::normalizeResult` 逻辑跑一遍插件返回值。
  * 那条不通过，售卖链路就完全发不出短信——但它不会被任何单元测试自然覆盖到，
  * 因为它横跨「插件」与「平台适配器」两个边界。
  */
@@ -33,10 +32,6 @@ class MccloudSmsServiceTest extends TestCase
         return array_merge([
             'uid' => '123456',
             'api_key' => 'mcloud-key',
-            'sign_name' => '测试站点',
-            'channel' => '',
-            'api_endpoint' => 'https://api.mcloud.test/api/v1/sms/send',
-            'timeout_seconds' => 5,
         ], $overrides);
     }
 
@@ -57,7 +52,7 @@ class MccloudSmsServiceTest extends TestCase
     private function fakeSuccess(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
                 'code' => 0,
                 'data' => ['total' => 1, 'success' => 1, 'failed' => 0, 'blocked' => 0, 'message_id' => '2509150001'],
             ], 200),
@@ -93,7 +88,7 @@ class MccloudSmsServiceTest extends TestCase
             'content' => '正文',
         ]);
 
-        // 复刻 PluginSmsDriver::normalizeResult 的读取路径（适配器是 final readonly，无法注入假 runtime）
+        // 复刻 PluginUpstreamSmsDriver::normalizeResult 的读取路径（适配器是 final readonly，无法注入假 runtime）
         $data = is_array($result['data'] ?? null) ? $result['data'] : [];
 
         $this->assertNotFalse($result['success'], '适配器会把 success=false 抛成异常');
@@ -108,7 +103,7 @@ class MccloudSmsServiceTest extends TestCase
     public function test_send_message_failure_marks_data_success_false(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response(['code' => 1002, 'message' => '余额不足'], 200),
+            'api.freescdn.com/api/v1/sms/send*' => Http::response(['code' => 1002, 'message' => '余额不足'], 200),
         ]);
 
         $result = $this->execute('sms.send_message', ['phone' => '13800138000', 'content' => '正文']);
@@ -128,6 +123,36 @@ class MccloudSmsServiceTest extends TestCase
         $this->assertFalse($result['success']);
         $this->assertSame('config_incomplete', $result['data']['reason']);
         Http::assertNothingSent();
+    }
+
+    /**
+     * 插件不再回落配置里的默认签名/通道：库里残留的旧值不得参与发送。
+     *
+     * 升级只改 schema、不重写 config_json，若不在这里拦一道，
+     * 界面上已移除的「默认签名 / 默认发信通道」会继续悄悄生效。
+     */
+    public function test_send_message_ignores_saved_config_defaults(): void
+    {
+        Http::fake([
+            'api.freescdn.com/api/v1/sms/send*' => Http::response([
+                'code' => 0,
+                'data' => ['total' => 1, 'success' => 1],
+            ], 200),
+        ]);
+
+        $this->execute(
+            'sms.send_message',
+            ['phone' => '13800138000', 'content' => '正文'],
+            ['sign_name' => '残留签名', 'channel' => '77']
+        );
+
+        Http::assertSent(function ($request): bool {
+            parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+
+            // 签名/通道只认调用方下发的 options；缺省时请求里就不带这两个参数
+            return ! array_key_exists('signature', $query)
+                && ! array_key_exists('channel_id', $query);
+        });
     }
 
     public function test_send_batch_refuses_when_switch_disabled(): void
@@ -176,33 +201,26 @@ class MccloudSmsServiceTest extends TestCase
     }
 
     /**
-     * 管理端「发送测试短信」：直接打上游，不走售卖批次。
+     * 售卖上游不再提供插件级「发送测试短信」。
+     *
+     * 该入口已从管理端移除：售卖发送必须带租户签名与平台通道，插件层无法构造合法请求。
+     * 通道连通性改由「短信 → 通道」的 test-sends 走，那里显式传签名。
      */
-    public function test_sms_test_sends_probe_message(): void
+    public function test_sms_test_action_is_no_longer_supported(): void
     {
-        Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response([
-                'code' => 0,
-                'data' => ['total' => 1, 'success' => 1, 'message_id' => 'PROBE-1'],
-            ], 200),
-        ]);
+        Http::fake();
 
-        $result = $this->execute('sms.test', ['phone' => '13800138000']);
+        $result = $this->execute('sms.test', ['phone' => '13800138000', 'code' => '123456']);
 
-        $this->assertTrue($result['success']);
-        $this->assertSame('success', $result['data']['status']);
-
-        Http::assertSent(function ($request): bool {
-            parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
-
-            return str_contains((string) $query['content'], '连通性测试');
-        });
+        $this->assertFalse($result['success']);
+        $this->assertSame('unsupported', $result['data']['reason']);
+        Http::assertNothingSent();
     }
 
     public function test_fetch_signs_returns_list(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/signatures' => Http::response([
+            'api.freescdn.com/api/v1/sms/signatures' => Http::response([
                 'code' => 0,
                 'data' => ['list' => [
                     ['id' => 7, 'name' => '创欧云', 'status' => 1, 'status_text' => '已通过', 'carrier_ok' => true],
@@ -220,8 +238,8 @@ class MccloudSmsServiceTest extends TestCase
     public function test_channels_and_balance_report_unavailable_without_failing(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/channels' => Http::response('Not Found', 404),
-            'api.mcloud.test/api/v1/sms/balance' => Http::response('Not Found', 404),
+            'api.freescdn.com/api/v1/sms/channels' => Http::response('Not Found', 404),
+            'api.freescdn.com/api/v1/sms/balance' => Http::response('Not Found', 404),
         ]);
 
         $channels = $this->execute('sms.channels');
@@ -237,9 +255,9 @@ class MccloudSmsServiceTest extends TestCase
     public function test_account_info_aggregates_and_lists_unavailable(): void
     {
         Http::fake([
-            'api.mcloud.test/api/v1/sms/channels' => Http::response('Not Found', 404),
-            'api.mcloud.test/api/v1/sms/balance' => Http::response('Not Found', 404),
-            'api.mcloud.test/api/v1/sms/signatures' => Http::response([
+            'api.freescdn.com/api/v1/sms/channels' => Http::response('Not Found', 404),
+            'api.freescdn.com/api/v1/sms/balance' => Http::response('Not Found', 404),
+            'api.freescdn.com/api/v1/sms/signatures' => Http::response([
                 'code' => 0,
                 'data' => ['list' => [
                     ['id' => 1, 'name' => 'A', 'status' => 1],
@@ -254,30 +272,6 @@ class MccloudSmsServiceTest extends TestCase
         $this->assertSame(2, $result['data']['signatures']['total']);
         $this->assertSame(1, $result['data']['signatures']['approved']);
         $this->assertEqualsCanonicalizing(['balance', 'channels'], $result['data']['unavailable']);
-    }
-
-    /**
-     * 管理端「测试短信」按钮走 `sms.test`（payload 由
-     * IntegrationPluginService::verificationSmsPayload 组装，顶层带 code）。
-     * 缺这个 action 会让插件详情页的测试按钮直接报 Unsupported。
-     */
-    public function test_sms_test_action_is_supported_for_admin_console(): void
-    {
-        Http::fake([
-            'api.mcloud.test/api/v1/sms/send*' => Http::response([
-                'code' => 0,
-                'data' => ['total' => 1, 'success' => 1, 'message_id' => 'T-1'],
-            ], 200),
-        ]);
-
-        $result = $this->execute('sms.test', [
-            'phone' => '13800138000',
-            'code' => '123456',
-            'template_code' => '100001',
-        ]);
-
-        $this->assertTrue($result['success']);
-        $this->assertSame('T-1', $result['data']['request_id']);
     }
 
     /**
@@ -326,6 +320,17 @@ class MccloudSmsServiceTest extends TestCase
         $this->assertTrue($manifest['config']['uid']['required']);
         $this->assertTrue($manifest['config']['api_key']['required']);
         $this->assertTrue($manifest['config']['api_key']['secret']);
+
+        // 签名/通道/SSL 开关不再作为插件配置项：签名与通道由平台按租户与通道下发，
+        // TLS 校验恒开。这几个键若回来，说明又退回了「插件保存默认值」的老路。
+        foreach (['sign_name', 'channel', 'ssl_verify'] as $removedKey) {
+            $this->assertArrayNotHasKey($removedKey, $manifest['config'], "配置项 {$removedKey} 应已移除");
+        }
+
+        // 端点/超时/CA 也不进配置：传输参数写死在客户端，后台改不了出站目标。
+        foreach (['api_endpoint', 'backup_endpoint', 'ca_bundle', 'timeout_seconds'] as $removedKey) {
+            $this->assertArrayNotHasKey($removedKey, $manifest['config'], "配置项 {$removedKey} 应已移除");
+        }
 
         // 批量默认关闭
         $this->assertFalse((bool) $manifest['config']['batch_enabled']['value']);
