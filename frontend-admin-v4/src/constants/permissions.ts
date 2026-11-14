@@ -40,6 +40,8 @@ export const AdminPermissions = {
   SMS_ACCOUNT_MANAGE: 'sms_account.manage',
   SMS_PACKAGE_ADJUST: 'sms_package.adjust',
   SMS_SIGNATURE_REVIEW: 'sms_signature.review',
+  SMS_TEMPLATE_REVIEW: 'sms_template.review',
+  SMS_TEMPLATE_MANAGE: 'sms_template.manage',
   SMS_MONITOR_VIEW: 'sms_monitor.view',
   SMS_CHANNEL_MANAGE: 'sms_channel.manage',
   SMS_SETTINGS_MANAGE: 'sms_settings.manage',
@@ -197,6 +199,8 @@ export function impliedPermissions(permission: string): string[] {
     case AdminPermissions.SMS_CHANNEL_MANAGE:
     case AdminPermissions.SMS_SETTINGS_MANAGE:
     case AdminPermissions.SMS_SIGNATURE_REVIEW:
+    case AdminPermissions.SMS_TEMPLATE_REVIEW:
+    case AdminPermissions.SMS_TEMPLATE_MANAGE:
     case AdminPermissions.SMS_PACKAGE_ADJUST:
       return [AdminPermissions.SMS_ACCOUNT_LIST];
     default:

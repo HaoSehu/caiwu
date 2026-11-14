@@ -132,6 +132,22 @@
             </a-table>
           </a-spin>
         </a-tab-pane>
+
+        <!-- 模板提交开关：关着时租户不能新建/提审模板 -->
+        <a-tab-pane key="template" title="模板提交">
+          <a-spin :loading="templateSubmitLoading">
+            <div v-if="templateSubmit" class="sms-form">
+              <p class="sms-hint">{{ templateSubmit.description }}</p>
+              <a-form-item label="允许租户提交模板">
+                <a-switch v-model="templateSubmit.enabled" />
+              </a-form-item>
+              <a-button type="primary" :loading="templateSubmitSaving" @click="saveTemplateSubmit">保存</a-button>
+            </div>
+            <a-empty v-else-if="!templateSubmitLoading" description="配置未加载">
+              <a-button type="primary" @click="loadTemplateSubmit">重新加载</a-button>
+            </a-empty>
+          </a-spin>
+        </a-tab-pane>
       </a-tabs>
     </a-card>
 
@@ -199,6 +215,9 @@ const activeTab = ref('smart-check');
 const smartCheck = ref<SmsSmartCheckSettings | null>(null);
 const smartCheckLoading = ref(false);
 const smartCheckSaving = ref(false);
+const templateSubmit = ref<{ enabled: boolean; description: string } | null>(null);
+const templateSubmitLoading = ref(false);
+const templateSubmitSaving = ref(false);
 const anomalies = ref<Array<Record<string, any>>>([]);
 
 const ruleColumns: TableColumnData[] = [
@@ -530,10 +549,38 @@ async function submitSku(): Promise<boolean> {
 watch(activeTab, (tab) => {
   if (tab === 'pricing' && !pricing.value) void loadPricing();
   if (tab === 'skus' && skus.value.length === 0) void loadSkus();
+  if (tab === 'template' && !templateSubmit.value) void loadTemplateSubmit();
 });
+
+async function loadTemplateSubmit(): Promise<void> {
+  templateSubmitLoading.value = true;
+  try {
+    templateSubmit.value = await smsApi.templateSubmit();
+  } catch (err) {
+    Message.error(errorMessage(err, '加载模板提交配置失败'));
+    templateSubmit.value = null;
+  } finally {
+    templateSubmitLoading.value = false;
+  }
+}
+
+async function saveTemplateSubmit(): Promise<void> {
+  if (!templateSubmit.value) return;
+
+  templateSubmitSaving.value = true;
+  try {
+    templateSubmit.value = await smsApi.updateTemplateSubmit({ enabled: templateSubmit.value.enabled });
+    Message.success('已保存');
+  } catch (err) {
+    Message.error(errorMessage(err, '保存失败'));
+  } finally {
+    templateSubmitSaving.value = false;
+  }
+}
 
 onMounted(() => {
   void loadSmartCheck();
+  void loadTemplateSubmit();
 });
 </script>
 <style scoped lang="less">
@@ -543,6 +590,13 @@ onMounted(() => {
 
 .sms-form {
   max-width: 720px;
+}
+
+.sms-hint {
+  margin: 0 0 16px;
+  color: var(--color-text-3);
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .sms-save {

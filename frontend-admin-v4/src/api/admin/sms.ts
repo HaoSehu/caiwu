@@ -183,6 +183,36 @@ export interface SmsPackageSkuRecord {
   sort_order: number;
 }
 
+export interface SmsTemplateRecord {
+  id: number;
+  user_id: number;
+  user: { id: number; nickname: string; email: string } | null;
+  is_platform: boolean;
+  name: string;
+  scene: string;
+  scene_label: string;
+  status: string;
+  status_label: string;
+  content: string;
+  variables: string[];
+  remark: string;
+  reject_reason: string;
+  provider_key: string;
+  provider_template_id: string;
+  provider_status: string;
+  provider_status_label: string;
+  provider_review_required: boolean;
+  provider_review_label: string;
+  provider_status_text: string;
+  provider_reason: string;
+  provider_synced_at: string | null;
+  usage_count: number;
+  sendable: boolean;
+  submitted_at: string | null;
+  reviewed_at: string | null;
+  created_at: string | null;
+}
+
 export const smsApi = {
   // 租户账户
   accounts: (params?: SmsAccountListParams) =>
@@ -214,6 +244,38 @@ export const smsApi = {
     request.post<{ configured: boolean; checked: number; updated: number }>({
       url: '/v2/admin/sms/signatures/upstream-syncs',
     }),
+
+  // 模板管理（scope=tenant 租户模板；scope=platform 平台免审核模板）
+  templates: (params?: Record<string, unknown>) =>
+    request.get<{ list: SmsTemplateRecord[]; total: number }>({ url: '/v2/admin/sms/templates', params }),
+  templateSummary: () =>
+    request.get<{ pending: number; approved: number; rejected: number; offline: number }>({
+      url: '/v2/admin/sms/templates/summary',
+    }),
+  template: (id: number | string) => request.get({ url: `/v2/admin/sms/templates/${id}` }),
+  approveTemplate: (id: number | string, data?: Record<string, unknown>) =>
+    request.post({ url: `/v2/admin/sms/templates/${id}/approvals`, data }),
+  rejectTemplate: (id: number | string, data: Record<string, unknown>) =>
+    request.post({ url: `/v2/admin/sms/templates/${id}/rejections`, data }),
+  offlineTemplate: (id: number | string, data: Record<string, unknown>) =>
+    request.post({ url: `/v2/admin/sms/templates/${id}/offlinings`, data }),
+  syncTemplate: (id: number | string) =>
+    request.post<SmsTemplateRecord>({ url: `/v2/admin/sms/templates/${id}/upstream-syncs` }),
+  syncAllTemplates: () =>
+    request.post<{ configured: boolean; checked: number; updated: number }>({
+      url: '/v2/admin/sms/templates/upstream-syncs',
+    }),
+  createPlatformTemplate: (data: Record<string, unknown>) =>
+    request.post({ url: '/v2/admin/sms/templates/platform', data }),
+  updatePlatformTemplate: (id: number | string, data: Record<string, unknown>) =>
+    request.put({ url: `/v2/admin/sms/templates/platform/${id}`, data }),
+  deletePlatformTemplate: (id: number | string) => request.delete({ url: `/v2/admin/sms/templates/platform/${id}` }),
+
+  // 设置：允许租户提交模板
+  templateSubmit: () =>
+    request.get<{ enabled: boolean; description: string }>({ url: '/v2/admin/sms/settings/template-submit' }),
+  updateTemplateSubmit: (data: { enabled: boolean }) =>
+    request.put<{ enabled: boolean; description: string }>({ url: '/v2/admin/sms/settings/template-submit', data }),
 
   // 全局监控
   monitorOverview: (params?: Record<string, unknown>) =>

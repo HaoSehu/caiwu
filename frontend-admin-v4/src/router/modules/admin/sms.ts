@@ -29,6 +29,15 @@ export const smsRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    path: 'sms/templates',
+    name: 'AdminSmsTemplates',
+    component: () => import('@/pages/sms/templates/index.vue'),
+    meta: {
+      title: { zh_CN: '模板管理', en_US: 'SMS Templates' },
+      permission: AdminPermissions.SMS_TEMPLATE_REVIEW,
+    },
+  },
+  {
     path: 'sms/monitor',
     name: 'AdminSmsMonitor',
     component: () => import('@/pages/sms/monitor/index.vue'),
