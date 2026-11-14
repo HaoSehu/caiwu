@@ -463,8 +463,9 @@
   background: var(--td-bg-color-container);
 }
 
-#app .page-tabs-toolbar,
-#app .page-inline-actions {
+/* C-13：.page-inline-actions / .page-inline-hero 三端（console / www / admin）零引用，已删除；
+   .page-tabs-toolbar 仍被 admin 的日志、通知、设置、集成插件页使用，保留。 */
+#app .page-tabs-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -497,10 +498,6 @@
   #app .page-tabs-toolbar .t-tabs__operations {
     display: none;
   }
-}
-
-#app .page-inline-actions {
-  justify-content: flex-end;
 }
 
 @media (max-width: 767.98px) {
