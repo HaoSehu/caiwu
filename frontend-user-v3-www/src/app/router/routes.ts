@@ -66,14 +66,22 @@ export const clientRoutes: RouteRecordRaw[] = [
         },
       },
       {
-        path: 'sms',
+        // 短信购买页与机器类产品同挂在 /products 下（/products/sms），
+        // 地址栏形态与 /products/{类型}/{分组}/... 保持一致，用户不需要记两套路径。
+        path: 'products/sms',
         name: 'WwwSms',
         component: lazyRouteView(() => import('@/pages/website/sms/index.vue')),
         meta: {
           title: '短信服务',
           description: '按条计费的短信发送能力，支持资源包与按量计费，适用于验证码、通知与营销短信。',
-          canonical: '/sms',
+          canonical: '/products/sms',
         },
+      },
+      {
+        // 旧的 /sms 已被 /products/sms 取代：保留重定向，避免已分享的链接、
+        // 搜索引擎缓存的地址以及站外引用直接 404（canonical 不重复两份）。
+        path: 'sms',
+        redirect: '/products/sms',
       },
       {
         path: 'products',
@@ -88,7 +96,7 @@ export const clientRoutes: RouteRecordRaw[] = [
       {
         // 短信资源包详情：货架项与机器类产品同挂 /products 下，路径为 /products/sms/{code}。
         // 复用短信服务页（同一份公开货架 + 结算条），靠 code 参数预选对应资源包；
-        // 内容与 /sms 高度重复，故不进 sitemap 且 noindex，避免与概览页互相稀释。
+        // 内容与 /products/sms 高度重复，故不进 sitemap 且 noindex，避免与概览页互相稀释。
         path: 'products/sms/:code',
         name: 'WwwProductsSmsPackage',
         component: lazyRouteView(() => import('@/pages/website/sms/index.vue')),

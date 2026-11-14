@@ -86,30 +86,25 @@
                     </button>
                   </div>
 
-                  <template v-if="productMegaTab === 'sms'">
+                  <div
+                    v-if="productMegaTab === 'sms'"
+                    class="mega-menu__columns"
+                    role="group"
+                    aria-label="短信资源包"
+                  >
                     <div
-                      v-if="smsMegaColumns.length"
-                      class="mega-menu__columns"
-                      role="group"
-                      aria-label="短信资源包"
+                      v-for="item in smsMegaColumns"
+                      :key="item.key"
+                      class="mega-col"
                     >
-                      <div
-                        v-for="item in smsMegaColumns"
-                        :key="item.key"
-                        class="mega-col"
-                      >
-                        <router-link :to="item.to" class="mega-item">
-                          <span class="mega-item__title">{{ item.title }}</span>
-                          <span v-if="item.desc" class="mega-item__desc">{{
-                            item.desc
-                          }}</span>
-                        </router-link>
-                      </div>
+                      <router-link :to="item.to" class="mega-item">
+                        <span class="mega-item__title">{{ item.title }}</span>
+                        <span v-if="item.desc" class="mega-item__desc">{{
+                          item.desc
+                        }}</span>
+                      </router-link>
                     </div>
-                    <div v-else class="mega-menu__empty">
-                      {{ navSmsLoading ? "加载中…" : "暂无在售短信资源包" }}
-                    </div>
-                  </template>
+                  </div>
 
                   <div
                     v-else-if="productMegaColumns.length"
@@ -716,10 +711,7 @@ import {
 import { useAppStore } from "@/app/stores/app";
 import { useUserStore } from "@/app/stores/user";
 import { buildConsoleUrl, isConsolePath } from "@/utils/consoleUrl";
-import {
-  buildWebsiteProductGroupPath,
-  buildWebsiteSmsPackagePath,
-} from "@/utils/productRoute";
+import { buildWebsiteProductGroupPath } from "@/utils/productRoute";
 import WebsiteFooter from "./components/WebsiteFooter.vue";
 import { useUserMenu } from "./composables/useUserMenu";
 import { useMegaMenu } from "./composables/useMegaMenu";
@@ -731,7 +723,6 @@ import {
 } from "./navigationData";
 import { useNavProductMenu } from "./useNavProductMenu";
 import { useNavContentMenu } from "./useNavContentMenu";
-import { useNavSmsMenu } from "./useNavSmsMenu";
 
 const route = useRoute();
 const router = useRouter();
@@ -771,14 +762,6 @@ const {
   filteredItems: navHelpFiltered,
   activateCategory: navHelpActivateCategory,
 } = navHelpMenu;
-
-// 「产品」下拉的短信 tab：公开货架，切到该 tab 才拉一次
-const navSmsMenu = useNavSmsMenu();
-const {
-  items: navSmsItems,
-  loading: navSmsLoading,
-  init: navSmsInit,
-} = navSmsMenu;
 
 // 按行优先填满 4 列：条目少时（比如帮助只有 4 篇）也能一行铺满，
 // 不会出现「只有前两列有内容、右边空一大片」的失衡。
@@ -823,21 +806,12 @@ const productMegaColumns = computed(() =>
   })),
 );
 
-// 短信 tab 的条目：一个资源包一行，路径统一为 /products/sms/{code}
-const smsMegaColumns = computed(() =>
-  navSmsItems.value.map((sku) => ({
-    key: sku.code,
-    to: buildWebsiteSmsPackagePath(sku.code),
-    title: sku.name || `${sku.count} 条短信包`,
-    desc: [
-      sku.count ? `${sku.count.toLocaleString()} 条` : "",
-      sku.valid_days ? `有效期 ${sku.valid_days} 天` : "",
-      sku.price ? `¥${sku.price}` : "",
-    ]
-      .filter(Boolean)
-      .join(" · "),
-  })),
-);
+// 短信 tab 只放一个入口：短信是单一售卖形态（资源包 + 按量），
+// 导航里铺开具体货架项会把「100 条/年」这类 SKU 名当成导航文案，
+// 既不稳定也不是分类语义；条数 / 有效期 / 价格统一到 /products/sms 页面里选。
+const smsMegaColumns = [
+  { key: "sms-packages", to: "/products/sms", title: "短信资源包", desc: "" },
+];
 
 // 只在「产品」下拉且停在短信 tab 时才拉货架：tab 选择会跨次打开保留，
 // 因此不能只看 tab 变化，菜单被重新打开时也要补一次初始化。
@@ -917,18 +891,6 @@ const {
   initNotices: navNoticesMenu.init,
   initHelp: navHelpMenu.init,
 });
-
-// 短信 tab 的货架按需加载：openMegaMenu 只认 products/notices/help 三个菜单，
-// 短信数据挂在产品菜单内部，故在这里跟 tab 与菜单开合一起判断。
-watch(
-  [activeMenuId, productMegaTab],
-  ([menuId, tab]) => {
-    if (menuId === "products" && tab === "sms") {
-      navSmsInit();
-    }
-  },
-  { immediate: true },
-);
 
 // 移动端抽屉：可见性、二级展开态、焦点陷阱与滚动锁
 const {

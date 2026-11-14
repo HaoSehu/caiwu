@@ -10,6 +10,9 @@ export const navigationItems = [
       'WwwProducts',
       'WwwProductsPurchase',
       'WwwProductsPurchaseWithChild',
+      // 短信购买页已挂在 /products/sms（含资源包详情），归在「产品」下高亮
+      'WwwSms',
+      'WwwProductsSmsPackage',
     ],
     menuId: 'products',
   },

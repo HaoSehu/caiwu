@@ -56,11 +56,11 @@ export function buildWebsiteProductGroupPath(payload = {}) {
 }
 
 // 短信资源包货架项的官网路径：统一挂在 /products 下，与机器类产品共用一套路径形态，
-// 便于分享、统计与后续扩展；code 缺失（数据异常）时回落到短信服务页，
-// 不拼出 /products/sms/ 这种必然 404 的半截链接。
+// 便于分享、统计与后续扩展；code 缺失（数据异常）时回落到短信服务总览页
+// `/products/sms`，不拼出 /products/sms/ 这种必然 404 的半截链接。
 export function buildWebsiteSmsPackagePath(code) {
   const value = String(code ?? '').trim()
-  return value === '' ? '/sms' : `/products/sms/${encodeURIComponent(value)}`
+  return value === '' ? '/products/sms' : `/products/sms/${encodeURIComponent(value)}`
 }
 
 export function resolveWebsiteProductRoutePayloadByDetail(product) {
