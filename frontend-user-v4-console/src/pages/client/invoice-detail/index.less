@@ -391,6 +391,9 @@
   border-radius: var(--td-radius-circle);
 }
 
+/* 账单信息：2×2 田字格，四项（账单号 / 账单类型 / 计费周期 / 产品链路）
+   各占一格正好铺满。格线是用 component 色模拟的 1px 间隙，
+   字段数不是 4 的倍数时会露出灰块，增删字段时要成对增删。 */
 .order-summary-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -404,7 +407,7 @@
 .order-kv-item {
   display: flex;
   flex-direction: column;
-  gap: var(--td-comp-margin-xxs);
+  gap: var(--td-comp-margin-xs);
   min-width: 0;
   padding: var(--td-comp-paddingTB-s) var(--td-comp-paddingLR-m);
   background: var(--td-bg-color-container);
@@ -418,12 +421,10 @@
     color: var(--td-text-color-primary);
     font: var(--td-font-body-medium);
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.5;
     overflow-wrap: anywhere;
   }
-}
-
-.order-summary-grid__wide {
-  grid-column: 1 / -1;
 }
 
 .order-pricing-block {

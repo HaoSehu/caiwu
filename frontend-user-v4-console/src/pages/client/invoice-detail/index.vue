@@ -79,7 +79,7 @@
                   <span>计费周期</span>
                   <strong>{{ orderBillingCycle(detail) }}</strong>
                 </div>
-                <div class="order-kv-item order-summary-grid__wide">
+                <div class="order-kv-item">
                   <span>产品链路</span>
                   <strong>{{ productPathView }}</strong>
                 </div>
@@ -408,4 +408,4 @@ const payMethodViews = computed(() =>
   }),
 );
 </script>
-<style src="./index.less" lang="less" scoped></style>
+<style scoped lang="less" src="./index.less"></style>

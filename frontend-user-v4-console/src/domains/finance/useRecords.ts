@@ -202,9 +202,31 @@ export function flattenSnapshot(
 /**
  * 计价配置明细展平视图（带默认系统盘兜底）。
  * 兜底常量与补行逻辑收敛在 shared/finance，本端只保留各自的展平实现。
+ *
+ * 两类键不进这个视图：
+ * - `meta`：调度用的内部元数据（kind / sku_id / service_id / target_label …），
+ *   展开后是「扩展信息 / sku_id 1」这类对用户毫无意义的行；
+ * - 金额汇总键：明细项自己已经带了「金额 ¥x」，再列一遍基础/配置/初装金额
+ *   只是把同一个数字拆开重复。费用构成由订单详情的「费用明细」与账单摘要承担。
+ *
+ * 短信资源包的条数与有效期也不在这里补行：它们属于账单信息（`smsPackageInfo`），
+ * 与账单号/类型/周期同处一个田字格，在中英文展示上不与明细项重复。
  */
+const PRICING_SUMMARY_KEYS = new Set([
+  'base_amount',
+  'config_amount',
+  'setup_fee',
+  'subtotal_amount',
+  'total_amount',
+  'discount_amount',
+]);
+
 export function pricingSnapshotItems(snapshot: unknown): { label: string; value: string }[] {
-  return flattenSnapshot(withDefaultSystemDisk(snapshot));
+  const source = withDefaultSystemDisk(snapshot);
+  const displayable = Object.fromEntries(
+    Object.entries(source).filter(([key]) => key !== 'meta' && !PRICING_SUMMARY_KEYS.has(key)),
+  );
+  return flattenSnapshot(displayable);
 }
 
 export function configValueLabelMap(row: AnyRecord | null | undefined): Record<string, string> {

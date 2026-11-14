@@ -64,7 +64,41 @@ export function productPath(row: InvoiceRecord | null | undefined) {
   );
 }
 
+/**
+ * 短信资源包账单的业务参数（条数 / 有效期）。
+ *
+ * 数据只存在 `config_pricing_snapshot.meta` 里：META 是调度用的内部字段，
+ * 不参与「配置定价」列表展示，但账单信息区需要这两个用户语义字段，
+ * 所以单独读一次，而不是把 meta 重新摊到明细里。
+ * 非短信账单返回 null，模板据此事不渲染这两格。
+ */
+export function smsPackageInfo(row: InvoiceRecord | null | undefined) {
+  const snapshot = row?.config_pricing_snapshot;
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  const meta = (snapshot as Record<string, unknown>).meta;
+  if (!meta || typeof meta !== 'object') return null;
+
+  const record = meta as Record<string, unknown>;
+  if (String(record.kind || '') !== 'sms_package') return null;
+
+  const count = Number(record.message_count || 0);
+  const validDays = Number(record.valid_days || 0);
+  const quantity = Number(record.quantity || row?.quantity || 1) || 1;
+  if (!Number.isFinite(count) || !Number.isFinite(validDays) || (!count && !validDays)) return null;
+
+  return {
+    count,
+    validDays,
+    quantity,
+    countText: quantity > 1 ? `${count.toLocaleString()} 条 × ${quantity} 份` : `${count.toLocaleString()} 条`,
+    validDaysText: validDays > 0 ? `${validDays} 天` : '--',
+  };
+}
+
 export function orderBillingCycle(row: InvoiceRecord | null | undefined) {
+  // 短信资源包是「一次性购买 + 有效期」，账单里存的 billing_cycle=one_time
+  // 在通用映射里会变成「按量」，对资源包是错的（它不按发送条数实时扣费）。
+  if (smsPackageInfo(row)) return '一次性';
   return formatBillingCycle(row?.billing_cycle);
 }
 
@@ -117,7 +151,13 @@ export function renewInfoItems(row: InvoiceRecord | null | undefined) {
 }
 
 export function pricingItems(row: InvoiceRecord | null | undefined) {
-  return pricingSnapshotItems(row?.config_pricing_snapshot);
+  const items = pricingSnapshotItems(row?.config_pricing_snapshot);
+  const sms = smsPackageInfo(row);
+  if (!sms) return items;
+
+  // 短信资源包的条数与有效期是「这件商品买到了什么」的信息，
+  // 跟在明细项后面而不是塞进上方的账单信息田字格。
+  return [...items, { label: '条数', value: sms.countText }, { label: '有效期', value: sms.validDaysText }];
 }
 
 export function parseSessionExpiresTime(value: string) {
