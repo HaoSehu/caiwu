@@ -118,7 +118,6 @@
         v-model:visible="configVisible"
         :width="560"
         :title="currentPlugin ? `${currentPlugin.name} 管理` : '插件管理'"
-        :footer="false"
         @cancel="configVisible = false"
       >
         <template v-if="currentPlugin">
@@ -354,7 +353,15 @@
         <template #footer>
           <a-space>
             <a-button @click="configVisible = false">关闭</a-button>
-            <a-button v-if="canManagePlugins" type="primary" :loading="savingConfig" @click="saveConfig">确定</a-button>
+            <a-button
+              v-if="canManagePlugins"
+              type="primary"
+              :loading="savingConfig"
+              :disabled="!currentPlugin?.id"
+              @click="saveConfig"
+            >
+              保存
+            </a-button>
           </a-space>
         </template>
       </a-drawer>
