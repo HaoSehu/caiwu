@@ -17,7 +17,7 @@ assignees: ""
 ## 影响范围
 
 - [ ] `backend`（API、业务服务、插件、命令）
-- [ ] `frontend-admin-v3`（管理端）
+- [ ] `frontend-admin-v4`（管理端）
 - [ ] `frontend-user-v3-www`（官网与用户入口）
 - [ ] `frontend-user-v4-console`（用户控制台）
 - [ ] `app_flutter`（Android App）
@@ -34,7 +34,7 @@ assignees: ""
 <!-- 按受影响范围勾选并填写最小验证命令及结果 -->
 
 - [ ] `backend`：`composer analyse && composer format:check`
-- [ ] `frontend-admin-v3`：`npm run build`
+- [ ] `frontend-admin-v4`：`npm run build`
 - [ ] `frontend-user-v3-www`：`npm run build`
 - [ ] `frontend-user-v4-console`：`npm run build`
 - [ ] `app_flutter`：`flutter analyze && flutter test`

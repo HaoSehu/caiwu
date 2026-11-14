@@ -50,7 +50,7 @@ for (const target of ['admin', 'www', 'console']) {
 {
   const budgetModule = await import('./frontend_budget.mjs');
   assert.equal(typeof budgetModule.checkFrontendBudget, 'function', '体积门禁需导出 checkFrontendBudget');
-  assert.equal(budgetModule.CHUNK_BUDGETS.admin, 950 * 1000, 'admin 单分片预算应对齐 vite.config.ts 注释的 950KB');
+  assert.equal(budgetModule.CHUNK_BUDGETS.admin, 700 * 1000, 'admin 单分片预算应对齐 frontend-admin-v4 的实测基线');
   assert.equal(budgetModule.CHUNK_BUDGETS.console, 1120 * 1000, 'console 单分片预算应是 972,583 B 基线放宽 15% 后的哨兵值');
   assert.ok(
     budgetModule.CHUNK_BUDGETS.console > 972583,
@@ -70,7 +70,8 @@ for (const target of ['admin', 'www', 'console']) {
   assert.deepEqual(Object.keys(budgetModule.FIRST_SCREEN_BUDGETS).sort(), ['admin', 'console', 'www']);
   // CSS 分片预算：三端都要有，且必须高于当前实测最大单文件，否则健康构建会误报（审查条目 P3-4）。
   assert.deepEqual(Object.keys(budgetModule.CSS_CHUNK_BUDGETS).sort(), ['admin', 'console', 'www']);
-  const cssBaselines = { admin: 302911, console: 264090, www: 45961 };
+  // admin 基线随 v4 重建更新：实测最大 CSS 分片 180,373 B
+  const cssBaselines = { admin: 180373, console: 264090, www: 45961 };
   Object.entries(cssBaselines).forEach(([name, baseline]) => {
     assert.ok(
       budgetModule.CSS_CHUNK_BUDGETS[name] > baseline,
@@ -89,7 +90,7 @@ for (const target of ['admin', 'www', 'console']) {
 {
   const budgetModule = await import('./frontend_budget.mjs');
   const sandboxRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'caiwu-budget-'));
-  const distDirectory = path.join(sandboxRoot, 'frontend-admin-v3', 'dist');
+  const distDirectory = path.join(sandboxRoot, 'frontend-admin-v4', 'dist');
   const assetsDirectory = path.join(distDirectory, 'assets', 'js');
   fs.mkdirSync(assetsDirectory, { recursive: true });
 
@@ -103,13 +104,13 @@ for (const target of ['admin', 'www', 'console']) {
   );
 
   assert.throws(
-    () => budgetModule.checkFrontendBudget({ name: 'admin', directory: 'frontend-admin-v3' }, sandboxRoot),
+    () => budgetModule.checkFrontendBudget({ name: 'admin', directory: 'frontend-admin-v4' }, sandboxRoot),
     /首屏 gzip .* 超出预算/,
     '首屏超限时必须抛错，不能静默放行',
   );
 
   assert.throws(
-    () => budgetModule.checkFrontendBudget({ directory: 'frontend-admin-v3' }, sandboxRoot),
+    () => budgetModule.checkFrontendBudget({ directory: 'frontend-admin-v4' }, sandboxRoot),
     /未收到应用标识 name/,
     '缺少 name 时必须显式失败，避免预算查表落空后静默放行',
   );
@@ -118,66 +119,25 @@ for (const target of ['admin', 'www', 'console']) {
 
   // CSS 分片同样要被拦住：只查 assets/js 的实现会漏掉样式回退（审查条目 P3-4）。
   const cssSandboxRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'caiwu-budget-css-'));
-  const cssDist = path.join(cssSandboxRoot, 'frontend-admin-v3', 'dist');
+  const cssDist = path.join(cssSandboxRoot, 'frontend-admin-v4', 'dist');
   const cssDirectory = path.join(cssDist, 'assets', 'css');
   fs.mkdirSync(cssDirectory, { recursive: true });
   fs.writeFileSync(path.join(cssDirectory, 'oversized.css'), randomBytes(400 * 1000));
   fs.writeFileSync(path.join(cssDist, 'index.html'), '<!doctype html><html><head></head><body></body></html>');
   assert.throws(
-    () => budgetModule.checkFrontendBudget({ name: 'admin', directory: 'frontend-admin-v3' }, cssSandboxRoot),
+    () => budgetModule.checkFrontendBudget({ name: 'admin', directory: 'frontend-admin-v4' }, cssSandboxRoot),
     /样式分片 oversized\.css .* 超出预算/,
     'CSS 分片超限时必须抛错，否则样式回退能被首屏汇总吸收',
   );
   fs.rmSync(cssSandboxRoot, { recursive: true, force: true });
 }
 
-// TDesign 按需引入的覆盖自检（审查条目 P3-5）。
-// 两端用自定义 resolver 把模板里的 <t-xxx> 解析到 tdesign-vue-next/es/<dir>/index，
-// 目录表漏项不会报错，只会让该组件静默不注册、运行时渲染成未知元素。
-// 这里做静态差集：模板出现的每个 t-* 标签都必须能从表里推导出来。
-{
-  const applications = ['frontend-admin-v3', 'frontend-user-v4-console'];
-
-  // 导出名 → 模板标签名的推导规则，与 resolver 的 name.slice(1) 反向对应
-  const toTagName = (exportName) =>
-    `t-${exportName
-      .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
-      .replace(/([A-Z])([A-Z][a-z])/g, '$1-$2')
-      .toLowerCase()}`;
-
-  const readResolverKeys = (configFile) => {
-    const source = fs.readFileSync(configFile, 'utf8');
-    const start = source.indexOf('const TDESIGN_COMPONENT_DIRS');
-    const end = source.indexOf('const TDESIGN_PLUGIN_DIRS', start);
-    assert.ok(start >= 0 && end > start, `${configFile} 找不到 TDESIGN_COMPONENT_DIRS 表`);
-    return new Set([...source.slice(start, end).matchAll(/^\s{2}([A-Za-z0-9]+):/gm)].map((match) => match[1]));
-  };
-
-  const collectVueFiles = (directory, files = []) => {
-    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-      const target = path.join(directory, entry.name);
-      if (entry.isDirectory()) {
-        collectVueFiles(target, files);
-      } else if (entry.name.endsWith('.vue')) {
-        files.push(target);
-      }
-    }
-    return files;
-  };
-
-  for (const application of applications) {
-    const applicationRoot = path.join(repositoryRoot, application);
-    const knownTags = new Set([...readResolverKeys(path.join(applicationRoot, 'vite.config.ts'))].map(toTagName));
-    const usedTags = new Set();
-    for (const vueFile of collectVueFiles(path.join(applicationRoot, 'src'))) {
-      const source = fs.readFileSync(vueFile, 'utf8');
-      for (const match of source.matchAll(/<t-([a-z0-9-]+)/g)) {
-        usedTags.add(`t-${match[1]}`);
-      }
-    }
-    const missing = [...usedTags].filter((tag) => !knownTags.has(tag)).sort();
-    assert.deepEqual(missing, [], `${application} 模板使用了 TDESIGN_COMPONENT_DIRS 未收录的组件：${missing.join(', ')}`);
-  }
-}
+// 说明：原「TDesign resolver 目录表覆盖自检」随管理端迁 Arco 与 v3 删除而移除。
+// 管理端的等价守卫已下沉到应用内：
+//   - frontend-admin-v4/scripts/check-no-tdesign.mjs（禁止 TDesign 回流）
+//   - frontend-admin-v4/scripts/check-arco-props.mjs（禁止 Arco 属性误用，静默失效）
+// 两者由 `npm run verify:refactor` 串联执行。
+// 其余 TDesign 端（frontend-user-v4-console）的 resolver 覆盖仍由该应用自身的
+// scripts/check-tdesign-resolver.mjs 在 verify:refactor 中把关。
 
 console.log('frontend build configuration tests passed');

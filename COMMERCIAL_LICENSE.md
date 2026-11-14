@@ -31,4 +31,5 @@ AGPL-3.0 要求：任何通过计算机网络向用户提供服务（SaaS / 云�
 
 - 开源自用、自部署并遵守 AGPL 义务的，无需商业授权。
 - 商业授权仅授予「免除 AGPL 第 13 条网络交互开源义务」的特权，不改变您对第三方组件的既有义务。
-- 前端 `frontend-admin-v3`、`frontend-user-v4-console` 中沿用的 [TDesign Vue Next Starter](https://github.com/Tencent/tdesign-vue-next-starter) 代码继续遵循 MIT 许可，不随本项目许可变更。
+- 前端 `frontend-user-v4-console` 中沿用的 [TDesign Vue Next Starter](https://github.com/Tencent/tdesign-vue-next-starter) 代码继续遵循 MIT 许可，不随本项目许可变更。
+- 前端 `frontend-admin-v4` 以官方 [Arco Design Pro for Vue](https://github.com/arco-design/arco-design-pro-vue) 脚手架（MIT）为底座重建，其脚手架部分继续遵循 MIT 许可；业务代码为本项目原创。

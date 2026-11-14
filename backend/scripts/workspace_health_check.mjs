@@ -54,7 +54,7 @@ function isGitIgnored(relativePath) {
 
 const trackedForbiddenPathspecs = [
   'backend/storage/framework/testing/*.sqlite',
-  'frontend-admin-v3/dist/*',
+  'frontend-admin-v4/dist/*',
   'frontend-user-v3-www/dist/*',
   'frontend-user-v4-console/dist/*',
   'node_modules/*',
@@ -127,7 +127,7 @@ const appRootMarkdownAllowlist = new Set([
   'CONTRIBUTING.md',
 ]);
 
-for (const appRoot of ['frontend-admin-v3', 'frontend-user-v3-www', 'frontend-user-v4-console']) {
+for (const appRoot of ['frontend-admin-v4', 'frontend-user-v3-www', 'frontend-user-v4-console']) {
   const fullAppRoot = path.join(root, appRoot);
   if (!existsSync(fullAppRoot)) {
     continue;

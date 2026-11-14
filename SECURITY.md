@@ -16,7 +16,7 @@
 
 报告时请尽量包含：
 
-- 漏洞类型与影响范围（涉及 `backend`、`frontend-admin-v3`、`frontend-user-v3-www`、`frontend-user-v4-console`、`app_flutter`、`shared` 中的哪个模块）
+- 漏洞类型与影响范围（涉及 `backend`、`frontend-admin-v4`、`frontend-user-v3-www`、`frontend-user-v4-console`、`app_flutter`、`shared` 中的哪个模块）
 - 复现步骤与最小示例
 - 受影响的版本 / 分支
 - 如需 PoC，说明其运行环境与依赖

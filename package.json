@@ -3,16 +3,14 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "frontend-admin-v3",
+    "frontend-admin-v4",
     "frontend-user-v3-www",
     "frontend-user-v4-console",
     "shared"
   ],
   "scripts": {
-    "dev:admin-v3": "npm run dev --workspace caiwu-admin-v3",
     "dev:user-v3-www": "npm run dev --workspace caiwu-user-v3-www",
     "dev:user-v4-console": "npm run dev --workspace caiwu-user-v4-console",
-    "build:admin-v3": "node backend/scripts/build_frontends.mjs --target=admin",
     "build:user-v3-www": "node backend/scripts/build_frontends.mjs --target=www",
     "build:user-v4-console": "node backend/scripts/build_frontends.mjs --target=console",
     "build:frontends": "node backend/scripts/build_frontends.mjs",
@@ -21,30 +19,32 @@
     "docs:check": "node backend/scripts/check_docs.mjs",
     "docs:freshness": "node backend/scripts/check_docs.mjs --strict-freshness",
     "lint:shared": "npm run lint --workspace shared",
-    "lint:admin-v3": "npm run lint --workspace caiwu-admin-v3",
     "lint:user-v3-www": "npm run lint --workspace caiwu-user-v3-www",
     "lint:user-v4-console": "npm run lint --workspace caiwu-user-v4-console",
-    "lint:styles": "npm run stylelint --workspace caiwu-admin-v3 && npm run stylelint --workspace caiwu-user-v4-console",
-    "lint:frontends": "npm run lint:shared && npm run lint:admin-v3 && npm run lint:user-v3-www && npm run lint:user-v4-console && npm run lint:styles",
+    "lint:styles": "npm run stylelint --workspace caiwu-admin-v4 && npm run stylelint --workspace caiwu-user-v4-console",
+    "lint:frontends": "npm run lint:shared && npm run lint:admin-v4 && npm run lint:user-v3-www && npm run lint:user-v4-console && npm run lint:styles",
     "typecheck:shared": "npm run typecheck --workspace shared",
-    "typecheck:admin-v3": "npm run build:type --workspace caiwu-admin-v3",
     "typecheck:user-v3-www": "npm run build:type --workspace caiwu-user-v3-www",
     "typecheck:user-v4-console": "npm run build:type --workspace caiwu-user-v4-console",
-    "typecheck:frontends": "npm run typecheck:shared && npm run typecheck:admin-v3 && npm run typecheck:user-v3-www && npm run typecheck:user-v4-console",
+    "typecheck:frontends": "npm run typecheck:shared && npm run typecheck:admin-v4 && npm run typecheck:user-v3-www && npm run typecheck:user-v4-console",
     "test:shared": "npm run test --workspace shared",
-    "format": "prettier --write \"frontend-admin-v3/**/*.{js,jsx,ts,tsx,vue,json}\" \"frontend-user-v4-console/**/*.{js,jsx,ts,tsx,vue,json}\"",
-    "format:check": "prettier --check \"frontend-admin-v3/**/*.{js,jsx,ts,tsx,vue,json}\" \"frontend-user-v4-console/**/*.{js,jsx,ts,tsx,vue,json}\"",
+    "format": "prettier --write \"frontend-admin-v4/**/*.{js,jsx,ts,tsx,vue,json}\" \"frontend-user-v4-console/**/*.{js,jsx,ts,tsx,vue,json}\"",
+    "format:check": "prettier --check \"frontend-admin-v4/**/*.{js,jsx,ts,tsx,vue,json}\" \"frontend-user-v4-console/**/*.{js,jsx,ts,tsx,vue,json}\"",
     "verify:frontends": "npm run lint:frontends && npm run typecheck:frontends && npm run build:frontends && npm run verify:refactor --workspace caiwu-user-v3-www && npm run verify:refactor --workspace caiwu-user-v4-console",
     "workspace:health": "node backend/scripts/workspace_health_check.mjs",
     "prepare": "husky",
-    "lint:commit": "commitlint --edit"
+    "lint:commit": "commitlint --edit",
+    "dev:admin-v4": "npm run dev --workspace caiwu-admin-v4",
+    "build:admin-v4": "node backend/scripts/build_frontends.mjs --target=admin-v4",
+    "typecheck:admin-v4": "npm run build:type --workspace caiwu-admin-v4",
+    "lint:admin-v4": "npm run lint --workspace caiwu-admin-v4"
   },
   "lint-staged": {
-    "frontend-admin-v3/**/*.{js,jsx,ts,tsx,vue}": [
-      "eslint --fix --no-warn-ignored --config frontend-admin-v3/eslint.config.js",
+    "frontend-admin-v4/**/*.{js,jsx,ts,tsx,vue}": [
+      "eslint --fix --no-warn-ignored --config frontend-admin-v4/eslint.config.js",
       "prettier --write"
     ],
-    "frontend-admin-v3/**/*.less": [
+    "frontend-admin-v4/**/*.less": [
       "prettier --write"
     ],
     "frontend-user-v4-console/**/*.{js,jsx,ts,tsx,vue}": [

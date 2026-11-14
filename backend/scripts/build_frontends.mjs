@@ -9,9 +9,10 @@ const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 // directory 用于构建后按端校验产物体积（见 frontend_budget.mjs）。
 const applications = {
+  // 管理端：以官方 Arco Design Pro 脚手架为底座重建的 v4（v3 已于 2026-11-12 删除）。
   admin: {
-    workspace: 'caiwu-admin-v3',
-    directory: 'frontend-admin-v3',
+    workspace: 'caiwu-admin-v4',
+    directory: 'frontend-admin-v4',
     assetVariable: 'VITE_ADMIN_ASSET_BASE_URL',
   },
   www: {

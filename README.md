@@ -52,7 +52,7 @@
 | 端         | 技术                                                                                      |
 | ---------- | ----------------------------------------------------------------------------------------- |
 | 后端       | PHP 8.2+、Laravel 12、Sanctum Token 鉴权、MySQL 8、Redis（缓存与分布式锁）                |
-| 管理后台   | Vue 3 + TypeScript + TDesign Vue Next + Vite（`frontend-admin-v3`，开发端口 5174）        |
+| 管理后台   | Vue 3 + TypeScript + Arco Design Vue（Arco Pro 形态）+ Vite（`frontend-admin-v4`，开发端口 5174） |
 | 官网门户   | Vue 3 + TDesign Vue Next + Vite（`frontend-user-v3-www`，开发端口 5175）                  |
 | 用户控制台 | Vue 3 + TypeScript + TDesign Vue Next + Vite（`frontend-user-v4-console`，开发端口 5173） |
 | Android App | Flutter + TDesign Flutter（`app_flutter`，独立构建，含 SSH 终端与 VNC 远程桌面）          |
@@ -63,7 +63,7 @@
 ```mermaid
 graph TB
   subgraph Frontend[前端]
-    Admin["管理后台<br/>frontend-admin-v3 · :5174"]
+    Admin["管理后台<br/>frontend-admin-v4 · :5174"]
     WWW["官网门户<br/>frontend-user-v3-www · :5175"]
     Console["用户控制台<br/>frontend-user-v4-console · :5173"]
     App["Android App<br/>app_flutter"]
@@ -143,7 +143,7 @@ caiwu/
 │   ├── plugins/              # 插件（servers / gateways / sms / captcha / certification / mail / addons）
 │   ├── routes/               # api.php / v2-admin.php / v2-client.php / web.php / console.php
 │   └── scripts/              # 构建、安装与运维脚本
-├── frontend-admin-v3/        # 管理后台（开发端口 5174）
+├── frontend-admin-v4/        # 管理后台（开发端口 5174）
 ├── frontend-user-v3-www/     # 官网门户（开发端口 5175）
 ├── frontend-user-v4-console/ # 用户控制台（开发端口 5173）
 ├── app_flutter/              # Android 原生 App（Flutter + TDesign Flutter，独立构建）
@@ -283,4 +283,4 @@ dart run tool/check_visual_rules.dart    # 守卫：禁止渐变头 / 浮卡 / �
 - **开源授权**：GNU Affero General Public License v3.0 或更高版本（AGPL-3.0-or-later），见 [LICENSE](LICENSE)。网络服务（SaaS）同样适用，防止闭源分叉。
 - **商业授权**：需要在闭源或受限条件下部署、修改、二次开发的企业用户，可联系项目方获取，免除 AGPL 第 13 条网络交互开源义务。
 
-前端 `frontend-admin-v3` 与 `frontend-user-v4-console` 基于 [TDesign Vue Next Starter](https://github.com/Tencent/tdesign-vue-next-starter) 构建，其原始代码与许可声明继续遵循 MIT，详见各前端目录下的 `LICENSE`。
+前端 `frontend-user-v4-console` 基于 [TDesign Vue Next Starter](https://github.com/Tencent/tdesign-vue-next-starter) 构建，其原始代码与许可声明继续遵循 MIT；`frontend-admin-v4` 以官方 [Arco Design Pro for Vue](https://github.com/arco-design/arco-design-pro-vue) 脚手架（MIT）为底座重建。详见各前端目录下的 `LICENSE` 与 [COMMERCIAL_LICENSE.md](COMMERCIAL_LICENSE.md)。

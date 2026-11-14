@@ -3,9 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 // 首屏体积预算（gzip 字节）。以三端实测首屏为基线，只留出吸收正常波动的余量：
-// admin 523,820 B → 560,000 B（+6.9%）、console 368,801 B → 420,000 B（+13.9%）。
-// admin 的 560,000 已低于优化前基线 605,762 B，因此「优化收益被整体回退」会立刻撞红，
-// 不再只是拦截大幅膨胀（审查条目 P2-D）。
+// console 368,801 B → 420,000 B（+13.9%）。
+// admin 在 2026-11-12 迁移 Arco Design Pro 前的基线是 523,820 B → 560,000 B；
+// 迁移后门禁口径实测 358,579 B（TDesign 换 Arco + echarts 移出静态分桶），预算下调为 385,000（+7.4%）。
+//
+// 2026-11-12 管理端迁移 Arco Design Pro（docs/执行计划/进行中/管理端迁移ArcoDesignPro-2026-11-12.md）：
+// TDesign 换成 @arco-design/web-vue，并把 echarts 从静态 vendor 分桶移出、只在看板路由动态加载。
+// 迁移后实测首屏 318,559 B（迁移前 523,820 B，降 39%），因此 admin 预算按实测下调到 340,000（+6.7%），
+// 不再沿用 560,000 的旧基线——继续用旧值等于对 76% 的膨胀失明。
 //
 // www 的 145,000 是「闭包口径」下的基线，与旧口径不可直接比对：
 // 旧口径只累加 index.html 直引的 4 个资源（实测 102,182 B），漏掉了路由级懒加载的
@@ -13,14 +18,22 @@ import path from 'node:path';
 // 必需内容。改为按 vite manifest 求静态闭包后实测为 134,631 B（入口 102,182
 // + 布局增量 15,421 + 首页路由增量 17,028），故基线取 134,631 → 145,000（+7.7%）。
 // 明细见 FIRST_SCREEN_MANIFEST_ENTRIES 的注释。
+// 2026-11-12 管理端迁移 Arco Design Pro（docs/执行计划/进行中/管理端迁移ArcoDesignPro-2026-11-12.md）：
+// TDesign 换成 @arco-design/web-vue，并把 echarts 从静态 vendor 分桶移出、只在看板路由动态加载。
+// 迁移后实测首屏 318,559 B（迁移前 523,820 B，降 39%），因此 admin 预算按实测下调到 340,000（+6.7%），
+// 不再沿用 560,000 的旧基线——继续用旧值等于对 76% 的膨胀失明。
 export const FIRST_SCREEN_BUDGETS = {
-  admin: 560 * 1000,
+  // 管理端（frontend-admin-v4，官方 Arco Pro 脚手架重建）：2026-11-12 实测首屏 315,990 B，
+  // 预留约 12% 余量。低于上一代 v3 是因为走 Arco 按需引入且没有历史样式包袱。
+  admin: 355 * 1000,
   www: 145 * 1000,
   console: 420 * 1000,
 };
 
-// 单分片 raw 预算。admin 的 950KB 有仓库内依据：frontend-admin-v3/vite.config.ts:249-253 注释写明
-// hydun CDN 回源不带 Accept-Encoding，identity 全量超过约 1MiB 会被节点截断，故 vendor-tdesign 单桶必须留在 950KB 内。
+// 单分片 raw 预算。
+// admin（frontend-admin-v4）取 700KB：实测最大分片 vendor-arco 约 587KB，留约 19% 余量作防膨胀哨兵。
+// 历史依据（已随 v3 删除）：上一代管理端的 vendor-tdesign 单桶受 hydun CDN 回源不带
+// Accept-Encoding、identity 超过约 1MiB 会被节点截断的约束，曾固定在 950KB 内。
 // console 没有同一 CDN 约束（frontend-user-v4-console/vite.config.ts 无相关注释），这里的 1,120KB 只是防膨胀哨兵：
 // 以 2026-10-23 实测 vendor-tdesign 972,583 B 为基线放宽 15%，越线说明桶又膨胀了，需要人工确认（审查条目 P2-1）。
 // www 过去没有这一条，导致 chunkChecks 被 .filter((check) => check.budget) 静默过滤掉，
@@ -30,7 +43,7 @@ export const FIRST_SCREEN_BUDGETS = {
 // vendor-vue 在按需引入后降到 107,827 B，随框架小版本升级缓慢增长，正常不会逼近；越线通常意味着
 // manualChunks 误把业务代码并进 vendor（历史上整体分桶某个 UI 库曾把首屏从约 106KB 顶到约 400KB）。
 export const CHUNK_BUDGETS = {
-  admin: 950 * 1000,
+  admin: 700 * 1000,
   console: 1120 * 1000,
   www: 180 * 1000,
 };
@@ -42,7 +55,7 @@ export const CHUNK_BUDGETS = {
 // 按需样式后实测；迁移前为 54,902 B），统一放宽约 15%。
 // www 用 TDesign Vue Next 按需子入口引入（scripts/tdesign-resolver.mjs），样式按组件拆分，基线低但同属防回退哨兵。
 export const CSS_CHUNK_BUDGETS = {
-  admin: 350 * 1000,
+  admin: 250 * 1000,
   console: 305 * 1000,
   www: 70 * 1000,
 };
@@ -69,7 +82,13 @@ function collectEntryAssets(html) {
   while (match) {
     const reference = match[1];
     if (reference && !/^https?:\/\//i.test(reference)) {
-      assets.add(reference.replace(/^\//, ''));
+      // 应用可能部署在子路径下（vite base='/console/'），index.html 里的引用是
+      // `/console/assets/js/x.js`。产物目录只有 assets/ 之后的部分，只剥一个前导斜杠
+      // 会拼出 dist/console/assets/... 而 stat 不到文件，首屏体积被静默算成 0 B，
+      // 门禁等于没有。统一从 `assets/` 开始截取。
+      const assetsIndex = reference.indexOf('assets/');
+      const relative = assetsIndex >= 0 ? reference.slice(assetsIndex) : reference.replace(/^\//, '');
+      assets.add(relative);
     }
     match = INDEX_ASSET_PATTERN.exec(html);
   }

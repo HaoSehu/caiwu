@@ -8,7 +8,7 @@ assignees: ""
 
 ## 环境信息
 
-- 影响端：`backend` / `frontend-admin-v3` / `frontend-user-v3-www` / `frontend-user-v4-console` / `app_flutter` / `shared` / 其他
+- 影响端：`backend` / `frontend-admin-v4` / `frontend-user-v3-www` / `frontend-user-v4-console` / `app_flutter` / `shared` / 其他
 - 运行环境：操作系统 / 浏览器及版本 / PHP 版本 / Node 版本 / Flutter 版本
 - 部署/运行方式：本地开发 / 测试环境 / 生产环境
 
