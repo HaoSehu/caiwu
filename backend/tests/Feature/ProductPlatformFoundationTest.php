@@ -375,4 +375,38 @@ class ProductPlatformFoundationTest extends TestCase
 
         $this->assertNull(app(ProvisionPlanBuilder::class)->fromOrder($order));
     }
+
+    /**
+     * 中风险同样禁止自审。原实现只对 high 抛错，medium 走进同一个 if 却什么都不做，
+     * 等于把「模板/配置类改动」的自审悄悄放行。
+     */
+    public function test_medium_risk_release_cannot_be_self_approved(): void
+    {
+        $product = $this->productWithType('cloud_server');
+        $service = app(ProductReleaseService::class);
+
+        $service->snapshotFromProduct($product, 1, 'tester');
+        $previous = ProductRelease::query()
+            ->where('product_id', (int) $product->id)
+            ->orderByDesc('version')
+            ->firstOrFail();
+
+        // 只改 mediumRiskKeys 里的键，价格等高风险字段保持与上一版一致
+        $manifest = (array) $previous->manifest_json;
+        $manifest['console_template_key'] = (string) ($manifest['console_template_key'] ?? 'compute').'_alt';
+
+        $draft = ProductRelease::query()->create([
+            'product_id' => (int) $product->id,
+            'version' => ((int) $previous->version) + 1,
+            'manifest_json' => $manifest,
+            'checksum' => hash('sha256', 'medium-risk'),
+            'status' => ProductRelease::STATUS_DRAFT,
+        ]);
+
+        $approval = $service->submitForReview($draft, 2, 'submitter');
+        $this->assertSame('medium', $approval->risk_level);
+
+        $this->expectException(BusinessException::class);
+        $service->approve($approval->fresh(), 2, 'submitter', 'self approve');
+    }
 }

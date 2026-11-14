@@ -151,9 +151,14 @@ class ProductReleaseService
                 new BusinessException('发布内容在提交后已变更，请重新提交审核')
             );
 
-            // 禁止自审：高/中风险要求审批人与提交人不同
+            // 禁止自审：中/高风险都要求审批人与提交人不同。
+            // 原实现只对 high 抛错，medium 走了同一个 if 却什么都不做——等于放行自审。
             if (in_array($approval->risk_level, ['medium', 'high'], true) && $actorId > 0 && $actorId === (int) $approval->requested_by) {
-                throw_if($approval->risk_level === 'high', new BusinessException('高风险发布不允许提交人自审'));
+                throw new BusinessException(
+                    $approval->risk_level === 'high'
+                        ? '高风险发布不允许提交人自审'
+                        : '中风险发布不允许提交人自审，请由他人审批'
+                );
             }
 
             $approval->forceFill([
