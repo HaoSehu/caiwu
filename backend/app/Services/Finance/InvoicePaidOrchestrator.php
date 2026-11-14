@@ -38,6 +38,15 @@ use Illuminate\Support\Facades\Log;
  */
 class InvoicePaidOrchestrator
 {
+    /** 主机升降级账单 kind（与 ServiceUpgradeService::ORDER_KIND 一致） */
+    public const UPGRADE_KIND_HOST = 'host_upgrade';
+
+    /** 流量包账单 kind（与 ServiceTrafficPackageService::TRAFFIC_ORDER_KIND 一致） */
+    public const UPGRADE_KIND_TRAFFIC_PACKAGE = 'traffic_package';
+
+    /** 短信资源包账单 kind（与 SmsPackageGrantService::KIND 一致） */
+    public const UPGRADE_KIND_SMS_PACKAGE = 'sms_package';
+
     public function __construct(
         private PaidOrderBusinessFlowDispatcher $paidOrderBusinessFlowDispatcher,
         private ProvisionService $provisionService,
@@ -149,35 +158,7 @@ class InvoicePaidOrchestrator
             }
 
             if ($invoiceType === 'upgrade') {
-                $upgradeKind = (string) data_get($invoice->config_pricing_snapshot ?? [], 'meta.kind', '');
-                if ($upgradeKind === 'host_upgrade') {
-                    $order = app(ServiceUpgradeService::class)
-                        ->ensureHostUpgradeOrderForInvoice($invoice);
-
-                    if (! $order instanceof Order) {
-                        Log::error('[支付后自动开通] 主机升降级账单缺少可恢复的履约订单', [
-                            'invoice_id' => (int) $invoice->id,
-                            'invoice_no' => (string) ($invoice->invoice_no ?? ''),
-                            'trace_id' => (string) ($invoice->trace_id ?? ''),
-                        ]);
-
-                        return false;
-                    }
-
-                    // 已付旧账单可能早于 Order 投影；补齐后交给同一订单队列，
-                    // 由成功路径清除 fulfillment_pending，避免在回调里同步调用上游。
-                    $this->paidOrderBusinessFlowDispatcher->dispatchPaidInvoice(
-                        $invoice->fresh(['order.product']) ?? $invoice,
-                        (string) ($invoice->trace_id ?? '')
-                    );
-
-                    return false;
-                }
-
-                app(ServiceTrafficPackageService::class)
-                    ->processPaidTrafficPackageInvoice($invoice);
-
-                return true;
+                return $this->provisionInvoiceOnlyUpgrade($invoice);
             }
 
             $this->provisionService->processPaidInvoice($invoice);
@@ -439,22 +420,7 @@ class InvoicePaidOrchestrator
             }
 
             if ($order->type === 'upgrade') {
-                $upgradeKind = (string) data_get($order->config_pricing_snapshot ?? [], 'meta.kind', '');
-
-                if ($upgradeKind === 'host_upgrade') {
-                    $upgradeService = app(ServiceUpgradeService::class);
-                    $service = $upgradeService->processPaidUpgradeOrder($order);
-
-                    if (! $service || ! $upgradeService->isUpgradeOrderFulfilled($order, $service)) {
-                        return false;
-                    }
-                } else {
-                    app(ServiceTrafficPackageService::class)
-                        ->processPaidTrafficPackageOrder($order);
-                }
-                $this->notifyOrderPaid($invoice, 'upgrade');
-
-                return true;
+                return $this->provisionOrderUpgrade($invoice, $order);
             }
 
             $service = $this->provisionService->processPaidOrder($order);
@@ -480,6 +446,129 @@ class InvoicePaidOrchestrator
 
             throw $exception;
         }
+    }
+
+    /**
+     * Order 路径的 upgrade 履约分派。
+     *
+     * 分派键是 `config_pricing_snapshot.meta.kind`（不是 order.type）：
+     * 所有加购类业务共用 `upgrade` 这一 type，差异全在 kind。
+     *
+     * **未注册的 kind 必须抛错**，不能回落到任何既有分支——历史实现是
+     * 「host_upgrade 之外一律当流量包」，新增业务（如短信资源包）会被静默
+     * 按流量包履约，支付成功但标的物永不发放。抛错后由队列 / provision:retry-failed
+     * 重试，也会在日志里留下可定位的记录。
+     */
+    private function provisionOrderUpgrade(Invoice $invoice, Order $order): bool
+    {
+        $kind = $this->upgradeKindOf($order->config_pricing_snapshot);
+
+        if ($kind === self::UPGRADE_KIND_HOST) {
+            $upgradeService = app(ServiceUpgradeService::class);
+            $service = $upgradeService->processPaidUpgradeOrder($order);
+
+            if (! $service || ! $upgradeService->isUpgradeOrderFulfilled($order, $service)) {
+                return false;
+            }
+
+            $this->notifyOrderPaid($invoice, 'upgrade');
+
+            return true;
+        }
+
+        if ($kind === self::UPGRADE_KIND_TRAFFIC_PACKAGE) {
+            app(ServiceTrafficPackageService::class)
+                ->processPaidTrafficPackageOrder($order);
+
+            $this->notifyOrderPaid($invoice, 'upgrade');
+
+            return true;
+        }
+
+        if ($kind === self::UPGRADE_KIND_SMS_PACKAGE) {
+            $pack = app(\App\Services\Sms\SmsPackageGrantService::class)->grantForPaidInvoice($invoice);
+
+            // 货架项缺失时 grantForPaidInvoice 返回 null：这不是「已履约」，
+            // 必须返回 false 让补偿扫描（sms:grant-packages）与人工介入，
+            // 否则账单会被当成完成而资源包永远不到账。
+            if ($pack === null) {
+                return false;
+            }
+
+            $this->notifyOrderPaid($invoice, 'upgrade');
+
+            return true;
+        }
+
+        throw new BusinessException(
+            '未注册的升级履约类型：'.($kind !== '' ? $kind : '(空)'),
+            42200,
+            422,
+        );
+    }
+
+    /**
+     * Invoice-only 路径（无订单）的 upgrade 履约分派。
+     *
+     * 与 Order 路径共享同一份 kind 契约，但返回语义按既有约定：host_upgrade
+     * 需要先补投影订单再交给订单队列，所以永远返回 false（由履约队列收口）。
+     */
+    private function provisionInvoiceOnlyUpgrade(Invoice $invoice): bool
+    {
+        $kind = $this->upgradeKindOf($invoice->config_pricing_snapshot);
+
+        if ($kind === self::UPGRADE_KIND_HOST) {
+            $order = app(ServiceUpgradeService::class)
+                ->ensureHostUpgradeOrderForInvoice($invoice);
+
+            if (! $order instanceof Order) {
+                Log::error('[支付后自动开通] 主机升降级账单缺少可恢复的履约订单', [
+                    'invoice_id' => (int) $invoice->id,
+                    'invoice_no' => (string) ($invoice->invoice_no ?? ''),
+                    'trace_id' => (string) ($invoice->trace_id ?? ''),
+                ]);
+
+                return false;
+            }
+
+            // 已付旧账单可能早于 Order 投影；补齐后交给同一订单队列，
+            // 由成功路径清除 fulfillment_pending，避免在回调里同步调用上游。
+            $this->paidOrderBusinessFlowDispatcher->dispatchPaidInvoice(
+                $invoice->fresh(['order.product']) ?? $invoice,
+                (string) ($invoice->trace_id ?? '')
+            );
+
+            return false;
+        }
+
+        if ($kind === self::UPGRADE_KIND_TRAFFIC_PACKAGE) {
+            app(ServiceTrafficPackageService::class)
+                ->processPaidTrafficPackageInvoice($invoice);
+
+            return true;
+        }
+
+        if ($kind === self::UPGRADE_KIND_SMS_PACKAGE) {
+            // 无订单的短信资源包账单是最常见的形态：购买链路直接建账单。
+            return app(\App\Services\Sms\SmsPackageGrantService::class)
+                ->grantForPaidInvoice($invoice) !== null;
+        }
+
+        throw new BusinessException(
+            '未注册的升级履约类型：'.($kind !== '' ? $kind : '(空)'),
+            42200,
+            422,
+        );
+    }
+
+    /**
+     * 读取履约分派键。空 kind 显式返回空串，由调用方决定是抛错而不是猜默认值。
+     *
+     * @param  array<string, mixed>|null  $snapshot
+     */
+    private function upgradeKindOf(?array $snapshot): string
+    {
+        return trim((string) data_get($snapshot ?? [], 'meta.kind', ''));
     }
 
     private function shouldTrackFulfillment(Invoice $invoice, string $invoiceType): bool
