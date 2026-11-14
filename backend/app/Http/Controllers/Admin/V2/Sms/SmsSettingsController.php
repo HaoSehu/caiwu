@@ -16,6 +16,7 @@ use App\Models\SmsPackageSku;
 use App\Models\SmsPricingRule;
 use App\Models\SmsResourcePack;
 use App\Services\Sms\SmsAnomalyService;
+use App\Services\Sms\SmsTemplateService;
 use App\Services\System\OperationLogService;
 use App\Services\System\SettingService;
 use Illuminate\Http\JsonResponse;
@@ -36,6 +37,7 @@ class SmsSettingsController extends Controller
     public function __construct(
         private readonly SettingService $settings,
         private readonly OperationLogService $operationLogs,
+        private readonly SmsTemplateService $templates,
     ) {}
 
     /**
@@ -114,6 +116,42 @@ class SmsSettingsController extends Controller
         );
 
         return $this->smartCheck();
+    }
+
+    /**
+     * 读取「用户模板提交」开关。
+     *
+     * 关着时租户端不能新建/提审模板（已有模板的发送不受影响）；
+     * 单个租户可在短信账户页用 allow_template_submit 覆盖。
+     */
+    public function templateSubmit(): JsonResponse
+    {
+        return $this->success([
+            'enabled' => $this->templates->platformSubmitEnabled(),
+            'description' => '关闭后租户无法新建或提交模板，只能在平台提供的免审核模板中选择；已通过的模板仍可继续发送。',
+            'overridable' => true,
+        ]);
+    }
+
+    public function updateTemplateSubmit(Request $request): JsonResponse
+    {
+        $enabled = (bool) $request->boolean('enabled');
+
+        $this->settings->saveGroupSettings(SmsTemplateService::SETTING_GROUP, [
+            SmsTemplateService::SETTING_CLIENT_SUBMIT => $enabled ? '1' : '0',
+        ]);
+
+        $this->operationLogs->write(
+            userId: (int) $request->user()->id,
+            userType: 'admin',
+            action: 'sms.settings.template_submit.update',
+            module: 'sms_settings',
+            targetId: null,
+            detail: ['enabled' => $enabled],
+            ipAddress: (string) $request->ip(),
+        );
+
+        return $this->templateSubmit();
     }
 
     /**

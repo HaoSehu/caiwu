@@ -26,6 +26,7 @@ use Illuminate\Support\Carbon;
  * @property string $billing_status
  * @property int|null $pricing_rule_id
  * @property bool $allow_channel_choice
+ * @property bool|null $allow_template_submit
  * @property Carbon|null $observation_until
  * @property string $notify_email
  * @property int $anti_abuse_interval_seconds
@@ -55,6 +56,7 @@ class SmsAccount extends Model
         'billing_status',
         'pricing_rule_id',
         'allow_channel_choice',
+        'allow_template_submit',
         'observation_until',
         'notify_email',
         'anti_abuse_interval_seconds',
@@ -73,6 +75,7 @@ class SmsAccount extends Model
             'payg_enabled' => 'boolean',
             'pricing_rule_id' => 'integer',
             'allow_channel_choice' => 'boolean',
+            'allow_template_submit' => 'boolean',
             'observation_until' => 'datetime',
             'anti_abuse_interval_seconds' => 'integer',
             'anti_abuse_phone_hour_limit' => 'integer',

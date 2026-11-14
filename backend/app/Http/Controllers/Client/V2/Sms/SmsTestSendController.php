@@ -11,6 +11,7 @@ use App\Models\SmsAccount;
 use App\Models\SmsMessage;
 use App\Models\SmsMessageRecipient;
 use App\Models\SmsSignature;
+use App\Models\SmsTemplate;
 use App\Models\User;
 use App\Services\Finance\Core\FinanceAccountService;
 use App\Services\Sms\SmsChannelService;
@@ -53,7 +54,31 @@ class SmsTestSendController extends Controller
 
         $summary = $this->packages->summaryForUser((int) $user->id);
 
+        // 可用模板：本租户已通过 + 平台免审核模板（都要求 isSendable）
+        $templates = SmsTemplate::query()
+            ->where(static function ($builder) use ($user): void {
+                $builder->where(static fn ($query) => $query
+                    ->where('user_id', (int) $user->id)
+                    ->where('is_platform', false))
+                    ->orWhere('is_platform', true);
+            })
+            ->where('status', SmsTemplate::STATUS_APPROVED)
+            ->orderBy('is_platform')
+            ->orderBy('id')
+            ->get()
+            ->filter(static fn (SmsTemplate $template): bool => $template->isSendable())
+            ->values();
+
         return $this->success([
+            'templates' => $templates->map(static fn (SmsTemplate $template): array => [
+                'id' => (int) $template->id,
+                'name' => (string) $template->name,
+                'scene' => (string) $template->scene,
+                'scene_label' => SmsTemplate::sceneLabel((string) $template->scene),
+                'content' => (string) $template->content,
+                'variables' => is_array($template->variables_json) ? array_values($template->variables_json) : [],
+                'is_platform' => (bool) $template->is_platform,
+            ])->all(),
             'signatures' => $signatures->map(static fn (SmsSignature $signature): array => [
                 'id' => (int) $signature->id,
                 'name' => (string) $signature->name,

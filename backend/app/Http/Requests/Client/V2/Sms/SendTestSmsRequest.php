@@ -26,6 +26,7 @@ class SendTestSmsRequest extends ClientFormRequest
             'phones' => ['required', 'array', 'min:1', 'max:'.SmsSendService::CONSOLE_TEST_MAX_PHONES],
             'phones.*' => ['required', 'string', 'max:32'],
             'content' => ['nullable', 'string', 'max:2000'],
+            'template_id' => ['nullable', 'integer', 'min:1'],
             'template_code' => ['nullable', 'string', 'max:32'],
             'variables' => ['nullable', 'array'],
             'signature_id' => ['nullable', 'integer', 'min:1'],
@@ -42,8 +43,9 @@ class SendTestSmsRequest extends ClientFormRequest
         $validator->after(function ($validator): void {
             $content = trim((string) $this->input('content', ''));
             $templateCode = trim((string) $this->input('template_code', ''));
+            $templateId = (int) $this->input('template_id', 0);
 
-            if ($content === '' && $templateCode === '') {
+            if ($content === '' && $templateCode === '' && $templateId <= 0) {
                 $validator->errors()->add('content', '请填写短信正文或选择模板');
             }
         });
@@ -59,6 +61,7 @@ class SendTestSmsRequest extends ClientFormRequest
         return [
             'phones' => (array) $validated['phones'],
             'content' => (string) ($validated['content'] ?? ''),
+            'template_id' => isset($validated['template_id']) ? (int) $validated['template_id'] : null,
             'template_code' => (string) ($validated['template_code'] ?? ''),
             'variables' => (array) ($validated['variables'] ?? []),
             'signature_id' => isset($validated['signature_id']) ? (int) $validated['signature_id'] : null,

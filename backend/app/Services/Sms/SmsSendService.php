@@ -12,6 +12,7 @@ use App\Models\SmsMessage;
 use App\Models\SmsMessageRecipient;
 use App\Models\SmsPaygCharge;
 use App\Models\SmsSignature;
+use App\Models\SmsTemplate;
 use App\Models\User;
 use App\Services\Finance\Core\FinanceAccountService;
 use App\Services\Sms\Contracts\SmsUpstreamSender;
@@ -43,6 +44,7 @@ class SmsSendService
 
     public function __construct(
         private readonly SmsSignatureService $signatures,
+        private readonly SmsTemplateService $templates,
         private readonly SmsGuardService $guard,
         private readonly SmsPackageService $packages,
         private readonly SmsUpstreamResolver $upstreams,
@@ -66,7 +68,23 @@ class SmsSendService
         $this->assertIdempotencyKey($idempotencyKey);
 
         $content = trim((string) ($payload['content'] ?? ''));
+        $templateId = (int) ($payload['template_id'] ?? 0);
         $templateCode = trim((string) ($payload['template_code'] ?? ''));
+        $variables = (array) ($payload['variables'] ?? []);
+
+        // 模板 ID 指向本平台模板（租户模板 / 平台免审核模板）。指定后正文一律以模板为准，
+        // 不采信请求里的 content，否则「选了模板却发了另一段正文」会让审核过的模板形同虚设。
+        $template = null;
+        if ($templateId > 0) {
+            $template = $this->templates->findForSend($user, $templateId);
+
+            if (! $template instanceof SmsTemplate) {
+                throw new BusinessException('模板不存在或不属于当前账号', 42200, 422);
+            }
+
+            $content = $this->renderTemplateContent($template, $variables);
+        }
+
         if ($content === '' && $templateCode === '') {
             throw new BusinessException('请填写短信正文或选择模板', 42200, 422);
         }
@@ -74,6 +92,7 @@ class SmsSendService
         $requestHash = SmsMessage::hashRequest([
             'phones' => $phones,
             'content' => $content,
+            'template_id' => $templateId,
             'template_code' => $templateCode,
             'variables' => (array) ($payload['variables'] ?? []),
             'signature_id' => $payload['signature_id'] ?? null,
@@ -140,6 +159,7 @@ class SmsSendService
             $phones,
             $renderedContent,
             $templateCode,
+            $template,
             $signature,
             $channel,
             $payload
@@ -154,11 +174,13 @@ class SmsSendService
                 'signature_name_snapshot' => (string) $signature->name,
                 'channel_id' => (int) $channel->id,
                 'channel_name_snapshot' => (string) $channel->name,
+                'template_id' => $template?->id,
                 'template_code' => $templateCode,
                 'content_rendered' => $renderedContent,
                 'request_snapshot_json' => [
                     'phones_masked' => array_map(static fn (string $p): string => PhoneMasker::mask($p), $phones),
                     'content' => $renderedContent,
+                    'template_id' => $template?->id,
                     'template_code' => $templateCode,
                     'variables' => (array) ($payload['variables'] ?? []),
                     'signature' => (string) $signature->name,
@@ -170,6 +192,11 @@ class SmsSendService
                 'ip_address' => (string) ($payload['ip_address'] ?? ''),
             ]);
         });
+
+        if ($template instanceof SmsTemplate) {
+            // 使用次数按「提交条数」累加（含被防刷拦下的号），仅用于展示与运营判断热度
+            $this->templates->markUsed($template, count($phones));
+        }
 
         return $this->deliverAndSettle($user, $account, $batch, $phones, $renderedContent, $signature, $channel, $sender, $estimatedCharge);
     }
@@ -621,5 +648,25 @@ class SmsSendService
 
         // 先替换长占位符（${x} / {{x}}），再替换单括号，避免 {{x}} 被 {x} 规则截断
         return strtr($content, $replacements);
+    }
+
+    /**
+     * 用模板正文渲染发送内容。
+     *
+     * 与正文直发的区别：模板的变量是**契约**，缺变量直接失败——
+     * 缺变量发出去等于给客户发一条带 `${code}` 的短信，比不发更糟。
+     *
+     * @param  array<string, mixed>  $variables
+     */
+    private function renderTemplateContent(SmsTemplate $template, array $variables): string
+    {
+        $required = is_array($template->variables_json) ? $template->variables_json : [];
+        $missing = array_diff($required, array_map('strval', array_keys($variables)));
+
+        if ($missing !== []) {
+            throw new BusinessException('模板缺少变量：'.implode('、', $missing), 42200, 422);
+        }
+
+        return $this->renderContent((string) $template->content, $variables);
     }
 }

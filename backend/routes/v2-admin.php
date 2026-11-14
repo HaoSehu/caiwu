@@ -39,6 +39,7 @@ use App\Http\Controllers\Admin\V2\Sms\SmsChannelController;
 use App\Http\Controllers\Admin\V2\Sms\SmsMonitorController;
 use App\Http\Controllers\Admin\V2\Sms\SmsSettingsController;
 use App\Http\Controllers\Admin\V2\Sms\SmsSignatureController;
+use App\Http\Controllers\Admin\V2\Sms\SmsTemplateController;
 use App\Http\Controllers\Admin\V2\StaffController;
 use App\Http\Controllers\Admin\V2\SupplierController;
 use App\Http\Controllers\Admin\V2\TicketController;
@@ -613,6 +614,29 @@ Route::middleware(['auth:sanctum', 'ensure.admin'])->group(function (): void {
             ->middleware('throttle:60,1,admin-sms-signature-review');
     });
 
+    Route::middleware(['permission:'.AdminPermissions::SMS_TEMPLATE_REVIEW])->group(function (): void {
+        Route::get('/sms/templates', [SmsTemplateController::class, 'index']);
+        Route::get('/sms/templates/summary', [SmsTemplateController::class, 'summary']);
+        Route::post('/sms/templates/upstream-syncs', [SmsTemplateController::class, 'syncAll'])
+            ->middleware('throttle:12,1,admin-sms-template-sync');
+        Route::post('/sms/templates/{id}/upstream-syncs', [SmsTemplateController::class, 'syncUpstream'])
+            ->middleware('throttle:30,1,admin-sms-template-sync');
+        Route::get('/sms/templates/{id}', [SmsTemplateController::class, 'show']);
+        Route::post('/sms/templates/{id}/approvals', [SmsTemplateController::class, 'approve'])
+            ->middleware('throttle:60,1,admin-sms-template-review');
+        Route::post('/sms/templates/{id}/rejections', [SmsTemplateController::class, 'reject'])
+            ->middleware('throttle:60,1,admin-sms-template-review');
+        Route::post('/sms/templates/{id}/offlinings', [SmsTemplateController::class, 'offline'])
+            ->middleware('throttle:60,1,admin-sms-template-review');
+    });
+
+    // 平台免审核模板：创建即 approved，不经过运营商与平台审核
+    Route::middleware(['permission:'.AdminPermissions::SMS_TEMPLATE_MANAGE])->group(function (): void {
+        Route::post('/sms/templates/platform', [SmsTemplateController::class, 'platformStore']);
+        Route::put('/sms/templates/platform/{id}', [SmsTemplateController::class, 'platformUpdate']);
+        Route::delete('/sms/templates/platform/{id}', [SmsTemplateController::class, 'platformDestroy']);
+    });
+
     Route::middleware(['permission:'.AdminPermissions::SMS_MONITOR_VIEW])->group(function (): void {
         Route::get('/sms/monitor/overview', [SmsMonitorController::class, 'overview']);
         Route::get('/sms/monitor/trends', [SmsMonitorController::class, 'trends']);
@@ -636,6 +660,8 @@ Route::middleware(['auth:sanctum', 'ensure.admin'])->group(function (): void {
     Route::middleware(['permission:'.AdminPermissions::SMS_SETTINGS_MANAGE])->group(function (): void {
         Route::get('/sms/settings/smart-check', [SmsSettingsController::class, 'smartCheck']);
         Route::put('/sms/settings/smart-check', [SmsSettingsController::class, 'updateSmartCheck']);
+        Route::get('/sms/settings/template-submit', [SmsSettingsController::class, 'templateSubmit']);
+        Route::put('/sms/settings/template-submit', [SmsSettingsController::class, 'updateTemplateSubmit']);
         Route::get('/sms/settings/smart-check/events', [SmsSettingsController::class, 'anomalyEvents']);
         Route::get('/sms/pricing', [SmsSettingsController::class, 'pricing']);
         Route::put('/sms/pricing', [SmsSettingsController::class, 'updatePricing']);

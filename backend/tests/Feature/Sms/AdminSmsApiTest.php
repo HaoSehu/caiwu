@@ -198,6 +198,23 @@ class AdminSmsApiTest extends TestCase
         ])->assertStatus(409)->assertJsonPath('code', 40900);
     }
 
+    public function test_signature_carrier_review_label_follows_provider(): void
+    {
+        // 「运营商审核」口径：MC 云（售卖）代报备，不涉及运营商审核；
+        // 其它上游（直连运营商/自建通道）才走完整状态机。
+        $this->assertFalse(SmsSignature::providerNeedsCarrierReview('mcloud'));
+        $this->assertSame('无需运营商审核', SmsSignature::providerReviewLabel('mcloud', 'pending'));
+        $this->assertSame('无需运营商审核', SmsSignature::providerReviewLabel('mcloud', 'approved'));
+
+        $this->assertTrue(SmsSignature::providerNeedsCarrierReview('stay33'));
+        $this->assertSame('运营商审核中', SmsSignature::providerReviewLabel('stay33', 'pending'));
+        $this->assertSame('运营商审核通过', SmsSignature::providerReviewLabel('stay33', 'approved'));
+        $this->assertSame('运营商驳回', SmsSignature::providerReviewLabel('stay33', 'rejected'));
+        $this->assertSame('运营商已删除', SmsSignature::providerStatusLabel('deleted'));
+        $this->assertSame('提交运营商失败', SmsSignature::providerStatusLabel('failed'));
+        $this->assertSame('未提交运营商', SmsSignature::providerStatusLabel(''));
+    }
+
     public function test_signature_reject_requires_reason(): void
     {
         $admin = $this->makeAdmin();

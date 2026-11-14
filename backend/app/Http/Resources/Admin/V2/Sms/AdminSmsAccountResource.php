@@ -53,6 +53,10 @@ class AdminSmsAccountResource extends JsonResource
             'blocked_24h' => (int) ($this->metrics['blocked_24h'] ?? 0),
             'smart_check_enabled' => (bool) $account->smart_check_enabled,
             'anti_abuse_enabled' => (bool) $account->anti_abuse_enabled,
+            // null = 跟随平台「允许租户提交模板」开关
+            'allow_template_submit' => $account->allow_template_submit === null
+                ? null
+                : (bool) $account->allow_template_submit,
             'last_sent_at' => $this->metrics['last_sent_at'] ?? null,
             'created_at' => $account->created_at?->format('Y-m-d H:i:s'),
         ];

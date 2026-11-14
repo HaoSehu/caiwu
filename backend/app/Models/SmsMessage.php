@@ -31,6 +31,7 @@ use Illuminate\Support\Str;
  * @property int|null $channel_id
  * @property string $channel_name_snapshot
  * @property string $provider_message_id
+ * @property int|null $template_id
  * @property string $template_code
  * @property string $content_rendered
  * @property array<string, mixed>|null $request_snapshot_json
@@ -91,6 +92,7 @@ class SmsMessage extends Model
         'channel_id',
         'channel_name_snapshot',
         'provider_message_id',
+        'template_id',
         'template_code',
         'content_rendered',
         'request_snapshot_json',

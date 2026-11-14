@@ -21,6 +21,8 @@ class UpdateSmsAccountRequest extends AdminFormRequest
             'billing_status' => ['sometimes', 'string', 'in:ok,insufficient'],
             'pricing_rule_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'allow_channel_choice' => ['sometimes', 'boolean'],
+            // null = 跟随平台开关（sms_template.client_submit_enabled）；true/false = 该租户强制开/关
+            'allow_template_submit' => ['sometimes', 'nullable', 'boolean'],
             'per_page' => ['prohibited'],
             'pageSize' => ['prohibited'],
         ];

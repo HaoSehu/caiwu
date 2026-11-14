@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Support\SmsProviderReview;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -158,20 +159,11 @@ class SmsSignature extends Model
     /**
      * 运营商审核状态文案（空串表示尚未提交运营商）。
      *
-     * 口径统一叫「运营商审核」而不是「上游审核」：对租户而言只有两个审核方——
-     * 平台（我们自己）与运营商（含代报备的上游），拆成三四个名字只会让人来问客服。
+     * 文案只有一份：`SmsProviderReview`。签名/模板共用，避免两张列表对同一上游给出不同结论。
      */
     public static function providerStatusLabel(string $status): string
     {
-        return [
-            '' => '未提交运营商',
-            self::PROVIDER_STATUS_NOT_REQUIRED => '无需运营商审核',
-            self::PROVIDER_STATUS_PENDING => '运营商审核中',
-            self::PROVIDER_STATUS_APPROVED => '运营商审核通过',
-            self::PROVIDER_STATUS_REJECTED => '运营商驳回',
-            self::PROVIDER_STATUS_DELETED => '运营商已删除',
-            self::PROVIDER_STATUS_FAILED => '提交运营商失败',
-        ][$status] ?? $status;
+        return SmsProviderReview::statusLabel($status);
     }
 
     /**
@@ -183,13 +175,7 @@ class SmsSignature extends Model
      */
     public static function providerNeedsCarrierReview(string $providerKey): bool
     {
-        $key = trim($providerKey) !== ''
-            ? trim($providerKey)
-            : trim((string) config('sms.signature.provider', 'mcloud'));
-
-        $exempt = (array) config('sms.signature.no_carrier_review_providers', ['mcloud']);
-
-        return ! in_array($key, array_map('strval', $exempt), true);
+        return SmsProviderReview::needsCarrierReview($providerKey);
     }
 
     /**
@@ -197,9 +183,7 @@ class SmsSignature extends Model
      */
     public static function providerReviewLabel(string $providerKey, string $status): string
     {
-        return self::providerNeedsCarrierReview($providerKey)
-            ? self::providerStatusLabel($status)
-            : '无需运营商审核';
+        return SmsProviderReview::reviewLabel($providerKey, $status);
     }
 
     /**

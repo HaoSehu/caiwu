@@ -152,6 +152,7 @@ class SmsAccountController extends Controller
             'billing_status',
             'pricing_rule_id',
             'allow_channel_choice',
+            'allow_template_submit',
         ]));
 
         if ($updates !== []) {

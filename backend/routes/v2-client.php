@@ -22,6 +22,7 @@ use App\Http\Controllers\Client\V2\Sms\SmsMessageController;
 use App\Http\Controllers\Client\V2\Sms\SmsPackageController;
 use App\Http\Controllers\Client\V2\Sms\SmsSettingController;
 use App\Http\Controllers\Client\V2\Sms\SmsSignatureController;
+use App\Http\Controllers\Client\V2\Sms\SmsTemplateController;
 use App\Http\Controllers\Client\V2\Sms\SmsTestSendController;
 use App\Http\Controllers\Client\V2\TicketWorkflowController;
 use App\Http\Controllers\Client\V2\VerificationController;
@@ -117,6 +118,20 @@ Route::middleware(['auth:sanctum', 'ensure.client'])->group(function (): void {
         Route::post('/signatures/{id}/upstream-syncs', [SmsSignatureController::class, 'syncUpstream'])
             ->middleware('throttle:12,1,client-sms-signature-sync');
         Route::post('/signatures/{id}/offlinings', [SmsSignatureController::class, 'offline']);
+
+        // 3' 模板管理（状态机与提交开关与签名同构）
+        Route::get('/templates', [SmsTemplateController::class, 'index']);
+        Route::get('/templates/platform', [SmsTemplateController::class, 'platform']);
+        Route::post('/templates', [SmsTemplateController::class, 'store'])
+            ->middleware('throttle:6,1,client-sms-template-write');
+        Route::get('/templates/{id}', [SmsTemplateController::class, 'show']);
+        Route::patch('/templates/{id}', [SmsTemplateController::class, 'update'])
+            ->middleware('throttle:6,1,client-sms-template-write');
+        Route::delete('/templates/{id}', [SmsTemplateController::class, 'destroy']);
+        Route::post('/templates/{id}/submissions', [SmsTemplateController::class, 'submit'])
+            ->middleware('throttle:6,1,client-sms-template-write');
+        Route::post('/templates/{id}/upstream-syncs', [SmsTemplateController::class, 'syncUpstream'])
+            ->middleware('throttle:12,1,client-sms-template-sync');
 
         // 4 发送记录
         Route::get('/messages', [SmsMessageController::class, 'index']);

@@ -108,7 +108,7 @@ class PermissionCatalogService
             AdminPermissions::SCHEDULE_VIEW, AdminPermissions::SCHEDULE_TRIGGER, AdminPermissions::SCHEDULE_RETRY, AdminPermissions::SCHEDULE_QUEUE_MANAGE => 'system_schedule',
             AdminPermissions::SITE_VIEW, AdminPermissions::SITE_MANAGE => 'site_ops',
             AdminPermissions::LOG_LIST, AdminPermissions::LOG_MANAGE => 'system_audit',
-            AdminPermissions::SMS_ACCOUNT_LIST, AdminPermissions::SMS_ACCOUNT_MANAGE, AdminPermissions::SMS_PACKAGE_ADJUST, AdminPermissions::SMS_SIGNATURE_REVIEW, AdminPermissions::SMS_MONITOR_VIEW, AdminPermissions::SMS_CHANNEL_MANAGE, AdminPermissions::SMS_SETTINGS_MANAGE => 'sms_ops',
+            AdminPermissions::SMS_ACCOUNT_LIST, AdminPermissions::SMS_ACCOUNT_MANAGE, AdminPermissions::SMS_PACKAGE_ADJUST, AdminPermissions::SMS_SIGNATURE_REVIEW, AdminPermissions::SMS_TEMPLATE_REVIEW, AdminPermissions::SMS_TEMPLATE_MANAGE, AdminPermissions::SMS_MONITOR_VIEW, AdminPermissions::SMS_CHANNEL_MANAGE, AdminPermissions::SMS_SETTINGS_MANAGE => 'sms_ops',
             default => $this->detectModule($permission),
         };
     }
@@ -244,8 +244,9 @@ class PermissionCatalogService
             AdminPermissions::SMS_PACKAGE_ADJUST => 'high',
             AdminPermissions::SCHEDULE_RETRY => 'high',
             AdminPermissions::SCHEDULE_QUEUE_MANAGE => 'high',
-            // 签名审核要人工判断可用性，风险高于普通只读但低于资金写入
+            // 签名/模板审核要人工判断可用性，风险高于普通只读但低于资金写入
             AdminPermissions::SMS_SIGNATURE_REVIEW => 'medium',
+            AdminPermissions::SMS_TEMPLATE_REVIEW => 'medium',
             default => (
                 str_ends_with($permission, '.manage')
                 || str_ends_with($permission, '.reply')

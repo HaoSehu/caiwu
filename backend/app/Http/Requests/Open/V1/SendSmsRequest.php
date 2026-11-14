@@ -16,6 +16,9 @@ use App\Services\Sms\SmsSendService;
  *
  * 刻意不支持 `content` 之外的富字段（如 `template_id` 直传上游）：
  * stay33 是正文直发、没有运营商模板库，透传会让客户以为改模板编号就能换文案。
+ *
+ * 例外是 `template_id`：它指向**本平台**的模板实体（租户模板 / 平台免审核模板），
+ * 正文由平台从模板渲染，不会透传成上游模板编号。
  */
 class SendSmsRequest extends ClientFormRequest
 {
@@ -24,6 +27,7 @@ class SendSmsRequest extends ClientFormRequest
         return [
             'phones' => ['required'],
             'content' => ['nullable', 'string', 'max:2000'],
+            'template_id' => ['nullable', 'integer', 'min:1'],
             'template_code' => ['nullable', 'string', 'max:32'],
             'variables' => ['nullable', 'array'],
             'signature_id' => ['nullable', 'integer', 'min:1'],
@@ -55,7 +59,8 @@ class SendSmsRequest extends ClientFormRequest
 
             $content = trim((string) $this->input('content', ''));
             $templateCode = trim((string) $this->input('template_code', ''));
-            if ($content === '' && $templateCode === '') {
+            $templateId = (int) $this->input('template_id', 0);
+            if ($content === '' && $templateCode === '' && $templateId <= 0) {
                 $validator->errors()->add('content', '请填写短信正文或选择模板');
             }
         });
@@ -71,6 +76,7 @@ class SendSmsRequest extends ClientFormRequest
         return [
             'phones' => $validated['phones'],
             'content' => (string) ($validated['content'] ?? ''),
+            'template_id' => isset($validated['template_id']) ? (int) $validated['template_id'] : null,
             'template_code' => (string) ($validated['template_code'] ?? ''),
             'variables' => (array) ($validated['variables'] ?? []),
             'signature_id' => isset($validated['signature_id']) ? (int) $validated['signature_id'] : null,

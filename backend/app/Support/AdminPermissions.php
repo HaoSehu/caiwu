@@ -251,11 +251,13 @@ class AdminPermissions
             self::REFERRAL_LIST,
             self::MEMBER_LEVEL_MANAGE,
             self::CONTENT_MANAGE,
-            // 短信运营面：账户管理、签名审核、通道与全局配置。
+            // 短信运营面：账户管理、签名/模板审核、通道与全局配置。
             // sms_package.adjust（发放/扣减资源包）刻意不在此列，仅 super_admin 可授权。
             self::SMS_ACCOUNT_LIST,
             self::SMS_ACCOUNT_MANAGE,
             self::SMS_SIGNATURE_REVIEW,
+            self::SMS_TEMPLATE_REVIEW,
+            self::SMS_TEMPLATE_MANAGE,
             self::SMS_CHANNEL_MANAGE,
             self::SMS_SETTINGS_MANAGE,
         ])));
@@ -351,6 +353,12 @@ class AdminPermissions
     public const SMS_PACKAGE_ADJUST = 'sms_package.adjust';
 
     public const SMS_SIGNATURE_REVIEW = 'sms_signature.review';
+
+    /** 租户模板审核（通过/驳回/下线/同步运营商）。 */
+    public const SMS_TEMPLATE_REVIEW = 'sms_template.review';
+
+    /** 平台免审核模板维护（新增/编辑/删除）。 */
+    public const SMS_TEMPLATE_MANAGE = 'sms_template.manage';
 
     public const SMS_MONITOR_VIEW = 'sms_monitor.view';
 
