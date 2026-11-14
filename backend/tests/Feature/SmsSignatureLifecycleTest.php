@@ -171,6 +171,32 @@ class SmsSignatureLifecycleTest extends TestCase
         app(SmsSignatureService::class)->resolveForSend($user, null, null);
     }
 
+    /**
+     * 默认签名因改名重新进入待审后，发送不能就此卡死：
+     * 租户往往还有别的已通过签名，应按「可用默认 → 任意可用」降级。
+     */
+    public function test_resolve_for_send_falls_back_when_default_is_pending(): void
+    {
+        $user = $this->makeUser();
+        $service = app(SmsSignatureService::class);
+
+        $default = $service->createForUser($user, '创欧云默认');
+        $service->submit($user, (int) $default->id);
+        $service->approve((int) $default->id, 'SIGN-D', '创欧云默认', 1);
+        $service->setDefault($user, (int) $default->id);
+
+        $other = $service->createForUser($user, '创欧云备用');
+        $service->submit($user, (int) $other->id);
+        $service->approve((int) $other->id, 'SIGN-O', '创欧云备用', 1);
+
+        // 改名让默认签名回到待审（provider_sign_id 被清空，is_default 保留）
+        $service->updateForUser($user, (int) $default->id, ['name' => '创欧云默认改名']);
+
+        $resolved = $service->resolveForSend($user, null, null);
+
+        $this->assertSame((int) $other->id, (int) $resolved->id, '应回落到另一条可用签名，而不是报签名不可用');
+    }
+
     public function test_resolve_for_send_matches_by_normalized_name(): void
     {
         $user = $this->makeUser();

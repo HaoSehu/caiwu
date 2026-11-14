@@ -139,6 +139,13 @@ class SmsSignatureService
             $updates['reject_reason'] = '';
             $updates['provider_sign_id'] = '';
             $updates['provider_sign_name'] = '';
+
+            // 改名让这条签名重新进入待审，它已不再是可发的默认签名。
+            // 若保留 is_default，之后的「不指定签名的发送」会稳定命中一条待审签名
+            // 并 42202，即使租户还有别的可用签名——必须同时摘掉默认标记。
+            if ((bool) $signature->is_default) {
+                $updates['is_default'] = false;
+            }
         }
 
         if ($updates !== []) {
@@ -284,6 +291,7 @@ class SmsSignatureService
     {
         $signature = $this->findForUserOrFail($user, $id);
 
+
         return DB::transaction(function () use ($user, $signature): SmsSignature {
             SmsSignature::query()
                 ->where('user_id', (int) $user->id)
@@ -315,7 +323,25 @@ class SmsSignatureService
                 ->where('normalized_name', SmsSignature::normalizeName($signatureName))
                 ->first();
         } else {
-            $signature = (clone $query)->where('is_default', true)->first();
+            // 默认签名可能因改名重新进入待审（is_default 保留但已不可发）。
+            // 此时不能直接报错：租户往往还有别的可用签名，让「默认」把整条发送链路卡死
+            // 只会表现为「签名不可用」而无可操作线索。按「可用默认 → 任意可用」降级。
+            $signature = (clone $query)
+                ->where('is_default', true)
+                ->where('status', SmsSignature::STATUS_APPROVED)
+                ->whereNotNull('provider_sign_id')
+                ->where('provider_sign_id', '!=', '')
+                ->first();
+
+            if (! $signature instanceof SmsSignature) {
+                $signature = (clone $query)
+                    ->where('status', SmsSignature::STATUS_APPROVED)
+                    ->whereNotNull('provider_sign_id')
+                    ->where('provider_sign_id', '!=', '')
+                    ->orderByDesc('usage_count')
+                    ->orderByDesc('id')
+                    ->first();
+            }
         }
 
         if (! $signature instanceof SmsSignature || ! $signature->isSendable()) {

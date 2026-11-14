@@ -402,6 +402,52 @@ class ClientSmsApiTest extends TestCase
         );
     }
 
+    /**
+     * 未付账单复用时必须按数量匹配。原先只按 sku_id 复用：
+     * 用户先建 1 份的待付账单，再改成 5 份下单，会拿回那张 1 份的旧账单，
+     * 付款后只发 1 个包，而用户按 5 份的价钱预期付款。
+     */
+    public function test_package_order_reuse_respects_quantity(): void
+    {
+        $user = $this->makeUser();
+        $this->activate($user);
+        Sanctum::actingAs($user);
+
+        $sku = SmsPackageSku::query()->create([
+            'code' => 'SKU-QTY-'.bin2hex(random_bytes(3)),
+            'name' => '500 条 / 30 天',
+            'count' => 500,
+            'valid_days' => 30,
+            'price_cents' => 900,
+            'status' => true,
+            'sort_order' => 0,
+        ]);
+
+        $first = $this->postJson('/api/v2/client/sms/packages/orders', [
+            'sku_id' => (int) $sku->id,
+            'quantity' => 1,
+        ])->assertOk()->assertJsonPath('code', 0);
+
+        $firstInvoiceId = (int) $first->json('data.invoice_id');
+
+        // 同 SKU 同数量：复用同一张待付账单
+        $again = $this->postJson('/api/v2/client/sms/packages/orders', [
+            'sku_id' => (int) $sku->id,
+            'quantity' => 1,
+        ])->assertOk();
+        $this->assertSame($firstInvoiceId, (int) $again->json('data.invoice_id'), '同数量应复用待付账单');
+
+        // 同 SKU 不同数量：必须新建账单，不能让用户按 5 份付款却只拿 1 份
+        $changed = $this->postJson('/api/v2/client/sms/packages/orders', [
+            'sku_id' => (int) $sku->id,
+            'quantity' => 5,
+        ])->assertOk();
+
+        $newInvoiceId = (int) $changed->json('data.invoice_id');
+        $this->assertNotSame($firstInvoiceId, $newInvoiceId, '数量变化后不应复用旧账单');
+        $this->assertSame('45.00', (string) $changed->json('data.amount')); // 9.00 × 5
+    }
+
     public function test_my_packages_separates_active_and_expired(): void
     {
         $user = $this->makeUser();

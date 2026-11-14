@@ -95,13 +95,16 @@ class SmsPackageController extends Controller
         $quantity = (int) $payload['quantity'];
         $amount = round($sku->priceYuan() * $quantity, 2);
 
-        // 复用未付的同 SKU 账单：用户反复点「购买」不该攒出一堆待付账单
+        // 复用未付的同 SKU 账单：用户反复点「购买」不该攒出一堆待付账单。
+        // 但必须同时匹配数量——用户把 1 份改成 5 份再点购买时，复用 1 份的旧账单
+        // 会让页面显示 5 份的价钱预期、实际只发 1 份的包。
         $existing = Invoice::query()
             ->where('user_id', (int) $user->id)
             ->where('type', 'upgrade')
             ->where('status', InvoiceStatus::UNPAID)
             ->where('config_pricing_snapshot->meta->kind', 'sms_package')
             ->where('config_pricing_snapshot->meta->sku_id', (int) $sku->id)
+            ->where('config_pricing_snapshot->meta->quantity', $quantity)
             ->latest('id')
             ->first();
 

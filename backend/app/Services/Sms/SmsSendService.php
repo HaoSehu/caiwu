@@ -290,6 +290,22 @@ class SmsSendService
      */
     private function settle(User $user, SmsAccount $account, SmsMessage $batch, array $rows, array $estimate): SmsMessage
     {
+        // 整段结算必须是一个事务：资源包扣减、缺口现金扣款、明细与批次状态
+        // 分处不同事务时，任一步失败都会留下「扣了资源包没扣钱/没记明细」的半截状态，
+        // 而批次停在 pending，用同一幂等键重试又会命中「相同请求正在处理中」。
+        return DB::transaction(function () use ($user, $account, $batch, $rows, $estimate): SmsMessage {
+            return $this->settleWithinTransaction($user, $account, $batch, $rows, $estimate);
+        });
+    }
+
+    /**
+     * 结算主体。调用方必须已在事务内（见 settle()）。
+     *
+     * @param  list<array<string, mixed>>  $rows
+     * @param  array{unit_price_cents: int, package_available: int, sufficient: bool}  $estimate
+     */
+    private function settleWithinTransaction(User $user, SmsAccount $account, SmsMessage $batch, array $rows, array $estimate): SmsMessage
+    {
         $success = 0;
         $failed = 0;
         $blocked = 0;
@@ -325,37 +341,35 @@ class SmsSendService
             if ($shortfall > 0 && $unitPrice > 0) {
                 $balanceCostCents = $shortfall * $unitPrice;
 
-                // 现金扣款与明细、资源包在同一事务：任一失败整体回滚，不会出现
-                // 「扣了钱没记明细」或「记了明细没扣钱」的半截状态。
-                DB::transaction(function () use ($user, $batch, $shortfall, $unitPrice, $balanceCostCents, &$chargeId): void {
-                    $mutation = $this->accounts->debit(
-                        (int) $user->id,
-                        $balanceCostCents,
-                        FinanceLedgerEventType::SMS_FEE,
-                        [
-                            'source_type' => 'sms_message',
-                            'source_id' => (int) $batch->id,
-                            'remark' => '短信按量扣费 '.$batch->invoiceRemark(),
-                            'operator_type' => 'system',
-                            'operator_name' => 'system',
-                            'trace_id' => (string) $batch->trace_id,
-                        ],
-                    );
+                // 已在 settle() 的外层事务内：这里不再另开事务，避免「先提交资源包、
+                // 再失败于现金扣款」的跨事务半截状态。
+                $mutation = $this->accounts->debit(
+                    (int) $user->id,
+                    $balanceCostCents,
+                    FinanceLedgerEventType::SMS_FEE,
+                    [
+                        'source_type' => 'sms_message',
+                        'source_id' => (int) $batch->id,
+                        'remark' => '短信按量扣费 '.$batch->invoiceRemark(),
+                        'operator_type' => 'system',
+                        'operator_name' => 'system',
+                        'trace_id' => (string) $batch->trace_id,
+                    ],
+                );
 
-                    $charge = SmsPaygCharge::query()->create([
-                        'user_id' => (int) $user->id,
-                        'batch_id' => (int) $batch->id,
-                        'message_id' => (string) $batch->message_id,
-                        'quantity' => $shortfall,
-                        'unit_price_cents' => $unitPrice,
-                        'amount_cents' => $balanceCostCents,
-                        'status' => SmsPaygCharge::STATUS_CHARGED,
-                        'ledger_entry_id' => $mutation->entryId,
-                        'created_at' => now(),
-                    ]);
+                $charge = SmsPaygCharge::query()->create([
+                    'user_id' => (int) $user->id,
+                    'batch_id' => (int) $batch->id,
+                    'message_id' => (string) $batch->message_id,
+                    'quantity' => $shortfall,
+                    'unit_price_cents' => $unitPrice,
+                    'amount_cents' => $balanceCostCents,
+                    'status' => SmsPaygCharge::STATUS_CHARGED,
+                    'ledger_entry_id' => $mutation->entryId,
+                    'created_at' => now(),
+                ]);
 
-                    $chargeId = (int) $charge->id;
-                });
+                $chargeId = (int) $charge->id;
             } elseif ($shortfall > 0) {
                 // 单价未配置：不扣钱但必须留痕，否则对账会看到「发了却没收钱」
                 $charge = SmsPaygCharge::query()->create([
@@ -381,38 +395,37 @@ class SmsSendService
             default => SmsMessage::STATUS_FAILED,
         };
 
-        DB::transaction(function () use ($batch, $rows, $success, $failed, $blocked, $billable, $packageConsumed, $unitPrice, $balanceCostCents, $providerMessageId, $status): void {
-            foreach ($rows as $row) {
-                SmsMessageRecipient::query()->create([
-                    'batch_id' => (int) $batch->id,
-                    'message_id' => (string) $batch->message_id,
-                    'seq' => (int) $row['seq'],
-                    'recipient' => (string) $row['phone'],
-                    'status' => (string) $row['status'],
-                    'blocked_by' => (string) $row['blocked_by'],
-                    'reason_code' => (string) $row['reason_code'],
-                    'reason_text' => (string) $row['reason_text'],
-                    'provider_code' => (string) $row['provider_code'],
-                    'billable_count' => (int) $row['billable'],
-                    'created_at' => now(),
-                ]);
-            }
+        // 明细与批次状态同上：已在外层事务内，不再另开事务。
+        foreach ($rows as $row) {
+            SmsMessageRecipient::query()->create([
+                'batch_id' => (int) $batch->id,
+                'message_id' => (string) $batch->message_id,
+                'seq' => (int) $row['seq'],
+                'recipient' => (string) $row['phone'],
+                'status' => (string) $row['status'],
+                'blocked_by' => (string) $row['blocked_by'],
+                'reason_code' => (string) $row['reason_code'],
+                'reason_text' => (string) $row['reason_text'],
+                'provider_code' => (string) $row['provider_code'],
+                'billable_count' => (int) $row['billable'],
+                'created_at' => now(),
+            ]);
+        }
 
-            $batch->forceFill([
-                'success_count' => $success,
-                'failed_count' => $failed,
-                'blocked_count' => $blocked,
-                'billable_count' => $billable,
-                'consumed_count' => $billable,
-                'package_consumed' => $packageConsumed,
-                'unit_price_cents' => $unitPrice,
-                'balance_cost_cents' => $balanceCostCents,
-                'provider_message_id' => $providerMessageId,
-                'status' => $status,
-                'settlement_status' => SmsMessage::SETTLEMENT_SETTLED,
-                'finished_at' => now(),
-            ])->save();
-        });
+        $batch->forceFill([
+            'success_count' => $success,
+            'failed_count' => $failed,
+            'blocked_count' => $blocked,
+            'billable_count' => $billable,
+            'consumed_count' => $billable,
+            'package_consumed' => $packageConsumed,
+            'unit_price_cents' => $unitPrice,
+            'balance_cost_cents' => $balanceCostCents,
+            'provider_message_id' => $providerMessageId,
+            'status' => $status,
+            'settlement_status' => SmsMessage::SETTLEMENT_SETTLED,
+            'finished_at' => now(),
+        ])->save();
 
         // 成功才占用防刷计数：被拦的号码不占窗口，否则用户会被自己的拦截记录二次惩罚
         foreach ($rows as $row) {

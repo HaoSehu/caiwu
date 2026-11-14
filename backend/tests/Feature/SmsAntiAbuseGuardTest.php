@@ -223,4 +223,82 @@ class SmsAntiAbuseGuardTest extends TestCase
         $blocked = $service->checkPhone((int) $user->id, $account, '13800138000');
         $this->assertFalse($blocked['allowed'], '+86 前缀与不带前缀必须命中同一个计数桶');
     }
+
+    /**
+     * 账号日额度只能被累加一次：recordPhoneHit 曾同时累加 account_day，
+     * 与 recordAccountHits 叠加后一个 10 条批次会把账号计数抬到 20，
+     * 配置 100 的租户在发出 50 条后就被整批拒绝。
+     */
+    public function test_phone_hits_do_not_double_count_account_day_quota(): void
+    {
+        [$user, $account] = $this->makeAccount(['anti_abuse_account_day_limit' => 10]);
+        $service = app(SmsGuardService::class);
+        $userId = (int) $user->id;
+
+        // 模拟 3 条成功发送：逐号占用 + 账单单次批量占用（SmsSendService::settle 的真实调用顺序）
+        foreach (['13800138001', '13800138002', '13800138003'] as $phone) {
+            $service->recordPhoneHit($userId, $phone);
+        }
+        $service->recordAccountHits($userId, 3);
+
+        // 已用 3 条（不是 6 条）：再发 7 条刚好用满 10，第 8 条才被拒。
+        // checkAccountDaily 通过时 current_value 恒为 0（allow() 不填该字段），
+        // 因此用被拒分支上的 current_value 反查真实计数。
+        $allowed = $service->checkAccountDaily($userId, $account, 7);
+        $this->assertTrue($allowed['allowed'], '账号计数被翻倍时这里会被误拒（3+3+7=13 > 10）');
+
+        $rejected = $service->checkAccountDaily($userId, $account, 8);
+        $this->assertFalse($rejected['allowed']);
+        $this->assertSame(3, (int) $rejected['current_value'], '账号日计数被重复累加');
+    }
+
+    /**
+     * 计数桶必须自带过期时间。裸 INCRBY 不设 TTL 会让窗口计数永久累积：
+     * 号码/账号触顶一次之后再也发不出去，且 countInWindow 读到 >0 就不再回落数据库。
+     */
+    public function test_window_counters_carry_expiry(): void
+    {
+        [$user] = $this->makeAccount();
+        $service = app(SmsGuardService::class);
+        $userId = (int) $user->id;
+
+        $service->recordPhoneHit($userId, '13800138009');
+        $service->recordAccountHits($userId, 1);
+
+        $repository = \App\Support\Cache\VolatileStore::store();
+        $store = $repository->getStore();
+        $hash = \App\Models\SmsMessageRecipient::hashPhone('13800138009');
+        $keys = [
+            'sms-guard:'.$userId.':hour:'.$hash,
+            'sms-guard:'.$userId.':day:'.$hash,
+            'sms-guard:'.$userId.':account_day:all',
+        ];
+
+        if ($store instanceof \Illuminate\Cache\RedisStore) {
+            $connection = $store->connection();
+            $prefix = (string) $store->getPrefix();
+
+            foreach ($keys as $key) {
+                // ttl = -1 表示键存在但永不过期（裸 increment 的默认行为）
+                $this->assertGreaterThan(0, (int) $connection->ttl($prefix.$key), "{$key} 缺少过期时间");
+            }
+
+            return;
+        }
+
+        if (! $store instanceof \Illuminate\Cache\ArrayStore) {
+            $this->markTestSkipped('仅 RedisStore / ArrayStore 能直接读取键 TTL');
+        }
+
+        // ArrayStore 仅在测试环境作为 volatile 库的替身（tests/TestCase::swapVolatileCacheStoreToArray）。
+        // 条目形如 [key => ['value' => .., 'expiresAt' => 时间戳]]；expiresAt 为 0 表示永不过期。
+        $storage = (function (): array {
+            return $this->storage;
+        })->call($store);
+
+        foreach ($keys as $key) {
+            $this->assertArrayHasKey($key, $storage, "{$key} 未写入");
+            $this->assertGreaterThan(0, (float) ($storage[$key]['expiresAt'] ?? 0), "{$key} 缺少过期时间");
+        }
+    }
 }

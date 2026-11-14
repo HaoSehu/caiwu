@@ -124,9 +124,14 @@ class SmsGuardService
         // 间隔：SET NX EX，天然幂等且不会把窗口越推越远
         $cache->put($this->key($userId, 'interval', $hash), 1, max(1, (int) config('sms.guard.interval_ttl_seconds', 3600)));
 
-        $cache->increment($this->key($userId, 'hour', $hash));
-        $cache->increment($this->key($userId, 'day', $hash));
-        $cache->increment($this->key($userId, 'account_day', 'all'), 1);
+        // 窗口计数必须自带过期：裸 INCRBY 不会过期，号码/账号一旦累计到上限就永久被拦，
+        // 且 countInWindow 只要读到 >0 就用缓存值，永远不会回落到按时间窗过滤的数据库计数。
+        // 有效期取窗口本身（小时桶 1 小时、日桶到今日 24 点），多留一点余量避免临界丢失。
+        //
+        // 注意：这里只累加「号码维度」的两个计数。账号日额度由 recordAccountHits 统一累加，
+        // 若这里也加 account_day，一个 10 条的批次会把账号计数抬到 20，限额提前一半耗尽。
+        $this->bumpCounter($this->key($userId, 'hour', $hash), 1, 3600 + 60);
+        $this->bumpCounter($this->key($userId, 'day', $hash), 1, $this->secondsUntilDayEnd());
     }
 
     /**
@@ -138,7 +143,66 @@ class SmsGuardService
             return;
         }
 
-        $this->cache()->increment($this->key($userId, 'account_day', 'all'), $count);
+        $this->bumpCounter($this->key($userId, 'account_day', 'all'), $count, $this->secondsUntilDayEnd());
+    }
+
+    /**
+     * 自增计数并保证键有到期时间。
+     *
+     * 固定窗口语义：先 INCRBY，再只在「键永不过期」时补一次窗口到期时间。
+     * 不能每次自增都刷新 TTL——那会让窗口被不断往后推，等于永远不清零。
+     */
+    private function bumpCounter(string $key, int $delta, int $ttlSeconds): void
+    {
+        $cache = $this->cache();
+        $cache->increment($key, $delta);
+
+        $ttl = max(1, $ttlSeconds);
+
+        try {
+            $store = $cache->getStore();
+
+            if ($store instanceof \Illuminate\Cache\RedisStore) {
+                $connection = $store->connection();
+                // TTL -1 = 键存在但永不过期（历史裸 INCRBY 留下的），此时补上窗口到期时间；
+                // 已有正 TTL 时不动，保持固定窗口语义。用 TTL 判断而非 EXPIRE NX，
+                // 后者要 phpredis 6+，而部署基线不保证。
+                if ((int) $connection->ttl($key) < 0) {
+                    $connection->expire($key, $ttl);
+                }
+            } elseif ($store instanceof \Illuminate\Cache\ArrayStore) {
+                if ($this->arrayStoreTtl($store, $key) <= 0) {
+                    // Array 只是测试替身：把当前值读回并以带 TTL 的方式写回即可
+                    $cache->put($key, (int) $cache->get($key, 0), $ttl);
+                }
+            } elseif ($store instanceof \Illuminate\Cache\DatabaseStore) {
+                $cache->add($key, 0, $ttl);
+            }
+        } catch (\Throwable) {
+            // 缓存实现差异或连接异常不应阻断发送；最坏情况回到「计数值累积」的旧语义
+        }
+    }
+
+    /**
+     * 读取 ArrayStore 条目的剩余 TTL（秒）；0 表示永不过期或不存在。
+     */
+    private function arrayStoreTtl(\Illuminate\Cache\ArrayStore $store, string $key): int
+    {
+        $storage = (function (): array {
+            return $this->storage;
+        })->call($store);
+
+        $expiresAt = (float) ($storage[$key]['expiresAt'] ?? 0);
+
+        return $expiresAt <= 0 ? 0 : max(0, (int) ($expiresAt - microtime(true)));
+    }
+
+    /**
+     * 距今日结束的秒数（+60 秒余量）：日窗口计数在这个时点自然重置。
+     */
+    private function secondsUntilDayEnd(): int
+    {
+        return max(60, (int) now()->diffInSeconds(now()->endOfDay()) + 60);
     }
 
     private function intervalHit(int $userId, string $hash): bool
