@@ -150,7 +150,7 @@
       </table>
     </section>
 
-    <t-dialog v-model:visible="detailVisible" header="模板详情" :footer="false" width="640px">
+    <t-dialog v-model:visible="detailVisible" header="模板详情" :footer="false" width="40rem">
       <t-descriptions v-if="detailRow" :column="1" bordered size="small">
         <t-descriptions-item label="模板名称">{{ detailRow.name }}</t-descriptions-item>
         <t-descriptions-item label="模板 ID">{{ detailRow.id }}</t-descriptions-item>
@@ -369,7 +369,7 @@ onMounted(() => {
 }
 
 .sms-templates__search {
-  width: 240px;
+  width: 15rem;
 }
 
 .sms-table {
@@ -401,12 +401,12 @@ onMounted(() => {
 
 .sms-template-id {
   color: var(--td-text-color-placeholder);
-  font-size: 12px;
+  font-size: var(--td-font-size-body-small);
 }
 
 .sms-content {
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .sms-actions {
@@ -419,7 +419,7 @@ onMounted(() => {
 .sms-reject {
   color: var(--td-error-color);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .sms-platform {

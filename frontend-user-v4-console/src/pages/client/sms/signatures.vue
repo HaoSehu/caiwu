@@ -124,7 +124,7 @@
       </table>
     </data-state>
 
-    <t-dialog v-model:visible="detailVisible" header="签名详情" :footer="false" width="640px">
+    <t-dialog v-model:visible="detailVisible" header="签名详情" :footer="false" width="40rem">
       <t-descriptions v-if="detailRow" :column="1" bordered size="small">
         <t-descriptions-item label="签名内容">{{ signatureText(detailRow) }}</t-descriptions-item>
         <t-descriptions-item label="类型">{{ detailRow.channel_type_label || '--' }}</t-descriptions-item>
@@ -387,7 +387,7 @@ onMounted(() => {
 }
 
 .sms-signatures__search {
-  width: 220px;
+  width: 13.75rem;
 }
 
 .sms-table {
@@ -431,7 +431,7 @@ onMounted(() => {
 .sms-reject {
   color: var(--td-error-color);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 @media (max-width: @screen-lg-rem) {

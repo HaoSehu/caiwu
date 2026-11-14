@@ -184,7 +184,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--td-comp-margin-l);
-  max-width: 760px;
+  max-width: 47.5rem;
 }
 
 .sms-template-form__toolbar {
