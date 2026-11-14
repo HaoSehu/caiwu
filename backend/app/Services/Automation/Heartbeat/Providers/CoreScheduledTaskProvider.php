@@ -258,6 +258,22 @@ class CoreScheduledTaskProvider implements ScheduledTaskProvider
                 lockTtlSeconds: 420,
                 manualTriggerable: true,
             ),
+            // 开放 API 调用记录清理：按 config open_api.retention_days 保留期删除旧行。
+            // 排在 03:45，与 02:00 日志归档、03:30 过期记录清理错峰；分钟必须对齐
+            // 00/15/30/45（心跳槽位 15 分钟粒度），否则会被 ScheduledTaskValidator 剔除。
+            $this->task(
+                key: 'open-api-call-log-prune',
+                title: '开放 API 调用记录清理',
+                category: '系统维护',
+                description: '每天清理超过保留期（默认 90 天）的开放 API 调用记录，防止 api_call_logs 无限增长。',
+                triggers: [ScheduleRule::cron('45 3 * * *')],
+                handler: fn (): array => $this->runArtisan('open-api:prune-call-logs', [
+                    '--execute' => true,
+                ]),
+                timeout: 300,
+                lockTtlSeconds: 420,
+                manualTriggerable: true,
+            ),
             $this->task(
                 key: 'stale-record-prune',
                 title: '过期记录清理',

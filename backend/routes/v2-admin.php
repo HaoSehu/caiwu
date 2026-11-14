@@ -40,6 +40,7 @@ use App\Http\Controllers\Admin\V2\Sms\SmsSignatureController;
 use App\Http\Controllers\Admin\V2\StaffController;
 use App\Http\Controllers\Admin\V2\SupplierController;
 use App\Http\Controllers\Admin\V2\TicketController;
+use App\Http\Controllers\Admin\V2\UserApiKeyController;
 use App\Http\Controllers\Admin\V2\UserController;
 use App\Http\Controllers\Admin\V2\UserServiceController;
 use App\Http\Controllers\Admin\V2\VerificationController;
@@ -139,6 +140,8 @@ Route::middleware(['auth:sanctum', 'ensure.admin'])->group(function (): void {
         Route::get('/users/{user}/recharge-records', [UserController::class, 'rechargeRecords']);
         Route::get('/users/{user}/tickets', [UserController::class, 'tickets']);
         Route::get('/users/{user}/operation-logs', [UserController::class, 'operationLogs']);
+        // 开放 API 密钥只读检索：供风控与客服排查，不提供创建（明文只能交付给用户本人）。
+        Route::get('/users/{user}/api-keys', [UserApiKeyController::class, 'index']);
         Route::get('/users/{user}/sms-logs', [UserController::class, 'smsLogs']);
         Route::get('/users/{user}/email-logs', [UserController::class, 'emailLogs']);
         Route::get('/users/{user}/services/{service}/connection', [UserServiceController::class, 'connection']);
@@ -171,6 +174,10 @@ Route::middleware(['auth:sanctum', 'ensure.admin'])->group(function (): void {
         Route::post('/users/{user}/services/{service}/tracking-records', [UserServiceController::class, 'trackingStore']);
         Route::delete('/users/{user}/services/{service}/tracking-records/{tracking}', [UserServiceController::class, 'trackingDestroy']);
         Route::post('/users/{user}/services/{service}/tracking-images', [UserServiceController::class, 'trackingUploadImage']);
+        // 开放 API 密钥处置：禁用/启用按用户归属校验，删除不可恢复；动作名词沿用 /unbindings 风格。
+        Route::post('/users/{user}/api-keys/{apiKey}/disablings', [UserApiKeyController::class, 'disable']);
+        Route::post('/users/{user}/api-keys/{apiKey}/enablings', [UserApiKeyController::class, 'enable']);
+        Route::delete('/users/{user}/api-keys/{apiKey}', [UserApiKeyController::class, 'destroy']);
     });
 
     Route::middleware(['permission:'.AdminPermissions::USER_LOGIN_AS])->group(function (): void {

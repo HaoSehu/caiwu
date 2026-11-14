@@ -1,11 +1,13 @@
 <?php
 
 use App\Http\Middleware\AppendSecurityHeaders;
+use App\Http\Middleware\AuthenticateOpenApi;
 use App\Http\Middleware\CheckPermission;
 use App\Http\Middleware\ConfigureTrustedProxies;
 use App\Http\Middleware\EnsureAdminAuthenticated;
 use App\Http\Middleware\EnsureClientAuthenticated;
 use App\Http\Middleware\EnsureEmailIsVerified;
+use App\Http\Middleware\LogOpenApiCall;
 use App\Http\Middleware\LogOperation;
 use App\Http\Middleware\SetJsonEncodingOptions;
 use App\Http\Middleware\VerifyAlipayCallbackSignature;
@@ -43,6 +45,12 @@ return Application::configure(basePath: dirname(__DIR__))
             Route::middleware('api')
                 ->prefix('api/v2/client')
                 ->group(base_path('routes/v2-client.php'));
+
+            // 用户开放 API（API ID + API Key）：独立路由文件，鉴权由 open.api 中间件内做，
+            // 不挂 auth:sanctum，与会话/Token 链路完全隔离。
+            Route::middleware('api')
+                ->prefix('api/open/v1')
+                ->group(base_path('routes/open-v1.php'));
 
         },
     )
@@ -101,6 +109,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'verify.alipay.callback' => VerifyAlipayCallbackSignature::class,
             'verify.payment.callback' => VerifyPaymentCallbackSignature::class,
             'verify.callback' => VerifyCallbackSignature::class,
+            'open.api' => AuthenticateOpenApi::class,
+            'log.open_api' => LogOpenApiCall::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {

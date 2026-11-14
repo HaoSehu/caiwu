@@ -1,6 +1,7 @@
 <?php
 
 use App\Constants\PaymentGatewayCode;
+use App\Http\Controllers\Client\V2\ApiKeyController;
 use App\Http\Controllers\Client\V2\AuthController;
 use App\Http\Controllers\Client\V2\ContentController;
 use App\Http\Controllers\Client\V2\CouponController;
@@ -124,6 +125,17 @@ Route::middleware(['auth:sanctum', 'ensure.client'])->group(function (): void {
         // 8 接入信息（只读；凭证操作复用 /api-keys）
         Route::get('/access-info', [SmsSettingController::class, 'accessInfo']);
     });
+
+    // 开放 API 密钥：用户自助管理自己的签名凭证（明文只在创建响应里出现一次）。
+    // 动作型端点沿用 /cancellations 的名词复数风格；创建单独限流，避免脚本刷配额。
+    Route::get('/api-keys', [ApiKeyController::class, 'index']);
+    Route::post('/api-keys', [ApiKeyController::class, 'store'])
+        ->middleware('throttle:10,1,client-api-key-create');
+    Route::patch('/api-keys/{id}', [ApiKeyController::class, 'update']);
+    Route::post('/api-keys/{id}/disablings', [ApiKeyController::class, 'disable']);
+    Route::post('/api-keys/{id}/enablings', [ApiKeyController::class, 'enable']);
+    Route::delete('/api-keys/{id}', [ApiKeyController::class, 'destroy']);
+    Route::get('/api-keys/{id}/call-logs', [ApiKeyController::class, 'callLogs']);
 
     Route::get('/verification/fee-config', [VerificationController::class, 'feeConfig']);
     Route::post('/verification/init', [VerificationController::class, 'init'])->middleware('throttle:client-verification-init');

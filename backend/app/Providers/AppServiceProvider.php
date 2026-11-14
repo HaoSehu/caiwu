@@ -89,6 +89,17 @@ class AppServiceProvider extends ServiceProvider
         // 匿名键沿用原来的 `api:{IP}` 前缀：改名会让滚动发布期间新旧实例各用一个桶，
         // 同一 IP 的匿名额度短暂翻倍；键名本身不承载语义，保持原值即可平滑升级。
         RateLimiter::for('api', function (Request $request) {
+
+            // 开放 API 由 AuthenticateOpenApi 在验签通过后按密钥计数（§2.4），
+            // 因此不能落进这里的匿名 IP 桶，否则会与「每密钥独立配额」冲突；
+            // 判定只看 URL，不依赖中间件顺序（ThrottleRequests 早于自定义路由中间件）。
+            //
+            // 但也绝不能直接 Limit::none()：验签失败不计入密钥配额，若开放路径完全不受
+            // IP 约束，攻击者可用错误签名无限次打满验签与 DB 查询。这里给一个 IP 级前置
+            // 桶挡住签名爆破与 api_id 枚举，通过验签后再叠加每密钥配额。
+            if ($request->is('api/open/v1', 'api/open/v1/*')) {
+                return Limit::perMinute(120)->by('open-api-ip:'.$request->ip());
+            }
             $userId = (int) ($request->user()?->getAuthIdentifier() ?? 0);
 
             return $userId > 0

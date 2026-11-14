@@ -233,8 +233,17 @@ function resolveGroup(string $uri): string
         '/api/v2/client/ledger' => '客户端 / 财务',
         '/api/v2/client/balance-logs' => '客户端 / 财务',
         '/api/v2/client/recharge' => '客户端 / 充值',
+        '/api/v2/client/api-keys' => '客户端 / API 密钥',
         '/api/v2/client/payments' => '客户端 / 支付记录',
         '/api/v2/client/payment' => '客户端 / 支付回调',
+    ];
+
+    $openGroups = [
+        '/api/open/v1/services' => '开放 API / 实例',
+        '/api/open/v1/invoices' => '开放 API / 账单',
+        '/api/open/v1/orders' => '开放 API / 订单',
+        '/api/open/v1/ledger' => '开放 API / 流水',
+        '/api/open/v1/call-logs' => '开放 API / 调用记录',
     ];
 
     $siteGroups = [
@@ -254,11 +263,13 @@ function resolveGroup(string $uri): string
 
     return matchApiGroup($uri, $adminGroups)
         ?? matchApiGroup($uri, $clientGroups)
+        ?? matchApiGroup($uri, $openGroups)
         ?? matchApiGroup($uri, $siteGroups)
         ?? match (true) {
             str_starts_with($uri, '/api/v2/admin/') => '管理端 / 其他',
             str_starts_with($uri, '/api/v2/client/') => '客户端 / 其他',
             str_starts_with($uri, '/api/v2/site/') => '站点 / 其他',
+            str_starts_with($uri, '/api/open/') => '开放 API / 其他',
             default => '公共 / 其他',
         };
 }
