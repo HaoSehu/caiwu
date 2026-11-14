@@ -226,7 +226,8 @@ class SmsPackageGrantService
         }
 
         return Invoice::query()
-            ->where('type', 'upgrade')
+            // 不按 type 过滤：短信账单曾是 upgrade、现在是 new（新购），
+            // 补偿扫描只认快照里的 kind，否则改类型前的已付账单永远补不到。
             ->where('status', InvoiceStatus::PAID)
             ->where('config_pricing_snapshot->meta->kind', self::KIND)
             ->whereNotExists(function ($query): void {

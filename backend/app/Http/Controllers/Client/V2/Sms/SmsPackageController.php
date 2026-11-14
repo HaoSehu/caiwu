@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Client\V2\Sms;
 
 use App\Constants\InvoiceStatus;
+use App\Constants\InvoiceType;
 use App\Exceptions\BusinessException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Client\V2\Sms\ListSmsPackagesRequest;
@@ -100,7 +101,7 @@ class SmsPackageController extends Controller
         // 会让页面显示 5 份的价钱预期、实际只发 1 份的包。
         $existing = Invoice::query()
             ->where('user_id', (int) $user->id)
-            ->where('type', 'upgrade')
+            ->where('type', InvoiceType::NEW_PURCHASE)
             ->where('status', InvoiceStatus::UNPAID)
             ->where('config_pricing_snapshot->meta->kind', 'sms_package')
             ->where('config_pricing_snapshot->meta->sku_id', (int) $sku->id)
@@ -120,9 +121,14 @@ class SmsPackageController extends Controller
             // 短信是独立售卖域：账单不关联商品（发票该列本就可空），
             // 履约只读 meta.sku_id，不依赖商品。
             'product_id' => null,
-            'product_spec_snapshot' => $sku->name,
+            // 账单位展示名：短信是「新购」一件商品，不是给已有主机加配置。
+            // 无商品/订单的账单只能拿这一列当产品链路文案，所以要带上前缀。
+            'product_spec_snapshot' => '短信资源包 · '.$sku->name,
             'product_type_snapshot' => 'sms',
-            'type' => 'upgrade',
+            // 新购语义（InvoiceType::NEW_PURCHASE）：支付页/账单列表按「新购账单」展示，
+            // 并走通用的新购履约口径；无订单时由 InvoicePaidOrchestrator 按
+            // snapshot.meta.kind=sms_package 分派到 SmsPackageGrantService。
+            'type' => InvoiceType::NEW_PURCHASE,
             'amount' => $amount,
             'billing_cycle' => 'one_time',
             'quantity' => $quantity,

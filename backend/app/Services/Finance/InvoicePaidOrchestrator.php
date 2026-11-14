@@ -88,8 +88,10 @@ class InvoicePaidOrchestrator
                 $this->clearFulfillmentPending($invoice);
             }
 
-            // 升级账单不触发推荐奖励；新购/续费账单（含无订单场景）均按各自比例发放
-            if ($invoiceType !== 'upgrade') {
+            // 升级账单不触发推荐奖励；短信资源包账单虽为新购，但历史口径一直不发返佣
+            // （上线初为 upgrade 账单），这里显式保持不回性，避免改类型后凭空多出财务支出。
+            // 新购/续费账单（含无订单场景）均按各自比例发放
+            if ($invoiceType !== 'upgrade' && ! $this->isSmsPackageInvoice($invoice)) {
                 $this->dispatchInvoiceOnlyReferralReward($invoice, $traceId);
             }
         }
@@ -158,6 +160,13 @@ class InvoicePaidOrchestrator
             }
 
             if ($invoiceType === 'upgrade') {
+                return $this->provisionInvoiceOnlyUpgrade($invoice);
+            }
+
+            // 短信资源包账单是「新购」语义（type=new）但无订单、无商品：履约只认
+            // snapshot.meta.kind。不在这里提前分流，会落到 processPaidInvoice 的
+            // 「无商品直接返回」分支，用户付了钱却拿不到资源包。
+            if ($this->upgradeKindOf($invoice->config_pricing_snapshot) === self::UPGRADE_KIND_SMS_PACKAGE) {
                 return $this->provisionInvoiceOnlyUpgrade($invoice);
             }
 
@@ -516,7 +525,6 @@ class InvoicePaidOrchestrator
     private function provisionInvoiceOnlyUpgrade(Invoice $invoice): bool
     {
         $kind = $this->upgradeKindOf($invoice->config_pricing_snapshot);
-
         if ($kind === self::UPGRADE_KIND_HOST) {
             $order = app(ServiceUpgradeService::class)
                 ->ensureHostUpgradeOrderForInvoice($invoice);
@@ -569,6 +577,14 @@ class InvoicePaidOrchestrator
     private function upgradeKindOf(?array $snapshot): string
     {
         return trim((string) data_get($snapshot ?? [], 'meta.kind', ''));
+    }
+
+    /**
+     * 短信资源包账单（无商品、无订单，靠快照里的 meta.kind 标识）。
+     */
+    private function isSmsPackageInvoice(Invoice $invoice): bool
+    {
+        return $this->upgradeKindOf($invoice->config_pricing_snapshot) === self::UPGRADE_KIND_SMS_PACKAGE;
     }
 
     private function shouldTrackFulfillment(Invoice $invoice, string $invoiceType): bool
