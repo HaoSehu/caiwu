@@ -140,10 +140,16 @@
             {{ detailRow.provider_review_label }}
           </t-tag>
         </t-descriptions-item>
-        <t-descriptions-item v-if="detailRow.provider_review_required && detailRow.provider_status_text" label="运营商状态原文">
+        <t-descriptions-item
+          v-if="detailRow.provider_review_required && detailRow.provider_status_text"
+          label="运营商状态原文"
+        >
           {{ detailRow.provider_status_text }}
         </t-descriptions-item>
-        <t-descriptions-item v-if="detailRow.provider_review_required && detailRow.provider_reason" label="运营商驳回/失败原因">
+        <t-descriptions-item
+          v-if="detailRow.provider_review_required && detailRow.provider_reason"
+          label="运营商驳回/失败原因"
+        >
           <span class="sms-reject">{{ detailRow.provider_reason }}</span>
         </t-descriptions-item>
         <t-descriptions-item label="运营商同步时间">
@@ -311,9 +317,11 @@ function removeSignature(row: SmsSignatureRecord): void {
 
 function canSubmit(row: SmsSignatureRecord): boolean {
   // 提上游失败的待审行允许重提（它实际上没进上游队列，重提不会产生重复签名）
-  return row.status === 'draft'
-    || row.status === 'rejected'
-    || (row.status === 'pending' && row.provider_status === 'failed');
+  return (
+    row.status === 'draft' ||
+    row.status === 'rejected' ||
+    (row.status === 'pending' && row.provider_status === 'failed')
+  );
 }
 
 function canSync(row: SmsSignatureRecord): boolean {

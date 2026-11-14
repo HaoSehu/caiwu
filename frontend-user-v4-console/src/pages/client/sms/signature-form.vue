@@ -20,10 +20,12 @@
         <t-button theme="primary" @click="goBack">返回签名管理</t-button>
       </template>
 
-      <p class="sms-signature-form__notice">签名提交后需通过平台审核；需要运营商报备的签名还要运营商审核通过才能用于发送。</p>
+      <p class="sms-signature-form__notice">
+        签名提交后需通过平台审核；需要运营商报备的签名还要运营商审核通过才能用于发送。
+      </p>
 
       <t-form label-align="top" class="sms-signature-form__body">
-        <t-form-item label="短信通道" required-mark help="个人签名需与实名姓名一致；企业签名需与企业认证主体一致。">
+        <t-form-item label="短信通道" required-mark help="个人签名需与实名姓名一致。">
           <t-select v-model="form.channel_type" :options="channelTypeOptions" placeholder="请选择短信通道" />
         </t-form-item>
 
@@ -79,10 +81,16 @@ const saving = ref(false);
 
 const form = reactive({ name: '', channel_type: '', sign_type: '', remark: '' });
 
-const channelTypeOptions = [
-  { label: '个人', value: 'personal' },
-  { label: '企业', value: 'enterprise' },
-];
+const channelTypeOptions = computed(() => {
+  // 业务侧目前只开个人签名：新建时不再提供「企业」。
+  // 历史企业签名仍可能被打开编辑，保留该项以免下拉回显成空白。
+  const options = [{ label: '个人', value: 'personal' }];
+  if (form.channel_type === 'enterprise') {
+    options.push({ label: '企业', value: 'enterprise' });
+  }
+
+  return options;
+});
 
 const signTypeOptions = [
   { label: 'APP', value: 'app' },
