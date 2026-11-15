@@ -210,9 +210,10 @@ class MccloudSmsClient
     /**
      * 提交签名申请（POST /sms/signatures）。
      *
-     * 已核实契约：body `{id?, name, sign_type(personal|enterprise|other), remark,
-     * license_image?, channel_id?}`，响应 `data{id,status,status_text}`；
-     * 带 `id` 表示修改既有签名（会重新进入上游审核）。
+     * 已核实契约（按上游控制台真实请求）：body `{id?, values{...}, channel_id?, vars[]}`，
+     * 表单字段 `name / sign_type / remark / license_image? / url?` 必须装在 `values` 里；
+     * 平铺到 body 顶层时上游读不到动态字段（如网站签名的 url），会被判成「没填」。
+     * 响应 `data{id,status,status_text}`；带 `id` 表示修改既有签名（会重新进入上游审核）。
      *
      * 失败时返回可读文案，不抛异常：提审失败要给租户看到原因并能重试，
      * 抛异常会让上层只剩一句「提交失败」。
@@ -229,7 +230,7 @@ class MccloudSmsClient
             return ['success' => false, 'message' => '签名名称与申请说明不能为空'];
         }
 
-        $body = [
+        $values = [
             'name' => $name,
             'sign_type' => $this->normalizeSignType($payload['sign_type'] ?? null),
             'remark' => mb_substr($remark, 0, 255),
@@ -237,8 +238,19 @@ class MccloudSmsClient
 
         $licenseImage = trim((string) ($payload['license_image'] ?? ''));
         if ($licenseImage !== '') {
-            $body['license_image'] = $licenseImage;
+            $values['license_image'] = $licenseImage;
         }
+
+        // 站点地址是通道表单声明出来的动态字段（如通道 #1 的网站签名）：
+        // 上游只从 `values` 里读自定义字段，平铺在 body 顶层会被忽略。
+        $siteUrl = trim((string) ($payload['url'] ?? ''));
+        if ($siteUrl !== '') {
+            $values['url'] = $siteUrl;
+        }
+
+        // 上游提交入口吃的是 `{id, values, channel_id, vars}`：
+        // 动态表单字段必须装进 values，否则会被表单校验判成「没填」。
+        $body = ['values' => $values, 'vars' => []];
 
         // channel_id 官方声明为 int：0/空表示交给上游用默认通道
         $channelId = (int) ($payload['channel_id'] ?? 0);
@@ -806,20 +818,15 @@ class MccloudSmsClient
     }
 
     /**
-     * 签名类型归一：上游只认 personal / enterprise / other。
-     *
-     * 平台侧的 sign_type 是「APP / 网站 / 其他」（用途），与上游的「报备主体」
-     * 不是同一个维度；调用方应传 channel_type（个人/企业），未知一律报 other，
-     * 让上游按最严格口径审，不替租户“猜”成企业。
+     * 签名类型归一：上游文档写 personal / enterprise / other，但通道表单可以覆盖枚举，
+     * 例如通道 #1 的网站签名只接受 `website`。因此这里按原值透传（小写），
+     * 只对空值兜底成 other，不再把 website 强行改写成 other——那会让上游判「签名类型不正确」。
      */
     private function normalizeSignType(mixed $signType): string
     {
         $value = strtolower(trim((string) (is_scalar($signType) ? $signType : '')));
 
-        return match ($value) {
-            'personal', 'enterprise' => $value,
-            default => 'other',
-        };
+        return $value !== '' ? $value : 'other';
     }
 
     /**

@@ -458,12 +458,15 @@ class MccloudSmsClientTest extends TestCase
             $this->assertSame('123456', $request->header('X-Uid')[0] ?? '');
 
             $body = $request->data();
-            $this->assertSame('创欧云', $body['name']);
-            $this->assertSame('enterprise', $body['sign_type']);
-            $this->assertSame('用于登录验证码短信', $body['remark']);
+            $this->assertIsArray($body['values'] ?? null, '表单字段必须装在 values 里');
+            $this->assertSame('创欧云', $body['values']['name']);
+            $this->assertSame('enterprise', $body['values']['sign_type']);
+            $this->assertSame('用于登录验证码短信', $body['values']['remark']);
             // 选填项为空时不下发，让上游用自己的默认值
-            $this->assertArrayNotHasKey('license_image', $body);
+            $this->assertArrayNotHasKey('license_image', $body['values']);
+            $this->assertArrayNotHasKey('url', $body['values']);
             $this->assertArrayNotHasKey('channel_id', $body);
+            $this->assertSame([], $body['vars']);
 
             return true;
         });
@@ -488,7 +491,38 @@ class MccloudSmsClientTest extends TestCase
         Http::assertSent(function (Request $request): bool {
             $body = $request->data();
 
-            return (int) $body['id'] === 12 && $body['sign_type'] === 'personal';
+            return (int) $body['id'] === 12 && $body['values']['sign_type'] === 'personal';
+        });
+    }
+
+    /**
+     * 网站签名的站点地址必须进 values：平铺在顶层时上游读不到，会被判「没填站点地址」。
+     */
+    public function test_submit_signature_puts_dynamic_fields_into_values(): void
+    {
+        Http::fake([
+            'api.freescdn.com/api/v1/sms/signatures' => Http::response([
+                'code' => 0,
+                'data' => ['id' => 12, 'status' => 0, 'status_text' => '待审核'],
+            ], 200),
+        ]);
+
+        $result = $this->client()->submitSignature([
+            'name' => '创欧云',
+            'sign_type' => 'website',
+            'url' => 'https://www.coyjs.cn/',
+            'remark' => '用于官网登录验证码',
+            'channel_id' => 1,
+        ]);
+
+        $this->assertTrue($result['success']);
+
+        Http::assertSent(function (Request $request): bool {
+            $body = $request->data();
+
+            return $body['values']['sign_type'] === 'website'
+                && $body['values']['url'] === 'https://www.coyjs.cn/'
+                && (int) $body['channel_id'] === 1;
         });
     }
 

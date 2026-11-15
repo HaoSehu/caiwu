@@ -151,8 +151,9 @@ class MccloudSmsService implements ProvidesSmsSending
     /**
      * 提交签名审核。
      *
-     * payload：name（必填）/ sign_type（personal|enterprise|other）/ remark（必填）/
-     * license_image（选填）/ channel_id（选填，缺省落到通道 #1）/ id（选填，带=修改）。
+     * payload：name（必填）/ sign_type（主体或通道表单枚举，如 website）/ remark（必填）/
+     * license_image（选填）/ url（选填，网站签名必填）/ channel_id（选填，缺省落到通道 #1）/
+     * id（选填，带=修改）。
      *
      * 上游的签名申请表单是按通道配置的，不指定通道时取「可用通道第一个」，
      * 默认通道一旦漂移，签名就会落到别的表单上被拒（如通道 #1 只收网站签名）。
@@ -178,6 +179,7 @@ class MccloudSmsService implements ProvidesSmsSending
             'sign_type' => (string) ($payload['sign_type'] ?? ''),
             'remark' => $remark,
             'license_image' => (string) ($payload['license_image'] ?? ''),
+            'url' => (string) ($payload['url'] ?? ''),
             'channel_id' => (int) ($payload['channel_id'] ?? self::DEFAULT_SIGN_CHANNEL_ID),
             'id' => (int) ($payload['id'] ?? 0),
         ]);

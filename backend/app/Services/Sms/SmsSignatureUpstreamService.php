@@ -94,12 +94,17 @@ class SmsSignatureUpstreamService
 
         $payload = [
             'name' => (string) $signature->normalized_name,
-            'sign_type' => $this->mapSignType($signature),
+            'sign_type' => $this->resolveUpstreamSignType($signature),
             'remark' => $this->remarkFor($signature),
             // 带 id = 在上游修改该签名，而不是再建一条同名记录；
             // 已被删除的记录无法修改，只能新建。
             'id' => $this->remoteIdForResubmit($matched, $forceResubmit),
         ];
+
+        // 网站签名的表单要求「站点地址」，平台侧统一取配置里的站点 URL。
+        if (trim((string) config('sms.signature.site_url', '')) !== '') {
+            $payload['url'] = trim((string) config('sms.signature.site_url', ''));
+        }
 
         // 上游签名表单是按通道配置的：不指定通道时上游取「可用通道第一个」，
         // 默认通道漂移会让签名落到别的表单上被拒，因此显式下发改对通道。
@@ -450,6 +455,25 @@ class SmsSignatureUpstreamService
     private function channelId(): int
     {
         return max(0, (int) config('sms.signature.channel_id', 0));
+    }
+
+    /**
+     * 提审用的上游签名类型。
+     *
+     * 平台两个维度并存：「短信通道」= 个人/企业（报备主体），「签名类型」= APP/网站/其他。
+     * 上游的签名表单按通道配置枚举，通道 #1 只收 `website`，所以平台选了网站签名
+     * 且配置了站点地址时按 website 提交，其余仍按主体类型提交。
+     */
+    private function resolveUpstreamSignType(SmsSignature $signature): string
+    {
+        if (
+            trim((string) $signature->sign_type) === SmsSignature::SIGN_TYPE_WEBSITE
+            && trim((string) config('sms.signature.site_url', '')) !== ''
+        ) {
+            return 'website';
+        }
+
+        return $this->mapSignType($signature);
     }
 
     /**
