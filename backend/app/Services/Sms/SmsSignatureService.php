@@ -39,6 +39,7 @@ class SmsSignatureService
 
     public function __construct(
         private readonly SmsSignatureUpstreamService $upstream,
+        private readonly SmsSignatureBlacklistService $blacklist,
     ) {}
 
     /**
@@ -610,5 +611,9 @@ class SmsSignatureService
                 422,
             );
         }
+
+        // 长度过了才查黑名单：黑名单命中的文案比长度错误更有指导性，
+        // 但空串/超长优先按格式报错，避免拿黑名单文案去解释格式问题。
+        $this->blacklist->assertAllowed($normalized);
     }
 }

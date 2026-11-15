@@ -45,6 +45,8 @@ export const AdminPermissions = {
   SMS_MONITOR_VIEW: 'sms_monitor.view',
   SMS_CHANNEL_MANAGE: 'sms_channel.manage',
   SMS_SETTINGS_MANAGE: 'sms_settings.manage',
+  // 签名黑名单：平台级风控词，租户新建/改名时拦截
+  SMS_SIGNATURE_BLACKLIST_MANAGE: 'sms_signature_blacklist.manage',
   SETTINGS_VIEW: 'settings.view',
   SETTINGS_MANAGE: 'settings.manage',
   SETTINGS_SECRET_REVEAL: 'settings.secret_reveal',
@@ -202,6 +204,7 @@ export function impliedPermissions(permission: string): string[] {
     case AdminPermissions.SMS_TEMPLATE_REVIEW:
     case AdminPermissions.SMS_TEMPLATE_MANAGE:
     case AdminPermissions.SMS_PACKAGE_ADJUST:
+    case AdminPermissions.SMS_SIGNATURE_BLACKLIST_MANAGE:
       return [AdminPermissions.SMS_ACCOUNT_LIST];
     default:
       return [];

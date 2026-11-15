@@ -77,6 +77,7 @@ const ADMIN_MENU_GROUPS: MenuGroupConfig[] = [
         children: [
           '/admin/sms/accounts',
           '/admin/sms/signatures',
+          '/admin/sms/signature-blacklists',
           '/admin/sms/templates',
           '/admin/sms/monitor',
           '/admin/sms/channels',

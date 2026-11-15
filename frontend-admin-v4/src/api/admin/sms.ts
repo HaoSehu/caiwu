@@ -74,6 +74,25 @@ export interface SmsSignatureListParams extends PagedListParams {
   end_date?: string;
 }
 
+export interface SmsSignatureBlacklistRecord {
+  id: number;
+  keyword: string;
+  /** 匹配方式：contains 包含字段型 / exact 精准匹配型 */
+  match_type: string;
+  match_type_label: string;
+  reason: string;
+  status: boolean;
+  created_by: number | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface SmsSignatureBlacklistListParams extends PagedListParams {
+  keyword?: string;
+  match_type?: string;
+  status?: boolean | string;
+}
+
 export interface SmsChannelRecord {
   id: number;
   code: string;
@@ -304,6 +323,19 @@ export const smsApi = {
   // signature 必填：插件不保存默认签名，上游每条短信都要求签名
   testChannel: (id: number | string, data: { phone: string; signature: string }) =>
     request.post({ url: `/v2/admin/sms/channels/${id}/test-sends`, data }),
+
+  // 签名黑名单：contains 包含字段型 / exact 精准匹配型
+  signatureBlacklists: (params?: SmsSignatureBlacklistListParams) =>
+    request.get<{ list: SmsSignatureBlacklistRecord[]; total: number }>({
+      url: '/v2/admin/sms/signature-blacklists',
+      params,
+    }),
+  createSignatureBlacklist: (data: Record<string, unknown>) =>
+    request.post<SmsSignatureBlacklistRecord>({ url: '/v2/admin/sms/signature-blacklists', data }),
+  updateSignatureBlacklist: (id: number | string, data: Record<string, unknown>) =>
+    request.put<SmsSignatureBlacklistRecord>({ url: `/v2/admin/sms/signature-blacklists/${id}`, data }),
+  deleteSignatureBlacklist: (id: number | string) =>
+    request.delete({ url: `/v2/admin/sms/signature-blacklists/${id}` }),
 
   // 全局设置：智能检查 / 定价 / 货架
   smartCheck: () => request.get<SmsSmartCheckSettings>({ url: '/v2/admin/sms/settings/smart-check' }),

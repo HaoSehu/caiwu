@@ -38,6 +38,7 @@ use App\Http\Controllers\Admin\V2\Sms\SmsAccountController;
 use App\Http\Controllers\Admin\V2\Sms\SmsChannelController;
 use App\Http\Controllers\Admin\V2\Sms\SmsMonitorController;
 use App\Http\Controllers\Admin\V2\Sms\SmsSettingsController;
+use App\Http\Controllers\Admin\V2\Sms\SmsSignatureBlacklistController;
 use App\Http\Controllers\Admin\V2\Sms\SmsSignatureController;
 use App\Http\Controllers\Admin\V2\Sms\SmsTemplateController;
 use App\Http\Controllers\Admin\V2\StaffController;
@@ -670,5 +671,16 @@ Route::middleware(['auth:sanctum', 'ensure.admin'])->group(function (): void {
         // 编辑不接收 code（官网链接标识不可变）；删除时若有售出资源包会自动降级为下架
         Route::put('/sms/package-skus/{sku}', [SmsSettingsController::class, 'updateCatalog']);
         Route::delete('/sms/package-skus/{sku}', [SmsSettingsController::class, 'destroyCatalog']);
+    });
+
+    // 签名黑名单：平台级风控口径，只拦截租户新建/修改签名名称，不影响已有签名
+    Route::middleware(['permission:'.AdminPermissions::SMS_SIGNATURE_BLACKLIST_MANAGE])->group(function (): void {
+        Route::get('/sms/signature-blacklists', [SmsSignatureBlacklistController::class, 'index']);
+        Route::post('/sms/signature-blacklists', [SmsSignatureBlacklistController::class, 'store'])
+            ->middleware('throttle:30,1,admin-sms-signature-blacklist-write');
+        Route::put('/sms/signature-blacklists/{id}', [SmsSignatureBlacklistController::class, 'update'])
+            ->middleware('throttle:30,1,admin-sms-signature-blacklist-write');
+        Route::delete('/sms/signature-blacklists/{id}', [SmsSignatureBlacklistController::class, 'destroy'])
+            ->middleware('throttle:30,1,admin-sms-signature-blacklist-write');
     });
 });

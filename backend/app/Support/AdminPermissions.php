@@ -260,6 +260,7 @@ class AdminPermissions
             self::SMS_TEMPLATE_MANAGE,
             self::SMS_CHANNEL_MANAGE,
             self::SMS_SETTINGS_MANAGE,
+            self::SMS_SIGNATURE_BLACKLIST_MANAGE,
         ])));
     }
 
@@ -365,4 +366,7 @@ class AdminPermissions
     public const SMS_CHANNEL_MANAGE = 'sms_channel.manage';
 
     public const SMS_SETTINGS_MANAGE = 'sms_settings.manage';
+
+    /** 签名黑名单维护：新建/编辑/删除「包含」「精准」拦截关键词。 */
+    public const SMS_SIGNATURE_BLACKLIST_MANAGE = 'sms_signature_blacklist.manage';
 }

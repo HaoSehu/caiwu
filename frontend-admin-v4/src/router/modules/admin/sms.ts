@@ -38,6 +38,15 @@ export const smsRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    path: 'sms/signature-blacklists',
+    name: 'AdminSmsSignatureBlacklists',
+    component: () => import('@/pages/sms/signature-blacklists/index.vue'),
+    meta: {
+      title: { zh_CN: '签名黑名单', en_US: 'SMS Signature Blacklist' },
+      permission: AdminPermissions.SMS_SIGNATURE_BLACKLIST_MANAGE,
+    },
+  },
+  {
     path: 'sms/monitor',
     name: 'AdminSmsMonitor',
     component: () => import('@/pages/sms/monitor/index.vue'),
