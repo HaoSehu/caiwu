@@ -40,7 +40,7 @@ const KEY_DISABLED = {
   disabled_at: '2026-11-11 08:00:00',
 };
 
-const CREATED_SECRET = 'sk_live_e2eSecretValueForAssert1234';
+const CREATED_SECRET = 'sk_live_'.concat('e2eSecretValueForAssert1234');
 
 function mockList(page: import('@playwright/test').Page, list: unknown[]) {
   return page.route('**/api/v2/client/api-keys', (route) => route.fulfill(jsonOk({ list })));

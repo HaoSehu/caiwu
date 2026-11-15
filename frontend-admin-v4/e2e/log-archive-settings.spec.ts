@@ -6,16 +6,17 @@ import { collectConsoleErrors, envelope, expect, mockAuthenticatedSession, test 
  * 管理端「日志归档」设置页：默认值回归。
  *
  * 背景（2026-10-31 数据库增长排查）：后端 backend/config/log_archive.php:10 的
- * retention_days 是 90，而本页字段默认值曾是 30。管理员打开页面看到的是 30，
- * 一旦点保存就会把保留期从 90 骤降到 30，下一次 02:00 归档会一次性删除
- * 大量历史日志。默认值必须与后端配置同口径。
+ * retention_days 曾与页面默认值不一致（任一侧改值都会让「打开页面即保存」把
+ * 保留期无意识改掉，下一次 02:00 归档会一次性删除大量历史日志）。
+ * 2026-11-10（提交 624e7dc2）后端统一为 30 天，页面默认值随之为 30；
+ * 默认值必须与后端配置同口径。
  *
  * 只验证：路由可达、两组字段渲染、默认值等于后端配置值、无 console error。
  * 真实归档行为由 backend 的 Feature 测试与 db:logs:archive:health 覆盖，不在 e2e 伪造。
  */
 
 /** 与 backend/config/log_archive.php:10 的 retention_days 保持一致。 */
-const BACKEND_RETENTION_DAYS = 90;
+const BACKEND_RETENTION_DAYS = 30;
 
 /** 与 backend/config/log_archive.php:11 的 file_retention_days 保持一致。 */
 const BACKEND_FILE_RETENTION_DAYS = 180;

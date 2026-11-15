@@ -71,8 +71,7 @@ export default {
   platformTemplates: () =>
     getEnvelope<{ list: SmsTemplateRecord[]; total: number }>('/v2/client/sms/templates/platform'),
   template: (id: number | string) => getEnvelope<SmsTemplateRecord>(`/v2/client/sms/templates/${id}`),
-  createTemplate: (data: Record<string, unknown>) =>
-    postEnvelope<SmsTemplateRecord>('/v2/client/sms/templates', data),
+  createTemplate: (data: Record<string, unknown>) => postEnvelope<SmsTemplateRecord>('/v2/client/sms/templates', data),
   updateTemplate: (id: number | string, data: Record<string, unknown>) =>
     request.patch<ApiEnvelope<SmsTemplateRecord>, ApiEnvelope<SmsTemplateRecord>>(
       `/v2/client/sms/templates/${id}`,

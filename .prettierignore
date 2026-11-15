@@ -1,0 +1,29 @@
+# 只格式化有 prettier 配置的两端源码，其余视为业务资产
+node_modules/
+**/node_modules/
+**/dist/
+**/dist-e2e/
+**/coverage/
+**/*.min.js
+backend/
+docs/
+shared/
+frontend-user-v3-www/
+# 生成物与第三方快照
+howstack-bos-main/
+zjmf-manger-decoded-main/
+# 第三方 vendor 快照（noVNC / pako），不随本项目格式化
+frontend-user-v4-console/public/vnc/
+frontend-admin-v3/public/
+# tsconfig 由编辑器与 tsc 维护，prettier 会重排其键序
+**/tsconfig.json
+**/tsconfig.*.json
+**/auto-imports.d.ts
+**/components.d.ts
+**/src/data/apiCatalog.generated.json
+
+# 本机审计/测试产物（已在各端 .gitignore 中，prettier 不感知 .gitignore）
+**/page-audit-report.json
+**/test-results/
+# 数据资产（GeoJSON 形态的地球贴图数据，非源码）：重排会让 250KB 文件涨到 420KB
+frontend-admin-v4/src/assets/world.json
