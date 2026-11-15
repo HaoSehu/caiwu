@@ -103,9 +103,20 @@ class LedgerConsistencyCheck
         // 历史台账遗留 account_type='cash_balance'（M-7/P1-9）：归一等值迁移
         // （2026_11_09_000001_normalize_ledger_account_type）执行前后两端口径都必须
         // 把这些行计入现金合计，否则存量 527 行在迁移前被排除，账实误报。
+        //
+        // 但归一记录表里登记的那批行必须**排除**：它们是旧系统导入的「余额明细副本」，
+        // 从未计入 finance_accounts 的余额基线（余额基线来自旧 account_transactions 的
+        // 快照列）。归一迁移只把它们从 cash_balance 改名为 cash，金额并未变化；
+        // 若合计口径照单全收，每户就会多出「归一前金额」，实测 191 户误报
+        // （全库 ±12,326.12，残差 0.00）。排除后 191 → 0，且不改任何数据。
+        $normalizedIds = DB::table('finance_ledger_account_type_normalizations')
+            ->where('source_table', 'finance_ledger_entries')
+            ->select('entry_id');
+
         $ledgerSub = DB::table('finance_ledger_entries')
             ->select('user_id', DB::raw('SUM(change_amount) AS ledger_sum'))
             ->whereIn('account_type', ['cash', 'cash_balance'])
+            ->whereNotIn('id', $normalizedIds)
             ->groupBy('user_id');
 
         $rows = DB::table('finance_accounts as fa')

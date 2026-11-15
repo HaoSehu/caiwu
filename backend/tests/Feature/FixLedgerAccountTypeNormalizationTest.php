@@ -161,6 +161,51 @@ class FixLedgerAccountTypeNormalizationTest extends TestCase
         );
     }
 
+    #[Test]
+    public function normalized_legacy_rows_are_excluded_from_cash_sum_check(): void
+    {
+        // 归一记录表里登记的行是「旧系统余额明细副本」，从未计入 finance_accounts 的
+        // 余额基线。归一迁移只把 cash_balance 改名成 cash，金额不变；若合计口径照单
+        // 全收，每户就会多出「归一前金额」，实测 191 户误报（全库残差 0.00）。
+        $user = $this->makeUser();
+
+        DB::table('finance_accounts')->insert([
+            'user_id' => (int) $user->id,
+            'currency' => 'CNY',
+            'available_amount' => '0.00',
+            'frozen_amount' => '0.00',
+            'version' => 0,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // 余额 0，但存在一条已登记为「归一」的 100 元历史行：不应被判为账实不符。
+        $legacyId = $this->insertLedgerRow($user, 'cash', '100.00', '2025-05-01 00:00:00');
+
+        if (! Schema::hasTable(self::TRACKING_TABLE)) {
+            $this->markTestSkipped('归一记录表不存在，跳过（该表由 2026_11_09_000001 创建）');
+        }
+
+        DB::table(self::TRACKING_TABLE)->insert([
+            'source_table' => 'finance_ledger_entries',
+            'entry_id' => $legacyId,
+            'created_at' => now(),
+        ]);
+
+        $result = app(LedgerConsistencyCheck::class)->cashBalanceSumMismatches(100000);
+
+        $mismatchedForUser = array_filter(
+            $result['samples'],
+            static fn (array $sample): bool => (int) $sample['user_id'] === (int) $user->id,
+        );
+
+        $this->assertSame(
+            [],
+            array_values($mismatchedForUser),
+            '归一记录表登记的历史行不得计入现金合计，否则该用户被误报账实不符',
+        );
+    }
+
     private function migration(): object
     {
         /** @var object $migration */
