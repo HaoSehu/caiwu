@@ -15,7 +15,7 @@
     >
       <template #filter>
         <a-form-item v-if="isTenantTab" field="status" label="状态">
-          <a-select v-model="filters.status" placeholder="全部状态" allow-clear style="width: 140px">
+          <a-select v-model="filters.status" class="sms-filter__select" placeholder="全部状态" allow-clear>
             <a-option value="pending">审核中</a-option>
             <a-option value="approved">已通过</a-option>
             <a-option value="rejected">已驳回</a-option>
@@ -25,21 +25,21 @@
         <a-form-item v-if="isTenantTab" field="keyword" label="关键字">
           <a-input
             v-model="filters.keyword"
+            class="sms-filter__keyword"
             placeholder="模板名称 / 正文"
             allow-clear
-            style="width: 220px"
             @press-enter="search"
           />
         </a-form-item>
         <a-form-item v-if="isTenantTab" field="user_id" label="用户 ID">
-          <a-input v-model="filters.user_id" placeholder="精确匹配" allow-clear style="width: 130px" />
+          <a-input v-model="filters.user_id" class="sms-filter__id" placeholder="精确匹配" allow-clear />
         </a-form-item>
         <a-form-item v-if="!isTenantTab" field="platform_keyword" label="关键字">
           <a-input
             v-model="platformKeyword"
+            class="sms-filter__keyword"
             placeholder="模板名称 / 正文"
             allow-clear
-            style="width: 240px"
             @press-enter="reloadActive"
           />
         </a-form-item>
@@ -658,6 +658,8 @@ onMounted(() => {
 });
 </script>
 <style scoped lang="less">
+@import '../styles/filters.less';
+
 .sms-template-tabs {
   :deep(.arco-card-body) {
     padding: 0 20px;

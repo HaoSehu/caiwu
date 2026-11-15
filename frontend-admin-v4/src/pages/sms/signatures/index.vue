@@ -11,7 +11,7 @@
     >
       <template #filter>
         <a-form-item field="status" label="状态">
-          <a-select v-model="filters.status" placeholder="全部" allow-clear style="width: 130px">
+          <a-select v-model="filters.status" class="sms-filter__select" placeholder="全部" allow-clear>
             <a-option value="pending">待审核</a-option>
             <a-option value="approved">已通过</a-option>
             <a-option value="rejected">已驳回</a-option>
@@ -19,10 +19,16 @@
           </a-select>
         </a-form-item>
         <a-form-item field="keyword" label="关键字">
-          <a-input v-model="filters.keyword" placeholder="签名 / 昵称 / 邮箱" allow-clear @press-enter="search" />
+          <a-input
+            v-model="filters.keyword"
+            class="sms-filter__keyword"
+            placeholder="签名 / 昵称 / 邮箱"
+            allow-clear
+            @press-enter="search"
+          />
         </a-form-item>
         <a-form-item field="user_id" label="用户 ID">
-          <a-input v-model="filters.user_id" placeholder="精确匹配" allow-clear style="width: 130px" />
+          <a-input v-model="filters.user_id" class="sms-filter__id" placeholder="精确匹配" allow-clear />
         </a-form-item>
       </template>
       <template #filter-actions>
@@ -478,6 +484,8 @@ onMounted(() => {
 });
 </script>
 <style scoped lang="less">
+@import '../styles/filters.less';
+
 .sms-summary {
   color: var(--color-text-3);
   font-size: 13px;

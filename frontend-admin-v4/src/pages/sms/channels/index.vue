@@ -11,10 +11,16 @@
     >
       <template #filter>
         <a-form-item field="provider_key" label="上游">
-          <a-input v-model="filters.provider_key" placeholder="provider_key" allow-clear @press-enter="search" />
+          <a-input
+            v-model="filters.provider_key"
+            class="sms-filter__keyword"
+            placeholder="provider_key"
+            allow-clear
+            @press-enter="search"
+          />
         </a-form-item>
         <a-form-item field="status" label="状态">
-          <a-select v-model="filters.status" placeholder="全部" allow-clear style="width: 120px">
+          <a-select v-model="filters.status" class="sms-filter__select" placeholder="全部" allow-clear>
             <a-option value="1">启用</a-option>
             <a-option value="0">停用</a-option>
           </a-select>
@@ -367,6 +373,8 @@ onMounted(() => {
 });
 </script>
 <style scoped lang="less">
+@import '../styles/filters.less';
+
 .sms-cell {
   display: flex;
   flex-direction: column;

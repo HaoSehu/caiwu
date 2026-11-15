@@ -1,0 +1,38 @@
+/**
+ * 短信运营面（管理端）各列表页筛选区统一宽度。
+ *
+ * 背景：这些页面的筛选项此前混用 inline `style="width: 120/130/140/150/220/240px"`，
+ * 还有几处干脆不写宽度。Arco 的 `.arco-input-wrapper` / `.arco-select` 都是 `width: 100%`，
+ * 不写宽度时实际宽度由 inline 表单的收缩宽度（≈172px）决定，于是同一行里会出现
+ * 172px 与 220px 两种输入框宽度、下拉框在 120/130/140 之间抖动，筛选行看起来高低错落。
+ *
+ * 统一口径：
+ * - 关键字 / 名称类输入框：220px（能放下「昵称 / 邮箱 / 用户 ID」这类占位文案）
+ * - 枚举下拉（状态、按量计费、匹配方式等）：130px，长文案用 150px
+ * - 精确匹配类输入（用户 ID 等）：130px
+ * - 手机形态（< 768px）：与列表页骨架同口径，一律铺满整行
+ */
+.sms-filter__keyword {
+  width: 220px;
+}
+
+.sms-filter__select {
+  width: 130px;
+}
+
+.sms-filter__select-wide {
+  width: 150px;
+}
+
+.sms-filter__id {
+  width: 130px;
+}
+
+@media (max-width: 767.98px) {
+  .sms-filter__keyword,
+  .sms-filter__select,
+  .sms-filter__select-wide,
+  .sms-filter__id {
+    width: 100%;
+  }
+}

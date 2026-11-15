@@ -11,16 +11,22 @@
     >
       <template #filter>
         <a-form-item field="keyword" label="关键词">
-          <a-input v-model="filters.keyword" placeholder="关键词" allow-clear @press-enter="search" />
+          <a-input
+            v-model="filters.keyword"
+            class="sms-filter__keyword"
+            placeholder="关键词"
+            allow-clear
+            @press-enter="search"
+          />
         </a-form-item>
         <a-form-item field="match_type" label="匹配方式">
-          <a-select v-model="filters.match_type" placeholder="全部" allow-clear style="width: 150px">
+          <a-select v-model="filters.match_type" class="sms-filter__select-wide" placeholder="全部" allow-clear>
             <a-option value="contains">包含字段型</a-option>
             <a-option value="exact">精准匹配型</a-option>
           </a-select>
         </a-form-item>
         <a-form-item field="status" label="状态">
-          <a-select v-model="filters.status" placeholder="全部" allow-clear style="width: 120px">
+          <a-select v-model="filters.status" class="sms-filter__select" placeholder="全部" allow-clear>
             <a-option value="1">启用</a-option>
             <a-option value="0">停用</a-option>
           </a-select>
@@ -289,6 +295,8 @@ onMounted(() => {
 });
 </script>
 <style scoped lang="less">
+@import '../styles/filters.less';
+
 .sms-blacklist__keyword {
   font-family: var(--font-mono, monospace);
   font-weight: 600;

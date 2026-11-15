@@ -11,16 +11,22 @@
     >
       <template #filter>
         <a-form-item field="keyword" label="关键字">
-          <a-input v-model="filters.keyword" placeholder="昵称 / 邮箱 / 用户 ID" allow-clear @press-enter="search" />
+          <a-input
+            v-model="filters.keyword"
+            class="sms-filter__keyword"
+            placeholder="昵称 / 邮箱 / 用户 ID"
+            allow-clear
+            @press-enter="search"
+          />
         </a-form-item>
         <a-form-item field="payg_enabled" label="按量计费">
-          <a-select v-model="filters.payg_enabled" placeholder="全部" allow-clear style="width: 120px">
+          <a-select v-model="filters.payg_enabled" class="sms-filter__select" placeholder="全部" allow-clear>
             <a-option value="1">已开启</a-option>
             <a-option value="0">未开启</a-option>
           </a-select>
         </a-form-item>
         <a-form-item field="has_package" label="资源包">
-          <a-select v-model="filters.has_package" placeholder="全部" allow-clear style="width: 120px">
+          <a-select v-model="filters.has_package" class="sms-filter__select" placeholder="全部" allow-clear>
             <a-option value="1">有可用余量</a-option>
             <a-option value="0">无可用余量</a-option>
           </a-select>
@@ -335,6 +341,8 @@ onMounted(() => {
 });
 </script>
 <style scoped lang="less">
+@import '../styles/filters.less';
+
 .sms-account {
   display: flex;
   flex-direction: column;
