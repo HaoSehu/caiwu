@@ -1,9 +1,9 @@
 {
     "description": "schema baseline 导出元数据，用于检测基线是否滞后于实库。由 export_schema_baseline.php 生成，禁止手工编辑。",
     "generated_by": "backend/scripts/export_schema_baseline.php",
-    "exported_at": "2026-11-03 16:08:49",
+    "exported_at": "2026-11-15 12:47:49",
     "database": "idc",
-    "table_count": 79,
-    "migration_count": 271,
-    "source_commit": "722df2ec0c050810bc6ca8ff7fb8612523878bf3"
+    "table_count": 111,
+    "migration_count": 324,
+    "source_commit": "508c27b4c55d68fc2be3c2e4ed12e9ad6f248256"
 }

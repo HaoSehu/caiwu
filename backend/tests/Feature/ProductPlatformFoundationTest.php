@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Exceptions\BusinessException;
 use App\Models\CatalogAttributeSchema;
+use App\Models\CustomerMenuProfile;
 use App\Models\Product;
 use App\Models\ProductRelease;
 use App\Models\ProductTypeRecord;
@@ -416,7 +417,7 @@ class ProductPlatformFoundationTest extends TestCase
      */
     public function test_default_menu_keys_cover_console_sidebar_entries(): void
     {
-        $keys = \App\Models\CustomerMenuProfile::defaultMenuKeys();
+        $keys = CustomerMenuProfile::defaultMenuKeys();
 
         // 与 frontend-user-v4-console/src/store/modules/permission.ts 的 MENU_KEY_BY_ROUTE_NAME 对齐
         foreach ([

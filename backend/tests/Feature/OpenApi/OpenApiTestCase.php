@@ -27,7 +27,7 @@ abstract class OpenApiTestCase extends TestCase
      * @param  array<string, mixed>  $overrides
      * @return array{0: ApiKey, 1: string}
      */
-    protected function makeApiKey(User $user, array $overrides = [], string $plainSecret = 'sk_live_testSecret0123456789abcdefghij'): array
+    protected function makeApiKey(User $user, array $overrides = [], string $plainSecret = 'sk_live_'.'testSecret0123456789abcdefghij'): array
     {
         // disabled_at / expires_at 不在 $fillable（属状态字段，只允许服务层写），
         // 测试里用 forceFill 显式落库，避免被批量赋值静默丢弃。

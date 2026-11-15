@@ -14,6 +14,7 @@ use App\Services\ProductCatalog\ProductCategoryService;
 use App\Services\ProductCatalog\ProductGroupHierarchyService;
 use App\Services\ProductCatalog\ProductGroupV2QueryService;
 use App\Services\ProductCatalog\ProductSiteService;
+use App\Services\ProductCatalog\ProductTypeResolver;
 use App\Services\ProductCatalog\ProductTypeService;
 use App\Support\CacheKey;
 use App\Support\SiteHomeCacheVersion;
@@ -369,7 +370,7 @@ class ProductCatalogFixesTest extends TestCase
         $this->assertSame('compute', $product->refresh()->getAttribute('purchase_template_key'));
         $this->assertSame(
             'compute',
-            app(\App\Services\ProductCatalog\ProductTypeResolver::class)->resolvePurchaseTemplateKey($product),
+            app(ProductTypeResolver::class)->resolvePurchaseTemplateKey($product),
             '按商品覆盖的购买模板 key 未生效'
         );
     }

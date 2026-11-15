@@ -31,7 +31,7 @@ class FixPluginRuntimeLogRedactionTest extends TestCase
     public function test_credentials_in_context_are_masked_before_persisting(): void
     {
         $plugin = $this->enabledDemoPay();
-        $apiKey = 'sk-live-1234567890abcdef';
+        $apiKey = 'fake-sk-live-1234567890abcdef';
         $cookie = 'sessionid=abcdef1234567890abcdef';
 
         $response = app(PluginRuntimeRegistry::class)->execute(
@@ -63,7 +63,7 @@ class FixPluginRuntimeLogRedactionTest extends TestCase
 
         $this->assertNotSame($apiKey, (string) ($context['api_key'] ?? ''), 'api_key 不得明文落库');
         $this->assertNotSame($cookie, (string) ($context['web_session_cookie'] ?? ''), 'web_session_cookie 不得明文落库');
-        $this->assertStringStartsWith('sk-l', (string) $context['api_key'], '保留前 4 位便于定位');
+        $this->assertStringStartsWith('fake', (string) $context['api_key'], '掩码保留前 4 位便于定位');
         $this->assertStringEndsWith('cdef', (string) $context['api_key'], '保留后 4 位便于定位');
         $this->assertNotSame($apiKey, (string) data_get($context, 'supplier.api_key'), '嵌套凭据同样掩码');
 
@@ -110,7 +110,7 @@ class FixPluginRuntimeLogRedactionTest extends TestCase
     public function test_runtime_detail_masks_legacy_plaintext_rows(): void
     {
         $plugin = $this->enabledDemoPay();
-        $apiKey = 'legacy-api-key-plaintext-0001';
+        $apiKey = 'fake-legacy-api-key-plaintext-0001';
 
         // 模拟修复前的历史行：写库侧未脱敏。
         $log = IntegrationPluginRuntimeLog::query()->create([
@@ -138,7 +138,7 @@ class FixPluginRuntimeLogRedactionTest extends TestCase
         $context = (array) ($requestMeta['context'] ?? []);
 
         $this->assertNotSame($apiKey, (string) ($context['api_key'] ?? ''), '详情读回必须对历史明文再脱敏');
-        $this->assertStringStartsWith('lega', (string) $context['api_key']);
+        $this->assertStringStartsWith('fake', (string) $context['api_key']);
         $this->assertStringEndsWith('0001', (string) $context['api_key']);
         $this->assertStringNotContainsString('cookie-plaintext-value-0002', (string) ($context['web_session_cookie'] ?? ''));
         $this->assertSame('T-2', (string) data_get($requestMeta, 'payload.out_trade_no'), '业务字段不得误伤');
@@ -147,18 +147,18 @@ class FixPluginRuntimeLogRedactionTest extends TestCase
     public function test_redactor_keeps_business_fields_and_masks_credential_families(): void
     {
         $masked = AuditParamRedactor::maskCredentialFields([
-            'api_key' => 'sk-abcdefghijklmn',
-            'jwt_token' => 'eyJhbGciOiJIUzI1NiJ9.payload.sig',
-            'web_session_cookie' => 'sid=abcdefghijklmn',
+            'api_key' => 'fake-sk-abcdefghijklmn',
+            'jwt_token' => 'fake-eyJhbGciOiJIUzI1NiJ9.payload.sig',
+            'web_session_cookie' => 'fake-sid=abcdefghijklmn',
             'keyword' => '搜索关键词',
             'key_metric' => 'x',
             'short' => 'abc',
         ]);
 
-        $this->assertStringStartsWith('sk-a', (string) $masked['api_key']);
+        $this->assertStringStartsWith('fake', (string) $masked['api_key']);
         $this->assertStringEndsWith('klmn', (string) $masked['api_key']);
-        $this->assertNotSame('eyJhbGciOiJIUzI1NiJ9.payload.sig', (string) $masked['jwt_token']);
-        $this->assertStringStartsWith('eyJh', (string) $masked['jwt_token']);
+        $this->assertNotSame('fake-eyJhbGciOiJIUzI1NiJ9.payload.sig', (string) $masked['jwt_token']);
+        $this->assertStringStartsWith('fake', (string) $masked['jwt_token']);
         $this->assertStringEndsWith('.sig', (string) $masked['jwt_token']);
         // 业务字段不得误伤（与 AuditParamRedactor 既有口径一致）。
         $this->assertSame('搜索关键词', $masked['keyword']);

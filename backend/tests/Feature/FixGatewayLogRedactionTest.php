@@ -78,7 +78,7 @@ class FixGatewayLogRedactionTest extends TestCase
             requestData: [
                 'nested' => [
                     'merchant_key' => 'inner-secret-value',
-                    'secret' => 'sk-live-0123456789',
+                    'secret' => 'fake-sk-live-0123456789',
                     'private_key' => 'MIIEvPLAINTEXT',
                     'token' => 'tok_abcdef',
                     'notify_url' => 'https://example.test/notify',

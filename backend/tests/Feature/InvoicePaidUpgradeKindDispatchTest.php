@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Constants\InvoiceStatus;
 use App\Constants\OrderStatus;
 use App\Constants\ServiceStatus;
+use App\Exceptions\BusinessException;
 use App\Models\Invoice;
 use App\Models\Order;
 use App\Models\Service;
@@ -150,7 +151,7 @@ class InvoicePaidUpgradeKindDispatchTest extends TestCase
         try {
             app(InvoicePaidOrchestrator::class)->processPaidOrderFulfillmentById((int) $order->id);
             $this->fail('缺货架项时必须报告未履约');
-        } catch (\App\Exceptions\BusinessException $exception) {
+        } catch (BusinessException $exception) {
             $this->assertStringContainsString('履约未完成', $exception->getMessage());
             $this->assertStringNotContainsString('未注册的升级履约类型', $exception->getMessage());
         }
