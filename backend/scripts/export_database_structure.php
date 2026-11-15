@@ -74,6 +74,7 @@ $rawIndexes = $connection->select(<<<'SQL'
         SUB_PART AS sub_part,
         NULLABLE AS nullable,
         INDEX_TYPE AS index_type,
+        IS_VISIBLE AS is_visible,
         COMMENT AS comment,
         INDEX_COMMENT AS index_comment
     FROM information_schema.STATISTICS
@@ -90,6 +91,7 @@ foreach ($rawIndexes as $index) {
         'index_name' => $indexName,
         'non_unique' => (int) $index->non_unique,
         'index_type' => (string) $index->index_type,
+        'is_visible' => strtoupper((string) ($index->is_visible ?? 'YES')),
         'columns' => [],
         'cardinality' => [],
         'comment' => (string) ($index->comment ?? ''),
@@ -319,7 +321,7 @@ foreach ($tables as $offset => $table) {
 
             $lines[] = sprintf(
                 '| `%s` | %s | `%s` | %s | %s | %s |',
-                escapeTableCell($index['index_name']),
+                escapeTableCell($index['index_name'].($index['is_visible'] === 'NO' ? '（INVISIBLE）' : '')),
                 $index['non_unique'] === 0 ? '是' : '否',
                 escapeTableCell($index['index_type']),
                 implode(', ', array_map(static fn (string $column): string => '`'.escapeInlineCode($column).'`', $index['columns'])),

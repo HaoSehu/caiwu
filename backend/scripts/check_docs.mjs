@@ -184,7 +184,26 @@ function getIgnoreProbeGitDir() {
   return ignoreProbeGitDir;
 }
 
+/*
+ * docs/ 整体被 .gitignore 忽略时（当前仓库策略：docs 仅本地保留、不入库），
+ * 逐文件 git check-ignore 必然全部返回「已忽略」，导致 walkMarkdown 返回空集、
+ * catalog 记录全部被判为 ignored 而不进 validRecords，最终 docs:check 与
+ * docs:freshness 在「passed」上空转——校验器失去可验证性本身就是缺陷。
+ *
+ * 处理口径：docs 根目录被忽略 = 该目录按本地真源校验（仅 localOnlyDirectories
+ * 与白名单内的路径仍然跳过），版本库内逐文件忽略的语义保持不变。
+ */
+const docsRootIgnored = isDirectory(docsRoot) && probeGitIgnore(docsRoot);
+
 function isGitIgnored(filePath) {
+  if (docsRootIgnored && isWithin(docsRoot, filePath)) {
+    return false;
+  }
+
+  return probeGitIgnore(filePath);
+}
+
+function probeGitIgnore(filePath) {
   if (ignoreProbeCache.has(filePath)) {
     return ignoreProbeCache.get(filePath);
   }
@@ -825,7 +844,12 @@ function checkCatalog(markdownFiles) {
 }
 
 function checkCatalogFreshness(records) {
-  const today = new Date().toISOString().slice(0, 10);
+  // 用本地日期而非 UTC：toISOString() 在东八区 00:00–08:00 会退回前一天，
+  // 当天到期的记录在这一窗口内判不出来（review_by 是全库维护者本地日期）。
+  const now = new Date();
+  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 10);
   const reviewByCounts = new Map();
   for (const { index, path: recordPath, record } of records) {
     const label = `docs/catalog.json records[${index}] (${recordPath})`;
@@ -842,7 +866,12 @@ function checkCatalogFreshness(records) {
       continue;
     }
 
-    if (reviewBy < today) {
+    if (
+      reviewBy < today &&
+      // 只有仍需维护的记录才判过期：已完成/已归档/生成物/模板不再要求复核，
+      // 否则历史计划会永久红灯，把真正的复核超期淹没。
+      statusesRequiringReviewBy.has(normaliseStatus(record.status))
+    ) {
       freshnessFindings.push(`${label} review_by expired on ${reviewBy}`);
     }
 

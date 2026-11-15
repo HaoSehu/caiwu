@@ -87,13 +87,14 @@ for (const forbiddenDirectory of [
 
 // 根目录允许的 markdown：项目治理入口 + 社区标准文件。
 // COMMERCIAL_LICENSE.md 被 README.md 相对链接引用，SECURITY.md 是 GitHub 约定位置，
-// 二者均已入库，移动会断链，故此放行。
+// CONTRIBUTING.md 同样被 README.md 链接且已入库，移动会断链，故此放行。
 const rootAllowedMarkdown = new Set([
   'AGENTS.md',
   'CLAUDE.md',
   'README.md',
   'COMMERCIAL_LICENSE.md',
   'SECURITY.md',
+  'CONTRIBUTING.md',
 ]);
 
 for (const entry of readdirSync(root)) {

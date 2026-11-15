@@ -47,6 +47,29 @@ class AuditParamRedactorTest extends TestCase
         $this->assertSame('正常业务字段', $out['nickname']);
     }
 
+    public function test_login_and_register_modules_also_redact_captcha_payload(): void
+    {
+        // resolveModule() 取路径首段：/api/v2/client/login 的模块是 login，
+        // 只认 auth 会让验证码与行为验证码载荷（可回放的 pass_token）原样落库。
+        $payload = [
+            'account' => 'tester',
+            'captcha' => ['pass_token' => 'PASS-TOKEN', 'captcha_output' => 'OUTPUT'],
+            'code' => '123456',
+        ];
+
+        foreach (['login', 'register'] as $module) {
+            $out = AuditParamRedactor::redact($payload, $module);
+
+            $this->assertSame('[REDACTED]', $out['captcha'], $module);
+            $this->assertSame('[REDACTED]', $out['code'], $module);
+            $this->assertSame('tester', $out['account'], $module);
+        }
+
+        // 业务模块的 code 是编码类业务标识，不得误伤。
+        $business = AuditParamRedactor::redact(['code' => 'SKU-001'], 'products');
+        $this->assertSame('SKU-001', $business['code']);
+    }
+
     public function test_business_fields_containing_key_or_secret_are_not_redacted(): void
     {
         // 词根按「下划线段」判定，不做任意子串包含：secretary / keyword / monkey 不得误伤。

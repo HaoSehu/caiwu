@@ -93,7 +93,33 @@ if (Schema::hasTable('settings')) {
     SettingsSeeder::seed();
 }
 
-// 通知模板默认数据已包含在 schema baseline 中，无需额外迁移
+// 参考数据自检：schema baseline 只导出结构 + migrations 账本，
+// 不含 notification_templates / message_scene_templates / product_types 等数据行。
+// 这些数据原本由「数据写入型迁移」产生，而这些迁移现在已归档且账本记为已执行，
+// 新库不会重放它们。这里只做只读自检并明确报数，避免「装完看似正常、实际缺模板」。
+$missing = [];
+foreach ([
+    'notification_templates' => 'notification_templates',
+    'message_scene_templates' => 'message_scene_templates',
+    'product_types' => 'product_types',
+    'experience_templates' => 'experience_templates',
+    'roles' => 'roles',
+] as $table => $label) {
+    if (! Schema::hasTable($table)) {
+        continue;
+    }
+    if ((int) DB::table($table)->count() === 0) {
+        $missing[] = $label;
+    }
+}
+
+if ($missing !== []) {
+    fwrite(STDERR, '[WARN] 以下参考数据表为空，通知/产品类型相关功能会缺失：'.implode('、', $missing).PHP_EOL);
+    fwrite(STDERR, '[WARN] 请从已有环境导入参考数据（仅结构无数据的表才需要）：'.PHP_EOL);
+    fwrite(STDERR, '       mysqldump --no-create-info --set-gtid-purged=OFF <source_db> '.implode(' ', $missing).' | mysql <target_db>'.PHP_EOL);
+} else {
+    fwrite(STDERR, '[OK] 参考数据自检通过'.PHP_EOL);
+}
 """
 
 

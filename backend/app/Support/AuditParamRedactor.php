@@ -84,11 +84,23 @@ final class AuditParamRedactor
     public static function redact(array $params, string $module = ''): array
     {
         $keys = self::SENSITIVE_KEYS;
-        if (trim($module) === 'auth') {
+        if (self::isAuthModule($module)) {
             $keys = array_merge($keys, self::AUTH_ONLY_KEYS);
         }
 
         return self::walk($params, $keys);
+    }
+
+    /**
+     * 认证类模块判定。
+     *
+     * `LogOperation::resolveModule()` 取的是路径首段，登录/注册落在 `login`、
+     * `register` 而不是 `auth`：只认 `auth` 会让这两条真实入口的验证码、
+     * 行为验证码载荷（含可直接回放的 pass_token / captcha_output）原样落库。
+     */
+    private static function isAuthModule(string $module): bool
+    {
+        return in_array(trim(strtolower($module)), ['auth', 'login', 'register'], true);
     }
 
     /**

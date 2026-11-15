@@ -440,7 +440,7 @@ class BillingAutomationService
         }
 
         $invoices = Invoice::query()
-            ->with(['user:id,email,nickname', 'order.product:id,product_type,service_type_code,product_group_id,config_options,purchase_requires'])
+            ->with(['user:id,email,nickname', 'order.product:id,product_type,service_type_code,product_group_id'])
             ->where('status', InvoiceStatus::UNPAID)
             ->whereNotNull('due_date')
             ->get();
@@ -504,7 +504,7 @@ class BillingAutomationService
         }
 
         $invoices = Invoice::query()
-            ->with(['user:id,email,nickname', 'order.product:id,product_type,service_type_code,product_group_id,config_options,purchase_requires'])
+            ->with(['user:id,email,nickname', 'order.product:id,product_type,service_type_code,product_group_id'])
             ->where('status', InvoiceStatus::UNPAID)
             ->whereNotNull('due_date')
             ->get();

@@ -84,6 +84,16 @@ class TestPrepareCommand extends Command
 
             $this->newLine();
             $this->info("测试库「{$target}」重建完成：{$tableCount} 张表。");
+
+            // migrate:fresh 只加载 schema baseline（结构），不写任何数据行；
+            // 而 schema baseline 里除 migrations 账本外不含业务/参考数据。
+            // 因此重建后的测试库缺少 notification_templates、product_types、
+            // message_scene_templates、roles、*_product_groups 等参考数据，
+            // 会让 Messaging / ProductPlatform 等用例失败（实见 10 例）。
+            $this->warn('注意：重建只恢复结构，不播种参考数据。');
+            $this->line('若全量测试报「模板/场景/产品类型不存在」，请从开发库补参考数据：');
+            $this->line('  mysqldump --no-create-info --set-gtid-purged=OFF <dev_db> notification_templates message_scene_templates product_types experience_templates roles first_product_groups second_product_groups third_product_groups member_levels | mysql <test_db>');
+            $this->line('事务型表（messages / message_deliveries 等）必须保持为空，勿一起导入。');
             $this->line('下一步：cd backend && php artisan test');
 
             return self::SUCCESS;

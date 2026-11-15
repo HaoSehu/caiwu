@@ -220,6 +220,23 @@ class CoreScheduledTaskProvider implements ScheduledTaskProvider
                 lockTtlSeconds: 420,
                 manualTriggerable: true,
             ),
+            // 支付域结构缺陷巡检（只读）：三元唯一键覆盖率、订单实收投影漂移、
+            // payments.order_id 冗余列不一致。排 05:00，与 04:15/04:45/05:15 错峰；
+            // 秒级只读查询，strict 只对「切换日之后的新增漂移」失败，历史遗留不红灯。
+            $this->task(
+                key: 'finance-payment-structure-audit',
+                title: '支付域结构缺陷巡检',
+                category: '财务',
+                description: '每日只读巡检 payments 三元唯一键覆盖率、订单实收投影漂移与 order_id 冗余列一致性；只对切换日之后的新增漂移告警。',
+                triggers: [ScheduleRule::cron('0 5 * * *')],
+                handler: fn (): array => $this->runArtisan('finance:audit-payment-structure', [
+                    '--json' => true,
+                    '--strict' => true,
+                ]),
+                timeout: 300,
+                lockTtlSeconds: 420,
+                manualTriggerable: true,
+            ),
             // 热备漂移对账（只读）：账户余额 vs 批次剩余合计 vs user_accounts.cash_balance。
             // 排在 05:15，与 04:15 合计口径审计、04:45 快照对账错峰；分钟必须对齐
             // 00/15/30/45（心跳槽位 15 分钟粒度），否则会被 ScheduledTaskValidator 剔除。

@@ -82,6 +82,12 @@ class ContentArticle extends Model
         ];
     }
 
+    /**
+     * slug 列宽（varchar(220)，见 StoreContentArticleRequest 的 max:220）。
+     * 软删改写后缀时必须在此宽度内做截断，否则 1406 会让删除整体失败。
+     */
+    private const SLUG_MAX_LENGTH = 220;
+
     protected static function booted(): void
     {
         // M2 修复：软删除前将 slug 改为 {slug}_deleted_{id}，释放唯一约束占用
@@ -102,7 +108,7 @@ class ContentArticle extends Model
                 return;
             }
 
-            $article->slug = $originalSlug.$suffix;
+            $article->slug = self::withDeletionSuffix((string) $originalSlug, $suffix);
             $article->saveQuietly(); // 不触发事件循环
         });
 
@@ -113,6 +119,18 @@ class ContentArticle extends Model
                 $article->slug = substr($article->slug, 0, -strlen($suffix));
             }
         });
+    }
+
+    /**
+     * 在列宽内拼接软删后缀：超长时截断原 slug 前缀而不是让整条 UPDATE 报 1406。
+     * 截断后的值仍以 `_deleted_{id}` 结尾，restoring 的还原规则与幂等判断都不受影响。
+     */
+    private static function withDeletionSuffix(string $slug, string $suffix): string
+    {
+        $suffixLength = mb_strlen($suffix);
+        $maxPrefixLength = max(0, self::SLUG_MAX_LENGTH - $suffixLength);
+
+        return mb_substr($slug, 0, $maxPrefixLength).$suffix;
     }
 
     public function creator(): BelongsTo

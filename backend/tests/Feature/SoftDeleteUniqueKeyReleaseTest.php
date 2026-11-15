@@ -45,6 +45,37 @@ class SoftDeleteUniqueKeyReleaseTest extends TestCase
         $this->assertNotSame($article->id, $rebuilt->id);
     }
 
+    public function test_long_slug_is_truncated_within_column_width_on_soft_delete(): void
+    {
+        // 请求层允许 slug 到 220 字符，而软删要追加 _deleted_{id}（最多 15 字符）；
+        // 不截断会让整条 UPDATE 超列宽报 1406，文章无法删除（原缺陷）。
+        $longSlug = str_repeat('a', 210);
+        // makeArticle 会把 slug 拼进 title（列宽 200），长 slug 用例单独构造避免撞 title 列宽
+        $article = ContentArticle::query()->create([
+            'content_type' => ContentArticle::TYPE_NOTICE,
+            'title' => '长 slug 用例',
+            'slug' => $longSlug,
+            'content' => '正文',
+            'status' => ContentArticle::STATUS_DRAFT,
+        ]);
+
+        $article->delete();
+
+        $released = (string) ContentArticle::withTrashed()->find($article->id)->slug;
+        $this->assertLessThanOrEqual(220, mb_strlen($released));
+        $this->assertStringEndsWith('_deleted_'.$article->id, $released);
+
+        // 同 slug 仍可重建（唯一键已释放）
+        $rebuilt = ContentArticle::query()->create([
+            'content_type' => ContentArticle::TYPE_NOTICE,
+            'title' => '长 slug 用例二',
+            'slug' => $longSlug,
+            'content' => '正文',
+            'status' => ContentArticle::STATUS_DRAFT,
+        ]);
+        $this->assertSame($longSlug, (string) $rebuilt->slug);
+    }
+
     public function test_released_placeholder_fits_narrow_referral_code_column(): void
     {
         $user = User::query()->create([
