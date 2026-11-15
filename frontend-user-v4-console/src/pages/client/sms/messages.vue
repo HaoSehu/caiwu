@@ -9,10 +9,24 @@
     </header>
 
     <div class="sms-filters">
-      <t-select v-model="filters.status" :options="statusOptions" placeholder="全部状态" clearable @change="reload" />
-      <t-input v-model="filters.message_id" placeholder="批次号" clearable @enter="reload" />
-      <t-input v-model="filters.recipient" placeholder="号码（支持部分）" clearable @enter="reload" />
+      <t-select
+        v-model="filters.status"
+        class="sms-filters__status"
+        :options="statusOptions"
+        placeholder="全部状态"
+        clearable
+        @change="reload"
+      />
+      <t-input v-model="filters.message_id" class="sms-filters__batch" placeholder="批次号" clearable @enter="reload" />
+      <t-input
+        v-model="filters.recipient"
+        class="sms-filters__recipient"
+        placeholder="号码（支持部分）"
+        clearable
+        @enter="reload"
+      />
       <t-button theme="primary" variant="outline" @click="reload">查询</t-button>
+      <t-button v-if="hasActiveFilters" variant="text" @click="resetFilters">重置</t-button>
     </div>
 
     <data-state
@@ -162,7 +176,7 @@
 </template>
 <script setup lang="ts">
 import DataState from '@caiwu/shared/user-v3/components/DataState.vue';
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import smsApi from '@/api/domains/sms';
@@ -181,6 +195,9 @@ const statusOptions = [
 ];
 
 const filters = reactive({ status: '', message_id: '', recipient: '' });
+const hasActiveFilters = computed(
+  () => Boolean(filters.status) || Boolean(filters.message_id.trim()) || Boolean(filters.recipient.trim()),
+);
 const rows = ref<SmsMessageRecord[]>([]);
 const total = ref(0);
 const page = ref(1);
@@ -217,6 +234,13 @@ async function load(nextPage = 1): Promise<void> {
 
 function reload(): void {
   void load(1);
+}
+
+function resetFilters(): void {
+  filters.status = '';
+  filters.message_id = '';
+  filters.recipient = '';
+  reload();
 }
 
 const detailVisible = ref(false);
@@ -284,9 +308,10 @@ onMounted(() => {
 
 .sms-messages__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--td-comp-margin-l);
+  gap: var(--td-comp-margin-m) var(--td-comp-margin-l);
 }
 
 .sms-messages__title {
@@ -307,9 +332,18 @@ onMounted(() => {
   align-items: center;
   gap: var(--td-comp-margin-s);
 
-  > :deep(.t-input),
-  > :deep(.t-select) {
-    width: 12.5rem;
+  // TDesign 把 class 挂在 .t-select__wrap / .t-input__wrap 这种根节点上，
+  // 写 .t-select / .t-input 只会命中内层节点，宽度不生效（整行铺满的根因）。
+  &__status {
+    width: 10rem;
+  }
+
+  &__batch {
+    width: 15rem;
+  }
+
+  &__recipient {
+    width: 12rem;
   }
 }
 
@@ -378,10 +412,13 @@ onMounted(() => {
   font-size: var(--td-font-size-body-small);
 }
 
-@media (max-width: @screen-lg-rem) {
-  .sms-filters > :deep(.t-input),
-  .sms-filters > :deep(.t-select) {
-    width: 100%;
+@media (max-width: @screen-mobile-max) {
+  .sms-filters {
+    &__status,
+    &__batch,
+    &__recipient {
+      width: 100%;
+    }
   }
 
   .sms-table {
