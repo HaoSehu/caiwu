@@ -8,6 +8,7 @@ use App\Constants\ServiceStatus;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class ServiceMigrationService
 {
@@ -255,6 +256,13 @@ class ServiceMigrationService
      */
     public function sourceTableRows(string $table, string $orderBy = 'id'): array
     {
+        // 旧库迁移子系统只做历史溯源（命令已由 RefusesLegacyMigrationExecution 硬拒）。
+        // 部分源表（如 operation_logs）已随 2026-11-15 退役迁移删除；这里返回空集而不是
+        // 让 SQL 报 1146，避免有人在绕过护栏做只读探查时拿到一个误导性的异常。
+        if (! Schema::hasTable($table)) {
+            return [];
+        }
+
         return array_map(static fn (object $row) => (array) $row, $this->sourceQuery(
             "SELECT * FROM `{$table}` ORDER BY `{$orderBy}` ASC"
         ));
