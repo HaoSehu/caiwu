@@ -93,21 +93,6 @@ export interface SmsSignatureBlacklistListParams extends PagedListParams {
   status?: boolean | string;
 }
 
-export interface SmsChannelRecord {
-  id: number;
-  code: string;
-  name: string;
-  provider_key: string;
-  provider_channel_id: number;
-  status: boolean;
-  priority: number;
-  weight: number;
-  price_cents_per_segment: number;
-  daily_cap: number;
-  last_health_at: string | null;
-  created_at: string | null;
-}
-
 export interface SmsMonitorOverview {
   totals: {
     sent: number;
@@ -310,19 +295,6 @@ export const smsApi = {
       url: '/v2/admin/sms/monitor/anomalies',
       params,
     }),
-
-  // 通道
-  channels: (params?: Record<string, unknown>) =>
-    request.get<{ list: SmsChannelRecord[]; total: number }>({ url: '/v2/admin/sms/channels', params }),
-  createChannel: (data: Record<string, unknown>) => request.post({ url: '/v2/admin/sms/channels', data }),
-  updateChannel: (id: number | string, data: Record<string, unknown>) =>
-    request.put({ url: `/v2/admin/sms/channels/${id}`, data }),
-  disableChannel: (id: number | string, data?: Record<string, unknown>) =>
-    request.post({ url: `/v2/admin/sms/channels/${id}/disablings`, data }),
-  enableChannel: (id: number | string) => request.post({ url: `/v2/admin/sms/channels/${id}/enablings` }),
-  // signature 必填：插件不保存默认签名，上游每条短信都要求签名
-  testChannel: (id: number | string, data: { phone: string; signature: string }) =>
-    request.post({ url: `/v2/admin/sms/channels/${id}/test-sends`, data }),
 
   // 签名黑名单：contains 包含字段型 / exact 精准匹配型
   signatureBlacklists: (params?: SmsSignatureBlacklistListParams) =>

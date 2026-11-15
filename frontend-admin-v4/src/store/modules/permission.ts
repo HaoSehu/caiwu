@@ -71,7 +71,7 @@ const ADMIN_MENU_GROUPS: MenuGroupConfig[] = [
         children: ['/admin/products', '/admin/products/traffic-packages', '/admin/specs', '/admin/cpu-models'],
       },
       {
-        // 短信既是可售资源包又带审核/监控/通道/全局设置，作为「产品配置」下的二级目录。
+        // 短信既是可售资源包又带审核/监控/全局设置，作为「产品配置」下的二级目录。
         path: '/admin/menu/product-config/sms-service',
         title: { zh_CN: '短信服务', en_US: 'SMS Service' },
         children: [
@@ -80,7 +80,6 @@ const ADMIN_MENU_GROUPS: MenuGroupConfig[] = [
           '/admin/sms/signature-blacklists',
           '/admin/sms/templates',
           '/admin/sms/monitor',
-          '/admin/sms/channels',
           '/admin/sms/settings',
         ],
       },

@@ -6,7 +6,7 @@ import { AdminPermissions } from '@/constants/permissions';
  * 短信运营面路由（管理端）。
  *
  * 租户自助发送在 console，不在这里；管理端只做平台侧：
- * 账户与资源包调整、签名审核、全局监控、通道、全局设置。
+ * 账户与资源包调整、签名审核、全局监控、全局设置。
  */
 export const smsRoutes: RouteRecordRaw[] = [
   {
@@ -53,15 +53,6 @@ export const smsRoutes: RouteRecordRaw[] = [
     meta: {
       title: { zh_CN: '短信监控', en_US: 'SMS Monitor' },
       permission: AdminPermissions.SMS_MONITOR_VIEW,
-    },
-  },
-  {
-    path: 'sms/channels',
-    name: 'AdminSmsChannels',
-    component: () => import('@/pages/sms/channels/index.vue'),
-    meta: {
-      title: { zh_CN: '短信通道', en_US: 'SMS Channels' },
-      permission: AdminPermissions.SMS_CHANNEL_MANAGE,
     },
   },
   {
