@@ -50,3 +50,14 @@ Feat:中文描述
 ## 风险与注意事项
 
 <!-- 数据库迁移、上线 / 回滚风险、破坏性变更、待办事项等 -->
+
+## 检查清单（合并前逐项确认）
+
+- [ ] 命名分层正确：数据库/配置/插件 slug 为 snake_case，URL 路径 kebab-case，HTTP 头与 CSS 类名未被误改
+- [ ] 前端：无 UI 层直写 API、无跨模块私有引用，lint / typecheck 通过
+- [ ] 后端：Controller 不碰 Repository、不返回 Model，依赖向内
+- [ ] 数据库变更：新迁移 + 真实 `down()` + 守卫，基线已重刷；索引变更有 EXPLAIN 或使用率证据
+- [ ] API 变更：`/api/v2/` + kebab-case、信封统一、分页字段统一，Apifox 已双向同步并回读
+- [ ] 未新增质量豁免（phpstan / strict-types / migrations 基线不得变宽），未删测试
+- [ ] 涉及资金、鉴权、凭据的改动已显著标注
+

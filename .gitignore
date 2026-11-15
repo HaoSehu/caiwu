@@ -249,3 +249,7 @@ backend/storage/app/installer/
 
 # Laravel 引导缓存：由 composer install / artisan 现场生成，随 PHP 版本与包列表变化，不入库
 /backend/bootstrap/cache/*.php
+
+# 本机临时审计/任务输入文件（不属于仓库源码，勿入库）
+/.recon-ui.txt
+/任务文档.md
