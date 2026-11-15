@@ -251,14 +251,13 @@ class AdminPermissions
             self::REFERRAL_LIST,
             self::MEMBER_LEVEL_MANAGE,
             self::CONTENT_MANAGE,
-            // 短信运营面：账户管理、签名/模板审核、通道与全局配置。
+            // 短信运营面：账户管理、签名/模板审核与全局配置。
             // sms_package.adjust（发放/扣减资源包）刻意不在此列，仅 super_admin 可授权。
             self::SMS_ACCOUNT_LIST,
             self::SMS_ACCOUNT_MANAGE,
             self::SMS_SIGNATURE_REVIEW,
             self::SMS_TEMPLATE_REVIEW,
             self::SMS_TEMPLATE_MANAGE,
-            self::SMS_CHANNEL_MANAGE,
             self::SMS_SETTINGS_MANAGE,
             self::SMS_SIGNATURE_BLACKLIST_MANAGE,
         ])));
@@ -341,7 +340,7 @@ class AdminPermissions
      * 短信服务（商品化短信）运营权限。
      *
      * 发送侧是租户自助能力（/v2/client/sms/*）与开放 API（scope），不占管理端权限码；
-     * 这里只覆盖平台运营面：账户、签名审核、全局监控、通道、全局配置与定价。
+     * 这里只覆盖平台运营面：账户、签名审核、全局监控、全局配置与定价。
      */
     public const SMS_ACCOUNT_LIST = 'sms_account.list';
 
@@ -362,8 +361,6 @@ class AdminPermissions
     public const SMS_TEMPLATE_MANAGE = 'sms_template.manage';
 
     public const SMS_MONITOR_VIEW = 'sms_monitor.view';
-
-    public const SMS_CHANNEL_MANAGE = 'sms_channel.manage';
 
     public const SMS_SETTINGS_MANAGE = 'sms_settings.manage';
 

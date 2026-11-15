@@ -35,7 +35,6 @@ use App\Http\Controllers\Admin\V2\ScheduleTaskController;
 use App\Http\Controllers\Admin\V2\ServiceController;
 use App\Http\Controllers\Admin\V2\SettingController;
 use App\Http\Controllers\Admin\V2\Sms\SmsAccountController;
-use App\Http\Controllers\Admin\V2\Sms\SmsChannelController;
 use App\Http\Controllers\Admin\V2\Sms\SmsMonitorController;
 use App\Http\Controllers\Admin\V2\Sms\SmsSettingsController;
 use App\Http\Controllers\Admin\V2\Sms\SmsSignatureBlacklistController;
@@ -644,18 +643,6 @@ Route::middleware(['auth:sanctum', 'ensure.admin'])->group(function (): void {
         Route::get('/sms/monitor/messages', [SmsMonitorController::class, 'messages']);
         Route::get('/sms/monitor/messages/{message_id}', [SmsMonitorController::class, 'messageDetail']);
         Route::get('/sms/monitor/anomalies', [SmsMonitorController::class, 'anomalies']);
-    });
-
-    Route::middleware(['permission:'.AdminPermissions::SMS_CHANNEL_MANAGE])->group(function (): void {
-        Route::get('/sms/channels', [SmsChannelController::class, 'index']);
-        Route::post('/sms/channels', [SmsChannelController::class, 'store'])
-            ->middleware('throttle:20,1,admin-sms-channel-write');
-        Route::put('/sms/channels/{id}', [SmsChannelController::class, 'update'])
-            ->middleware('throttle:20,1,admin-sms-channel-write');
-        Route::post('/sms/channels/{id}/disablings', [SmsChannelController::class, 'disable']);
-        Route::post('/sms/channels/{id}/enablings', [SmsChannelController::class, 'enable']);
-        Route::post('/sms/channels/{id}/test-sends', [SmsChannelController::class, 'testSend'])
-            ->middleware('throttle:10,1,admin-sms-channel-test');
     });
 
     Route::middleware(['permission:'.AdminPermissions::SMS_SETTINGS_MANAGE])->group(function (): void {

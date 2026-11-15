@@ -86,7 +86,6 @@ class SmsContractFoundationTest extends TestCase
             AdminPermissions::SMS_PACKAGE_ADJUST => ['group' => 'sms_ops', 'risk' => 'high'],
             AdminPermissions::SMS_SIGNATURE_REVIEW => ['group' => 'sms_ops', 'risk' => 'medium'],
             AdminPermissions::SMS_MONITOR_VIEW => ['group' => 'sms_ops', 'risk' => 'low'],
-            AdminPermissions::SMS_CHANNEL_MANAGE => ['group' => 'sms_ops', 'risk' => 'medium'],
             AdminPermissions::SMS_SETTINGS_MANAGE => ['group' => 'sms_ops', 'risk' => 'medium'],
         ];
 
@@ -120,7 +119,6 @@ class SmsContractFoundationTest extends TestCase
             AdminPermissions::SMS_ACCOUNT_LIST,
             AdminPermissions::SMS_ACCOUNT_MANAGE,
             AdminPermissions::SMS_SIGNATURE_REVIEW,
-            AdminPermissions::SMS_CHANNEL_MANAGE,
             AdminPermissions::SMS_SETTINGS_MANAGE,
         ] as $key) {
             $this->assertContains($key, $admin, "{$key} 应下发给普通管理员");

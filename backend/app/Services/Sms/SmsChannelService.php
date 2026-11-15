@@ -29,6 +29,9 @@ use App\Support\SchemaMetadataCache;
  * 一个可解析的售卖上游（{@see SmsUpstreamResolver}）。这解开了
  * 「一个平台只能有一个短信驱动」对售卖业务的束缚：同一平台可以并存多个
  * 售卖上游，每条通道各指一家。
+ *
+ * 管理端「短信通道」页面与写接口已于 2026-11-15 下线：通道只作为内部配置
+ * 数据存在（存量行继续参与解析），本类只读，不再提供增删改入口。
  */
 class SmsChannelService
 {
@@ -48,7 +51,7 @@ class SmsChannelService
         SmsSignature $signature,
     ): SmsChannel {
         if (! SchemaMetadataCache::hasTable('sms_channels')) {
-            throw new BusinessException('短信通道未配置，请先在管理端添加发送通道', 42207, 422);
+            throw new BusinessException('平台未配置可用的短信发送通道，请联系平台运维', 42207, 422);
         }
 
         if ($channelId !== null && $channelId > 0) {
@@ -61,7 +64,7 @@ class SmsChannelService
             return $channel;
         }
 
-        throw new BusinessException('没有可用的短信发送通道，请联系管理员配置通道与上游', 42207, 422);
+        throw new BusinessException('没有可用的短信发送通道，请联系平台运维', 42207, 422);
     }
 
     /**
@@ -145,7 +148,7 @@ class SmsChannelService
         $providerKey = trim((string) $channel->provider_key);
 
         if ($providerKey === '') {
-            throw new BusinessException('该通道未指定短信上游，请先在管理端补全通道配置', 42207, 422);
+            throw new BusinessException('该通道未指定短信上游，请联系平台运维补全通道配置', 42207, 422);
         }
 
         if (! $this->upstreams->isAvailable($providerKey)) {

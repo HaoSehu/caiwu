@@ -108,7 +108,7 @@ class PermissionCatalogService
             AdminPermissions::SCHEDULE_VIEW, AdminPermissions::SCHEDULE_TRIGGER, AdminPermissions::SCHEDULE_RETRY, AdminPermissions::SCHEDULE_QUEUE_MANAGE => 'system_schedule',
             AdminPermissions::SITE_VIEW, AdminPermissions::SITE_MANAGE => 'site_ops',
             AdminPermissions::LOG_LIST, AdminPermissions::LOG_MANAGE => 'system_audit',
-            AdminPermissions::SMS_ACCOUNT_LIST, AdminPermissions::SMS_ACCOUNT_MANAGE, AdminPermissions::SMS_PACKAGE_ADJUST, AdminPermissions::SMS_SIGNATURE_REVIEW, AdminPermissions::SMS_TEMPLATE_REVIEW, AdminPermissions::SMS_TEMPLATE_MANAGE, AdminPermissions::SMS_MONITOR_VIEW, AdminPermissions::SMS_CHANNEL_MANAGE, AdminPermissions::SMS_SETTINGS_MANAGE, AdminPermissions::SMS_SIGNATURE_BLACKLIST_MANAGE => 'sms_ops',
+            AdminPermissions::SMS_ACCOUNT_LIST, AdminPermissions::SMS_ACCOUNT_MANAGE, AdminPermissions::SMS_PACKAGE_ADJUST, AdminPermissions::SMS_SIGNATURE_REVIEW, AdminPermissions::SMS_TEMPLATE_REVIEW, AdminPermissions::SMS_TEMPLATE_MANAGE, AdminPermissions::SMS_MONITOR_VIEW, AdminPermissions::SMS_SETTINGS_MANAGE, AdminPermissions::SMS_SIGNATURE_BLACKLIST_MANAGE => 'sms_ops',
             default => $this->detectModule($permission),
         };
     }

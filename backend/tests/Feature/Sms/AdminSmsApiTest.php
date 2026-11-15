@@ -7,7 +7,6 @@ namespace Tests\Feature\Sms;
 use App\Models\AdminUser;
 use App\Models\Role;
 use App\Models\SmsAccount;
-use App\Models\SmsChannel;
 use App\Models\SmsMessage;
 use App\Models\SmsPackageSku;
 use App\Models\SmsPricingRule;
@@ -15,11 +14,9 @@ use App\Models\SmsResourcePack;
 use App\Models\SmsSignature;
 use App\Models\User;
 use App\Services\Sms\SmsPackageGrantService;
-use App\Services\Sms\SmsUpstreamResolver;
 use App\Support\AdminPermissions;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Laravel\Sanctum\Sanctum;
-use Tests\Fixtures\Sms\FakeSmsUpstreamSender;
 use Tests\TestCase;
 
 /**
@@ -277,71 +274,6 @@ class AdminSmsApiTest extends TestCase
         $this->assertSame(1.0, (float) $response->json('data.rates.success_rate'));
         $this->assertSame(0.2, (float) $response->json('data.rates.block_rate'));
         $this->assertSame(1, (int) $response->json('data.active_tenants'));
-    }
-
-    public function test_channel_requires_resolvable_sell_upstream(): void
-    {
-        $admin = $this->makeAdmin();
-        Sanctum::actingAs($admin, ['admin']);
-
-        // 未注册任何售卖上游时，任何 provider_key 都不能建通道
-        $this->postJson('/api/v2/admin/sms/channels', [
-            'name' => '无上游通道',
-            'provider_key' => 'definitely_not_a_provider',
-            'provider_channel_id' => 1,
-        ])->assertStatus(422)->assertJsonPath('code', 42200);
-
-        // 注册一个售卖上游后，指向它的通道可以正常创建
-        app(SmsUpstreamResolver::class)
-            ->register(new FakeSmsUpstreamSender('mcloud'));
-
-        $this->postJson('/api/v2/admin/sms/channels', [
-            'name' => '正确通道',
-            'provider_key' => 'mcloud',
-            'provider_channel_id' => 2,
-        ])->assertOk()->assertJsonPath('code', 0);
-    }
-
-    /**
-     * 通道测试发送必须显式带签名。
-     *
-     * 插件侧已不再保存「默认短信签名」，而上游每条短信都要求签名；
-     * 缺签名时提前 42200 拒绝，而不是发一条注定被上游驳回的请求。
-     */
-    public function test_channel_test_send_requires_signature_and_passes_it_upstream(): void
-    {
-        $admin = $this->makeAdmin();
-        Sanctum::actingAs($admin, ['admin']);
-
-        $upstream = new FakeSmsUpstreamSender('mcloud');
-        app(SmsUpstreamResolver::class)->register($upstream);
-
-        $channel = SmsChannel::query()->create([
-            'code' => 'CH-TEST-'.bin2hex(random_bytes(3)),
-            'name' => '测试通道',
-            'provider_key' => 'mcloud',
-            'provider_channel_id' => 2,
-            'status' => true,
-            'priority' => 10,
-            'weight' => 100,
-            'price_cents_per_segment' => 0,
-            'daily_cap' => 0,
-        ]);
-
-        $this->postJson("/api/v2/admin/sms/channels/{$channel->id}/test-sends", [
-            'phone' => '13800138000',
-        ])->assertStatus(422)->assertJsonPath('code', 42200);
-
-        $this->assertCount(0, $upstream->messages, '缺签名时不得调用上游');
-
-        $this->postJson("/api/v2/admin/sms/channels/{$channel->id}/test-sends", [
-            'phone' => '13800138000',
-            'signature' => '创欧云',
-        ])->assertOk()->assertJsonPath('code', 0);
-
-        $this->assertCount(1, $upstream->messages);
-        $this->assertSame('创欧云', $upstream->messages[0]->option('sign_name'));
-        $this->assertSame('2', $upstream->messages[0]->option('channel'));
     }
 
     public function test_smart_check_global_settings_round_trip(): void

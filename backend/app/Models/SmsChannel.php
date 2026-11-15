@@ -16,8 +16,11 @@ use Illuminate\Support\Carbon;
  *   由上游选默认通道。
  *
  * `provider_key` 指向一个售卖上游（upstream 域、声明 ProvidesSmsSending 的插件）。
- * 同一平台可以并存多个售卖上游，每条通道各指一家；校验在 SmsChannelService 与
- * 管理端通道控制器里做，不靠数据库约束（插件可随时卸载）。
+ * 同一平台可以并存多个售卖上游，每条通道各指一家；校验在 SmsChannelService 里做，
+ * 不靠数据库约束（插件可随时卸载）。
+ *
+ * 注意：管理端「短信通道」页面与 `/v2/admin/sms/channels` 接口已于 2026-11-15 下线，
+ * 本表改为数据层维护（存量通道继续参与发送路由），不要再新建管理端入口。
  *
  * @property int $id
  * @property string $code
