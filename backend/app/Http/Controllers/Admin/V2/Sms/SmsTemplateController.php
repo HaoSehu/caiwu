@@ -12,6 +12,7 @@ use App\Models\SmsTemplate;
 use App\Services\Sms\SmsTemplateService;
 use App\Services\Sms\SmsTemplateUpstreamService;
 use App\Services\System\OperationLogService;
+use App\Support\LikeEscape;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -52,8 +53,8 @@ class SmsTemplateController extends Controller
         if (isset($filters['keyword'])) {
             $keyword = (string) $filters['keyword'];
             $query->where(function ($builder) use ($keyword): void {
-                $builder->where('name', 'like', '%'.$keyword.'%')
-                    ->orWhere('content', 'like', '%'.$keyword.'%');
+                $builder->where('name', 'like', LikeEscape::contains($keyword))
+                    ->orWhere('content', 'like', LikeEscape::contains($keyword));
             });
         }
 

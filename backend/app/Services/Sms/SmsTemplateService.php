@@ -9,6 +9,7 @@ use App\Models\Setting;
 use App\Models\SmsAccount;
 use App\Models\SmsTemplate;
 use App\Models\User;
+use App\Support\LikeEscape;
 use App\Support\SmsProviderReview;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -66,8 +67,8 @@ class SmsTemplateService
         $keyword = trim((string) ($filters['keyword'] ?? ''));
         if ($keyword !== '') {
             $query->where(function (Builder $builder) use ($keyword): void {
-                $builder->where('name', 'like', '%'.$keyword.'%')
-                    ->orWhere('content', 'like', '%'.$keyword.'%');
+                $builder->where('name', 'like', LikeEscape::contains($keyword))
+                    ->orWhere('content', 'like', LikeEscape::contains($keyword));
             });
         }
 

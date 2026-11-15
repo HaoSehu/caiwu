@@ -14,6 +14,7 @@ use App\Models\SmsSignature;
 use App\Services\Sms\SmsSignatureService;
 use App\Services\Sms\SmsSignatureUpstreamService;
 use App\Services\System\OperationLogService;
+use App\Support\LikeEscape;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -51,8 +52,8 @@ class SmsSignatureController extends Controller
         if (isset($filters['keyword'])) {
             $keyword = (string) $filters['keyword'];
             $query->where(function ($builder) use ($keyword): void {
-                $builder->where('name', 'like', '%'.$keyword.'%')
-                    ->orWhere('normalized_name', 'like', '%'.$keyword.'%');
+                $builder->where('name', 'like', LikeEscape::contains($keyword))
+                    ->orWhere('normalized_name', 'like', LikeEscape::contains($keyword));
             });
         }
 

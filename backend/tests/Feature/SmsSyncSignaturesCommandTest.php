@@ -8,6 +8,7 @@ use App\Models\IntegrationPlugin;
 use App\Models\SmsSignature;
 use App\Models\User;
 use App\Services\Integrations\Plugins\PluginRuntimeRegistry;
+use App\Services\Upstream\Contracts\ProvidesSmsSending;
 use Caiwu\Plugins\Servers\Mccloud\MccloudPlugin;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Mockery;
@@ -54,7 +55,7 @@ class SmsSyncSignaturesCommandTest extends TestCase
             'name' => 'MC 云短信（售卖）',
             'version' => '2.1.0',
             'entry_class' => MccloudPlugin::class,
-            'capabilities_json' => [\App\Services\Upstream\Contracts\ProvidesSmsSending::class],
+            'capabilities_json' => [ProvidesSmsSending::class],
             'status' => 1,
             'installed_at' => now(),
             'enabled_at' => now(),

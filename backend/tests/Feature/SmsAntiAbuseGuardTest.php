@@ -6,8 +6,12 @@ namespace Tests\Feature;
 
 use App\Models\SmsAccount;
 use App\Models\SmsGuardEvent;
+use App\Models\SmsMessageRecipient;
 use App\Models\User;
 use App\Services\Sms\SmsGuardService;
+use App\Support\Cache\VolatileStore;
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\RedisStore;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\RateLimiter;
 use Tests\TestCase;
@@ -265,16 +269,16 @@ class SmsAntiAbuseGuardTest extends TestCase
         $service->recordPhoneHit($userId, '13800138009');
         $service->recordAccountHits($userId, 1);
 
-        $repository = \App\Support\Cache\VolatileStore::store();
+        $repository = VolatileStore::store();
         $store = $repository->getStore();
-        $hash = \App\Models\SmsMessageRecipient::hashPhone('13800138009');
+        $hash = SmsMessageRecipient::hashPhone('13800138009');
         $keys = [
             'sms-guard:'.$userId.':hour:'.$hash,
             'sms-guard:'.$userId.':day:'.$hash,
             'sms-guard:'.$userId.':account_day:all',
         ];
 
-        if ($store instanceof \Illuminate\Cache\RedisStore) {
+        if ($store instanceof RedisStore) {
             $connection = $store->connection();
             $prefix = (string) $store->getPrefix();
 
@@ -286,7 +290,7 @@ class SmsAntiAbuseGuardTest extends TestCase
             return;
         }
 
-        if (! $store instanceof \Illuminate\Cache\ArrayStore) {
+        if (! $store instanceof ArrayStore) {
             $this->markTestSkipped('仅 RedisStore / ArrayStore 能直接读取键 TTL');
         }
 

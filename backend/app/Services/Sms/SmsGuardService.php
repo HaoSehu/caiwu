@@ -9,6 +9,9 @@ use App\Models\SmsGuardEvent;
 use App\Models\SmsMessageRecipient;
 use App\Support\Cache\VolatileStore;
 use App\Support\PhoneMasker;
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\DatabaseStore;
+use Illuminate\Cache\RedisStore;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Support\Carbon;
 
@@ -162,7 +165,7 @@ class SmsGuardService
         try {
             $store = $cache->getStore();
 
-            if ($store instanceof \Illuminate\Cache\RedisStore) {
+            if ($store instanceof RedisStore) {
                 $connection = $store->connection();
                 // TTL -1 = 键存在但永不过期（历史裸 INCRBY 留下的），此时补上窗口到期时间；
                 // 已有正 TTL 时不动，保持固定窗口语义。用 TTL 判断而非 EXPIRE NX，
@@ -170,12 +173,12 @@ class SmsGuardService
                 if ((int) $connection->ttl($key) < 0) {
                     $connection->expire($key, $ttl);
                 }
-            } elseif ($store instanceof \Illuminate\Cache\ArrayStore) {
+            } elseif ($store instanceof ArrayStore) {
                 if ($this->arrayStoreTtl($store, $key) <= 0) {
                     // Array 只是测试替身：把当前值读回并以带 TTL 的方式写回即可
                     $cache->put($key, (int) $cache->get($key, 0), $ttl);
                 }
-            } elseif ($store instanceof \Illuminate\Cache\DatabaseStore) {
+            } elseif ($store instanceof DatabaseStore) {
                 $cache->add($key, 0, $ttl);
             }
         } catch (\Throwable) {
@@ -186,7 +189,7 @@ class SmsGuardService
     /**
      * 读取 ArrayStore 条目的剩余 TTL（秒）；0 表示永不过期或不存在。
      */
-    private function arrayStoreTtl(\Illuminate\Cache\ArrayStore $store, string $key): int
+    private function arrayStoreTtl(ArrayStore $store, string $key): int
     {
         $storage = (function (): array {
             return $this->storage;

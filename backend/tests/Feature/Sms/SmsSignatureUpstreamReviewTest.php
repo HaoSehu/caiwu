@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Sms;
 
+use App\Exceptions\BusinessException;
 use App\Models\IntegrationPlugin;
 use App\Models\SmsSignature;
 use App\Models\User;
@@ -11,6 +12,7 @@ use App\Services\Integrations\Plugins\PluginRuntimeRegistry;
 use App\Services\Sms\SmsSignatureService;
 use App\Services\Sms\SmsSignatureUpstreamService;
 use App\Services\Upstream\Contracts\ProvidesSmsSending;
+use Caiwu\Plugins\Servers\Mccloud\MccloudPlugin;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Mockery;
 use Tests\TestCase;
@@ -59,7 +61,7 @@ class SmsSignatureUpstreamReviewTest extends TestCase
             'plugin_key' => 'mcloud',
             'name' => 'MC 云短信（售卖）',
             'version' => '2.1.0',
-            'entry_class' => \Caiwu\Plugins\Servers\Mccloud\MccloudPlugin::class,
+            'entry_class' => MccloudPlugin::class,
             'capabilities_json' => [ProvidesSmsSending::class],
             'status' => 1,
             'installed_at' => now(),
@@ -68,8 +70,8 @@ class SmsSignatureUpstreamReviewTest extends TestCase
     }
 
     /**
-     * @param  list<array<string, mixed>>  $signs    fetch_signs 返回的上游签名
-     * @param  array<string, mixed>|null   $apply    apply_sign 返回的 data；null 表示该动作失败
+     * @param  list<array<string, mixed>>  $signs  fetch_signs 返回的上游签名
+     * @param  array<string, mixed>|null  $apply  apply_sign 返回的 data；null 表示该动作失败
      */
     private function fakeRuntime(array $signs, ?array $apply = null): void
     {
@@ -366,7 +368,7 @@ class SmsSignatureUpstreamReviewTest extends TestCase
         try {
             app(SmsSignatureService::class)->submit($user, (int) $signature->id);
             $this->fail('上游提审失败时应抛出业务异常');
-        } catch (\App\Exceptions\BusinessException $exception) {
+        } catch (BusinessException $exception) {
             $this->assertStringContainsString('上游维护中', $exception->getMessage());
         }
 

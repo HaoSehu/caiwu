@@ -76,7 +76,7 @@ class SmsTestSendController extends Controller
                 'scene' => (string) $template->scene,
                 'scene_label' => SmsTemplate::sceneLabel((string) $template->scene),
                 'content' => (string) $template->content,
-                'variables' => is_array($template->variables_json) ? array_values($template->variables_json) : [],
+                'variables' => $template->variables_json ?? [],
                 'is_platform' => (bool) $template->is_platform,
             ])->all(),
             'signatures' => $signatures->map(static fn (SmsSignature $signature): array => [

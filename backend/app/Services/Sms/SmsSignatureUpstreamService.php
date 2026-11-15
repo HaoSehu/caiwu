@@ -12,6 +12,7 @@ use App\Services\Integrations\Plugins\PluginDomain;
 use App\Services\Integrations\Plugins\PluginRuntimeRegistry;
 use App\Services\Upstream\Contracts\ProvidesSmsSending;
 use App\Support\SchemaMetadataCache;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 
 /**
@@ -223,7 +224,7 @@ class SmsSignatureUpstreamService
      *
      * 不把「本地 draft」也拉进来：草稿从未提审，上游不可能有结论。
      *
-     * @return \Illuminate\Database\Eloquent\Builder<SmsSignature>
+     * @return Builder<SmsSignature>
      */
     private function pendingQuery(?User $user)
     {

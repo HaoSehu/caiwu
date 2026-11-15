@@ -35,7 +35,7 @@ class SmsTemplateResource extends JsonResource
             'status' => (string) $template->status,
             'status_label' => SmsTemplate::statusLabel((string) $template->status),
             'content' => (string) $template->content,
-            'variables' => is_array($template->variables_json) ? array_values($template->variables_json) : [],
+            'variables' => $template->variables_json ?? [],
             'remark' => (string) $template->remark,
             'reject_reason' => (string) $template->reject_reason,
             'is_platform' => (bool) $template->is_platform,

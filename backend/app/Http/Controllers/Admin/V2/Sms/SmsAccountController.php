@@ -22,6 +22,7 @@ use App\Services\Sms\SmsPackageGrantService;
 use App\Services\Sms\SmsPackageService;
 use App\Services\System\OperationLogService;
 use App\Support\ApiResponseBuilder;
+use App\Support\LikeEscape;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 
@@ -55,8 +56,8 @@ class SmsAccountController extends Controller
         if (isset($filters['keyword'])) {
             $keyword = (string) $filters['keyword'];
             $query->whereHas('user', function ($builder) use ($keyword): void {
-                $builder->where('nickname', 'like', '%'.$keyword.'%')
-                    ->orWhere('email', 'like', '%'.$keyword.'%')
+                $builder->where('nickname', 'like', LikeEscape::contains($keyword))
+                    ->orWhere('email', 'like', LikeEscape::contains($keyword))
                     ->orWhere('id', (int) $keyword);
             });
         }

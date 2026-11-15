@@ -22,6 +22,7 @@ use App\Services\Order\PaidOrderBusinessFlowDispatcher;
 use App\Services\Provisioning\ProvisionService;
 use App\Services\Provisioning\ServiceRenewService;
 use App\Services\Referral\ReferralService;
+use App\Services\Sms\SmsPackageGrantService;
 use App\Support\CacheKey;
 use App\Support\SchemaMetadataCache;
 use Illuminate\Support\Facades\Cache;
@@ -495,7 +496,7 @@ class InvoicePaidOrchestrator
         }
 
         if ($kind === self::UPGRADE_KIND_SMS_PACKAGE) {
-            $pack = app(\App\Services\Sms\SmsPackageGrantService::class)->grantForPaidInvoice($invoice);
+            $pack = app(SmsPackageGrantService::class)->grantForPaidInvoice($invoice);
 
             // 货架项缺失时 grantForPaidInvoice 返回 null：这不是「已履约」，
             // 必须返回 false 让补偿扫描（sms:grant-packages）与人工介入，
@@ -558,7 +559,7 @@ class InvoicePaidOrchestrator
 
         if ($kind === self::UPGRADE_KIND_SMS_PACKAGE) {
             // 无订单的短信资源包账单是最常见的形态：购买链路直接建账单。
-            return app(\App\Services\Sms\SmsPackageGrantService::class)
+            return app(SmsPackageGrantService::class)
                 ->grantForPaidInvoice($invoice) !== null;
         }
 

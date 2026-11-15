@@ -7,6 +7,7 @@ namespace App\Services\Sms;
 use App\Exceptions\BusinessException;
 use App\Models\SmsSignature;
 use App\Models\User;
+use App\Support\LikeEscape;
 use App\Support\SchemaMetadataCache;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -58,7 +59,7 @@ class SmsSignatureService
         if ($keyword !== '') {
             $normalized = SmsSignature::normalizeName($keyword);
             $query->where(function ($builder) use ($keyword, $normalized): void {
-                $builder->where('name', 'like', '%'.$keyword.'%')
+                $builder->where('name', 'like', LikeEscape::contains($keyword))
                     ->orWhere('normalized_name', 'like', '%'.$normalized.'%');
             });
         }
