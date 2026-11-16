@@ -1,0 +1,138 @@
+# golangci-lint 配置
+#
+# 硬规则（《重构任务文档》第二节）：
+#   - 全量启用 errcheck/govet/staticcheck/revive/gosec/gocritic/errorlint/nilerr/bodyclose/sqlclosecheck/contextcheck
+#   - 禁止在 .golangci.yml 全局关闭 linter
+#   - `//nolint` 必须写明具体 linter 与原因，无原因的一律打回
+
+run:
+  timeout: 5m
+  tests: true
+  modules-download-mode: readonly
+
+linters:
+  default: none          # 从零开始显式启用（避免未来版本默认集变化导致漏检）
+  enable:
+    # 必需集（任务文档点名）
+    - errcheck
+    - govet
+    - staticcheck
+    - revive
+    - gosec
+    - gocritic
+    - errorlint
+    - nilerr
+    - bodyclose
+    - sqlclosecheck
+    - contextcheck
+    # 补充：本项目的关键约束
+    - depguard          # 域隔离（见下方 depguard 规则）
+    - ineffassign
+    - unused
+    - misspell
+    - unconvert
+    - unparam
+    - exhaustive        # 枚举 switch 必须覆盖全部值
+    - goconst
+    - dupl
+    - nolintlint        # 强制 nolint 写明原因
+    - forbidigo         # 禁止 fmt.Print*（必须用 slog）
+
+linters-settings:
+  errcheck:
+    check-type-assertions: true
+    check-blank: true
+    exclude-functions:
+      - (io.Closer).Close    # defer f.Close() 的 err 通常无意义
+  govet:
+    enable-all: true
+    disable:
+      - fieldalignment      # 结构体字段对齐优化，对可读性伤害大
+  revive:
+    rules:
+      - name: exported
+        severity: warning
+      - name: unexported-return
+        severity: error
+      - name: context-as-argument
+      - name: error-return
+      - name: error-strings
+      - name: error-naming
+      - name: var-naming
+      - name: indent-error-flow
+      - name: superfluous-else
+      - name: unused-parameter
+        severity: warning
+  gosec:
+    excludes:
+      - G404    # math/rand 用于非安全场景是允许的（如抖动）；安全随机必须 crypto/rand
+  gocritic:
+    enabled-tags:
+      - diagnostic
+      - style
+      - performance
+      - experimental
+    disabled-checks:
+      - whyNoLint           # 由 nolintlint 负责
+  nolintlint:
+    require-explanation: true   # 必须写原因
+    require-specific: true      # 必须写具体 linter
+    allow-unused: false
+  exhaustive:
+    default-signifies-exhaustive: false   # 必须显式写 default
+  forbidigo:
+    forbid:
+      - p: '^fmt\.Print.*$'
+        msg: '禁止 fmt.Print*，请用 log/slog（结构化日志，request_id 全链路贯穿）'
+      - p: '^log\.Print.*$'
+        msg: '禁止 log.Print*，请用 log/slog'
+  depguard:
+    rules:
+      main:
+        list-mode: lax
+        deny:
+          # ── 域隔离硬规则（《重构任务文档》第一节）──
+          - pkg: 'caiwu/reconstruction/internal/finance'
+            desc: '禁止跨域 import finance；消费方应定义接口，由 cmd/ 注入'
+          - pkg: 'caiwu/reconstruction/internal/billing'
+            desc: '禁止跨域 import billing'
+          - pkg: 'caiwu/reconstruction/internal/catalog'
+            desc: '禁止跨域 import catalog'
+          - pkg: 'caiwu/reconstruction/internal/provisioning'
+            desc: '禁止跨域 import provisioning'
+          - pkg: 'caiwu/reconstruction/internal/upstream'
+            desc: '禁止跨域 import upstream'
+          - pkg: 'caiwu/reconstruction/internal/identity'
+            desc: '禁止跨域 import identity'
+          - pkg: 'caiwu/reconstruction/internal/notification'
+            desc: '禁止跨域 import notification'
+          - pkg: 'caiwu/reconstruction/internal/ticket'
+            desc: '禁止跨域 import ticket'
+          - pkg: 'caiwu/reconstruction/internal/content'
+            desc: '禁止跨域 import content'
+          - pkg: 'caiwu/reconstruction/internal/serviceconsole'
+            desc: '禁止跨域 import serviceconsole'
+          - pkg: 'caiwu/reconstruction/internal/sms'
+            desc: '禁止跨域 import sms'
+          - pkg: 'caiwu/reconstruction/internal/marketing'
+            desc: '禁止跨域 import marketing'
+          - pkg: 'caiwu/reconstruction/internal/referral'
+            desc: '禁止跨域 import referral'
+          # ── 生成物不得反向依赖业务域 ──
+          - pkg: 'caiwu/reconstruction/internal/gen'
+            desc: '生成物只能被业务域单向依赖'
+issues:
+  max-issues-per-linter: 0     # 不限制（避免问题被静默截断）
+  max-same-issues: 0
+  exclude-rules:
+    # 测试文件放宽：允许更长的函数、允许重复
+    - path: '_test\.go'
+      linters: [dupl, goconst]
+    # 生成物不检查（由 oapi-codegen 保证质量）
+    - path: 'internal/gen/'
+      linters: [lll, dupl, goconst, revive, gocritic, gosec, errcheck, unparam]
+
+output:
+  formats:
+    - format: colored-line-number
+  sort-results: true

@@ -253,3 +253,11 @@ backend/storage/app/installer/
 # 本机临时审计/任务输入文件（不属于仓库源码，勿入库）
 /.recon-ui.txt
 /任务文档.md
+
+# ── reconstruction 例外（P2 起）──
+# 上面的 *.sql 是为防止误提交生产 dump（含 PII）。但 golang-migrate 迁移文件
+# 必须入库（CI 断言生成物无 diff、双审需看 diff），故对迁移目录开精确例外。
+!/reconstruction/db/migrations/*.sql
+# 但快照/dump 仍然禁止
+/reconstruction/**/*dump*.sql
+/reconstruction/**/*schema*.sql
