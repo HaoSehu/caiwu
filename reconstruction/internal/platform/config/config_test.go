@@ -158,3 +158,55 @@ func TestDSN(t *testing.T) {
 		t.Error("DSN 必须含 utf8mb4")
 	}
 }
+
+// TestProdRequiresValidRedisAddr 锁定「prod 的 Redis 地址必须是 host:port」。
+//
+// prod 的令牌吊销落在 Redis：地址不可解析时必须在配置阶段失败，
+// 否则错误会推迟到鉴权装配，看起来像「代码漏接 Revoker」。
+func TestProdRequiresValidRedisAddr(t *testing.T) {
+	base := func() map[string]string {
+		env := minimalEnv()
+		env["APP_ENV"] = "prod"
+		return env
+	}
+
+	t.Run("合法地址通过", func(t *testing.T) {
+		env := base()
+		env["REDIS_ADDR"] = "redis.internal:6379"
+		setEnv(t, env)
+		if _, err := Load(); err != nil {
+			t.Fatalf("合法 REDIS_ADDR 不应报错: %v", err)
+		}
+	})
+
+	for _, tc := range []struct{ name, addr, want string }{
+		{"缺端口", "redis.internal", "host:port"},
+		{"缺主机", ":6379", "host:port"},
+		{"端口非数字", "redis.internal:abc", "端口非法"},
+		{"端口越界", "redis.internal:70000", "端口非法"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := base()
+			env["REDIS_ADDR"] = tc.addr
+			setEnv(t, env)
+			_, err := Load()
+			if err == nil {
+				t.Fatalf("prod 下 REDIS_ADDR=%q 应被拒绝", tc.addr)
+			}
+			if !strings.Contains(err.Error(), "REDIS_ADDR") || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("错误信息应指明 REDIS_ADDR 与 %q: %v", tc.want, err)
+			}
+		})
+	}
+}
+
+// TestNonProdToleratesLooseRedisAddr 非 prod 不校验 Redis 地址格式：
+// 本地用进程内吊销列表，不该被一个不规范的地址拖住启动。
+func TestNonProdToleratesLooseRedisAddr(t *testing.T) {
+	env := minimalEnv()
+	env["REDIS_ADDR"] = "not-a-host-port"
+	setEnv(t, env)
+	if _, err := Load(); err != nil {
+		t.Fatalf("local 不应校验 REDIS_ADDR 格式: %v", err)
+	}
+}

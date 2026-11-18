@@ -51,12 +51,12 @@ func TestRequestIDPassthrough(t *testing.T) {
 // 关键：换行会导致日志注入（伪造日志行）。
 func TestRequestIDRejectsInjection(t *testing.T) {
 	bad := []string{
-		"short",                            // 太短
-		"has space here",                   // 含空格
-		"newline\ninjection",               // 换行
-		"tab\there",                        // 制表符
-		strings.Repeat("a", 129),           // 过长
-		"unicode-中文",                       // 非 ASCII
+		"short",                  // 太短
+		"has space here",         // 含空格
+		"newline\ninjection",     // 换行
+		"tab\there",              // 制表符
+		strings.Repeat("a", 129), // 过长
+		"unicode-中文",             // 非 ASCII
 	}
 	for _, b := range bad {
 		var got string

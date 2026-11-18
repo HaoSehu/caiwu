@@ -270,7 +270,8 @@ func (c *codec) validateClaims(cl *Claims, now time.Time) error {
 		return unauthenticated(fmt.Errorf("authz: sub 长度 %d 超过上限 %d", len(cl.Subject), maxSubjectLen))
 	}
 	if cl.Type != TypAdmin && cl.Type != TypClient {
-		return unauthenticated(fmt.Errorf("authz: 未知的主体类型 %q", cl.Type))
+		// 不回显 cl.Type：它来自未认证载荷（第一道 N-2）
+		return unauthenticated(errors.New("authz: 未知的主体类型（仅接受 admin/client）"))
 	}
 	if !validJTI(cl.ID) {
 		return unauthenticated(errors.New("authz: jti 缺失或格式非法"))

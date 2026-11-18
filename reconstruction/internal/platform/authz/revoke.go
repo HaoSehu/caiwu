@@ -30,7 +30,10 @@ const (
 	revokedSubPrefix = "authz:revoked:sub:"
 )
 
-// minWaterlineTTL 是水位条目的**最小存活时长**（红队 A-1 第三次修正）。
+// MinWaterlineTTL 是水位条目的**最小存活时长**（红队 A-1 第三次修正）。
+//
+// **导出**：Redis 适配层（`platform/cache`）需要在 Lua 里用同一个值做下限保护。
+// 若在那边手抄一份，两处会静默分叉（第一道 §3.5 指出过这个风险）。
 //
 // 即使调用方算出的 expireAt 已在过去或极近，存储侧也必须把条目至少保留这么久，
 // 否则「禁用用户」会因为条目瞬间消失而完全无效。
@@ -38,7 +41,13 @@ const (
 // 取值依据：必须 ≥ 一个 access token 的完整寿命（决策表 15min）；
 // 留到 1 小时是为了让「时钟异常」有足够窗口被发现并修好，同时成本可忽略
 // （每用户一条几十字节的 key）。
-const minWaterlineTTL = time.Hour
+const MinWaterlineTTL = time.Hour
+
+// maxWaterlineSkew 是水位线**值**允许的最大时钟偏斜（第二道终审发现）。
+//
+// 与 cache 包的同名常量必须一致（两包不能互相 import，各自定义）。
+// 取 5 分钟：远大于正常 NTP 偏差（秒级），又远小于「禁用后仍能用一小时」。
+const maxWaterlineSkew = 5 * time.Minute
 
 // revokeJTIKey 拼接 jti 对应的 key。jti 已经过 validJTI 字符白名单校验。
 func revokeJTIKey(jti string) string { return revokedJTIPrefix + jti }
@@ -92,21 +101,24 @@ type RedisClient interface {
 	MGet(ctx context.Context, keys []string) (values []string, found []bool, err error)
 	// SetMaxIntAt 同时把**值**与**过期时刻**都取 max，返回生效值。
 	//
+	// minTTL 是「条目最小存活时长」——由 authz 传入，**适配层不自行定义**
+	// （避免 cache 依赖 authz 的常量，进而让两个包无法独立部署/回滚）。
+	//
 	// 语义（三项都必须满足，缺一即为 BLOCKER）：
 	//   - value    = max(当前值, value)               ← 水位只能升
 	//   - expireAt = max(当前 TTL 截止, expireAt)      ← 过期时刻只能延后
-	//   - expireAt = max(expireAt, **存储侧 now** + minWaterlineTTL) ← 下限保护
+	//   - expireAt = max(expireAt, **存储侧 now** + MinWaterlineTTL) ← 下限保护
 	//
 	// 第 1 项与第 2 项防「两次写入把 TTL 改早」（红队 A-1 第一次）。
 	// **第 3 项防「首次写入即过去」**（红队 A-1 第二次，更严重）：
 	// 若调用方时钟落后 δ ≥ accessTTL+clockSkew，它算出的 expireAt 在存储侧已是过去，
 	// `SET … EXAT <过去>` 会立即删 key —— 禁用/改密码零效果。
 	// 由于本接口拿不到存储侧时钟，适配层**必须**用 Redis 的 `TIME` 命令取服务端时间，
-	// 并把 expireAt 抬到 `max(expireAt, serverNow + minWaterlineTTL)`。
+	// 并把 expireAt 抬到 `max(expireAt, serverNow + MinWaterlineTTL)`。
 	//
 	// 必须**原子**实现（适配层用 Lua）。key 不存在时等价于 `SET value EXAT expireAt`。
 	// 当前值非整数时应返回 error，不得静默覆盖——水位被写坏意味着吊销判定不可信。
-	SetMaxIntAt(ctx context.Context, key string, value int64, expireAt time.Time) (int64, error)
+	SetMaxIntAt(ctx context.Context, key string, value int64, expireAt time.Time, minTTL time.Duration) (int64, error)
 }
 
 // RedisRevoker 是基于 Redis 的吊销列表。
@@ -204,7 +216,7 @@ func (r *RedisRevoker) RevokeSubject(ctx context.Context, principal, subject str
 	if expireAt.IsZero() {
 		return errors.New("authz: RevokeSubject 需要明确的过期时刻")
 	}
-	if _, err := r.client.SetMaxIntAt(ctx, revokeSubKey(principal, subject), before, expireAt); err != nil {
+	if _, err := r.client.SetMaxIntAt(ctx, revokeSubKey(principal, subject), before, expireAt, MinWaterlineTTL); err != nil {
 		return fmt.Errorf("authz: 写入主体吊销水位失败: %w", err)
 	}
 	return nil
@@ -333,16 +345,37 @@ func (r *MemoryRevoker) RevokeSubject(_ context.Context, principal, subject stri
 	key := revokeSubKey(principal, subject)
 	now := r.clock()
 	// 下限保护（红队 A-1）：本实现的 clock 即「存储侧时钟」（同进程）。
-	// 若调用方传的 expireAt 已在过去或极近，抬到 now+minWaterlineTTL，
+	// 若调用方传的 expireAt 已在过去或极近，抬到 now+MinWaterlineTTL，
 	// 否则条目会立刻被当作过期删除，禁用完全失效。
-	if floor := now.Add(minWaterlineTTL); expireAt.Before(floor) {
+	if floor := now.Add(MinWaterlineTTL); expireAt.Before(floor) {
 		expireAt = floor
+	}
+	// 值下限保护（第二道终审发现）：水位线**值**也必须以存储侧时钟为准。
+	//
+	// 攻击路径：掉队实例时钟落后 δ，它写 before=本地now，比真实时刻小 δ。
+	// 「禁用用户」于是只覆盖 δ 秒前签发的令牌，这 δ 秒内的令牌禁用后仍可用。
+	// 抬到 now - maxWaterlineSkew：偏严安全（多吊销几秒），偏松危险（禁用无效）。
+	if floorVal := now.Unix() - int64(maxWaterlineSkew/time.Second); before < floorVal {
+		before = floorVal
 	}
 	if s, ok := r.subs[key]; ok && now.Before(s.expire) && s.before >= before {
 		return nil
 	}
 	r.subs[key] = subEntry{before: before, expire: expireAt}
 	return nil
+}
+
+// waterlineFor 返回某主体的当前水位线值（测试与本地诊断用）。
+//
+// 0 表示没有水位线（从未禁用过）。
+func (r *MemoryRevoker) waterlineFor(principal, subject string) int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := revokeSubKey(principal, subject)
+	if e, ok := r.subs[key]; ok {
+		return e.before
+	}
+	return 0
 }
 
 // size 返回当前未清理的条目数（测试与本地诊断用）。

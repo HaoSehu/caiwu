@@ -52,14 +52,58 @@ const (
 	CodeFINIdempotencyConflict Code = "FIN_IDEMPOTENCY_CONFLICT"
 	CodeFINAckPending          Code = "FIN_ACK_PENDING"
 	CodeFINAmountInvalid       Code = "FIN_AMOUNT_INVALID"
+	CodeFINAccountNotFound     Code = "FIN_ACCOUNT_NOT_FOUND"
+	// CodeFINBalanceOverflow 余额数据异常（加减后溢出 int64）。
+	//
+	// 与 FIN_AMOUNT_INVALID 区分：后者是**调用方入参错**（4xx，可重试/纠正），
+	// 前者是**账上余额已不合理**（数据损坏征兆，需人工核查）。
+	// 混用会让客户端把「数据坏了」当成「参数填错」而无脑重试。
+	CodeFINBalanceOverflow Code = "FIN_BALANCE_OVERFLOW"
 
 	// ── billing ──
-	CodeBILInvoiceStatusInvalid     Code = "BIL_INVOICE_STATUS_INVALID"
-	CodeBILOrderStatusInvalid       Code = "BIL_ORDER_STATUS_INVALID"
-	CodeBILPaymentGatewayDisabled   Code = "BIL_PAYMENT_GATEWAY_DISABLED"
-	CodeBILPaymentAmountOutOfRange  Code = "BIL_PAYMENT_AMOUNT_OUT_OF_RANGE"
-	CodeBILPaymentAlreadySucceeded  Code = "BIL_PAYMENT_ALREADY_SUCCEEDED"
+	CodeBILInvoiceNotFound           Code = "BIL_INVOICE_NOT_FOUND"
+	CodeBILInvoiceStatusInvalid      Code = "BIL_INVOICE_STATUS_INVALID"
+	CodeBILOrderStatusInvalid        Code = "BIL_ORDER_STATUS_INVALID"
+	CodeBILPaymentGatewayDisabled    Code = "BIL_PAYMENT_GATEWAY_DISABLED"
+	CodeBILPaymentAmountOutOfRange   Code = "BIL_PAYMENT_AMOUNT_OUT_OF_RANGE"
+	CodeBILPaymentAlreadySucceeded   Code = "BIL_PAYMENT_ALREADY_SUCCEEDED"
 	CodeBILRefundRequiresEntitlement Code = "BIL_REFUND_REQUIRES_ENTITLEMENT"
+
+	// ── catalog ──
+	CodeCATProductNotFound  Code = "CAT_PRODUCT_NOT_FOUND"
+	CodeCATProductOffSale   Code = "CAT_PRODUCT_OFF_SALE"
+	CodeCATAttributeInvalid Code = "CAT_ATTRIBUTE_INVALID"
+	CodeCATPriceInvalid     Code = "CAT_PRICE_INVALID"
+	// CodeCATGroupTreeInvalid 分组树结构非法（环 / 孤儿 / 越级 / 自指 / 重复）。
+	//
+	// **必须用 422 而非 500**：这是**数据配置问题**，不是服务端 bug。
+	// 而错误的价值全在 `Problems` 的逐节点清单——若用 500，
+	// 中间的 HTTP 层可能出于「不泄露内部细节」清空 detail，
+	// 运营就看不到该改哪个节点了。
+	CodeCATGroupTreeInvalid Code = "CAT_GROUP_TREE_INVALID"
+
+	// ── upstream ──
+	CodeUPSSupplierNotFound Code = "UPS_SUPPLIER_NOT_FOUND"
+	CodeUPSBindingExists    Code = "UPS_BINDING_EXISTS"
+
+	// ── notification ──
+	CodeNTFTemplateNotFound Code = "NTF_TEMPLATE_NOT_FOUND"
+	CodeNTFDeliveryFailed   Code = "NTF_DELIVERY_FAILED"
+
+	// ── ticket ──
+	CodeTKTNotFound      Code = "TKT_NOT_FOUND"
+	CodeTKTStatusInvalid Code = "TKT_STATUS_INVALID"
+
+	// ── serviceconsole ──
+	CodeSVCRegistryNotFound Code = "SVC_REGISTRY_NOT_FOUND"
+
+	// ── content ──
+	CodeCNTArticleNotFound Code = "CNT_ARTICLE_NOT_FOUND"
+
+	// ── provisioning ──
+	CodePRVAttemptNotFound   Code = "PRV_ATTEMPT_NOT_FOUND"
+	CodePRVProvisionFailed   Code = "PRV_PROVISION_FAILED"
+	CodePRVBindingUnresolved Code = "PRV_BINDING_UNRESOLVED"
 
 	// ── identity ──
 	CodeIDNUnauthenticated  Code = "IDN_UNAUTHENTICATED"
@@ -78,8 +122,8 @@ const (
 	CodePLTIdempotencyKeyInvalid Code = "PLT_IDEMPOTENCY_KEY_INVALID"
 	CodePLTValidationFailed      Code = "PLT_VALIDATION_FAILED"
 	CodePLTInternal              Code = "PLT_INTERNAL"
-	CodePLTNotFound            Code = "PLT_NOT_FOUND"
-	CodePLTMethodNotAllowed    Code = "PLT_METHOD_NOT_ALLOWED"
+	CodePLTNotFound              Code = "PLT_NOT_FOUND"
+	CodePLTMethodNotAllowed      Code = "PLT_METHOD_NOT_ALLOWED"
 )
 
 // codeStatus 是错误码 → HTTP 状态码的唯一映射。
@@ -91,12 +135,33 @@ var codeStatus = map[Code]int{
 	CodeFINIdempotencyConflict: http.StatusConflict,
 	CodeFINAckPending:          http.StatusConflict,
 	CodeFINAmountInvalid:       http.StatusUnprocessableEntity,
+	CodeFINAccountNotFound:     http.StatusConflict,
+	// 余额溢出是**服务端数据异常**，不是客户端参数问题 → 500 而非 422
+	CodeFINBalanceOverflow: http.StatusInternalServerError,
 
-	CodeBILInvoiceStatusInvalid:      http.StatusConflict,
-	CodeBILOrderStatusInvalid:        http.StatusConflict,
-	CodeBILPaymentGatewayDisabled:    http.StatusConflict,
-	CodeBILPaymentAmountOutOfRange:   http.StatusUnprocessableEntity,
-	CodeBILPaymentAlreadySucceeded:   http.StatusConflict,
+	CodeBILInvoiceNotFound:         http.StatusNotFound,
+	CodeBILInvoiceStatusInvalid:    http.StatusConflict,
+	CodeBILOrderStatusInvalid:      http.StatusConflict,
+	CodeBILPaymentGatewayDisabled:  http.StatusConflict,
+	CodeBILPaymentAmountOutOfRange: http.StatusUnprocessableEntity,
+	CodeBILPaymentAlreadySucceeded: http.StatusConflict,
+	CodeCATProductNotFound:         http.StatusNotFound,
+	CodeCATProductOffSale:          http.StatusConflict,
+	CodeCATAttributeInvalid:        http.StatusUnprocessableEntity,
+	CodeCATPriceInvalid:            http.StatusUnprocessableEntity,
+	// 422：数据配置问题，需把逐节点清单透传给运营
+	CodeCATGroupTreeInvalid:          http.StatusUnprocessableEntity,
+	CodePRVAttemptNotFound:           http.StatusNotFound,
+	CodeUPSSupplierNotFound:          http.StatusNotFound,
+	CodeUPSBindingExists:             http.StatusConflict,
+	CodeNTFTemplateNotFound:          http.StatusNotFound,
+	CodeNTFDeliveryFailed:            http.StatusBadGateway,
+	CodeTKTNotFound:                  http.StatusNotFound,
+	CodeTKTStatusInvalid:             http.StatusUnprocessableEntity,
+	CodeSVCRegistryNotFound:          http.StatusNotFound,
+	CodeCNTArticleNotFound:           http.StatusNotFound,
+	CodePRVProvisionFailed:           http.StatusInternalServerError,
+	CodePRVBindingUnresolved:         http.StatusConflict,
 	CodeBILRefundRequiresEntitlement: http.StatusConflict,
 
 	CodeIDNUnauthenticated:  http.StatusUnauthorized,
@@ -109,12 +174,12 @@ var codeStatus = map[Code]int{
 	CodeSMSSignatureNotApproved: http.StatusConflict,
 	CodeSMSQuotaInsufficient:    http.StatusConflict,
 
-	CodePLTRateLimited:            http.StatusTooManyRequests,
-	CodePLTIdempotencyKeyInvalid:  http.StatusUnprocessableEntity,
-	CodePLTValidationFailed:       http.StatusUnprocessableEntity,
-	CodePLTInternal:               http.StatusInternalServerError,
-	CodePLTNotFound:            http.StatusNotFound,
-	CodePLTMethodNotAllowed:    http.StatusMethodNotAllowed,
+	CodePLTRateLimited:           http.StatusTooManyRequests,
+	CodePLTIdempotencyKeyInvalid: http.StatusUnprocessableEntity,
+	CodePLTValidationFailed:      http.StatusUnprocessableEntity,
+	CodePLTInternal:              http.StatusInternalServerError,
+	CodePLTNotFound:              http.StatusNotFound,
+	CodePLTMethodNotAllowed:      http.StatusMethodNotAllowed,
 }
 
 // codeTitle 是人类可读标题（简体中文）。缺省时用 Code 本身。
@@ -125,12 +190,31 @@ var codeTitle = map[Code]string{
 	CodeFINIdempotencyConflict: "重复请求内容不一致",
 	CodeFINAckPending:          "资金已提交但终态未确认，需人工核对",
 	CodeFINAmountInvalid:       "金额不合法",
+	CodeFINAccountNotFound:     "账户尚未开通",
+	CodeFINBalanceOverflow:     "账户余额数据异常，需人工核查",
 
+	CodeBILInvoiceNotFound:           "账单不存在",
 	CodeBILInvoiceStatusInvalid:      "账单状态不允许该操作",
 	CodeBILOrderStatusInvalid:        "订单状态不允许该操作",
 	CodeBILPaymentGatewayDisabled:    "支付渠道未启用",
 	CodeBILPaymentAmountOutOfRange:   "支付金额超出允许范围",
 	CodeBILPaymentAlreadySucceeded:   "该付款已成功，不可重复支付",
+	CodeCATProductNotFound:           "商品不存在",
+	CodeCATProductOffSale:            "商品已下架",
+	CodeCATAttributeInvalid:          "商品配置不合法",
+	CodeCATPriceInvalid:              "价格计算失败",
+	CodeCATGroupTreeInvalid:          "分组树结构非法",
+	CodePRVAttemptNotFound:           "履约记录不存在",
+	CodeUPSSupplierNotFound:          "供应商不存在",
+	CodeUPSBindingExists:             "供应商绑定已存在",
+	CodeNTFTemplateNotFound:          "通知模板不存在",
+	CodeNTFDeliveryFailed:            "通知投递失败",
+	CodeTKTNotFound:                  "工单不存在",
+	CodeTKTStatusInvalid:             "工单状态不允许该操作",
+	CodeSVCRegistryNotFound:          "控制台注册项不存在",
+	CodeCNTArticleNotFound:           "内容不存在",
+	CodePRVProvisionFailed:           "开通失败",
+	CodePRVBindingUnresolved:         "未配置上游绑定",
 	CodeBILRefundRequiresEntitlement: "退款需先处理已开通权益",
 
 	CodeIDNUnauthenticated:  "未认证",
@@ -147,8 +231,8 @@ var codeTitle = map[Code]string{
 	CodePLTIdempotencyKeyInvalid: "幂等键缺失或格式非法",
 	CodePLTValidationFailed:      "参数校验失败",
 	CodePLTInternal:              "内部错误",
-	CodePLTNotFound:            "资源不存在",
-	CodePLTMethodNotAllowed:    "该资源不支持此 HTTP 方法",
+	CodePLTNotFound:              "资源不存在",
+	CodePLTMethodNotAllowed:      "该资源不支持此 HTTP 方法",
 }
 
 // FieldError 是字段级校验错误，仅 422 响应携带。
@@ -196,10 +280,10 @@ func Title(c Code) string {
 //
 // 所有业务错误都应构造为 *Error 或使用 Wrap，以便 WriteProblem 提取状态码。
 type Error struct {
-	Code    Code
-	Detail  string        // 面向用户的具体说明（可含业务数据，但不得含 PII）
-	Fields  []FieldError  // 仅 422
-	cause   error         // 内部原因，不对外暴露
+	Code   Code
+	Detail string       // 面向用户的具体说明（可含业务数据，但不得含 PII）
+	Fields []FieldError // 仅 422
+	cause  error        // 内部原因，不对外暴露
 }
 
 // New 构造一个业务错误。

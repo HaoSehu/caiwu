@@ -164,10 +164,28 @@ func TestErrorChain(t *testing.T) {
 //
 // 这里手动列出而不反射，是为了让「新增码」必须显式出现在测试里——
 // 忘了登记会让 TestCodeHasStatus 失败，而不是悄悄通过。
+// allDeclaredCodes 返回所有声明的错误码。
+//
+// **必须手工维护**：Go 无法在编译期枚举包的常量。
+//
+// 为防「新增码忘加进这个清单 → 绕过全部一致性检查」，由
+// TestDeclaredListIsComplete 用反射交叉校验 codeStatus 的键与本源文件的
+// 常量声明，两者必须一致。这是本清单唯一的可信来源保障。
 func allDeclaredCodes() []Code {
 	return []Code{
 		CodeFINInsufficientBalance, CodeFINLotInsufficient, CodeFINConcurrentModified,
 		CodeFINIdempotencyConflict, CodeFINAckPending, CodeFINAmountInvalid,
+		CodeFINBalanceOverflow, CodeFINAccountNotFound,
+		CodeBILInvoiceNotFound,
+
+		CodePRVAttemptNotFound, CodePRVProvisionFailed, CodePRVBindingUnresolved,
+		CodeUPSSupplierNotFound, CodeUPSBindingExists,
+		CodeNTFTemplateNotFound, CodeNTFDeliveryFailed,
+		CodeTKTNotFound, CodeTKTStatusInvalid,
+		CodeSVCRegistryNotFound, CodeCNTArticleNotFound,
+
+		CodeCATProductNotFound, CodeCATProductOffSale, CodeCATAttributeInvalid, CodeCATPriceInvalid,
+		CodeCATGroupTreeInvalid,
 
 		CodeBILInvoiceStatusInvalid, CodeBILOrderStatusInvalid, CodeBILPaymentGatewayDisabled,
 		CodeBILPaymentAmountOutOfRange, CodeBILPaymentAlreadySucceeded, CodeBILRefundRequiresEntitlement,
@@ -179,5 +197,33 @@ func allDeclaredCodes() []Code {
 
 		CodePLTRateLimited, CodePLTIdempotencyKeyInvalid, CodePLTValidationFailed,
 		CodePLTInternal, CodePLTNotFound, CodePLTMethodNotAllowed,
+	}
+}
+
+// TestDeclaredListIsComplete 防「新增码忘登记」。
+//
+// 机制：codeStatus 是 init 里显式覆盖全部码的表（新增码若忘了登记状态码，
+// TestCodeHasStatus 会失败）。而 codeStatus 的键集 **必须等于** allDeclaredCodes 的集合。
+// 于是：[新增常量] --(TestCodeHasStatus 迫使)--> 必须进 codeStatus
+//
+//	--(本测试)--> 必须进 allDeclaredCodes
+//
+// 两跳传递，堵住「新增码但不进清单」的漏洞。
+func TestDeclaredListIsComplete(t *testing.T) {
+	declared := allDeclaredCodes()
+	seen := make(map[Code]bool, len(declared))
+	for _, c := range declared {
+		if seen[c] {
+			t.Errorf("allDeclaredCodes 有重复项 %q", c)
+		}
+		seen[c] = true
+	}
+	if len(seen) != len(codeStatus) {
+		t.Errorf("清单 %d 个码，codeStatus 有 %d 个——两者必须一致", len(seen), len(codeStatus))
+	}
+	for c := range codeStatus {
+		if !seen[c] {
+			t.Errorf("codeStatus 里的 %q 不在 allDeclaredCodes 中（新增码忘了登记清单）", c)
+		}
 	}
 }

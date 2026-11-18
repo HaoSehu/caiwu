@@ -2,8 +2,8 @@ package httpx
 
 import (
 	"crypto/rand"
-	"errors"
 	"encoding/hex"
+	"errors"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
@@ -19,8 +19,8 @@ import (
 // 校验客户端传入值：只接受可打印 ASCII 且长度 8..128，防止日志注入。
 //
 // request_id 会：
-//   1. 写入 context（供 errs.WriteProblem 与业务日志读取）
-//   2. 回写到响应头（便于用户报障时提供）
+//  1. 写入 context（供 errs.WriteProblem 与业务日志读取）
+//  2. 回写到响应头（便于用户报障时提供）
 func RequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimSpace(r.Header.Get(errs.RequestIDHeader))

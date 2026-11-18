@@ -275,17 +275,14 @@ func (m *Manager) RevokeAllForSubject(ctx context.Context, principal, subject st
 	// Redis `SET … EXAT <过去>` 会立即删 key，Memory 也当它不存在，
 	// 于是「禁用/改密码」完全未生效，却返回 nil。
 	//
-	// 为什么不能用「expireAt 是否晚于调用侧 now」判断：调用侧 now 本身就是错的，
-	// 两者一同偏移，条件永远成立（本测试第一次就是这么写的，被回归用例抓出）。
+	// **下限保护不在这一层做**（第一道 B-4）：
+	// 这里无法读存储侧时钟，而 `expireAt = now + accessTTL + clockSkew` 与 `now`
+	// 一同偏移——任何「expireAt 是否晚于 now」的判断在落后实例上恒成立，
+	// 是死代码（accessTTL ≥ 1s + clockSkew 60s ⇒ 恒 > 0）。
 	//
-	// 正确做法：把过期时刻的**下限**锚定到「本机现在 + 一个安全余量」，
-	// 且该余量必须 ≥ 最大可容忍时钟偏移。由于这里无法读存储侧时钟，
-	// 采用保守策略：以 now 为基准要求 δ 不可能超过 accessTTL+clockSkew 的情况下，
-	// 额外要求 expireAt 至少晚于 now（正常配置恒成立），并在 RevokeSubject
-	// 的实现侧用**存储侧时钟**做最终判定（见 revoke.go 的 minWaterlineTTL）。
-	if !expireAt.After(now) {
-		return fmt.Errorf("authz: 水位过期时刻 %v 不晚于当前时刻 %v（时钟或 TTL 配置异常），拒绝写入", expireAt, now)
-	}
+	// 真正的下限保护在**存储侧**：`revoke.go` 的 `minWaterlineTTL` 用存储侧时钟
+	// 把 expireAt 抬到 `max(请求值, serverNow + 1h)`，Redis 侧在 Lua 里调 `TIME`。
+	// 回归测试：`TestLaggingInstanceDoesNotProduceDeadEntry`（变异验证变红）。
 	return m.revoker.RevokeSubject(ctx, principal, subject, before+1, expireAt)
 }
 

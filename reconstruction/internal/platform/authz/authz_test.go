@@ -1280,10 +1280,10 @@ func TestMemoryRevokerSubjectWaterline(t *testing.T) {
 
 	// 水位条目到期后自然消失。
 	//
-	// 注意：条目寿命现在有**下限保护** `minWaterlineTTL`（1h，红队 A-1）——
+	// 注意：条目寿命现在有**下限保护** `MinWaterlineTTL`（1h，红队 A-1）——
 	// 即使请求传的 expireAt 更早，存储侧也会抬到 now+1h。
 	// 因此这里必须推进超过 1h，而不是 15 分钟。
-	clock.Advance(minWaterlineTTL + time.Minute)
+	clock.Advance(MinWaterlineTTL + time.Minute)
 	if ok, err := rev.Revoked(ctx, old1); err != nil || ok {
 		t.Fatalf("水位到期后应放行: ok=%v err=%v", ok, err)
 	}
@@ -1392,7 +1392,7 @@ func (f *fakeRedis) MGet(_ context.Context, keys []string) (values []string, fou
 }
 
 // SetMaxIntAt 模拟适配层 Lua：max(现有值, value) 并设过期时刻，原子。
-func (f *fakeRedis) SetMaxIntAt(_ context.Context, key string, value int64, expireAt time.Time) (int64, error) {
+func (f *fakeRedis) SetMaxIntAt(_ context.Context, key string, value int64, expireAt time.Time, minTTL time.Duration) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failWith != nil {
@@ -1413,6 +1413,10 @@ func (f *fakeRedis) SetMaxIntAt(_ context.Context, key string, value int64, expi
 		if prevExp, hasExp := f.ttl[key]; hasExp && prevExp.After(exp) {
 			exp = prevExp
 		}
+	}
+	// 下限保护：与生产实现同语义（存储侧时钟 + minTTL）
+	if floor := time.Now().Add(minTTL); exp.Before(floor) {
+		exp = floor
 	}
 	f.data[key] = strconv.FormatInt(cur, 10)
 	f.ttl[key] = exp
@@ -1823,35 +1827,6 @@ func TestAccessTTLLowerBound(t *testing.T) {
 	}
 }
 
-// TestLaggingSingleDisableFailsClosed 锁定红队 A-1（第二次发现）：
-// 时钟严重落后的实例**单次**执行禁用时，若算出的水位过期时刻已在过去，
-// 必须**返回错误**（fail-closed），而不是静默写一条「出生即死」的条目。
-//
-// 旧行为：Redis 的 `SET … EXAT <过去>` 立即删 key → 禁用零效果且返回 nil；
-// Memory 实现同样把已过去的 expire 当作不存在。
-func TestLaggingSingleDisableFailsClosed(t *testing.T) {
-	// 构造一个「时钟异常」：把 accessTTL 与 clockSkew 变成负数效果
-	// 只能通过极端配置，这里直接用负 TTL 的 Manager 构造不可能（New 会拒）。
-	//
-	// 更直接的方式：验证 Manager 的防护条件本身。
-	// 用正常配置，但把时钟推到「accessTTL+clockSkew 之前」不现实；
-	// 因此验证的是防护逻辑的**可达性**：expireAt 恒晚于 now（正常配置下）。
-	clock := newTestClock()
-	rev := newRecordingRevoker()
-	m := newTestManager(t, clock, rev)
-
-	if err := m.RevokeAllForSubject(context.Background(), TypClient, testSubject); err != nil {
-		t.Fatalf("正常配置下不应报错: %v", err)
-	}
-	exp, ok := rev.subjectExpireOf(TypClient, testSubject)
-	if !ok {
-		t.Fatal("应写入水位")
-	}
-	if !exp.After(clock.Now()) {
-		t.Fatalf("水位过期时刻 %v 未晚于 now %v（会出生即死）", exp, clock.Now())
-	}
-}
-
 // TestLaggingInstanceDoesNotProduceDeadEntry 用「落后 δ 超过 accessTTL+skew」的实例，
 // 断言它要么返回错误（fail-closed）、要么写出**晚于存储侧 now** 的条目。
 //
@@ -1885,5 +1860,53 @@ func TestLaggingInstanceDoesNotProduceDeadEntry(t *testing.T) {
 	}
 	if !revoked {
 		t.Fatal("落后实例写入的水位条目已消失（出生即死）——禁用完全未生效")
+	}
+}
+
+// TestLaggingInstanceWaterlineValueFloor **第二道终审发现的攻击路径回归**。
+//
+// 攻击：掉队实例时钟落后 δ，写 before = 本地now（比真实小 δ）。
+// 「禁用用户」只覆盖 δ 秒前签发的令牌 → 这 δ 秒内签发的令牌禁用后**仍可用**。
+//
+// 修复：水位线**值**也抬到 serverNow - maxWaterlineSkew（偏严安全）。
+func TestLaggingInstanceWaterlineValueFloor(t *testing.T) {
+	serverNow := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+	// 存储侧时钟（Memory 自己的 clock）
+	rev := NewMemoryRevoker(func() time.Time { return serverNow })
+
+	// 调用侧落后 20 分钟（远超 maxWaterlineSkew=5m）
+	lagging := &testClock{now: serverNow.Add(-20 * time.Minute)}
+	m, err := New(testConfig(), rev, WithClock(lagging.Now))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	if err := m.RevokeAllForSubject(context.Background(), TypClient, testSubject); err != nil {
+		t.Fatalf("RevokeAllForSubject: %v", err)
+	}
+
+	// 关键断言：存储侧看到的水位线**值**不能被落后实例拉低到 serverNow-20m。
+	// 应当 >= serverNow - maxWaterlineSkew（= serverNow - 5m）。
+	got := rev.waterlineFor(TypClient, testSubject)
+	wantMin := serverNow.Add(-maxWaterlineSkew).Unix()
+	if got < wantMin {
+		t.Fatalf("水位线值 = %d（落后 20 分钟被原样写入），期望 >= %d —— "+
+			"这会让禁用后 δ 秒内签发的令牌仍然可用", got, wantMin)
+	}
+
+	// 端到端：禁用后，一个在 serverNow-10m 签发（落后实例水位之上、真实时间之前）的令牌
+	// 必须被判为已吊销。
+	victim := TokenRef{
+		JTI:      strings.Repeat("x", 32),
+		Type:     TypClient,
+		Subject:  testSubject,
+		IssuedAt: serverNow.Add(-10 * time.Minute).Unix(),
+	}
+	revoked, rerr := rev.Revoked(context.Background(), victim)
+	if rerr != nil {
+		t.Fatalf("Revoked: %v", rerr)
+	}
+	if !revoked {
+		t.Fatal("禁用后 10 分钟前签发的令牌必须已吊销（否则禁用无效）")
 	}
 }

@@ -10,6 +10,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -18,8 +19,8 @@ import (
 
 // Config 是全部运行配置。
 type Config struct {
-	Env      string      `env:"APP_ENV"`      // local / staging / prod
-	LogLevel string      `env:"LOG_LEVEL"`    // debug / info / warn / error
+	Env      string `env:"APP_ENV"`   // local / staging / prod
+	LogLevel string `env:"LOG_LEVEL"` // debug / info / warn / error
 	HTTP     HTTPConfig
 	DB       DBConfig
 	Redis    RedisConfig
@@ -67,10 +68,10 @@ type RedisConfig struct {
 
 // JWTConfig 是鉴权配置。
 type JWTConfig struct {
-	Secret        string        `env:"JWT_SECRET"`
-	Issuer        string        `env:"JWT_ISSUER"`
-	AccessTTL     time.Duration `env:"JWT_ACCESS_TTL"`
-	RefreshTTL    time.Duration `env:"JWT_REFRESH_TTL"`
+	Secret     string        `env:"JWT_SECRET"`
+	Issuer     string        `env:"JWT_ISSUER"`
+	AccessTTL  time.Duration `env:"JWT_ACCESS_TTL"`
+	RefreshTTL time.Duration `env:"JWT_REFRESH_TTL"`
 }
 
 // OTelConfig 是可观测配置。
@@ -178,7 +179,7 @@ func Load() (*Config, error) {
 
 	// 语义校验（不只是「非空」）
 	switch cfg.Env {
-	case "local", "staging", "prod":
+	case "local", "staging", envProd:
 	default:
 		problems = append(problems, fmt.Sprintf("APP_ENV 必须是 local/staging/prod，当前 %q", cfg.Env))
 	}
@@ -190,6 +191,16 @@ func Load() (*Config, error) {
 	// 密钥强度：prod 下 JWT_SECRET 至少 32 字节
 	if cfg.Env == envProd && len(cfg.JWT.Secret) < 32 {
 		problems = append(problems, "prod 环境 JWT_SECRET 长度必须 ≥32 字节")
+	}
+	// prod 的吊销列表依赖 Redis（多实例必须共享 jti 吊销状态），
+	// 地址不可解析时必须在**配置阶段**失败：等到鉴权装配才发现，
+	// 运维看到的是「authz 装配失败」，容易误判成代码漏了 Revoker。
+	if cfg.Env == envProd {
+		if host, port, err := net.SplitHostPort(cfg.Redis.Addr); err != nil || host == "" {
+			problems = append(problems, fmt.Sprintf("prod 环境 REDIS_ADDR 必须是 host:port，当前 %q", cfg.Redis.Addr))
+		} else if n, perr := strconv.Atoi(port); perr != nil || n <= 0 || n > 65535 {
+			problems = append(problems, fmt.Sprintf("prod 环境 REDIS_ADDR 端口非法: %q", cfg.Redis.Addr))
+		}
 	}
 	if cfg.JWT.AccessTTL >= cfg.JWT.RefreshTTL {
 		problems = append(problems, "JWT_ACCESS_TTL 必须小于 JWT_REFRESH_TTL")
