@@ -13,6 +13,7 @@ import { HelpDetailPage } from './features/content/pages/HelpDetailPage'
 import { LegalPage } from './features/content/pages/LegalPage'
 import { AboutPage } from './features/content/pages/AboutPage'
 import { seoLandingRoutes } from './features/seo-landing/routes'
+import { SmsPage } from './features/sms/pages/SmsPage'
 
 /**
  * 官网路由。
@@ -31,6 +32,21 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, element: <HomePage /> },
       { path: 'products', element: <ProductListPage /> },
+      /*
+       * 短信产品页。
+       *
+       * 旧站有两条路由：`/products/sms` 与 `/products/sms/:code`（详情页靠 code
+       * 预选同一份货架）。新后端**没有短信货架接口**，页面用静态数据渲染，
+       * 没有可对齐的真实货架编码，因此本批只挂概览页；详情路由等接口就绪后补，
+       * 免得挂一条「编码永远匹配不上」的空壳地址。
+       *
+       * 旧的 `/sms` 重定向（旧站为已分享链接保留）本批未挂：站外引用量未知，
+       * 需要时再补一条 `{ path: 'sms', element: <Navigate to="/products/sms" replace /> }`。
+       *
+       * 与 `productDetailRoutes` 的 `products/:id` 不冲突：react-router 按段打分，
+       * 静态段 `sms` 永远比动态段 `:id` 更具体，顺序无关。
+       */
+      { path: 'products/sms', element: <SmsPage /> },
       ...productDetailRoutes,
       ...checkoutEntryRoutes,
       { path: 'notices', element: <NoticeListPage /> },

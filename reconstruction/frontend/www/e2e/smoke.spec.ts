@@ -433,6 +433,43 @@ test('空数据展示空态，不白屏', async ({ page }) => {
 })
 
 /**
+ * 短信产品页：静态数据渲染（新后端尚无短信货架接口）。
+ *
+ * **不 mock**：页面本身不发任何请求，用例要验证的正是「没有后端也能渲染」。
+ * 金额断言用整数分格式化的结果（¥19.00 / 两份 ¥38.00），
+ * 顺带守住「金额只做整数运算」这条硬约束。
+ */
+test('短信产品页：静态货架与合计按整数分展示', async ({ page }) => {
+  await page.goto('/products/sms')
+
+  // 地址栏是静态段，不能被 `products/:id` 抢走
+  await expect(page).toHaveURL(/\/products\/sms$/)
+
+  // 页面主题（h1 视觉隐藏，仍在无障碍树里）
+  await expect(
+    page.getByRole('heading', { name: '短信服务 - 资源包选购与计价', level: 1 }),
+  ).toHaveCount(1)
+
+  // 货架与规格：价格来自 price_cents 的格式化结果
+  await expect(page.getByRole('button', { name: '1000 条 / 30 天' })).toBeVisible()
+  await expect(page.getByText('¥19.00 / 份')).toBeVisible()
+
+  // 份数步进：两份 → 合计翻倍（整数分 × 份数，不经过浮点）
+  await page.getByRole('button', { name: '增加一份' }).click()
+  await expect(page.getByText('¥38.00')).toBeVisible()
+  await expect(page.getByText('2 份 · 2,000 条')).toBeVisible()
+
+  // 计费说明来自旧站文案，不是占位
+  await expect(page.getByRole('heading', { name: '计费与限制', level: 2 })).toBeVisible()
+
+  // 购买动作是真实的控制台登录跳转，不是死链
+  await expect(page.getByRole('link', { name: '登录后购买' })).toHaveAttribute(
+    'href',
+    '/client/login?redirect=%2Fclient%2Fsms',
+  )
+})
+
+/**
  * SEO 落地页：5 条路径与文案。
  *
  * 落地页是纯静态文案（不请求接口），所以**不 mock** —— 用例本身就验证
