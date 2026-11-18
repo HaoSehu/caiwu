@@ -1,6 +1,7 @@
 ---
 status: draft
 updated: 2026-11-16
+owner: Claude Code 会话（编排 + 执行）
 ---
 
 # DEPENDENCIES — Go 依赖清单与风险

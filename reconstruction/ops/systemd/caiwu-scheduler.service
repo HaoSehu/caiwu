@@ -1,0 +1,54 @@
+# caiwu Scheduler（robfig/cron，进程内常驻）
+#
+# 为什么必须常驻（第五节）：
+#   长周期 entry 依赖进程记住 next-run；调度账本的槽位序号与当日序号依赖单一时钟源；
+#   `withoutOverlapping` 互斥依赖进程内状态。
+#
+# **不要**改成「每分钟由外部 cron 拉起、跑完退出」——
+#   那样每次重启都会丢失 next-run 与互斥状态，导致同一槽位重复派发。
+#   旧系统 PHP 能这么做是因为它无状态（状态全在 Redis/MySQL/文件）。
+
+[Unit]
+Description=caiwu scheduler (robfig/cron)
+After=network-online.target mysql.service redis.service
+Wants=network-online.target
+StartLimitBurst=5
+StartLimitIntervalSec=300
+
+[Service]
+Type=simple
+User=caiwu
+Group=caiwu
+WorkingDirectory=/app
+EnvironmentFile=/etc/caiwu/scheduler.env
+ExecStart=/app/scheduler
+
+Restart=always
+RestartSec=5
+
+KillSignal=SIGTERM
+TimeoutStopSec=60
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=caiwu-scheduler
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/app
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictSUIDSGID=true
+RemoveIPC=true
+
+LimitNOFILE=65536
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

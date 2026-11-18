@@ -1,7 +1,7 @@
 ---
 status: draft-for-review
 updated: 2026-11-16
-owner: 编排者（P1 产出，待冷启动双审）
+owner: Claude Code 会话（编排 + 执行）
 phase: P1
 ---
 

@@ -1,0 +1,61 @@
+# caiwu VNC Relay（TCP/WebSocket 双向中继，常驻）
+#
+# 为什么必须常驻（第五节）：
+#   TCP 双向长连接中继。分钟级重启会掐断所有在线用户的 VNC 会话。
+#
+# ⚠ 不要重蹈旧系统的坑（P0 R-09）：
+#   旧系统的 `vnc:ensure-relay` 曾被误认为「自愈机制」，
+#   但其类注释明确「不再注册到心跳任务，仅保留为手工健康检查」，
+#   全仓零注册。真正的守护靠宝塔进程守护。
+#   新系统**必须**用 systemd Restart + 开机自启，不得依赖「心跳里调 ensure」。
+#
+# 与 api 的差异：
+#   - 长连接多，文件描述符需求更高（LimitNOFILE 加大）
+#   - 停止时不能无限等待：长连接应有服务端主动断开逻辑，这里给 30s
+
+[Unit]
+Description=caiwu VNC relay
+After=network-online.target
+Wants=network-online.target
+StartLimitBurst=5
+StartLimitIntervalSec=300
+
+[Service]
+Type=simple
+User=caiwu
+Group=caiwu
+WorkingDirectory=/app
+EnvironmentFile=/etc/caiwu/vnc-relay.env
+ExecStart=/app/vnc-relay
+
+Restart=always
+RestartSec=5
+
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=caiwu-vnc-relay
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/app
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RemoveIPC=true
+# 注意：VNC Relay 需要发起出站 TCP 连接，故不设 MemoryDenyWriteExecute
+# 之外的更严格限制（如 PrivateNetwork 会直接切断能力）。
+
+# 长连接多：fd 上限抬高
+LimitNOFILE=131072
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

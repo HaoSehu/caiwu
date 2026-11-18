@@ -1,7 +1,7 @@
 ---
 status: draft-for-review
 updated: 2026-11-16
-owner: 编排者（P1 产出，待冷启动双审）
+owner: Claude Code 会话（编排 + 执行）
 phase: P1
 ---
 
@@ -78,6 +78,8 @@ CREATE TABLE finance_accounts (
 
 > **变化**：旧表 `available_amount DECIMAL(12,2)` → 新 `available_cents BIGINT`。
 > **约束修正（P1 审查 B-3）**：**不强制 `available_cents >= 0`**。旧系统 `allow_negative=true` 允许扣成负余额（存量兼容，`FinanceAccountService.php:45`），迁移前必须能承载历史负值。负余额的正当性由 `calibration` 台账行 + 对账脚本保证，**不做 DB 硬约束**（否则 ETL 直接失败）。
+>
+> **应用层口径（FIN-AMT-1）**：DB 不设约束 ≠ 业务可以透支。`AccountService.ApplyDelta` / `ApplyDeltaInTx` 在行锁内检查出账后余额，不足即返回 `FIN_INSUFFICIENT_BALANCE` 并整笔回滚（失败则余额不变、台账不写）。入账（充值/退款/校准）永远放行，负余额账户只能靠入账回正。旧系统同样在写口用 `allow_negative`（默认 false）拦，DB 放宽只是为 ETL 存量。
 
 ### 2.2 `finance_ledger_entries`（append-only）
 

@@ -9568,7 +9568,11 @@ paths:
     post:
       operationId: adminLogin
       summary: 管理员登录（第一步）
-      description: "用户名密码；若启用 MFA 则返回 `mfa_required: true`，需再调 `/auth/login/mfa`。"
+      description: >-
+        用户名密码；若启用 MFA 则返回 `mfa_required: true`，需再调 `/auth/login/mfa`。
+        请求体经 `DecodeJSON`（`DisallowUnknownFields`）解析：**只接受 username / password**，
+        多传字段即 422。响应不含 refresh_token（刷新流程不在本批次），
+        权限码在 `scopes` 里（角色权限并集），不是 `permissions`。
       tags: [auth]
       security: []
       requestBody:
@@ -9577,6 +9581,7 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [username, password]
               properties:
                 username:
@@ -9591,15 +9596,38 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [mfa_required, access_token, token_type, expires_in, admin, roles, scopes]
                 properties:
                   mfa_required:
                     type: boolean
+                    description: MFA 两步登录（C-IDN-006）未接入，当前恒为 false
                   access_token:
                     type: string
-                  refresh_token:
+                  token_type:
                     type: string
+                    description: 恒为 Bearer
                   expires_in:
                     type: integer
+                    description: access token 有效期（**秒**，非绝对时刻）
+                  admin:
+                    type: object
+                    required: [id, username, display_name]
+                    properties:
+                      id:
+                        type: string
+                      username:
+                        type: string
+                      display_name:
+                        type: string
+                  roles:
+                    type: array
+                    items:
+                      type: string
+                  scopes:
+                    type: array
+                    description: 角色权限码并集（去重，保序）；前端 `can()` 用的就是它
+                    items:
+                      type: string
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '429':
@@ -11502,11 +11530,11 @@ components:
         kind:
           type: string
           enum: [notice, announcement, maintenance]
-        pinned:
+        is_pinned:
           type: boolean
         is_read:
           type: boolean
-        published_at:
+        publish_at:
           $ref: '#/components/schemas/Timestamp'
         read_at:
           type: ['string', 'null']
@@ -11557,7 +11585,7 @@ components:
         content:
           type: string
           description: 列表接口省略，详情接口返回完整 HTML。
-        views:
+        view_count:
           type: integer
           minimum: 0
         updated_at:
@@ -12629,12 +12657,9 @@ components:
           maxLength: 500
         content:
           type: string
-        status:
-          type: string
-          enum: [draft, published, archived]
-        pinned:
+        is_pinned:
           type: boolean
-        published_at:
+        publish_at:
           type: ['string', 'null']
           format: date-time
 
@@ -12648,7 +12673,7 @@ components:
               type: string
             slug:
               type: string
-            views:
+            view_count:
               type: integer
               minimum: 0
             created_at:
