@@ -974,6 +974,18 @@ type FinanceRefundAllocation struct {
 	CreatedAt     time.Time `db:"created_at" json:"created_at"`
 }
 
+// 退款分摊孤儿行留证（迁移 000032 发现，待人工核对）
+type FinanceRefundAllocationsOrphan struct {
+	ID            uint64    `db:"id" json:"id"`
+	RefundID      uint64    `db:"refund_id" json:"refund_id"`
+	ConsumptionID uint64    `db:"consumption_id" json:"consumption_id"`
+	AmountCents   int64     `db:"amount_cents" json:"amount_cents"`
+	CreatedAt     time.Time `db:"created_at" json:"created_at"`
+	// 迁移 000032 清洗时记录的原因
+	OrphanReason string    `db:"orphan_reason" json:"orphan_reason"`
+	DetectedAt   time.Time `db:"detected_at" json:"detected_at"`
+}
+
 // 管理员登录尝试审计：账号/昵称/角色快照与失败原因、客户端环境
 type IdentityAdminLoginLog struct {
 	ID uint64 `db:"id" json:"id"`
@@ -1481,6 +1493,35 @@ type PlatformArchiveItem struct {
 	SourcePk  uint64          `db:"source_pk" json:"source_pk"`
 	RowJson   json.RawMessage `db:"row_json" json:"row_json"`
 	CreatedAt time.Time       `db:"created_at" json:"created_at"`
+}
+
+// 事务性发件箱：与业务同事务写入，异步投递，失败可重试/转 dead
+type PlatformOutbox struct {
+	ID uint64 `db:"id" json:"id"`
+	// 事件唯一 ID（消费方按它去重）
+	EventID string `db:"event_id" json:"event_id"`
+	// domain.verb，如 invoice.paid
+	EventType string `db:"event_type" json:"event_type"`
+	// 聚合类型，如 invoice
+	AggregateType string `db:"aggregate_type" json:"aggregate_type"`
+	// 聚合 ID（字符串，容忍非数字聚合键）
+	AggregateID string `db:"aggregate_id" json:"aggregate_id"`
+	// 事件载荷；空载荷写 NULL
+	Payload *json.RawMessage `db:"payload" json:"payload"`
+	// 全链路追踪 ID
+	TraceID sql.NullString `db:"trace_id" json:"trace_id"`
+	// 业务发生时刻（不是写入时刻）
+	OccurredAt time.Time `db:"occurred_at" json:"occurred_at"`
+	// pending/processing/delivered/failed/dead
+	Status        string         `db:"status" json:"status"`
+	Attempts      uint32         `db:"attempts" json:"attempts"`
+	LastError     sql.NullString `db:"last_error" json:"last_error"`
+	NextAttemptAt time.Time      `db:"next_attempt_at" json:"next_attempt_at"`
+	// processing 租约开始时刻
+	ClaimedAt  sql.NullTime   `db:"claimed_at" json:"claimed_at"`
+	ClaimToken sql.NullString `db:"claim_token" json:"claim_token"`
+	CreatedAt  time.Time      `db:"created_at" json:"created_at"`
+	UpdatedAt  time.Time      `db:"updated_at" json:"updated_at"`
 }
 
 // 加密机密：无行=未配置；有行=配过（能否打开看 keyring）

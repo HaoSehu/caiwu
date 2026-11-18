@@ -242,6 +242,12 @@ issues:
     # 这是「服务禁用 fmt.Print*」规则的一个明确、有边界的例外。
     - path: 'ops/scripts/cmd/'
       linters: [forbidigo]
+    # etl（cmd/etl/）：同上。它是部署脚本与 runbook 调用的迁移工具，
+    # `etl migrate status/up --dry-run` 的输出要被人和 shell 直接读（例如判断
+    # dry-run 会执行几个文件），slog 的 JSON 行在这里只会降低可读性。
+    # 它不提供 HTTP、不参与请求链路，与服务端的约束无关。
+    - path: 'cmd/etl/'
+      linters: [forbidigo]
     # 生成物不检查（由 oapi-codegen 保证质量）
     - path: 'internal/gen/'
       linters: [lll, dupl, goconst, revive, gocritic, gosec, errcheck, unparam]

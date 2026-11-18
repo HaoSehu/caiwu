@@ -2,6 +2,12 @@
 
 > 记录**已确认成立但尚未修复**的问题。每条必须写明：来源、影响、为什么暂不修、解除条件。
 > 禁止把「已知但不管」写成「已修复」。
+>
+> **2026-11-19 说明**：本文件只覆盖 P3 财务/计费审查过程中产生的债务（D-1~D-10）。
+> 2026-11-18 的全仓审计另有一份结构化清单 `docs/AUDIT-2026-11-18.json`
+> （129 条：BLOCKER 3 / HIGH 50 / MEDIUM 57 / LOW 19）。**两份不互相替代**：
+> 本文件是「已判定暂不修 + 已知解除条件」的台账，JSON 是「全量条目 + 状态」。
+> 一条问题若同时出现在两处，以 JSON 的 `status` 为准（它更新更频繁）。
 
 ## D-1 退款分摊未校验原消费额度（`refund.go:143`）
 
@@ -24,7 +30,11 @@
   - 与 `C-FIN-017`「退款分摊证据」的设计口径对齐
 - **解除条件**：`P3-BILLING` 开工时与「退款业务规则」一并实现（退款由 billing 触发）；
   同时补上「退款单 + 分摊」的事务边界（见 D-2 的 outbox/事务方案）
-- **风险等级**：HIGH（资金安全），但**当前无调用方**——退款入口尚未接线，暂不构成线上风险
+- **风险等级**：HIGH（资金安全）。**「当前无调用方」与「退款入口尚未接线」两句已过时**
+  （2026-11-19 核实）：退款路由已挂（`POST /admin/billing/invoices/{id}/refund`），
+  `RefundService.Create` 已是生产路径。但它目前被权益回收桩挡在 409，
+  所以本条的**利用条件**仍未满足——不是因为没接线，是因为退款根本走不到落库。
+  一旦权益回收实现，本条立刻成为线上风险。
 
 ## D-2 权益回收与退款单落库非原子（`refund.go:160`）
 
@@ -37,7 +47,7 @@
 - **影响**：客户付了钱、权益没了、账上没退款记录 → 客诉且难追溯
 - **为什么暂不修**：正确解法是 **Saga/补偿**（记录待补偿动作，失败时补偿）或
   **Outbox**（先写本地 outbox，再由 worker 调外部）。两者都需要
-  - `platform/outbox`（尚未实现）
+  - `platform/outbox`（**2026-11-19 更新：包已实现**，`internal/platform/outbox/` + `cmd/adapter/outbox_store.go` + 迁移 `000031`；但**没有任何业务路径登记事件**，见 `routes.go` 的「事务性发件箱」注释）
   - 权益回收方的幂等 + 反向操作（`RestoreForInvoice`）
 - **当前缓解**：错误信息明确写「拒绝退款，防套利」，要求人工介入；不静默失败
 - **解除条件**：`platform/outbox` 落地后改造
@@ -117,8 +127,10 @@
   - `TestWriteRejectsUnboundCredential`（变异：去掉 nil 检查即变红）✓
   - `TestWriteRejectsCredentialFromEndedTx`（变异：去掉 InTransaction 检查即变红）✓
   - `TestApplyDeltaWithLockRequiresTx`（nil tx / 非活跃 tx 都拒绝）
-- **遗留**：`TxContext` 的**真实实现**（绑定 `*sql.Tx`）在 `cmd/` 装配层，
-  尚未实现——该层接线时需保证 `InTransaction()` 返回真实状态，不能恒返回 true。
+- **遗留（2026-11-19 已解除）**：`TxContext` 的**真实实现**已在装配层落地——
+  `cmd/adapter/billing_balance.go` 的 `asFinanceTx()` 经 `txscope.go` 的
+  `scopeFrom(ctx)` 判断是否在事务内，`InTransaction()` 返回真实状态而非恒 true。
+  旧文本写「尚未实现」，已过时。
 
 ## D-9 混合支付：`Deduct` 返回空 `ref` 时无法自动重放（`mix_payment.go`）
 
@@ -137,3 +149,26 @@
 - **解除条件**：`BalanceOperator.Deduct` 的契约里明确「ref 不得为空」，
   并在 `cmd/` 适配器里对空 ref 直接返回错误（让错误发生在扣款时而非回补时）。
 - **风险等级**：LOW（需要实现违约才触发；且不会静默丢钱）
+
+## D-10 `BalanceBridge.refs` 是进程内内存映射（`billing_balance.go:52-66`）
+
+- **来源**：审计 `AUDIT-2026-11-18.json` 的 `BE-BALANCE-IDEM`；`DOC-STALE-1` 顺带指出旧注释谎称「已在 StartupCheck 记录」
+- **现象**：`Deduct` 的幂等记忆（`ref → 扣款明细`）存在进程内存里。进程重启后
+  全部丢失，`Restore(ref)` 找不到对应扣款，回补失败。
+- **影响**：① 重启后无法按 ref 回补（只能人工对账）；② 多实例部署下幂等只在
+  单进程内生效，同一 `Idempotency-Key` 打到两台实例会**双扣**；
+  ③ `refFor` 的摘要不含 `invoiceID`，同一用户不同账单用同一 key 会互相命中。
+- **为什么暂不修**：正确解法是持久化（`finance_deduct_refs` 表）或把幂等
+  下沉到 `finance_operations`（迁移 `000001` 已有 `uk_scope_actor_key`，但 Go 侧
+  无调用点，见 `FIN-OP-1`）。两条路都需要新表/新接线，属跨批改动。
+- **当前缓解**：**没有启动期告警**。`cmd/adapter/billing_balance.go` 的注释说
+  「已在 StartupCheck 里记录这个限制」——那是错的，全仓无 `StartupCheck`
+  实现（`grep StartupCheck` 只命中该注释本身）。**该注释尚未改**（文件不在
+  2026-11-19 文档对齐批的允许路径内），已作为 `DOC-STALE-1` 的未修项记录。
+- **解除条件**：`finance_deduct_refs` 表 + 仓储，或接 `finance_operations` 幂等外壳。
+- **风险等级**：HIGH（多实例双扣 / 重启丢回补凭据）
+
+> **2026-11-19 后续更新（以 `AUDIT-2026-11-18.json` 为准）**：`Deduct` 的
+> check-then-act 竞态（先查 refs 再释放锁、后重入扣款）与 `refFor` 摘要缺
+> `invoiceID` 两点，已作为独立审计条目 `BE-BALANCE-IDEM` 登记（HIGH）。
+> 本段保留「内存态」这一条债务，竞态细节看 JSON 条目。

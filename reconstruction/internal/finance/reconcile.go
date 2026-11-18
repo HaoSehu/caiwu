@@ -160,6 +160,18 @@ func (s *ReconcileService) Run(ctx context.Context) (*ReconcileResult, error) {
 	}
 
 	// 差异必须落库（供运营处理）
+	//
+	// **对象键必须带上差异类型**：`finance_reconciliation_diffs` 的唯一键是
+	// `uk_object(object_type, object_id)`（迁移 000001:168）。同一用户可同时有
+	// ledger_vs_account / lots_vs_account / ledger_chain 三类差异，若三类都写
+	// `object_type='finance_account'` + `object_id=userID`，它们会命中同一唯一键
+	// → Upsert 互相覆盖，`res.Diffs` 有 3 条而库里只剩 1 条，另外两类差异
+	// 在运营视角下**永久丢失**（审计 FIN-RECON-1）。
+	//
+	// 把 kind 编进 object_type（如 `finance_account:lots_vs_account`）让三类
+	// 差异各自占一行；`object_id` 仍是 userID，便于按用户聚合查询。
+	// object_type 列宽 64（迁移 000032 从 32 放宽），最长值
+	// `finance_account:ledger_vs_account` 为 33 字符，留有余量。
 	for _, d := range res.Diffs {
 		expected, actual := fmt.Sprintf("%d", d.Expected), fmt.Sprintf("%d", d.Actual)
 		if d.Kind == DiffKindLedgerChain {
@@ -167,7 +179,7 @@ func (s *ReconcileService) Run(ctx context.Context) (*ReconcileResult, error) {
 			expected, actual = "0", fmt.Sprintf("%d", d.BrokenAtEntryID)
 		}
 		if _, rerr := s.diffs.Record(ctx, &ReconciliationDiff{
-			ObjectType: "finance_account",
+			ObjectType: diffObjectType(d.Kind),
 			// 用 userID 而非 accountID：同一用户对账更直观
 			ObjectID:      d.UserID,
 			ExpectedValue: expected,
@@ -179,6 +191,14 @@ func (s *ReconcileService) Run(ctx context.Context) (*ReconcileResult, error) {
 	}
 
 	return res, nil
+}
+
+// diffObjectType 把差异类型编进 object_type，避免 `uk_object` 互相覆盖。
+//
+// 取值：`finance_account:<kind>`。kind 已由常量白名单限定（三个值），
+// 最长 33 字符 < 列宽 64（迁移 000032 放宽）。
+func diffObjectType(kind string) string {
+	return "finance_account:" + kind
 }
 
 // VerifyGate 执行门禁第 3 条：重算必须全绿。

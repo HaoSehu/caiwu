@@ -24,6 +24,14 @@ type fakeBalance struct {
 	lastAmount   int64
 	lastKey      string
 	lastRef      string
+	// lastRestore* 记录回补的入参。
+	//
+	// 旧写法在这里 `_ = userID; _ = amountCents; _ = ref` 把全部入参丢掉，
+	// 于是「回补给错用户 / 错金额」的实现也能通过测试（审计 TEST-FAKE-1）。
+	// C-BIL-005 的补偿语义是**同用户、同金额、同 ref**，替身必须能观测这三点。
+	lastRestoreUser   uint64
+	lastRestoreAmount int64
+	lastRestoreRef    string
 	// sawTx 记录 Deduct 收到的 ctx 是否带事务作用域（BE-PAY-1 回归断言用）。
 	// 真实桥接用同一判断（scopeFrom != nil）决定 inTx，替身必须能复现。
 	sawTx bool
@@ -59,12 +67,11 @@ func (f *fakeBalance) CommitDeduct(_ context.Context, ref string) error {
 
 func (f *fakeBalance) Restore(_ context.Context, userID uint64, amountCents int64, ref string) error {
 	f.restoreCalls++
+	// 记录全部入参：补偿类断言必须能区分「补给了谁、补了多少、补的哪一笔」。
+	f.lastRestoreUser, f.lastRestoreAmount, f.lastRestoreRef = userID, amountCents, ref
 	if f.restoreErr != nil {
 		return f.restoreErr
 	}
-	_ = userID
-	_ = amountCents
-	_ = ref
 	return nil
 }
 

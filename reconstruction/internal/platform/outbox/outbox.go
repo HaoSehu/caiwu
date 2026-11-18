@@ -41,6 +41,12 @@ type Status string
 const (
 	// StatusPending 待投递
 	StatusPending Status = "pending"
+	// StatusProcessing 已被投递器取走、尚未回报终态（租约态）。
+	//
+	// 必须有这个状态：没有它，「取走」与「投递成功」之间的实例崩溃会让
+	// 事件永久停在 pending 并被其它实例重复取走（或在取走期间被误判为未投递）。
+	// 租约过期后允许被重新取走——投递器至少一次，消费方按事件 ID 去重。
+	StatusProcessing Status = "processing"
 	// StatusDelivered 已投递
 	StatusDelivered Status = "delivered"
 	// StatusFailed 投递失败（可重试）
@@ -55,7 +61,7 @@ const (
 // Valid 报告状态是否合法。
 func (s Status) Valid() bool {
 	switch s {
-	case StatusPending, StatusDelivered, StatusFailed, StatusDead:
+	case StatusPending, StatusProcessing, StatusDelivered, StatusFailed, StatusDead:
 		return true
 	}
 	return false

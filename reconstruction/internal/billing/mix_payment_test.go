@@ -590,6 +590,12 @@ func TestMixPayGatewayFailureRestoresBalance(t *testing.T) {
 	if f.balance.lastAmount != 3000 {
 		t.Errorf("回补金额 = %d，期望 3000", f.balance.lastAmount)
 	}
+	// 回补必须回到**同一个用户**：补给别人等于把预扣的钱送出去，
+	// 而账面「已回补」看起来完全正常（审计 TEST-FAKE-1 的 C-BIL-005 补偿语义）。
+	if f.balance.lastUser != mpUserID {
+		t.Errorf("回补用户 = %d，期望 %d（回补给错用户会静默丢钱）",
+			f.balance.lastUser, mpUserID)
+	}
 	// 回补必须使用 Deduct 返回的同一个 ref，否则补到的不是那笔扣减。
 	if want := "ref-" + mixDeductKey(1, "mix-ik-0001"); f.balance.lastRef != want {
 		t.Errorf("回补 ref = %q，期望 %q", f.balance.lastRef, want)

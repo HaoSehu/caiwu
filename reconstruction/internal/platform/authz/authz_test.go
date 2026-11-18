@@ -1800,8 +1800,14 @@ func TestWaterlineTTLNotShortenedBySkewedInstance(t *testing.T) {
 	if expAfter.Before(expA) {
 		t.Fatalf("水位过期时刻被改早：%v → %v（已吊销令牌会复活）", expA, expAfter)
 	}
+	// 必须断言「取 max」而不只是「不更早」：本用例里 A/B 的 expireAt 都会被
+	// 存储侧下限（now+MinWaterlineTTL）抬到同一时刻，因此 `Before` 单独看
+	// 会被「floor 恰好相等」这一巧合掩盖——如果实现把过期时刻改早到 floor 以下，
+	// 只有严格相等才能暴露。真正的 floor 保护由
+	// TestLaggingInstanceDoesNotProduceDeadEntry（fail-closed 分支）与
+	// TestLaggingInstanceWaterlineValueFloor（值下限）分别覆盖。
 	if !expAfter.Equal(expA) {
-		t.Logf("过期时刻被延后到 %v（可接受：取 max）", expAfter)
+		t.Fatalf("过期时刻被改写：%v → %v（必须取 max，否则更晚的条目会被缩短）", expA, expAfter)
 	}
 }
 
@@ -1849,8 +1855,14 @@ func TestLaggingInstanceDoesNotProduceDeadEntry(t *testing.T) {
 		IssuedAt: base.Add(-30 * time.Minute).Unix()}
 
 	if rerr := m.RevokeAllForSubject(context.Background(), TypClient, testSubject); rerr != nil {
-		t.Logf("落后实例返回错误（fail-closed，可接受）: %v", rerr)
-		return
+		// **不允许「返回错误就算通过」**（审计 TEST-VOID-2）：
+		// 旧写法在这里直接 return，于是实现一旦退化成「掉队实例总是报错」，
+		// 测试永远绿，而「禁用用户」在生产上其实从未成功。
+		//
+		// fail-closed 的语义是「宁可拒绝服务也不能让令牌继续可用」，
+		// 但本用例考察的是**存储侧下限保护**：MemoryRevoker 同进程持有存储时钟，
+		// 落后实例写过去时刻必须被抬到 now+MinWaterlineTTL，因此这里必须成功。
+		t.Fatalf("落后实例写入水位应被存储侧下限保护兜住（返回错误说明保护失效）: %v", rerr)
 	}
 
 	// 关键：条目必须仍然存在且覆盖 victim，否则「出生即死」

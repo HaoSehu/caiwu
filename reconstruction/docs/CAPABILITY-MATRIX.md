@@ -1,9 +1,27 @@
 ﻿---
 status: passed
-updated: 2026-11-16
+updated: 2026-11-19
 owner: Claude Code 会话（编排 + 执行）
 phase: P0
+review: 双审 PASS（review-P0-13.md / review-P0-14.md，2026-11-16）
+note: |
+  frontmatter 的 status 是「文档交付」的状态，不是「文中每条能力都已实现」。
+  本文件是 P0 的能力盘点（只盘点、不写代码）。§19 原本写「P0 整体仍不能判
+  PASS … 该步骤尚未执行，故状态为 needs-review」，与 frontmatter 的 passed
+  直接矛盾（审计 DOC-CAPMATRIX-SELFCONTRADICT）。2026-11-19 已改写 §19。
 ---
+
+> **⚠️ 本文件状态的两个维度（不要混为一谈）**
+>
+> 1. **文档交付**：PASS —— 已在 2026-11-16 经两道冷启动审查
+>    （`docs/reviews/review-P0-13.md` / `review-P0-14.md`，verdict 均为 PASS）。
+>    审查覆盖的是「能力是否被完整、准确地盘点」，不是「能力是否已实现」。
+> 2. **能力实现**：**未完成**。§1-16 每条能力的 `实现` 列为 `待实现`（P0 阶段
+>    的真实状态）。当前 10 个业务域有服务层代码、9 个域有 HTTP 入口，但相当一部分
+>    能力无路由或无实现——逐项见 `QUEUE.md` 与 `AUDIT-2026-11-18.json`。
+>
+> **因此：「CAPABILITY-MATRIX 是 PASS」不等于「246 条能力已实现」。**
+> 把这两件事混起来的写法，正是审计 `DOC-CAPMATRIX-SELFCONTRADICT` 打中的问题。
 
 # CAPABILITY-MATRIX — 业务能力矩阵
 
@@ -584,4 +602,21 @@ phase: P0
 | 不含业务代码 | ✅ | 纯盘点 |
 
 **结论**：三项条件全部满足（覆盖范围已由 ADR-001 定为三端，能力一条不减；`app_flutter` 已完成盘点）。
-但 **P0 整体仍不能判 PASS** —— 按《第九节》，两份文档须经 **Claude Code 两道冷启动审查**（独立会话、禁 `-c`、报告落盘 `docs/reviews/`）。该步骤**尚未执行**，故状态为 `needs-review`。按铁律第 6 条，缺审查不算完成。
+
+**双审状态（2026-11-19 更正）**：按《第九节》，两份文档须经 **Claude Code 两道
+冷启动审查**（独立会话、禁 `-c`、报告落盘 `docs/reviews/`）。**该步骤已执行**：
+
+- `docs/reviews/review-P0-13.md` — verdict **PASS**（第 8 轮最终验收）
+- `docs/reviews/review-P0-14.md` — verdict **PASS**（第 8 轮红队最终验收）
+
+两份报告均对本文档（`CAPABILITY-MATRIX.md`）的 246 条计数、16 域求和
+自洽性、5 条抽样证据的真实性做了独立核验并给出 PASS。
+
+> **本文档原结论「P0 整体仍不能判 PASS …… 该步骤尚未执行，故状态为
+> `needs-review`」已作废**：它与 frontmatter 的 `status: passed` 和上述两份
+> 落盘报告直接矛盾（审计 `DOC-CAPMATRIX-SELFCONTRADICT`）。真实的矛盾来源是
+> 本节在该轮审查后未回填。**现在两种情况分开写**：
+>
+> - **文档交付**：PASS（双审已落盘）；
+> - **能力实现**：未完成——`实现` 列全部为 `待实现`，这是 P0 阶段的事实，
+>   不是占位。当前实现进度见 `QUEUE.md` 的「能力覆盖」与 `STATE.md` §九。

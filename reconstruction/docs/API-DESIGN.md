@@ -92,7 +92,15 @@ phase: P1
 | `detail` | 否 | 本次错误的具体说明 |
 | `instance` | 否 | 出错的请求路径 |
 | `code` | 是 | **业务错误码 `DOMAIN_REASON`**（见 §1.4） |
-| `request_id` | 是 | 全链路追踪 ID |
+| `request_id` | 是 | 请求级追踪 ID（由 `cmd/api` 的 request-id 中间件注入） |
+
+> **`request_id` 目前只到 HTTP 层，不会落进资金台账（2026-11-19 核实，审计 `OPS-AUDIT-TRACE`）**：
+> `finance_ledger_entries.trace_id` 列存在，`finance.LedgerEntry.TraceID` 字段也存在，
+> 但**全仓没有任何写路径给它赋值**（`grep -rn "TraceID:" --include=*.go internal cmd`
+> 命中的全是读取/映射，没有一处来自 `ctx`）；`internal/platform/audit` 也**没有被任何代码 import**。
+> 后果：一笔资金变动发生后，无法用 `request_id` 从 HTTP 日志回溯到具体台账行，
+> 只能靠 `remark` 文本。**这是当前「资金变动能否事后追溯」的答案：不能。**
+> 本段如实记录，`request_id` 的字段定义不变——修的是实现，不是契约。
 | `errors` | 否 | 字段级校验错误（仅 422） |
 
 **状态码使用**：
@@ -528,6 +536,19 @@ sha256_hex(raw body)
 - `sitemap.xml` / `robots.txt` / canonical / 结构化数据（`JSON-LD`）由 Next.js Metadata API 生成
 - 这些端点在 `site` 段须支持 **ETag + Cache-Control**（`public, s-maxage=60, stale-while-revalidate=300`）
 
+> **⚠️ 现状与本节要求不符（2026-11-19 核实，审计 `DOC-DOMAINMODEL-STACK`）**：
+> `frontend/www` 实际是 **Vite + React 19 的纯客户端 SPA**（`package.json`
+> 无 `next` 依赖，`scripts.build` = `tsc --noEmit && vite build`），
+> **不是** Next.js App Router。因此：
+>
+> - 首屏**依赖客户端 JS**（不满足「不得依赖」）；
+> - `sitemap.xml` / `robots.txt` / JSON-LD **均未实现**；
+> - 后端 `site` 段的 ETag / Cache-Control 是否已设，需逐端点复核。
+>
+> 本节保留为**目标要求**（门禁第 6 条不能因实现偷懒而删）。补齐方式有两条：
+> ① 把 www 改为 SSR/SSG（Next.js 或 Vite SSG + 预渲染）；② 明确降级并重审
+> 门禁第 6 条。**在做出裁决前，本项按「未满足」记录，不得标 PASS。**
+
 ### 2.5 健康检查（无版本前缀）
 
 | 方法 | 路径 | 说明 |
@@ -595,5 +616,5 @@ sha256_hex(raw body)
 | 资源、方法、状态码、错误类型、分页与筛选约定 | ✅ 本文 §1、§2 |
 | 全部挂载 `/api/v1`，分 `admin`/`client`/`site` 三段 | ✅ |
 | 与 P0 的 246 条能力对应 | ✅ §3 |
-| OpenAPI 3.1 可被 `oapi-codegen` 生成 | ✅ **实测通过**：303 路径 / 372 操作 / 175 schema，oapi-codegen v2.8.2 生成 27208 行 Go（退出码 0） |
+| OpenAPI 3.1 可被 `oapi-codegen` 生成 | ✅ **实测通过**：`api/openapi.yaml` 现为 **327 路径 / 398 操作 / 181 schema**（2026-11-19 实测）；oapi-codegen v2.8.2 生成 exit 0。**每个 operation 都带 `x-implemented`**（398/398 全覆盖）：`true` 60、`false` 338，由 `cmd/spectest` 校验真假与路由的一致性（ADR-013） |
 | `MIGRATION-MAP.md` 覆盖全部业务表 | ✅ 112/112 张表全覆盖（脚本验证缺失 0） |

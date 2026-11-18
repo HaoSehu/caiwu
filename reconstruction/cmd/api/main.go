@@ -124,17 +124,37 @@ func run() error {
 	}()
 
 	// 5. 路由与中间件（鉴权管理器 + 数据库注入路由，供 /client、/admin 套 requireAuth）
-	router, err := newRouterWithDeps(obs.New(), authMgr, apiDeps{DB: pool, Redis: redisClient})
+	trustedNets, err := cfg.Proxy.TrustedNets()
+	if err != nil {
+		return fmt.Errorf("可信代理配置失败: %w", err)
+	}
+	router, err := newRouterWithDeps(obs.New(), authMgr, apiDeps{
+		DB:             pool,
+		Redis:          redisClient,
+		TrustedProxies: trustedNets,
+		ClientIPHeader: cfg.Proxy.ClientIPHeader,
+	})
 	if err != nil {
 		return fmt.Errorf("路由装配失败: %w", err)
 	}
 
 	// 6. HTTP 服务
+	//
+	// 四个超时各有分工，缺一个都会留下资源耗尽的口子：
+	//   ReadHeaderTimeout — 慢速攻击（slowloris）卡在读头上，不设则连接被无限占；
+	//   ReadTimeout       — 读完整请求（含 body）的总时长；
+	//   WriteTimeout      — 从读完请求头开始到写完响应的总时长；
+	//   IdleTimeout       — keep-alive 空闲连接存活期，不设时沿用 ReadTimeout，
+	//                       长于业务所需会让空闲连接长期占着 fd 与 goroutine。
 	srv := &http.Server{
-		Addr:         cfg.HTTP.Addr,
-		Handler:      router,
-		ReadTimeout:  cfg.HTTP.ReadTimeout,
-		WriteTimeout: cfg.HTTP.WriteTimeout,
+		Addr:              cfg.HTTP.Addr,
+		Handler:           router,
+		ReadHeaderTimeout: cfg.HTTP.ReadHeaderTimeout,
+		ReadTimeout:       cfg.HTTP.ReadTimeout,
+		WriteTimeout:      cfg.HTTP.WriteTimeout,
+		IdleTimeout:       cfg.HTTP.IdleTimeout,
+		// 请求头上限：默认 1MB 偏宽，API 不接收超大 header
+		MaxHeaderBytes: 1 << 20,
 	}
 
 	// 7. 优雅关闭
@@ -253,6 +273,9 @@ func newRouterWithDeps(metrics *obs.Metrics, authMgr *authz.Manager, deps apiDep
 
 	r.Use(httpx.RequestID)
 	r.Use(httpx.Recover)
+	// RealIP 必须在 AccessLog 之前：访问日志与业务审计都读 RemoteAddr，
+	// 放在之后会让日志里仍是代理的回环地址。
+	r.Use(httpx.RealIP(deps.TrustedProxies, deps.ClientIPHeader))
 	r.Use(httpx.AccessLog)
 	if metrics != nil {
 		// 路由模板标签：chi 的 RoutePattern 在「路由匹配后」才有值，

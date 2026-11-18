@@ -326,3 +326,93 @@ git diff --stat                           # diff 规模
 本身就带时间戳与快照哈希，不会误导。
 
 **影响**：台账的可读性略降（要自己跑命令），但**一致性**得到结构性保证。
+
+---
+
+## ADR-013 OpenAPI 是「契约」，但契约的**真源是实现 + API-DESIGN**，不是旧 PHP 的 spec 快照
+
+**状态**：已采纳（2026-11-19，审计条目 CONTRACT-1 / BE-OPENAPI-DRIFT / TEST-OPENAPI-UNVALIDATED）
+
+### 决策
+
+`api/openapi.yaml` 仍然是**契约**（不是「文档」）：它是代码生成、文档发布与
+外部接入的唯一真源。但**在「旧 spec 文本」与「新实现 + API-DESIGN」冲突时，
+以新实现 + API-DESIGN 为准，spec 向它们对齐**——而不是反过来让实现去兼容
+旧 PHP 系统的路径与字段。
+
+具体规则：
+
+1. **路径命名以实现为准。** `cmd/api/routes.go` 是路由存在性的唯一清单；
+   spec 必须逐条登记，不得保留旧系统命名空间。
+2. **未实现的能力必须显式标注 `x-implemented: false`。** 每个 operation 都
+   必须带该标记（由 `cmd/spectest` 强制），禁止「默认沉默」。
+3. **未实现的参数/字段不得出现在契约里。** 声明一个服务端会静默忽略的
+   查询参数，比不声明更糟——它把「筛选没生效」变成线上静默错误。
+4. **只有「新架构有意不同」才允许分叉。** 例如统一支付入口
+   `/client/billing/invoices/{id}/pay/balance` 取代旧的 `/pay/{balance,mix,alipay}`，
+   支付回调路径也按新设计重排；这类差异是**设计决策**，不是漂移。
+   「实现漏做」不是理由：那类情况应标 `x-implemented: false`，而不是改契约去迎合。
+
+### 为什么不是「spec 是文档」
+
+「spec 是文档」听起来更省事，但它会放弃唯一真正有价值的东西：**契约能被
+机器校验**。一旦承认 spec 只是描述，`oapi-codegen` / 客户端 SDK / 外部接入方
+就失去了可依赖的基础，漂移重新变成「谁都没错」。
+
+反过来「让实现向旧 spec 靠拢」同样不可接受：旧 spec 是照着 PHP 系统写的
+（`/client/invoices/{id}/payments`、`/payment/notify/{gateway}`、`code=0` 信封），
+而新架构（统一支付入口、RFC 9457、`/client/billing/*`）是**有意的破坏性重构**。
+让实现回到旧路径，等于把已经淘汰的设计请回来。
+
+### 唯一遵守方式：机器校验
+
+`cmd/spectest`（同时以 `cmd/spectest/main_test.go` 接入 `go test ./...`）：
+
+- 解析 `cmd/api/routes.go` 的 `apiRoutes` 字面量（不手写清单，清单本身会漂移）；
+- 加载并**校验** `api/openapi.yaml`（kin-openapi，引用断裂/参数未声明即失败）；
+- 双向比对：运行期路由必须存在于 spec 且标 `x-implemented: true`；
+  标 `true` 的 operation 必须有运行期路由；缺标记同样失败。
+
+这补上了 ENGINEERING.md 门禁第 4 条（「实现与 OpenAPI 不一致即失败」）此前
+**完全没有实现**的空缺：`verifyRouteTable` 只比对 chi 与自表，CI 的
+`generate-check` 只断言生成物可复现，两者都读不到「spec vs 实现」。
+
+### 本次收敛的实际内容
+
+- 56 条运行期路由全部登记进 spec（此前 36 条不在 spec 中）；
+- 路径命名空间整体对齐实现：`/admin/catalog/products`、`/admin/identity/users`、
+  `/admin/upstream/suppliers`、`/admin/notification/templates`、`/client/console/menu`、
+  `/client/finance/ledger`、`/admin/finance/ledger`、`/admin/serviceconsole/menu-profiles`、
+  `/client/billing/*`、`/admin/billing/*`、`/site/articles*`；
+- 字段/枚举按实现改正：`TicketStatus`（`pending` → `in_progress`）、
+  `ContentArticle.kind`（删 `page`）、`ContentArticle.status`（`archived` → `offline`）、
+  `LedgerEntry`（`type/direction/amount_cents/description` → `event_type/change_cents/remark`）、
+  `ServiceInstance`、`SiteProduct`、`AdminUser`、`ClientProfile`、`NotificationTemplate`、
+  `Supplier`、`MenuProfile`、`Ticket`/`TicketReply`（删掉新库无对应列的字段）；
+- `Money` 去掉 `minimum: 0`（红字账单 `payable_cents <= 0` 是迁移里的合法约束）；
+- `TokenPair.required` 去掉 `refresh_token`（刷新链路未实现，`identity.http.tokenResponse`
+  明确不签发假令牌）。
+
+### 影响
+
+- **新增路由必须先改 spec**，否则 `go test ./...` 直接红——这是刻意的摩擦。
+- `make generate-check` 的语义不变（生成物与 spec 一致），但漂移现在由
+  `cmd/spectest` 拦住，两者互补。
+- 契约里 338 个 `x-implemented: false` 的 operation 是**已知的功能缺口清单**，
+  可直接用于排期；不要再把它们当成「已有能力」。
+
+### 回滚
+
+若将来决定放弃机器校验（不推荐），删除 `cmd/spectest` 即可，spec 本身仍是
+有效契约；但 ENGINEERING.md 门禁第 4 条将重新失去实现，需同步改文档说明。
+
+### 已知限制（显式登记，不隐藏）
+
+- `cmd/spectest` 静态解析 `apiRoutes` 的**字面量形状**：路由表若改成动态构造
+  （循环、变量拼接），解析会失败而不是静默放过——届时需同步更新解析器。
+- 它校验「路由与 operation 存在且标记一致」，**不校验**请求/响应体的运行时
+  形状（那需要针对每个 handler 的 schema 校验中间件，属另一批次）。
+- PATCH `/admin/content/articles/{id}` 的部分更新在 HTTP 层合并（先读后写），
+  **没有行锁**：两个管理员并发 PATCH 同一篇文章时，后写者会覆盖先写者修改的
+  字段（lost update）。适配器的 CAS 只保护 `status`。要彻底消除需在适配器里
+  改成逐列增量 SQL。

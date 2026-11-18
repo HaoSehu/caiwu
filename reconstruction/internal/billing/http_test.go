@@ -600,11 +600,11 @@ func TestHTTPClientGetOrderSuccess(t *testing.T) {
 	}
 }
 
-func TestHTTPClientGetOrderOtherUserIs404(t *testing.T) {
+func TestHTTPClientGetOrderOtherUserIs403(t *testing.T) {
 	f := newBillingFakeWith(t, []*Order{httpOrderFixture(7, 999, OrderPaid)}, nil)
-	// 越权必须表现为「不存在」，403 会泄露订单 ID 是否存在。
+	// API-DESIGN.md §1.7：越权必须 403，不得用 404 掩盖（BE-API-SPEC-403）。
 	httpWantProblem(t, httpServe(f.h, http.MethodGet, "/client/billing/orders/7", "", httpClientClaims("508"), nil),
-		http.StatusNotFound, errs.CodePLTNotFound)
+		http.StatusForbidden, errs.CodeIDNForbidden)
 }
 
 func TestHTTPClientGetOrderMissingIs404(t *testing.T) {
@@ -702,10 +702,11 @@ func TestHTTPClientGetInvoiceSuccess(t *testing.T) {
 	}
 }
 
-func TestHTTPClientGetInvoiceOtherUserIs404(t *testing.T) {
+func TestHTTPClientGetInvoiceOtherUserIs403(t *testing.T) {
 	f := newBillingFakeWith(t, nil, []*Invoice{httpInvoiceFixture(3, 999)})
+	// 同上：越权 403（API-DESIGN.md §1.7）。
 	httpWantProblem(t, httpServe(f.h, http.MethodGet, "/client/billing/invoices/3", "", httpClientClaims("508"), nil),
-		http.StatusNotFound, errs.CodePLTNotFound)
+		http.StatusForbidden, errs.CodeIDNForbidden)
 }
 
 func TestHTTPClientGetInvoiceMissingIs404(t *testing.T) {

@@ -59,6 +59,20 @@ func (m *memRepo) GetForUpdate(ctx context.Context, userID uint64, currency Curr
 	return m.GetByUser(ctx, userID, currency)
 }
 
+// Create 幂等开户：已存在返回既有账户（与真实适配器的 uk_user_currency 语义一致）。
+func (m *memRepo) Create(_ context.Context, userID uint64, currency Currency) (*Account, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if a, ok := m.accts[userID]; ok {
+		c := *a
+		return &c, nil
+	}
+	a := &Account{ID: userID, UserID: userID, Currency: currency}
+	m.accts[userID] = a
+	c := *a
+	return &c, nil
+}
+
 func (m *memRepo) UpdateWithVersion(_ context.Context, a *Account) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -681,5 +695,54 @@ func TestApplyDeltaPassesCorrectBeforeBalance(t *testing.T) {
 	}
 	if got != 10000 {
 		t.Errorf("凭据余额 = %d，期望变动前的 10000", got)
+	}
+}
+
+// TestOpenAccountCreatesThenIdempotent **FIN-ACCT-1**：开户幂等。
+//
+// 首次调用插入零余额账户；再次调用原样返回既有账户（不重置余额、不报错）。
+// 没有这条路径时，新用户永远无法充值、退款永久 409 FIN_ACCOUNT_NOT_FOUND。
+func TestOpenAccountCreatesThenIdempotent(t *testing.T) {
+	repo := newMemRepo() // 没有任何账户
+	s, err := NewAccountService(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	acc, err := s.OpenAccount(ctx, 508, CurrencyCNY)
+	if err != nil {
+		t.Fatalf("开户失败: %v", err)
+	}
+	if acc.UserID != 508 || acc.Currency != CurrencyCNY {
+		t.Fatalf("开户返回的账户不对: %+v", acc)
+	}
+	if acc.AvailableCents != 0 {
+		t.Errorf("新账户余额应为 0，实际 %d", acc.AvailableCents)
+	}
+
+	// 给账户充点钱，再开户一次：余额不能被重置
+	if _, derr := s.ApplyDelta(ctx, 508, CurrencyCNY, 1234, func(context.Context, *AccountLock) error {
+		return nil
+	}); derr != nil {
+		t.Fatal(derr)
+	}
+	again, err := s.OpenAccount(ctx, 508, CurrencyCNY)
+	if err != nil {
+		t.Fatalf("重复开户必须幂等成功: %v", err)
+	}
+	if again.AvailableCents != 1234 {
+		t.Errorf("重复开户不得重置余额，实际 %d", again.AvailableCents)
+	}
+}
+
+// TestOpenAccountRejectsInvalidTarget 非法 userID / 币种必须拒绝。
+func TestOpenAccountRejectsInvalidTarget(t *testing.T) {
+	s, _ := newSvc(t)
+	if _, err := s.OpenAccount(context.Background(), 0, CurrencyCNY); err == nil {
+		t.Error("userID=0 应报错")
+	}
+	if _, err := s.OpenAccount(context.Background(), 508, Currency("USD")); err == nil {
+		t.Error("不支持的币种应报错")
 	}
 }

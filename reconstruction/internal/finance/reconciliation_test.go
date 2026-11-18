@@ -347,7 +347,12 @@ func TestDiffStatusValid(t *testing.T) {
 	}
 }
 
-// TestRecordPropagatesRepoError 仓储错误必须传播。
+// TestRecordPropagatesRepoError 仓储错误必须传播，且不得被伪造成业务错误。
+//
+// 旧写法在 `errs.As(err) != nil` 分支里只 `t.Logf` 错误码，等于「匹配与否都通过」
+// （审计 TEST-VOID-1）。仓储层的 "db down" 是**基础设施故障**：
+// Record 原样返回它，errs.From 会归一成 PLT_INTERNAL；若哪天有人把它
+// 包成 FIN_* 业务码，客户端就会以为是自己请求错了而不再重试——这里钉死这一点。
 func TestRecordPropagatesRepoError(t *testing.T) {
 	repo := &failingDiffs{}
 	s, serr := NewReconciliationService(repo, nil)
@@ -358,8 +363,14 @@ func TestRecordPropagatesRepoError(t *testing.T) {
 	if err == nil {
 		t.Fatal("仓储错误应传播")
 	}
+	if !strings.Contains(err.Error(), "db down") {
+		t.Fatalf("必须保留底层错误（否则无法定位根因），实际 %v", err)
+	}
 	if e := errs.As(err); e != nil {
-		t.Logf("业务错误码: %s", e.Code)
+		t.Fatalf("仓储故障不得被包装成业务错误码（实际 %s），否则客户端会误当成请求错误", e.Code)
+	}
+	if code := errs.From(err).Code; code != errs.CodePLTInternal {
+		t.Fatalf("仓储故障应归一为 %s，实际 %s", errs.CodePLTInternal, code)
 	}
 }
 

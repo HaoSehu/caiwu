@@ -127,7 +127,10 @@ func TestDiscountCappedByMax(t *testing.T) {
 	}
 }
 
-// TestDiscountNeverExceedsAmount **减免不得超过原价**（否则应付为负）。
+// TestDiscountNeverExceedsAmount **减免不得超过原价，且最低应收 1 分**。
+//
+// 旧实现允许 discount == amountCents，产出 0 元账单；0 元账单无法走任何
+// 支付入口，会永久卡在 unpaid（审计 BIL-DISC-2）。因此封顶值是 amount-1。
 func TestDiscountNeverExceedsAmount(t *testing.T) {
 	c := &Coupon{DiscountType: "fixed", DiscountValueCents: 99999}
 
@@ -135,8 +138,40 @@ func TestDiscountNeverExceedsAmount(t *testing.T) {
 	if derr != nil {
 		t.Fatal(derr)
 	}
-	if d.DiscountCents != 1000 {
-		t.Errorf("减免应被压到原价 1000，实际 %d", d.DiscountCents)
+	if d.DiscountCents != 999 {
+		t.Errorf("减免应被压到 999（原价 1000 - 最低应收 1），实际 %d", d.DiscountCents)
+	}
+}
+
+// TestDiscountOverrideIsPayAmount **override 券的 value 是「用户实付」**，不是减免额。
+//
+// 旧系统 CouponNormalizer：`discount = max(amount - value, 0)`。
+// 例：99 元套餐用「9.9 元开通」覆盖价券 → 减免 8910 分，用户付 990 分。
+func TestDiscountOverrideIsPayAmount(t *testing.T) {
+	c := &Coupon{DiscountType: "override", DiscountValueCents: 990}
+
+	d, derr := CalculateDiscount(c, 9900, false)
+	if derr != nil {
+		t.Fatal(derr)
+	}
+	if d.DiscountCents != 8910 {
+		t.Errorf("覆盖价 990 分时应减免 8910 分（9900-990），实际 %d", d.DiscountCents)
+	}
+}
+
+// TestDiscountOverrideAboveAmountIsUnusable 覆盖价高于原价时不减免。
+func TestDiscountOverrideAboveAmountIsUnusable(t *testing.T) {
+	c := &Coupon{DiscountType: "override", DiscountValueCents: 20000}
+
+	d, derr := CalculateDiscount(c, 10000, false)
+	if derr != nil {
+		t.Fatal(derr)
+	}
+	if d.DiscountCents != 0 {
+		t.Errorf("覆盖价高于原价不应减免，实际 %d", d.DiscountCents)
+	}
+	if d.Reason == "" {
+		t.Error("应给出不可用原因")
 	}
 }
 

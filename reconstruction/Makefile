@@ -24,6 +24,7 @@ LDFLAGS     := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.build
 OAPI_CODEGEN_VERSION := v2.8.2
 GOLANGCI_VERSION     := v1.62.2
 SQLC_VERSION         := v1.31.1
+MIGRATE_VERSION      := v4.20.1
 
 BIN_DIR := bin
 
@@ -40,10 +41,12 @@ help: ## 显示可用目标
 bootstrap: ## 安装工具链与依赖（新机器第一步）
 	go mod download
 	go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@$(OAPI_CODEGEN_VERSION)
-	go install github.com/golang-migrate/migrate/v4/cmd/migrate@latest
+	@# -tags mysql 不能省：golang-migrate 的 MySQL 驱动在 database/mysql 包下，
+	@# CLI 不带你装了也用不了（报 unknown driver）。这是 OPS-MAKE-MIGRATE 的坑之一。
+	go install -tags 'mysql' github.com/golang-migrate/migrate/v4/cmd/migrate@$(MIGRATE_VERSION)
 	go install github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION)
 	go install golang.org/x/vuln/cmd/govulncheck@latest
-	@echo "bootstrap done. 确保 PATH 包含 $$(go env GOPATH)/bin"
+	@echo "bootstrap done. Ensure PATH contains $$(go env GOPATH)/bin"
 
 .PHONY: up
 up: ## 起本地依赖（MySQL + Redis）
@@ -65,8 +68,13 @@ generate: generate-api generate-db ## 生成全部代码
 .PHONY: generate-api
 generate-api: ## OpenAPI → Go（oapi-codegen）
 	@mkdir -p internal/gen
-	oapi-codegen --version | grep -q "$(OAPI_CODEGEN_VERSION)" || \
-	  { echo "ERROR: 需要 oapi-codegen $(OAPI_CODEGEN_VERSION)（OpenAPI 3.1 支持要求）"; exit 1; }
+	@# 版本门槛必须写成**单行** recipe：开发机是 Windows + mingw32-make（无 make），
+	@# 它不处理「行尾反斜杠续行」，会把 `\` 与换行原样喂给 sh，recipe 报 unexpected EOF。
+	@oapi-codegen --version | grep -q "$(OAPI_CODEGEN_VERSION)" || { echo "ERROR: need oapi-codegen $(OAPI_CODEGEN_VERSION) (OpenAPI 3.1 support required)"; exit 1; }
+	@# 先删再写：Windows 上若编辑器/杀毒/搜索索引把生成物映射进内存，
+	@# oapi-codegen 原地覆盖会报 "user-mapped section open" 而失败。
+	@# 生成物是可复现产物，删除后立即重建，不存在数据丢失风险。
+	@rm -f internal/gen/api.gen.go
 	oapi-codegen -config oapi-codegen.yaml api/openapi.yaml
 
 .PHONY: generate-db
@@ -76,14 +84,17 @@ generate-db: ## SQL → Go（sqlc）
 .PHONY: generate-check
 generate-check: ## CI 用：重新生成后断言无 diff
 	@$(MAKE) generate
-	@# 已跟踪文件的改动
-	@git diff --exit-code -- internal/gen db/gen || \
-	  { echo "ERROR: 生成物与提交内容不一致，请运行 make generate 并提交"; exit 1; }
+	@# 已跟踪文件的改动（单行，原因见 generate-api 上方注释）
+	@git diff --exit-code -- internal/gen db/gen || { echo "ERROR: generated code differs from committed copy; run make generate and commit"; exit 1; }
 	@# 未跟踪的生成物（新增文件忘提交）：git diff 捕获不到，必须单独查
-	@untracked=$$(git ls-files --others --exclude-standard -- internal/gen db/gen); \
-	  if [ -n "$$untracked" ]; then \
-	    echo "ERROR: 以下生成物未被 git 跟踪，请 git add 并提交："; echo "$$untracked"; exit 1; \
-	  fi
+	@untracked=$$(git ls-files --others --exclude-standard -- internal/gen db/gen); if [ -n "$$untracked" ]; then echo "ERROR: untracked generated files (git add them):"; echo "$$untracked"; exit 1; fi
+
+.PHONY: contract-check
+contract-check: ## 契约 ↔ 路由表双向核对（ENGINEERING.md 门禁第 4 条）
+	@# 这是该门禁此前唯一缺失的实现：generate-check 只断言「生成物可由 spec 复现」，
+	@# 从不检查「spec 与运行期路由一致」。命令同时被 cmd/spectest 的测试覆盖，
+	@# 因此 `go test ./...` 也会跑它；这里的 Make 目标只是给人用的快捷入口。
+	go run ./cmd/spectest
 
 # ─────────────────────────────────────────────
 # 构建
@@ -113,34 +124,19 @@ build: ## 构建本机二进制（开发用；不是生产产物）
 .PHONY: build-prod
 build-prod: ## 生产构建：CGO_ENABLED=0 + GOOS=linux + trimpath + 去符号（部署到 systemd 用这个）
 	@mkdir -p $(PROD_BIN_DIR)
-	@for cmd in api worker scheduler vnc-relay etl; do \
-	  echo "building $$cmd..."; \
-	  $(PROD_ENV) go build -trimpath -ldflags "$(PROD_LDFLAGS)" \
-	    -o $(PROD_BIN_DIR)/$$cmd ./cmd/$$cmd || exit 1; \
-	done
-	@echo "产物：$(PROD_BIN_DIR)/"
+	@# recipe 一律单行：Windows 的 mingw32-make 把「反斜杠+换行」原样交给 sh（GNU make
+	@# 在 DOS/Windows 上的既定行为），多行写法会直接报语法错误。
+	@for cmd in api worker scheduler vnc-relay etl; do echo "building $$cmd..."; $(PROD_ENV) go build -trimpath -ldflags "$(PROD_LDFLAGS)" -o $(PROD_BIN_DIR)/$$cmd ./cmd/$$cmd || exit 1; done
+	@echo "artifacts: $(PROD_BIN_DIR)/"
 	@ls -lh $(PROD_BIN_DIR)
-	@# 断言「纯静态」：file 输出应含 "statically linked"，且 ldd 报 "not a dynamic executable"
-	@for cmd in api worker scheduler vnc-relay etl; do \
-	  f=$(PROD_BIN_DIR)/$$cmd; \
-	  if command -v file >/dev/null 2>&1; then \
-	    file $$f | grep -q "statically linked" || \
-	      { echo "ERROR: $$f 不是静态链接（生产机可能缺库）"; file $$f; exit 1; }; \
-	  fi; \
-	done
-	@echo "✅ 全部为静态链接二进制"
+	@# 断言「纯静态」：file 输出应含 "statically linked"
+	@for cmd in api worker scheduler vnc-relay etl; do f=$(PROD_BIN_DIR)/$$cmd; if command -v file >/dev/null 2>&1; then file $$f | grep -q "statically linked" || { echo "ERROR: $$f is not statically linked"; file $$f; exit 1; }; fi; done
+	@echo "OK: all binaries are statically linked"
 
 .PHONY: build-verify-static
 build-verify-static: ## 校验 build-prod 产物是否真的静态（CI 用）
-	@for cmd in api worker scheduler vnc-relay etl; do \
-	  f=$(PROD_BIN_DIR)/$$cmd; \
-	  [ -f $$f ] || { echo "ERROR: 缺少 $$f，请先 make build-prod"; exit 1; }; \
-	  if command -v ldd >/dev/null 2>&1; then \
-	    ldd $$f 2>&1 | grep -q "not a dynamic executable\|not found" || \
-	      { echo "ERROR: $$f 有动态依赖"; ldd $$f; exit 1; }; \
-	  fi; \
-	done
-	@echo "✅ 静态链接校验通过"
+	@for cmd in api worker scheduler vnc-relay etl; do f=$(PROD_BIN_DIR)/$$cmd; [ -f $$f ] || { echo "ERROR: missing $$f; run make build-prod first"; exit 1; }; if command -v ldd >/dev/null 2>&1; then ldd $$f 2>&1 | grep -q "not a dynamic executable\|not found" || { echo "ERROR: $$f has dynamic dependencies"; ldd $$f; exit 1; }; fi; done
+	@echo "OK: static-link check passed"
 
 .PHONY: run-api
 run-api: ## 本地起 HTTP 服务
@@ -157,10 +153,7 @@ fmt: ## 格式化（会改写文件；不要放进门禁）
 
 .PHONY: fmt-check
 fmt-check: ## 只检查格式，不改写工作树（门禁用）
-	@unformatted=$$(gofmt -l -s . 2>/dev/null); \
-	  if [ -n "$$unformatted" ]; then \
-	    echo "ERROR: 以下文件未格式化，请运行 make fmt："; echo "$$unformatted"; exit 1; \
-	  fi
+	@unformatted=$$(gofmt -l -s . 2>/dev/null); if [ -n "$$unformatted" ]; then echo "ERROR: unformatted files (run make fmt):"; echo "$$unformatted"; exit 1; fi
 
 .PHONY: lint
 lint: ## golangci-lint（全量 linter）
@@ -194,19 +187,34 @@ check: fmt-check vet lint test ## 一键本地门禁（≈CI；只检查，不�
 # 数据库迁移
 # ─────────────────────────────────────────────
 
-DB_DSN ?= mysql://$(DB_USER):$(DB_PASSWORD)@tcp($(DB_HOST):$(DB_PORT))/$(DB_NAME)
+# 迁移用的 DSN 变量。
+#
+# 为什么必须给默认值：此前只有 DB_DSN 拼接式，DB_USER/DB_PASSWORD/DB_HOST/
+# DB_PORT/DB_NAME 全无定义，展开成 `mysql://:@tcp(:)/`，make migrate-up 必失败。
+# 默认值与 internal/platform/config 一致（127.0.0.1 / 3306 / caiwu），
+# 与 docker-compose.yml 的本地依赖也一致，新机器 bootstrap 后可直接用。
+DB_HOST     ?= 127.0.0.1
+DB_PORT     ?= 3306
+DB_USER     ?= caiwu
+DB_PASSWORD ?= caiwu
+DB_NAME     ?= caiwu
+# DSN 协议：golang-migrate 用 mysql://。**必须带 multiStatements=true**——
+# 一个 .up.sql 里有多条 DDL，缺它时第二条语句即语法错误（官方 README 明写）。
+DB_DSN ?= mysql://$(DB_USER):$(DB_PASSWORD)@tcp($(DB_HOST):$(DB_PORT))/$(DB_NAME)?multiStatements=true
 
 .PHONY: migrate-up
-migrate-up: ## 执行全部迁移
-	migrate -path db/migrations -database "$(DB_DSN)" up
+migrate-up: ## 执行全部迁移（走 etl migrate，与部署脚本同一条路径）
+	@# 与 deploy.sh / runbook 用同一个二进制，避免「本地 make 能过、服务器 CLI 不能」。
+	@# env 传入方式：`make migrate-up DB_PASSWORD=xxx`——不要在 Makefile 里写死密钥。
+	@DB_HOST=$(DB_HOST) DB_PORT=$(DB_PORT) DB_USER=$(DB_USER) DB_PASSWORD=$(DB_PASSWORD) DB_NAME=$(DB_NAME) 	  go run ./cmd/etl migrate up --dir db/migrations
 
 .PHONY: migrate-down
-migrate-down: ## 回滚一步
-	migrate -path db/migrations -database "$(DB_DSN)" down 1
+migrate-down: ## 回滚一步（财务域迁移会被 etl 拒绝，见红线）
+	@DB_HOST=$(DB_HOST) DB_PORT=$(DB_PORT) DB_USER=$(DB_USER) DB_PASSWORD=$(DB_PASSWORD) DB_NAME=$(DB_NAME) 	  go run ./cmd/etl migrate down --yes --dir db/migrations
 
 .PHONY: migrate-version
 migrate-version: ## 当前迁移版本
-	migrate -path db/migrations -database "$(DB_DSN)" version
+	@DB_HOST=$(DB_HOST) DB_PORT=$(DB_PORT) DB_USER=$(DB_USER) DB_PASSWORD=$(DB_PASSWORD) DB_NAME=$(DB_NAME) 	  go run ./cmd/etl migrate status --dir db/migrations
 
 # ─────────────────────────────────────────────
 # 容器与部署

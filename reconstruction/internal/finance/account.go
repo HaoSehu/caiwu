@@ -3,6 +3,7 @@ package finance
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"caiwu/reconstruction/internal/platform/errs"
 )
@@ -38,6 +39,13 @@ type Account struct {
 type AccountRepository interface {
 	// GetByUser 读账户（**不加锁**），用于展示与前置判断。
 	GetByUser(ctx context.Context, userID uint64, currency Currency) (*Account, error)
+	// Create 插入一个零余额账户并返回它。
+	//
+	// **必须靠 `uk_user_currency` 唯一键兜住并发**：两个请求同时开户时，
+	// 后到的那个应返回既有账户而不是报错或写第二条（同一用户两条账户会让
+	// 余额分裂到两行，Σ 余额与台账再也对不上）。
+	// 实现约定：冲突时改为读取并返回既有行（`INSERT IGNORE` + 回读即可）。
+	Create(ctx context.Context, userID uint64, currency Currency) (*Account, error)
 	// GetForUpdate 行锁读（`SELECT … FOR UPDATE`），**必须在事务内调用**。
 	GetForUpdate(ctx context.Context, userID uint64, currency Currency) (*Account, error)
 	// UpdateWithVersion 以乐观锁更新：仅当 DB 中 version 等于 a.Version-1 时才更新并 +1。
@@ -116,6 +124,46 @@ func (s *AccountService) Get(ctx context.Context, userID uint64, currency Curren
 		return nil, err
 	}
 	return s.repo.GetByUser(ctx, userID, currency)
+}
+
+// OpenAccount 开户：幂等地确保该用户在该币种下有一个现金账户。
+//
+// **为什么必须有这个入口**：余额支付、退款、充值、手工调账全部要求账户
+// 先存在（`ErrAccountNotFound`）。没有开户路径时，新注册用户永远无法充值，
+// 退款也会以 409 `FIN_ACCOUNT_NOT_FOUND` 永久失败——这不是「边界条件」，
+// 而是「每个用户初始都处于此状态」（审计 FIN-ACCT-1）。
+//
+// **幂等语义**：已存在则原样返回既有账户（余额、version 都不动），
+// 不报错、不重建。判据是 `uk_user_currency` 唯一键，不是「先查后插」——
+// 后者在并发下会双双查空、双双插入。仓储的 `Create` 契约要求撞键时回读既有行，
+// 因此这里不需要额外的存在性预查。
+//
+// **不写台账**：开户是余额为 0 的空壳，没有资金变动，「钱动了才有台账」
+// 这条不变量不适用；若在这里写一条 0 元台账，会污染按 event_type 聚合的口径。
+func (s *AccountService) OpenAccount(ctx context.Context, userID uint64, currency Currency) (*Account, error) {
+	if err := validateTarget(userID, currency); err != nil {
+		return nil, err
+	}
+	// 先尝试读取：绝大多数调用是「已开户」的重复请求，一次读比一次写便宜，
+	// 也避免每次重复请求都去撞唯一键（会消耗自增 ID 并刷高 InnoDB 争用）。
+	if acc, err := s.repo.GetByUser(ctx, userID, currency); err == nil {
+		return acc, nil
+	} else if !errors.Is(err, ErrAccountNotFound) {
+		return nil, err
+	}
+	acc, err := s.repo.Create(ctx, userID, currency)
+	if err != nil {
+		// 并发开户时另一个请求可能刚好插入了：按「幂等」再读一次。
+		// 读到了就成功（Create 的实现方也应保证这一点，这里是第二道）。
+		if existing, gerr := s.repo.GetByUser(ctx, userID, currency); gerr == nil {
+			return existing, nil
+		}
+		return nil, fmt.Errorf("finance: 开户失败: %w", err)
+	}
+	if acc == nil {
+		return nil, errs.New(errs.CodePLTInternal, "开户后仓储未返回账户（实现缺陷）")
+	}
+	return acc, nil
 }
 
 // ApplyDelta 施加一个余额变动，**并强制在同一事务内写一条台账**。

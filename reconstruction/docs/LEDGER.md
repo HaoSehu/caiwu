@@ -16,11 +16,11 @@ phase: P0
 | 批次 | 类型 | 摘要 | 执行者 | 退出码 | 产物 | 验收结论 | 打回次数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | P0-GATE-ENV | 环境门禁 | 五条校验全量复跑 | Claude Code 会话 | 0 | RUNLOG §门禁 | **PASS（5/5）** | 0 |
-| P0-CAPABILITY-MODEL | 文档（只读取证 + 建模） | 能力矩阵 246 条 + 领域模型 16 个能力域（域表 17 行含 platform） | Claude Code 会话 | 0 | `CAPABILITY-MATRIX.md`、`DOMAIN-MODEL.md` | **needs-review（待双审）** | 0 |
-| P0-SCOPE-DECISION | 裁决落实（ADR） | 三端范围 + 骨架新建；补 console-v5 归属取证与 App API 盘点 | Claude Code 会话 | 0 | `DECISIONS.md`（新建）、`ASSUMPTIONS.md`、`QUEUE.md`、`RUNLOG.md` | **needs-review（待双审）** | 0 |
-| P0-FINAL | 文档定稿（经 8 轮双审） | 246 条能力 / 30 项风险 / 35 项任务；`review-P0-13.md` 与 `review-P0-14.md` **均 PASS** | Claude Code 会话 | 0 | 7 份文档（2498 行） | **PASS** | 6 |
-| P1-API-SCHEMA-ETL | 文档 + 契约（经 4 轮双审） | OpenAPI 306 路径 / 375 操作 / 175 schema（oapi-codegen 生成 27639 行，EXIT 0）；MIGRATION-MAP 112/112；`review-P1-6.md` **PASS** | Claude Code 会话 | 0 | `api/openapi.yaml`、`API-DESIGN.md`、`SCHEMA-DESIGN.md`、`MIGRATION-MAP.md`、`ARCHIVE-STRATEGY.md`、`db/migrations/000001_init_finance.{up,down}.sql` | **PASS** | 3 |
-| P2-JWT-001 | 代码（横切：鉴权） | JWT HS256 签发/校验 + 两级吊销（jti + 主体水位）+ Redis/内存双实现；4 个自修缺陷（nil clock、codec 不导出、未认证内存放大、`Revoked` fail-open）。**见下方实测表** | Claude Code 会话 | 0（build/vet/lint/test 全 0） | `internal/platform/authz/{authz,codec,revoke,authz_test}.go`；`docs/tasks/P2-JWT-001.md`；`ASSUMPTIONS.md` A-11；`DECISIONS.md` ADR-009/010 | **DOING**（第 3 轮双审已出：R-1/R-2/R-5/R-6 复核 PASS，R-3 测试缺口与 R-4 台账已修） | 2 轮 × 6 条 |
+| P0-CAPABILITY-MODEL | 文档（只读取证 + 建模） | 能力矩阵 246 条 + 领域模型 16 个能力域（域表 17 行含 platform） | Claude Code 会话 | 0 | `CAPABILITY-MATRIX.md`、`DOMAIN-MODEL.md` | **PASS（2026-11-19 更正）**：`review-P0-13.md` / `review-P0-14.md` 均 PASS；本行原写 needs-review，与 P0-FINAL 行及两份报告矛盾 | 6 |
+| P0-SCOPE-DECISION | 裁决落实（ADR） | 三端范围 + 骨架新建；补 console-v5 归属取证与 App API 盘点 | Claude Code 会话 | 0 | `DECISIONS.md`（新建）、`ASSUMPTIONS.md`、`QUEUE.md`、`RUNLOG.md` | **PASS（2026-11-19 更正）**：同上两份 PASS 报告覆盖 | 6 |
+| P0-FINAL | 文档定稿（经 8 轮双审） | 246 条能力 / 30 项风险 / 35 项任务；`review-P0-13.md` 与 `review-P0-14.md` **均 PASS** | Claude Code 会话 | 0 | 7 份文档 | **PASS** | 6 |
+| P1-API-SCHEMA-ETL | 文档 + 契约（经 4 轮双审） | 2026-11-19 实测：OpenAPI **327 路径 / 398 操作 / 181 schema**（`x-implemented` 全覆盖 398/398（`true` 60 / `false` 338），`cmd/spectest` 守护）；oapi-codegen v2.8.2 EXIT 0；MIGRATION-MAP 112/112；`review-P1-6.md` **PASS** | Claude Code 会话 | 0 | `api/openapi.yaml`、`API-DESIGN.md`、`SCHEMA-DESIGN.md`、`MIGRATION-MAP.md`、`ARCHIVE-STRATEGY.md`、`db/migrations/000001_init_finance.{up,down}.sql` | **PASS** | 3 |
+| P2-JWT-001 | 代码（横切：鉴权） | JWT HS256 签发/校验 + 两级吊销（jti + 主体水位）+ Redis/内存双实现；4 个自修缺陷（nil clock、codec 不导出、未认证内存放大、`Revoked` fail-open）。**见下方实测表** | Claude Code 会话 | 0（build/vet/lint/test 全 0） | `internal/platform/authz/{authz,codec,revoke,authz_test}.go`；`docs/tasks/P2-JWT-001.md`；`ASSUMPTIONS.md` A-11；`DECISIONS.md` ADR-009/010 | **DOING（未收敛）**：r10 第一道 `review-P2-JWT-001-1-r10.md` **PASS**（自述未逐行通读，方法降级）；第二道 `review-P2-JWT-001-2-r10.md` **FAIL**（1 条 BLOCKER）。BLOCKER 修复已落地（`revoke.go` 的 `maxWaterlineSkew` + `TestLaggingInstanceWaterlineValueFloor`），但**无 r11 复审报告** | 多轮 |
 
 ## 环境门禁回执（Claude Code 会话执行，2026-11-16，cwd E:\caiwu）
 
@@ -54,7 +54,10 @@ phase: P0
 | `QUEUE.md` | 81 | 改写 |
 | **合计** | **2915**（7 文件，P0 文档） | |
 
-（末次实测（`wc -l`）：P0 七份 = 587/599/1070/208/154/216/81 = **2915**；P1 五份 = API-DESIGN 576 + SCHEMA-DESIGN 611 + MIGRATION-MAP 455 + ARCHIVE-STRATEGY 229 + DECISIONS 已计入 P0 列表 = **1871**；`api/openapi.yaml` = **13851**；迁移两份 = **246**。全部合计 **18883** 行。P0（第 8 轮）与 P1（第 4 轮）双审均已 PASS。）
+（**行数快照已过时，2026-11-19 不再复述**：ADR-012 规定文档不记录会过期的
+行数/覆盖率数字；本表与上面那串实测值只对 2026-11-16 成立。当前文档已因
+2026-11-19 的对齐修订普遍变更，任何「行数」都不具可比性。**P0（第 8 轮）与
+P1（第 4 轮）双审均已 PASS** 是仍然有效的结论。）
 
 ## 边界遵守（越界指纹）
 

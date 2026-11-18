@@ -110,6 +110,10 @@ CREATE TABLE finance_ledger_entries (
   operator_name   VARCHAR(64) NULL,
   remark          VARCHAR(500) NOT NULL DEFAULT '',
   trace_id        VARCHAR(64) NULL,
+  -- trace_id 的**写入路径尚未实现**（2026-11-19 核实，审计 OPS-AUDIT-TRACE）：
+  -- 列与 Go 字段都在，但没有任何生产者赋值；因此当前写库的行里该列恒为 NULL。
+  -- 保留该列的理由：schema 是追溯能力的载体，缺的是「把 request_id 传下来」
+  -- 这条代码路径，不是列设计。补实现时不要改列类型。
   created_at      DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   UNIQUE KEY uk_entry_no (entry_no),
@@ -365,6 +369,7 @@ CREATE TABLE billing_invoices (
   requires_refund_note  VARCHAR(500) NOT NULL DEFAULT '' COMMENT '处理依据（退款单号/红字账单号）',
   origin_invoice_id     BIGINT UNSIGNED NULL COMMENT '红字冲抵的原账单（负数账单专用）',
   trace_id              VARCHAR(64) NULL,
+  -- 同上：列在、写入路径未实现（OPS-AUDIT-TRACE）
   created_at            DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at            DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),

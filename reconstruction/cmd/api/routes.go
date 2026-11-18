@@ -4,25 +4,34 @@
 // 路径清单与 `internal/<domain>/http.go` 的 `Mount*` 逐条对应，
 // `verifyRouteTable` 在装配完成后用 `chi.Walk` 双向核对，漂移即启动失败。
 //
-// # 接线状态（本批）
+// # 接线状态（2026-11-19 核实）
 //
-// 九个域的 HTTP handler 全部已挂载，但**不是每条路由都能服务**：域 handler
-// 的依赖是**仓储接口 / 消费方能力接口**，部分能力在 `cmd/adapter` 里还没有
-// 实现（例如 `identity.UserDirectory`）。对这些依赖有两种处理：
+// 九个域的 HTTP handler 全部已挂载，路由表 **56 条全部 `wired=true`**。
+// 因此：
 //
-//  1. **能构造的就构造真实依赖**：`cmd/adapter` 已有的仓储（catalog / finance /
-//     identity / content / ticket / serviceconsole / upstream / billing）直接注入；
-//  2. **缺的那一环用「明确的错误桩」**：桩方法一律返回错误，绝不返回空切片或
-//     零值——那正是被禁的「静默返回空数据」，调用方无法区分「没有数据」与
-//     「没接线」。桩只为满足 `NewHandler` 的 fail-closed 构造，**正常情况下
-//     不可达**：对应的路由由 `unwiredGate` 先行拦成 503。
+//   - `unwiredSet` 恒为空、`unwiredGate` 恒直通——「未接线 = 503」现在没有
+//     任何路由会走到。**但机制必须保留**（见 `unwiredGate` 的注释：它是
+//     `wired` 标记唯一的执行点）；
+//   - 装配层已无「因缺依赖而返回错误」的**路由级**桩。`cmd/adapter` 里该有的
+//     仓储（catalog / finance / identity / content / notification / ticket /
+//     serviceconsole / upstream / billing）都已注入（例如
+//     `identity.UserDirectory` 由 `adapter.IdentityProfileRepo.ListUsers` 实现，
+//     `content` 的三个读/写能力由 `ContentAdminRepo` 实现）；
+//   - **唯一仍会被调用的桩是权益回收**（`financeUnwiredRevoker` /
+//     `billingUnwiredRevoker`）。它不是死代码，也不由 `unwiredGate` 拦截：
+//     每次退款都会先走它，失败即整笔拒绝。
+//
+// **本表以外仍不可用的能力**（不是 503，是**没有路由**，别在这里找）：
+// 下单 / 混合支付 / 支付回调 / 滞留预扣重放 / `ack_pending` 核销 /
+// 对账差异查询与处理 / 手工调账。它们只有服务层，`openapi` 里的端点尚未
+// 挂到本表。见 `QUEUE.md` 的 `P5-FIN-OPS-HTTP` 与审计 `CONTRACT-1`。
 //
 // # billing 退款：依赖全接通，但权益回收仍是报错桩
 //
 // 退款的跨域写权（方案 A′）已落地：`RefundSettlementAdapter` 在同一事务里
 // 完成「账单行锁 → 资金结算 → 账单状态 CAS」，资金侧全部由 finance 的
 // `RefundSettlement` 承担。四个服务依赖（退款单/批次/消费映射仓储 + 事务
-// 执行器）都已注入，**退款路由不再被网关拦成 503**。
+// 执行器）都已注入，**退款路由不会被网关拦成 503**。
 //
 // 但两侧的 `EntitlementRevoker` 都是**报错桩**（`financeUnwiredRevoker` /
 // `billingUnwiredRevoker`）。这不是遗漏，是 fail-closed：回收不了权益就退钱，
@@ -31,14 +40,18 @@
 // 退款单、余额、台账、账单状态全部不变。接上真实回收能力前，退款不可用是
 // 预期行为，不要用「把桩换成 nil / 返回 nil」来"修好"它。
 //
-// # 为什么不是「整域 503」
+// # 为什么不是「整域 503」（历史理由，机制保留）
 //
-// 一个 `Mount*` 里往往混着「依赖齐全」与「依赖缺失」的路由（如 identity 的
-// `/client/auth/me` 可用、`PATCH /client/auth/me` 缺 `ProfileUpdater`）。
-// handler 只导出 `Mount*`，装配层没有逐路由钩子，因此用 `unwiredGate`
-// 中间件在**路由匹配之后**按路径回 503：既保留真实 handler 的挂载，
-// 又让缺依赖的那几条如实报「服务暂不可用」，而不是经 `errs.From` 归一成
-// 500 `PLT_INTERNAL` 把装配缺口伪装成服务端 bug。
+// 一个 `Mount*` 里可能混着「依赖齐全」与「依赖缺失」的路由。handler 只导出
+// `Mount*`，装配层没有逐路由钩子，因此用 `unwiredGate` 中间件在**路由匹配
+// 之后**按路径回 503：既保留真实 handler 的挂载，又让缺依赖的那几条如实报
+// 「服务暂不可用」，而不是经 `errs.From` 归一成 500 `PLT_INTERNAL` 把装配缺口
+// 伪装成服务端 bug。
+//
+// **当前已无路由依赖缺失**（56/56 `wired=true`），所以上面这条路径平时不触发；
+// 保留它是为了：① 将来某个域新增路由但适配器未跟上时，能立刻以 503 暴露而不是
+// 500；② `TestUnwiredGateReturns503Problem` 与 `TestAllRoutesCurrentlyWired`
+// 两条回归用例依赖它存在。
 //
 // # 两条已知债务（接线时必须一并处理）
 //
@@ -70,6 +83,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -101,8 +115,9 @@ const codeNotWired errs.Code = "PLT_SERVICE_UNAVAILABLE"
 
 // notWiredDetail 是对外说明（必须让人一眼看出是装配缺口）。
 //
-// 沿用「仓储未接线」的措辞：部分缺口是消费方能力接口（如 UserDirectory）
-// 尚无适配器，它们与缺仓储是同一类装配缺口，对外不必区分实现细节。
+// 沿用「仓储未接线」的措辞：路由级缺口现在虽为 0（56/56 wired=true），但这条
+// 措辞仍是最准确的表述——将来新增路由而适配器未跟上时，缺口性质就是它。
+// 对外不必区分「仓储没写」与「消费方能力接口没实现」。
 const notWiredDetail = "服务暂不可用：仓储未接线"
 
 // 鉴权类别（与 authz.TypClient / TypAdmin 一致；公开端用空串）。
@@ -141,6 +156,17 @@ func (r *apiRoute) key() string { return r.method + " " + r.path }
 // apiRoutes 是 `/api/v1` 的业务路由表。
 //
 // 测试按本表逐条验证鉴权边界与 503 语义，因此它是「路由是否存在」的唯一清单。
+//
+// **本表不是「能力清单」**：`openapi.yaml` 里有、本表没有的端点，
+// 就是「服务层写了但没挂路由」的能力。当前已知的有（2026-11-19）：
+//
+//   - billing：下单、混合支付、支付回调、滞留预扣重放；
+//   - finance：`ack_pending` 核销、对账差异查询/处理、手工调账
+//     （后两者连仓储/迁移表都缺，见 `QUEUE.md` 的 `P5-FIN-OPS-HTTP`）；
+//   - provisioning：整个域无 `http.go`；
+//   - sms / marketing / referral / plugin：整个域未实现（只有迁移表）。
+//
+// 这些在 spec 里必须是 `x-implemented: false`（ADR-013），由 `cmd/spectest` 校验。
 var apiRoutes = []apiRoute{
 	// ── catalog ─────────────────────────────────────────────────────────
 	// 公开站点端（**不得**套鉴权中间件）
@@ -233,6 +259,11 @@ type apiDeps struct {
 	// Redis 为 nil 表示本环境未接 Redis（local/staging）。prod 必非 nil：
 	// 令牌吊销依赖它，就绪探针也必须覆盖它（API-DESIGN.md §2.5）。
 	Redis *redis.Client
+	// TrustedProxies 是可信反向代理网段。为空时 RealIP 是 no-op
+	// （直连部署 / 测试路径），审计 IP 仍取 RemoteAddr。
+	TrustedProxies []*net.IPNet
+	// ClientIPHeader 是 nginx 写入真实客户端 IP 的头（默认 X-Real-IP）。
+	ClientIPHeader string
 }
 
 // apiHandlers 持有九个域的 handler（billing 在退款链路接通后已可构造）。
@@ -372,6 +403,13 @@ func unwiredSet(covered map[string]bool) map[string]string {
 }
 
 // unwiredGate 在路由匹配之后、handler 之前把未接线路由拦成 503。
+//
+// **当前 `unwired` 恒为空**（56 条路由全部 wired=true），因此本中间件是直通的。
+// 保留它有两个理由：
+//   - 它是 `wired` 标记唯一的执行点——删掉后一旦有路由被标 false，
+//     请求会直达 handler 被 errs.From 归一成 500，重演 BE-TICKET-1；
+//   - 回归用例 `TestUnwiredGateReturns503Problem` 用一条假路由证明它仍能
+//     正确回 503 problem+json，`TestAllRoutesCurrentlyWired` 则钉住「当前全接线」。
 //
 // mountPrefix 是挂载前缀：路由表里的路径相对 `/api/v1`，而 `r.URL.Path` 是
 // 含前缀的完整路径，比较前必须补齐（漏掉会**静默失效**，实测过）。
@@ -548,6 +586,53 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager) (*apiHandlers, error) {
 	ledgerLots, err := finance.NewLotService(financeLotRepo, financeConsRepo, nil)
 	if err != nil {
 		return nil, err
+	}
+
+	// ── finance 幂等表 / 对账 ──
+	//
+	// 这三件能力此前只有域内契约与内存替身（审计 FIN-OP-1 / FIN-RECON-1）：
+	//   - OperationService：资金写操作的幂等外壳 + ack_pending 人工核销闭环
+	//   - ReconcileService：门禁第 3 条「财务重算一致」的数据源
+	//   - ReconciliationService：差异必须落库并可被运营处理
+	//
+	// 它们当前**没有 HTTP 入口**（openapi 的 ack-pending / reconciliation-diffs
+	// 尚未挂路由），因此这里构造但不注入 handler——构造失败仍然会让启动失败，
+	// 这是刻意的：适配器查询写错（列名/类型）应在启动期暴露，而不是等
+	// 第一次跑门禁时才炸。运维可通过 `caiwu-etl reconcile` 使用它们。
+	financeOpRepo, err := adapter.NewFinanceOperationRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	if _, oerr := finance.NewOperationService(financeOpRepo); oerr != nil {
+		return nil, oerr
+	}
+	financeDiffRepo, err := adapter.NewFinanceDiffRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	financeDiffs, err := finance.NewReconciliationService(financeDiffRepo, nil)
+	if err != nil {
+		return nil, err
+	}
+	financeReconRepo, err := adapter.NewFinanceReconcileRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	if _, rerr := finance.NewReconcileService(financeReconRepo, financeDiffs); rerr != nil {
+		return nil, rerr
+	}
+
+	// ── 事务性发件箱 ──
+	//
+	// 构造而不使用：outbox 的写入点（`Append`）必须由业务方在**自己的事务内**
+	// 调用，而当前没有任何业务路径登记了 outbox 事件；投递器（Dispatcher）
+	// 按契约要求至少一个 Handler，否则启动即失败（避免事件堆积到 dead）。
+	//
+	// 这里构造 Store 是为了在**启动期**校验表存在、列名正确——
+	// 等到第一个业务路径接入 Append 时才发现 schema 漂移，代价高得多。
+	// 接入真实消费方后，由 scheduler 用同一个 Store 构造 Dispatcher。
+	if _, oerr := adapter.NewOutboxStore(db); oerr != nil {
+		return nil, oerr
 	}
 
 	h.finance, err = finance.NewHandler(finance.HandlerDeps{
@@ -755,7 +840,16 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager) (*apiHandlers, error) {
 	if err != nil {
 		return nil, err
 	}
-	billingBalance, err := adapter.NewBalanceBridge(accounts, ledgerSvc)
+	// 出账批次记录器：余额扣款与回补都要扣/建批次并写消费映射（FIN-LOT-1）。
+	//
+	// strict=false：迁移存量账户存在「余额有、批次不足」的历史虚高消费，
+	// strict 会让所有这类用户无法扣款。不足部分由 Allocate 的 strict=false
+	// 语义显式登记为差异（不伪造批次），由对账的 lots_vs_account 暴露。
+	debitLots, err := finance.NewDebitLotRecorder(ledgerLots, false)
+	if err != nil {
+		return nil, err
+	}
+	billingBalance, err := adapter.NewBalanceBridge(accounts, ledgerSvc, debitLots)
 	if err != nil {
 		return nil, err
 	}
@@ -954,9 +1048,15 @@ func notWiredHandler(domain string) http.HandlerFunc {
 
 // ── 缺依赖的错误桩 ──────────────────────────────────────────────────────
 //
-// 以下桩只为满足各域 `NewHandler` 的 fail-closed 构造。它们的路由全部由
-// `unwiredGate` 拦成 503，**正常情况下不可达**；一旦被调用说明网关失效，
-// 因此返回错误而不是空数据——让调用方与服务端日志都能立刻看出是接线缺口。
+// 以下桩只为满足各域 `NewHandler` 的 fail-closed 构造，**返回错误而不是空数据**：
+// 让调用方与服务端日志都能立刻看出是「能力没接上」而不是「没有数据」。
+//
+// 两类桩的处境不同，注释不要一概而论：
+//   - **权益回收桩**（`financeUnwiredRevoker` / `billingUnwiredRevoker`）：
+//     **会被调用**——每次退款都先走它，失败即整笔拒绝（409）。这是刻意的
+//     fail-closed 闸门，不是死代码，也不由 `unwiredGate` 拦截；
+//   - 其余桩（若有）对应的路由若被标 `wired=false` 才由网关拦成 503；
+//     当前 56 条全部 `wired=true`，故这条路径平时不触发（见 unwiredGate 注释）。
 
 // managerSessionRevoker 把 authz.Manager 的主体级吊销适配成 identity.SessionRevoker。
 //

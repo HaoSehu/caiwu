@@ -19,6 +19,7 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/go-chi/chi/v5"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -372,4 +373,42 @@ func (*billingTestFulfillmentRepo) ClearRequiresRefund(context.Context, uint64, 
 
 func (*billingTestFulfillmentRepo) ListRequiringRefund(context.Context, int32) ([]billing.Invoice, error) {
 	return nil, nil
+}
+
+// ── 退款处理依据（requires_refund_note）必须落库 ──
+
+// TestTransitionStateSQLWritesNote 钉死「处理依据不得丢弃」。
+//
+// 审计条目 CONTRACT-NOTE-1 / BE-REFUND-NOTE-DROPPED：`TransitionState` 的
+// `note` 以前被 `_ = note` 丢弃，且注释谎称「库里没有该列」——而迁移 000010
+// 的 `requires_refund_note` 一直存在。运营事后无法还原「为什么这张单被冲抵」。
+//
+// 这是 SQL 形状测试（不需要数据库，见 ADR-011）：真实执行语义仍需集成测试。
+func TestTransitionStateSQLWritesNote(t *testing.T) {
+	if !strings.Contains(transitionStateSQL, "requires_refund_note") {
+		t.Fatal("TransitionState 必须写 requires_refund_note（处理依据是唯一的事后解释）")
+	}
+	if !strings.Contains(transitionStateSQL, "NULLIF(?, '')") {
+		t.Fatal("note 为空时必须保留库内原值，不得把上一步的依据清空")
+	}
+	if !strings.Contains(transitionStateSQL, "WHERE id = ? AND requires_refund_state = ?") {
+		t.Fatal("状态推进必须以 id + 前置状态做 CAS")
+	}
+	// 参数顺序：state、note、id、from。
+	if n := strings.Count(transitionStateSQL, "?"); n != 4 {
+		t.Fatalf("占位符应为 4 个（state/note/id/from），实际 %d", n)
+	}
+}
+
+// TestResolveRefundStateSQLWritesReason 退款成功时把原因写进同一列。
+func TestResolveRefundStateSQLWritesReason(t *testing.T) {
+	if !strings.Contains(resolveRefundStateSQL, "requires_refund_note") {
+		t.Fatal("退款成功必须记录退款原因（审计需要「为什么退款」）")
+	}
+	if !strings.Contains(resolveRefundStateSQL, "requires_refund_state = 'resolved'") {
+		t.Fatal("退款成功应推进到 resolved（cleared 表示「不需退款就解除」，两者不可混用）")
+	}
+	if n := strings.Count(resolveRefundStateSQL, "?"); n != 3 {
+		t.Fatalf("占位符应为 3 个（note/id/from），实际 %d", n)
+	}
 }

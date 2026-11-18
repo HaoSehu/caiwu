@@ -150,8 +150,19 @@ func (h *Handler) listClientOrders(w http.ResponseWriter, r *http.Request) {
 // getClientOrder 处理 GET /client/billing/orders/{id}。
 //
 // 归属校验必须在 handler：订单服务只回答「这个 ID 是什么」，
-// 不知道调用者是谁。不属于当前用户时返回 404 而非 403——
-// 403 会把「该订单存在」这一事实泄露成可枚举信号。
+// 不知道调用者是谁。
+//
+// 越权返回 **403**（`IDN_FORBIDDEN`），不是 404：API-DESIGN.md §1.7
+// 对 client 端有明确口径——「资源归属校验（越权返回 403，**不得返回 404
+// 以掩盖**）」。此前的 404 是为了反枚举，但那是与契约对立的自选口径；
+// 审计条目 BE-API-SPEC-403 要求以 API-DESIGN 为准。
+//
+// 注意区分两种「查不到」：
+//   - 资源根本不存在 → 404（不泄露任何归属信息）；
+//   - 资源存在但属于别人 → 403（契约规定）。
+//
+// 后者确实暴露了「该 ID 存在」，这是契约接受的代价；需要反枚举的场景
+// 应该由不可枚举的 ID（而非状态码）承担，而不是让实现与契约长期矛盾。
 func (h *Handler) getClientOrder(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	userID, err := h.subjectID(ctx)
@@ -171,7 +182,7 @@ func (h *Handler) getClientOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if o.UserID != userID {
-		errs.WriteProblem(w, r, errs.New(errs.CodePLTNotFound, "订单不存在"))
+		errs.WriteProblem(w, r, errs.New(errs.CodeIDNForbidden, "无权访问该订单"))
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, newOrderDTO(o))
@@ -183,6 +194,9 @@ func (h *Handler) listClientInvoices(w http.ResponseWriter, r *http.Request) {
 }
 
 // getClientInvoice 处理 GET /client/billing/invoices/{id}。
+//
+// 越权口径同 getClientOrder：资源不存在 404，存在但属于别人 403
+// （API-DESIGN.md §1.7「越权返回 403，不得返回 404 以掩盖」）。
 func (h *Handler) getClientInvoice(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	userID, err := h.subjectID(ctx)
@@ -202,7 +216,7 @@ func (h *Handler) getClientInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if inv.UserID != userID {
-		errs.WriteProblem(w, r, errs.New(errs.CodePLTNotFound, "账单不存在"))
+		errs.WriteProblem(w, r, errs.New(errs.CodeIDNForbidden, "无权访问该账单"))
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, newInvoiceDTO(inv))

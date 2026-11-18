@@ -48,6 +48,51 @@ func (r *FinanceAccountRepo) GetByUser(ctx context.Context, userID uint64, curre
 	return toFinanceAccount(&row), nil
 }
 
+// createAccountSQL 幂等开户：撞 `uk_user_currency` 时静默跳过。
+//
+// 用 `INSERT IGNORE` 而不是「先查后插 + 唯一键报错重读」：并发开户时
+// 两个请求都在查空之后插入，后者必然撞键。让 DB 的唯一键做仲裁，
+// 应用层只负责回读结果——少一次「捕获错误再分类」的脆弱路径。
+//
+// **可用 `INSERT IGNORE` 的前提**：本表除主键/唯一键外没有其它会被静默
+// 忽略的错误（如 NOT NULL 缺值）。这里列全了全部非默认列，缺值情况不会出现；
+// 若将来加 NOT NULL 无默认值的列，这条语句会变成静默写入失败，必须同步复核。
+const createAccountSQL = `
+INSERT IGNORE INTO finance_accounts (user_id, currency, available_cents, frozen_cents, version)
+VALUES (?, ?, 0, 0, 0)`
+
+// Create 幂等开户：已存在则返回既有账户，否则插入零余额账户并读回。
+//
+// **必须回读而不是自己拼 Account**：自增 ID 与 DB 默认值（created_at 等）
+// 只有库知道；拼一个内存对象返回会给调用方一个「看起来有 ID 但库里对不上」
+// 的账户，后续 ApplyDeltaWithLock 会用错 ID 更新到别的行。
+func (r *FinanceAccountRepo) Create(ctx context.Context, userID uint64, currency finance.Currency) (*finance.Account, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("adapter: DB 未初始化（请用 NewFinanceAccountRepo 构造）")
+	}
+	if userID == 0 {
+		return nil, errors.New("adapter: 开户必须带 user_id")
+	}
+	if !currency.Valid() {
+		return nil, fmt.Errorf("adapter: 不支持的币种 %q", currency)
+	}
+	// 走 billingConn 而不是 r.q：开户可能在事务内被调用（如注册 + 开户同事务），
+	// 此时必须落到同一个连接上，否则事务回滚时账户行仍在。
+	if _, err := billingConn(ctx, r.db).ExecContext(ctx, createAccountSQL,
+		userID, string(currency)); err != nil {
+		return nil, fmt.Errorf("adapter: 开户失败（user=%d currency=%s）: %w", userID, currency, err)
+	}
+	// 无论本次是「新插入」还是「撞键跳过」，回读都能拿到权威行。
+	row, err := r.queries(ctx).GetAccountByUser(ctx, dbgen.GetAccountByUserParams{
+		UserID:   userID,
+		Currency: string(currency),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("adapter: 开户后回读账户失败（user=%d）: %w", userID, err)
+	}
+	return toFinanceAccount(&row), nil
+}
+
 // GetForUpdate 行锁读，**必须在事务内调用**。
 //
 // 这是 `SELECT … FOR UPDATE`，行锁在事务结束时释放。

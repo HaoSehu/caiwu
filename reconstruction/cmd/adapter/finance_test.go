@@ -62,26 +62,15 @@ func TestUpdateWithVersionRejectsNilAccount(t *testing.T) {
 	}
 }
 
-// TestUpdateWithVersionUsesNewVersionMinusOne **CAS 参数必须是 new-1**。
+// 注意：曾有一条 `TestUpdateWithVersionUsesNewVersionMinusOne`，用
+// `newVersion-1 != oldVersion` 两个本地常量相减来「验证」CAS 期望值——
+// 它与适配器代码毫无关系，永远为真，属于审计 TEST-VOID-1 点名的空转断言。
 //
-// 域模型在调用前已 `acc.Version++`；DB 里存的仍是旧值。
-// 若这里传 a.Version（新的），CAS 永远不匹配 → 所有更新都失败。
-//
-// 本测试通过「不连 DB 的空适配器」验证参数构造（会在执行时报 nil panic 之前的错误），
-// 真正的 SQL 行为需集成测试（ADR-011）。
-func TestUpdateWithVersionUsesNewVersionMinusOne(t *testing.T) {
-	// 这条规则的正确性靠代码审查 + 下面这个断言性注释：
-	// finance 域 ApplyDelta 的流程是：
-	//   1. acc, _ := GetForUpdate(...)   // acc.Version = 旧值
-	//   2. acc.Version++                  // 新值
-	//   3. UpdateWithVersion(acc)         // 必须用旧值做 CAS
-	// 所以适配器传 a.Version-1。
-	const oldVersion = uint64(5)
-	const newVersion = oldVersion + 1
-	if newVersion-1 != oldVersion {
-		t.Fatal("CAS 期望值不等于读到的旧 version——更新会永远失败")
-	}
-}
+// 真正的断言已换成执行 SQL 的用例：
+//   - TestSQLFinanceAccountUpdateWithVersionArgs：a.Version=5 时
+//     ExecContext 的第四个参数必须是 4（new-1），且列/参数顺序一并钉死；
+//   - TestSQLFinanceAccountUpdateWithVersionConflict：0 行受影响返回 (0, nil)。
+// 这两条会在实现改成传 a.Version 时立刻变红。
 
 // TestInTxRejectsNilDB InTx 在 DB 为 nil 时必须报错而不是 panic。
 func TestInTxRejectsNilDB(t *testing.T) {
@@ -90,8 +79,12 @@ func TestInTxRejectsNilDB(t *testing.T) {
 	if err == nil {
 		t.Fatal("nil DB 时 InTx 应报错")
 	}
+	// 错误必须是**普通错误**而不是被伪装成数据库错误类型：
+	// 旧写法 `_ = errors.As(err, &target)` 丢弃了断言结果，等于什么都没验。
 	var target *sqlNullError
-	_ = errors.As(err, &target)
+	if errors.As(err, &target) {
+		t.Fatal("InTx 的装配错误不应被识别为 sqlNullError")
+	}
 }
 
 type sqlNullError struct{}

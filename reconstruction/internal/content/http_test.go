@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -649,15 +650,26 @@ func TestAdminCreateArticleSlugConflictIs422(t *testing.T) {
 
 // ── /admin：修改 ────────────────────────────────────────────────────────
 
+// updateDeps 返回一套「库里已有 id=8 的文章」的依赖，用于 PATCH 用例。
+//
+// PATCH 现在是**部分更新**：handler 先读当前值再合并，因此替身必须能读到
+// 该行；不播种会让所有用例在读取阶段就 404（掩盖真正的断言目标）。
+func updateDeps(t *testing.T, updater ArticleUpdater) HandlerDeps {
+	t.Helper()
+	deps := baseDeps(t)
+	deps.Articles = mustArticleService(t, newMemArticles(articleRow(8, TypeNotice, ArticleDraft)), &memCategories{})
+	deps.ArticleUpdates = updater
+	return deps
+}
+
 func TestAdminUpdateArticleSuccess(t *testing.T) {
 	updated := articleRow(8, TypeNotice, ArticleDraft)
 	updated.Title = "改后标题"
 	updater := &stubArticleUpdater{result: &updated}
-	deps := baseDeps(t)
-	deps.ArticleUpdates = updater
+	deps := updateDeps(t, updater)
 	r := newTestRouter(t, deps)
 
-	body := articleWriteRequest{Kind: string(TypeNotice), Title: "改后标题", Slug: updated.Slug, Content: "正文"}
+	body := map[string]any{"title": "改后标题"}
 	req := withClaims(jsonRequest(t, http.MethodPatch, testAdminArticlesPath+"/8", body),
 		adminClaims(testAdminSubject))
 	rec := serve(t, r, req)
@@ -684,12 +696,118 @@ func TestAdminUpdateArticleSuccess(t *testing.T) {
 	}
 }
 
-func TestAdminUpdateArticleErrorPaths(t *testing.T) {
+// TestAdminUpdateArticleIsPartial 是 BE-CONTENT-PATCH 的回归用例。
+//
+// 只发 `{"title": ...}` 时：置顶、推荐、摘要、定时发布必须原样保留，
+// 而不是被 toInput 的零值静默清空。
+func TestAdminUpdateArticleIsPartial(t *testing.T) {
+	row := articleRow(8, TypeNotice, ArticleDraft)
+	row.IsPinned = true
+	row.IsRecommended = true
+	row.Summary = strPtr("摘要原文")
+	row.Keywords = strPtr("k1,k2")
+	row.CoverImage = strPtr("https://cdn.example.com/a.png")
+	when := fixedNow().Add(48 * time.Hour)
+	row.PublishAt = &when
+
+	updater := &stubArticleUpdater{result: &row}
 	deps := baseDeps(t)
-	deps.ArticleUpdates = &stubArticleUpdater{err: ErrArticleSlugTaken}
+	deps.Articles = mustArticleService(t, newMemArticles(row), &memCategories{})
+	deps.ArticleUpdates = updater
 	r := newTestRouter(t, deps)
 
-	body := articleWriteRequest{Kind: string(TypeNotice), Title: "标题", Slug: "taken", Content: "正文"}
+	req := withClaims(jsonRequest(t, http.MethodPatch, testAdminArticlesPath+"/8",
+		map[string]any{"title": "只改标题"}), adminClaims(testAdminSubject))
+	rec := serve(t, r, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("只改标题应 200，实际 %d（body=%s）", rec.Code, rec.Body.String())
+	}
+	in := updater.lastInput
+	if in == nil {
+		t.Fatal("输入未透传")
+	}
+	if in.Title != "只改标题" {
+		t.Fatalf("title 应被更新，实际 %q", in.Title)
+	}
+	if !in.IsPinned || !in.IsRecommended {
+		t.Fatalf("未提供的 is_pinned/is_recommended 必须保留原值：pinned=%v rec=%v",
+			in.IsPinned, in.IsRecommended)
+	}
+	if in.Summary == nil || *in.Summary != "摘要原文" {
+		t.Fatalf("摘要被清空：%v", in.Summary)
+	}
+	if in.Keywords == nil || *in.Keywords != "k1,k2" {
+		t.Fatalf("keywords 被清空：%v", in.Keywords)
+	}
+	if in.CoverImage == nil || *in.CoverImage != "https://cdn.example.com/a.png" {
+		t.Fatalf("cover_image 被清空：%v", in.CoverImage)
+	}
+	if in.PublishAt == nil || !in.PublishAt.Equal(when) {
+		t.Fatalf("publish_at 被清空：%v", in.PublishAt)
+	}
+	if in.Slug != row.Slug || in.Type != row.Type || in.Content != row.Content {
+		t.Fatalf("未提供字段应沿用现值：%+v", in)
+	}
+}
+
+// TestAdminUpdateArticleExplicitNullClears 显式 null 与「未提供」必须区分。
+func TestAdminUpdateArticleExplicitNullClears(t *testing.T) {
+	row := articleRow(8, TypeNotice, ArticleDraft)
+	row.Summary = strPtr("摘要原文")
+
+	updater := &stubArticleUpdater{result: &row}
+	deps := baseDeps(t)
+	deps.Articles = mustArticleService(t, newMemArticles(row), &memCategories{})
+	deps.ArticleUpdates = updater
+	r := newTestRouter(t, deps)
+
+	req := withClaims(jsonRequest(t, http.MethodPatch, testAdminArticlesPath+"/8",
+		map[string]any{"summary": nil}), adminClaims(testAdminSubject))
+	rec := serve(t, r, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("显式 null 清空可空字段应 200，实际 %d（body=%s）", rec.Code, rec.Body.String())
+	}
+	if updater.lastInput == nil || updater.lastInput.Summary != nil {
+		t.Fatalf("显式 null 应清空 summary，实际 %+v", updater.lastInput)
+	}
+}
+
+// TestAdminUpdateArticleRejectsEmptyPatch 空 PATCH 是 422，不是「假装成功」。
+func TestAdminUpdateArticleRejectsEmptyPatch(t *testing.T) {
+	deps := baseDeps(t)
+	deps.Articles = mustArticleService(t, newMemArticles(articleRow(8, TypeNotice, ArticleDraft)), &memCategories{})
+	deps.ArticleUpdates = &stubArticleUpdater{}
+	r := newTestRouter(t, deps)
+
+	req := withClaims(jsonRequest(t, http.MethodPatch, testAdminArticlesPath+"/8", map[string]any{}),
+		adminClaims(testAdminSubject))
+	rec := serve(t, r, req)
+	requireProblem(t, rec, http.StatusUnprocessableEntity, errs.CodePLTValidationFailed, "空 PATCH")
+}
+
+// TestAdminUpdateArticleRejectsNullTitle 不可空字段显式 null → 422。
+func TestAdminUpdateArticleRejectsNullTitle(t *testing.T) {
+	deps := baseDeps(t)
+	deps.Articles = mustArticleService(t, newMemArticles(articleRow(8, TypeNotice, ArticleDraft)), &memCategories{})
+	deps.ArticleUpdates = &stubArticleUpdater{}
+	r := newTestRouter(t, deps)
+
+	req := withClaims(jsonRequest(t, http.MethodPatch, testAdminArticlesPath+"/8",
+		map[string]any{"title": nil}), adminClaims(testAdminSubject))
+	rec := serve(t, r, req)
+	requireProblem(t, rec, http.StatusUnprocessableEntity, errs.CodePLTValidationFailed, "title 不可为 null")
+}
+
+func TestAdminUpdateArticleErrorPaths(t *testing.T) {
+	updater := &stubArticleUpdater{err: ErrArticleSlugTaken}
+	deps := updateDeps(t, updater)
+	r := newTestRouter(t, deps)
+
+	body := map[string]any{
+		"kind": string(TypeNotice), "title": "标题", "slug": "taken", "content": "正文",
+	}
 	req := withClaims(jsonRequest(t, http.MethodPatch, testAdminArticlesPath+"/8", body),
 		adminClaims(testAdminSubject))
 	rec := serve(t, r, req)
@@ -703,11 +821,12 @@ func TestAdminUpdateArticleErrorPaths(t *testing.T) {
 }
 
 func TestAdminUpdateArticleNilResultIsInternal(t *testing.T) {
-	deps := baseDeps(t)
-	deps.ArticleUpdates = &stubArticleUpdater{result: nil}
+	deps := updateDeps(t, &stubArticleUpdater{result: nil})
 	r := newTestRouter(t, deps)
 
-	body := articleWriteRequest{Kind: string(TypeNotice), Title: "标题", Slug: "s", Content: "正文"}
+	body := map[string]any{
+		"kind": string(TypeNotice), "title": "标题", "slug": "s", "content": "正文",
+	}
 	req := withClaims(jsonRequest(t, http.MethodPatch, testAdminArticlesPath+"/8", body),
 		adminClaims(testAdminSubject))
 	rec := serve(t, r, req)

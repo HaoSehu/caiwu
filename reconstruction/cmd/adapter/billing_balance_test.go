@@ -60,6 +60,19 @@ func (r *bridgeTestAccounts) GetForUpdate(ctx context.Context, userID uint64, cu
 	return r.GetByUser(ctx, userID, currency)
 }
 
+// Create 幂等开户（本用例不需要，但 AccountRepository 契约要求实现）。
+func (r *bridgeTestAccounts) Create(_ context.Context, userID uint64, currency finance.Currency) (*finance.Account, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if userID == r.acc.UserID && currency == r.acc.Currency {
+		c := r.acc
+		return &c, nil
+	}
+	r.acc = finance.Account{ID: bridgeTestAccountID, UserID: userID, Currency: currency}
+	c := r.acc
+	return &c, nil
+}
+
 func (r *bridgeTestAccounts) UpdateWithVersion(_ context.Context, a *finance.Account) (int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -117,10 +130,107 @@ func (l *bridgeTestLedger) all() []finance.LedgerEntry {
 	return out
 }
 
-// newBridgeTestBridge 构造 BalanceBridge + 两个内存仓储。
+// bridgeTestLots 是 finance.FundingLotRepository 的内存替身。
+//
+// **必须实现**：BalanceBridge 现在要求 DebitLotRecorder，而出账要扣批次。
+// 替身只记录插入与扣减，不模拟行锁（真实行锁行为需集成测试，见 ADR-011）。
+type bridgeTestLots struct {
+	mu     sync.Mutex
+	lots   []finance.FundingLot
+	nextID uint64
+}
+
+func newBridgeTestLots() *bridgeTestLots { return &bridgeTestLots{nextID: 1} }
+
+func (l *bridgeTestLots) Insert(_ context.Context, lot *finance.FundingLot) (uint64, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	id := l.nextID
+	l.nextID++
+	c := *lot
+	c.ID = id
+	l.lots = append(l.lots, c)
+	return id, nil
+}
+
+func (l *bridgeTestLots) ListForFIFO(_ context.Context, accountID uint64) ([]finance.FundingLot, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []finance.FundingLot
+	for i := range l.lots {
+		if l.lots[i].AccountID == accountID && l.lots[i].RemainingCents > 0 {
+			out = append(out, l.lots[i])
+		}
+	}
+	return out, nil
+}
+
+func (l *bridgeTestLots) ListAll(_ context.Context, accountID uint64) ([]finance.FundingLot, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []finance.FundingLot
+	for i := range l.lots {
+		if l.lots[i].AccountID == accountID {
+			out = append(out, l.lots[i])
+		}
+	}
+	return out, nil
+}
+
+func (l *bridgeTestLots) UpdateRemaining(_ context.Context, id uint64, expectedRemaining, newRemaining int64) (int64, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range l.lots {
+		if l.lots[i].ID != id {
+			continue
+		}
+		if l.lots[i].RemainingCents != expectedRemaining {
+			return 0, nil // CAS 失败
+		}
+		l.lots[i].RemainingCents = newRemaining
+		return 1, nil
+	}
+	return 0, nil
+}
+
+// bridgeTestCons 是 finance.ConsumptionRepository 的内存替身。
+type bridgeTestCons struct {
+	mu   sync.Mutex
+	list []finance.Consumption
+}
+
+func (c *bridgeTestCons) Insert(_ context.Context, cons *finance.Consumption) (uint64, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.list = append(c.list, *cons)
+	return uint64(len(c.list)), nil
+}
+
+func (c *bridgeTestCons) all() []finance.Consumption {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]finance.Consumption, len(c.list))
+	copy(out, c.list)
+	return out
+}
+
+// newBridgeTestBridge 构造 BalanceBridge + 内存仓储。
 //
 // 返回账户仓储，供用例直接改余额（如「余额不足」场景）。
 func newBridgeTestBridge(t *testing.T) (*BalanceBridge, *bridgeTestAccounts, *bridgeTestLedger) {
+	t.Helper()
+	b, accts, repo, _ := newBridgeTestBridgeWithLots(t)
+	return b, accts, repo
+}
+
+// newBridgeTestBridgeWithLots 同上，额外返回批次/消费替身（FIN-LOT-1 用例需要）。
+func newBridgeTestBridgeWithLots(t *testing.T) (*BalanceBridge, *bridgeTestAccounts, *bridgeTestLedger, *bridgeTestCons) {
+	b, a, l, c, _ := newBridgeTestBridgeFull(t)
+	return b, a, l, c
+}
+
+// newBridgeTestBridgeFull 额外返回 LotService，供用例预置入账批次。
+func newBridgeTestBridgeFull(t *testing.T) (*BalanceBridge, *bridgeTestAccounts, *bridgeTestLedger, *bridgeTestCons, *finance.LotService) {
 	t.Helper()
 	accts := newBridgeTestAccounts()
 	acctSvc, err := finance.NewAccountService(accts)
@@ -134,11 +244,23 @@ func newBridgeTestBridge(t *testing.T) (*BalanceBridge, *bridgeTestAccounts, *br
 	if err != nil {
 		t.Fatalf("NewLedgerService: %v", err)
 	}
-	b, err := NewBalanceBridge(acctSvc, ledgerSvc)
+	lotsRepo := newBridgeTestLots()
+	consRepo := &bridgeTestCons{}
+	lotsSvc, err := finance.NewLotService(lotsRepo, consRepo, func() time.Time {
+		return time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
+	})
+	if err != nil {
+		t.Fatalf("NewLotService: %v", err)
+	}
+	debitLots, err := finance.NewDebitLotRecorder(lotsSvc, false)
+	if err != nil {
+		t.Fatalf("NewDebitLotRecorder: %v", err)
+	}
+	b, err := NewBalanceBridge(acctSvc, ledgerSvc, debitLots)
 	if err != nil {
 		t.Fatalf("NewBalanceBridge: %v", err)
 	}
-	return b, accts, repo
+	return b, accts, repo, consRepo, lotsSvc
 }
 
 // bridgeTxCtx 包一层事务作用域：BalanceBridge 用 scopeFrom(ctx) 判断「在事务内」，
@@ -395,4 +517,59 @@ type bridgeFakeTxRunner struct{ calls int }
 func (r *bridgeFakeTxRunner) RunInTx(ctx context.Context, fn func(context.Context) error) error {
 	r.calls++
 	return fn(withTxScope(ctx, &txScope{}))
+}
+
+// TestBalanceBridgeDeductRecordsLotAndConsumption **FIN-LOT-1 回归**。
+//
+// 余额扣款必须同时扣批次并写消费映射。缺这一环时 Σ 批次剩余 与余额
+// 每次扣款后多出一笔无来源差额，且退款分摊无处挂。
+func TestBalanceBridgeDeductRecordsLotAndConsumption(t *testing.T) {
+	b, _, _, cons, lotsSvc := newBridgeTestBridgeFull(t)
+	ctx := bridgeTxCtx()
+
+	// 预置一笔入账批次（模拟「用户已充值 10000 分」）
+	if _, err := lotsSvc.CreateLot(ctx, &finance.FundingLot{
+		AccountID: bridgeTestAccountID, UserID: bridgeTestUserID, EntryID: 100,
+		AmountCents: 10000, RemainingCents: 10000, DataQuality: finance.DataQualityNormal,
+	}); err != nil {
+		t.Fatalf("预置批次失败: %v", err)
+	}
+
+	if _, err := b.Deduct(ctx, bridgeTestUserID, 3000, "idem-lot-001"); err != nil {
+		t.Fatalf("扣款失败: %v", err)
+	}
+
+	// 批次剩余应减少 3000
+	sum, err := lotsSvc.SumRemaining(ctx, bridgeTestAccountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum != 7000 {
+		t.Errorf("Σ 批次剩余 = %d，期望 7000（扣款必须扣批次）", sum)
+	}
+
+	// 必须写一条消费映射，指向扣款台账行
+	got := cons.all()
+	if len(got) != 1 {
+		t.Fatalf("应写 1 条消费映射，实际 %d", len(got))
+	}
+	if got[0].AmountCents != 3000 {
+		t.Errorf("映射金额 = %d，期望 3000", got[0].AmountCents)
+	}
+	if got[0].EntryID == 0 {
+		t.Error("映射必须指向出账台账行（entry_id 不能为 0）")
+	}
+}
+
+// TestBalanceBridgeDeductWithoutLotsDoesNotFail 迁移存量（有余额无批次）不得因
+// 「批次不足」直接拒付：strict=false 允许登记差异，但不能伪造批次。
+func TestBalanceBridgeDeductWithoutLotsDoesNotFail(t *testing.T) {
+	b, _, _, cons := newBridgeTestBridgeWithLots(t)
+	ctx := bridgeTxCtx()
+	if _, err := b.Deduct(ctx, bridgeTestUserID, 1000, "idem-lot-002"); err != nil {
+		t.Fatalf("迁移存量扣款不应失败: %v", err)
+	}
+	if n := len(cons.all()); n != 0 {
+		t.Errorf("无批次时不应伪造消费映射，实际 %d 条", n)
+	}
 }

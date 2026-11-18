@@ -12,7 +12,8 @@ import (
 // Coupon 是优惠券模板的**计算所需字段**（不含发放/使用记录）。
 //
 // 金额字段：`DiscountValueCents` 与 `DiscountPercentBp` **互斥**——
-// `discount_type='fixed'|'override'` 用前者（分），
+// `discount_type='fixed'` 用前者表示「减免额（分）」；
+// `discount_type='override'` 用前者表示「**用户实付价**（分）」；
 // `'percentage'` 用后者（基点，9000 = 90%）。
 type Coupon struct {
 	ID                 uint64
@@ -41,6 +42,22 @@ type DiscountResult struct {
 // **所有算术在整数域**：百分比用基点（bp）整数运算，
 // 不使用 float。舍入用「向下取整」——宁可少减一分，也不要因浮点误差多减。
 //
+// # 三种券的语义（与旧系统 CouponNormalizer 对齐）
+//
+//   - `fixed`：`DiscountValueCents` 是**减免额**（直接减）。
+//   - `override`：`DiscountValueCents` 是**用户实付价**（覆盖价）。
+//     减免 = max(原价 − 覆盖价, 0)。
+//     「9.9 元开通 99 元套餐」这类券必须按覆盖价理解；
+//     若把它当减免额，用户要付 89.1 元（审计 BIL-DISC-1）。
+//   - `percentage`：按 `DiscountPercentBp` 折算。
+//
+// # 最低应收 0.01
+//
+// 减免必须被压到 `amount - 1`（分）：**不允许产生 0 元账单**。
+// 0 元账单无法走任何支付入口（PayWithBalance / CreatePayment 都拒绝
+// 「尚欠为 0」），账单会永久卡在 unpaid 且无法开通（审计 BIL-DISC-2）。
+// 这与旧系统 `min(discount, max(amount - 0.01, 0))` 同口径。
+//
 // 返回的错误只用于**参数非法**；「不满足条件」用 Reason 表达（不是错误），
 // 因为「券不可用」是正常业务结果，不是异常。
 func CalculateDiscount(c *Coupon, amountCents int64, isFirstOrder bool) (*DiscountResult, error) {
@@ -64,8 +81,18 @@ func CalculateDiscount(c *Coupon, amountCents int64, isFirstOrder bool) (*Discou
 
 	var discount int64
 	switch c.DiscountType {
-	case "fixed", "override":
+	case "fixed":
 		discount = c.DiscountValueCents
+	case "override":
+		// DiscountValueCents 是**覆盖价（用户实付）**，不是减免额。
+		// 减免 = 原价 − 覆盖价。覆盖价高于原价时不减免（负数归零由下方兜住）。
+		discount = amountCents - c.DiscountValueCents
+		if discount < 0 {
+			return &DiscountResult{
+				Reason: fmt.Sprintf("覆盖价 %d 分高于订单金额 %d 分，该券不适用",
+					c.DiscountValueCents, amountCents),
+			}, nil
+		}
 	case "percentage":
 		if c.DiscountPercentBp == nil {
 			return nil, errs.New(errs.CodeBILInvoiceStatusInvalid,
@@ -104,9 +131,15 @@ func CalculateDiscount(c *Coupon, amountCents int64, isFirstOrder bool) (*Discou
 	if c.MaxDiscountAmountCents != nil && discount > *c.MaxDiscountAmountCents {
 		discount = *c.MaxDiscountAmountCents
 	}
-	// **减免不得超过原价**：否则会算出负应付
-	if discount > amountCents {
-		discount = amountCents
+	// **最低应收 1 分**：减免不得超过 amount - 1，否则产出 0 元账单。
+	// 0 元账单会被所有支付入口拒绝（尚欠为 0），永久卡在 unpaid 且无法开通。
+	// amount == 0 时没有可减免空间，直接归零（0 元订单本身由下单校验拦截）。
+	maxDiscount := amountCents - 1
+	if maxDiscount < 0 {
+		maxDiscount = 0
+	}
+	if discount > maxDiscount {
+		discount = maxDiscount
 	}
 	if discount < 0 {
 		discount = 0
@@ -236,25 +269,31 @@ func (s *PlaceOrderService) Place(ctx context.Context, in *PlaceOrderInput) (*Pl
 	}
 
 	payable := in.AmountCents - discountCents
-	if payable < 0 {
-		// CalculateDiscount 已封顶，走到这里说明实现有 bug
+	if payable <= 0 {
+		// CalculateDiscount 已保证至少留 1 分应收（最低应收 0.01）；
+		// 走到这里说明优惠计算被绕过或实现有缺陷。
+		// 不能放行 0 元账单：它没有任何支付入口能推进（BIL-DISC-2）。
 		return nil, errs.New(errs.CodePLTInternal,
-			"优惠减免超过订单金额（计算逻辑缺陷）")
+			"优惠后应付为 %d 分（必须至少 1 分），拒绝生成 0 元账单")
 	}
 
 	now := s.clock()
 	order := &Order{
-		OrderNo:       newOrderNo(now, in.UserID),
-		UserID:        in.UserID,
-		ProductID:     &in.ProductID,
-		Type:          in.Type,
-		Status:        OrderPending,
-		Currency:      currency,
-		AmountCents:   in.AmountCents,
-		DiscountCents: discountCents,
-		BillingCycle:  in.BillingCycle,
-		Quantity:      in.Quantity,
-		CreatedAt:     now,
+		OrderNo:   newOrderNo(now, in.UserID),
+		UserID:    in.UserID,
+		ProductID: &in.ProductID,
+		Type:      in.Type,
+		Status:    OrderPending,
+		Currency:  currency,
+		// **快照随订单落库**：校验非空却丢掉它，等于商品改价后
+		// 历史订单无从还原（BIL-ORDER-1）。这里拷一份，避免调用方
+		// 复用同一个切片再修改。
+		ProductSnapshot: append([]byte(nil), in.ProductSnapshot...),
+		AmountCents:     in.AmountCents,
+		DiscountCents:   discountCents,
+		BillingCycle:    in.BillingCycle,
+		Quantity:        in.Quantity,
+		CreatedAt:       now,
 	}
 	invoice := &Invoice{
 		InvoiceNo:           newInvoiceNo(now, in.UserID),

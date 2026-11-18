@@ -21,31 +21,67 @@ PHP（Laravel 12）→ **Go**、Vue → **React** 的破坏性重构工程。
 ### 四步启动
 
 ```bash
-make bootstrap        # 拉依赖 + 装工具（oapi-codegen / migrate）
+make bootstrap        # 拉依赖 + 装工具（oapi-codegen / sqlc / migrate / govulncheck）
 make up               # docker compose 起 MySQL 8 + Redis 7
-make migrate-up       # 执行 db/migrations
-make run-api          # 起 HTTP 服务（:8080）
+make migrate-up       # 执行 db/migrations（走 cmd/etl migrate，与部署脚本同一条路径）
+make run-api          # 起 HTTP 服务（127.0.0.1:8080）
 ```
+
+> **开发机没有 GNU make 时**：用 `mingw32-make`（随 Git for Windows / MSYS2）。
+> Makefile 的 recipe 一律写成单行——Windows 版 make 不处理
+> 「反斜杠 + 换行」的续行，且会把 recipe 里的 UTF-8 中文转成 ANSI，
+> 两者都会让脚本报语法错误。
 
 健康检查：
 
 ```bash
 curl localhost:8080/healthz   # 存活：进程活着即 200，不查依赖
-curl localhost:8080/readyz    # 就绪：DB + Redis 可连通才 200
+curl localhost:8080/readyz    # 就绪：DB 可连通才 200；注入了 Redis 客户端（prod）时也查 Redis
 curl localhost:8080/version   # 版本（构建时注入）
 ```
 
-### 必需环境变量
+### 环境变量（必填项按进程角色区分）
 
-服务**缺任何一项即启动失败**（不允许运行在降级配置上）：
+**缺必填项即启动失败**（不允许运行在降级配置上）。但「必填」不是全局一套：
+四个常驻进程依赖不同，强制吃一套只会把密钥暴露面拉宽（`Role` 的注释有详细理由）。
 
-```
-DB_HOST  DB_USER  DB_PASSWORD  DB_NAME  REDIS_ADDR  JWT_SECRET
-```
+| 进程 | 必填 | 说明 |
+| --- | --- | --- |
+| `api` | `DB_HOST` `DB_USER` `DB_PASSWORD` `DB_NAME` `JWT_SECRET` | prod 额外必填 `REDIS_ADDR`（令牌吊销多实例共享） |
+| `worker` | `REDIS_ADDR` | Asynq 硬依赖 |
+| `scheduler` | 无 | 当前只做生命周期骨架 |
+| `vnc-relay` | 无 | 中继逻辑待 P4/P6 |
+| `etl` | `DB_HOST` `DB_USER` `DB_PASSWORD` `DB_NAME` | 迁移/对账 |
 
-可选：`APP_ENV`(local/staging/prod)、`LOG_LEVEL`、`HTTP_ADDR`、`DB_PORT`、`REDIS_PASSWORD`、`REDIS_DB`、`JWT_ACCESS_TTL`、`JWT_REFRESH_TTL`、`OTEL_EXPORTER_OTLP_ENDPOINT`。
+可选（全部进程通用）：
+
+| 变量 | 默认 | 作用 |
+| --- | --- | --- |
+| `APP_ENV` | `local` | local / staging / prod |
+| `LOG_LEVEL` | `info` | debug / info / warn / error |
+| `HTTP_ADDR` | `127.0.0.1:8080` | **默认只监听回环**（部署架构是 nginx → 127.0.0.1）；需要对外时显式写 `0.0.0.0:8080` |
+| `HTTP_READ_HEADER_TIMEOUT` | `5s` | slowloris 防护 |
+| `HTTP_READ_TIMEOUT` | `15s` | 读完整请求 |
+| `HTTP_WRITE_TIMEOUT` | `30s` | 写完响应 |
+| `HTTP_IDLE_TIMEOUT` | `60s` | keep-alive 空闲连接 |
+| `HTTP_SHUTDOWN_TIMEOUT` | `20s` | 优雅停机等待上限 |
+| `DB_PORT` | `3306` | |
+| `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` | `25` / `25` | 前者不得小于后者 |
+| `DB_CONN_MAX_LIFETIME` | `5m` | 连接寿命（传入连接池，不再写死） |
+| `REDIS_PASSWORD` / `REDIS_DB` | 空 / `0` | |
+| `JWT_ISSUER` | `caiwu` | |
+| `JWT_ACCESS_TTL` / `JWT_REFRESH_TTL` | `15m` / `168h` | 前者必须小于后者 |
+| `TRUSTED_PROXIES` | 空 | 可信代理 CIDR，逗号分隔；空 = 不采信转发头 |
+| `CLIENT_IP_HEADER` | `X-Real-IP` | nginx 写入真实 IP 的头 |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | 空（禁用） | OTel 端点（**当前仅配置存在，exporter 未接入**） |
+| `OTEL_SERVICE_NAME` | `caiwu-api` | |
+| `OTEL_SAMPLE_RATIO` | `0.1` | 0..1 |
 
 > `prod` 下 `JWT_SECRET` 必须 ≥32 字节；`JWT_ACCESS_TTL < JWT_REFRESH_TTL`。
+>
+> **可信代理的意义**：只有对端在 `TRUSTED_PROXIES` 内时，`CLIENT_IP_HEADER`
+> 才会被采信用于审计 IP（否则直连客户端自己填一个
+> `X-Real-IP` 就能污染登录审计）。生产 nginx 部署应设 `TRUSTED_PROXIES=127.0.0.1/32,::1/128`。
 
 ---
 

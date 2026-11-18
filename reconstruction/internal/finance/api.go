@@ -10,7 +10,8 @@ package finance
 // 当前导出：
 //   - 类型：Account / Currency / AccountRepository / AccountReader
 //   - 构造：NewAccountService
-//   - 用例：AccountService.Get / ApplyDelta
+//   - 用例：AccountService.Get / ApplyDelta / ApplyDeltaWithLock / OpenAccount
+//   - 出账批次编排：NewDebitLotRecorder / DebitLotRecorder.RecordDebit / RecordCredit
 //   - 错误：ErrAccountNotFound
 
 import "context"

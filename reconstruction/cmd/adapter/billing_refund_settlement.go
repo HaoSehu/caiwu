@@ -266,6 +266,12 @@ func (a *RefundSettlementAdapter) advanceInvoiceState(ctx context.Context, rec *
 			return errs.Newf(errs.CodeFINConcurrentModified,
 				"账单 %d 状态已被其它操作修改，退款已回滚", rec.InvoiceID)
 		}
+		// **同步推进订单状态**（BIL-ORDER-2 的退款半边）：只把账单置为 refunded
+		// 会让订单永久停在 paid、refund_cents 恒为 0，管理端按订单聚合的对账失真。
+		// 同一事务内完成，CAS 条件 `o.status='paid'` 保证不会把已取消订单改回 refunded。
+		if oerr := markOrderRefundedByInvoice(ctx, billingConn(ctx, a.db), rec.InvoiceID); oerr != nil {
+			return oerr
+		}
 	}
 
 	if rec.ClearRequiresRefundState {
@@ -276,8 +282,12 @@ func (a *RefundSettlementAdapter) advanceInvoiceState(ctx context.Context, rec *
 		if from == "" {
 			from = string(billing.RefundStateFlagged)
 		}
+		// note 与状态同事务写入：退款原因（含操作人）是事后审计的唯一依据，
+		// 此前 `_ = note` 丢弃导致「为什么这张单被退款」永久不可还原
+		// （审计条目 CONTRACT-NOTE-1 / BE-REFUND-NOTE-DROPPED）。
+		// 为空时保留库内原值，避免把认领阶段写下的依据抹掉。
 		res, err := billingConn(ctx, a.db).ExecContext(ctx, resolveRefundStateSQL,
-			rec.InvoiceID, from)
+			rec.Reason, rec.InvoiceID, from)
 		if err != nil {
 			return fmt.Errorf("adapter: 清除账单 %d 的退款标记失败: %w", rec.InvoiceID, err)
 		}
@@ -293,8 +303,38 @@ func (a *RefundSettlementAdapter) advanceInvoiceState(ctx context.Context, rec *
 	return nil
 }
 
-// markInvoiceRefundedSQL 把账单标记为已退款并累加已退金额。
+// markOrderRefundedByInvoice 把账单所属订单推进到 refunded 并同步已退快照。
 //
+// 与支付路径的 markOrderPaidByInvoice 对称：账单是资金真源，订单是购买契约。
+// 只推进账单会让订单永久停在 paid，按订单聚合的对账失真（BIL-ORDER-2）。
+//
+// `refund_cents` 从该订单全部账单重新聚合（一个订单可能多张账单）。
+// 条件 `o.status IN ('paid','pending')`：pending 订单也可能被直接退掉
+// （未付款却先退了预授权/补偿），两种都应推进到 refunded；
+// cancelled 的订单不覆盖（取消是终态）。
+const markOrderRefundedByInvoiceSQL = `
+UPDATE billing_orders o
+JOIN billing_invoices i ON i.order_id = o.id
+SET o.status = 'refunded',
+    o.refund_cents = (
+      SELECT COALESCE(SUM(p.refund_cents), 0) FROM billing_invoices p WHERE p.order_id = o.id
+    ),
+    o.refunded_at = UTC_TIMESTAMP(3),
+    o.updated_at = UTC_TIMESTAMP(3)
+WHERE i.id = ? AND i.status = 'refunded' AND o.status IN ('paid', 'pending')`
+
+// markOrderRefundedByInvoice 执行订单退款推进。
+//
+// 受影响 0 行不算错误：订单可能已被取消（终态）、或账单没挂订单
+// （手工账单/补差账单）。两者都不是「退款失败」，退款本身已由账单 CAS 保证。
+func markOrderRefundedByInvoice(ctx context.Context, conn billingQuerier, invoiceID uint64) error {
+	if _, err := conn.ExecContext(ctx, markOrderRefundedByInvoiceSQL, invoiceID); err != nil {
+		return fmt.Errorf("adapter: 账单 %d 推进所属订单为已退款失败: %w", invoiceID, err)
+	}
+	return nil
+}
+
+// markInvoiceRefundedSQL 把账单标记为已退款并累加已退金额。
 // **带 status='paid' 前置条件**：多一层保护，即使前面的复核被绕过，
 // 也不会把一张 cancelled 的账单改成 refunded。
 const markInvoiceRefundedSQL = `
@@ -305,11 +345,16 @@ SET status = 'refunded',
     updated_at = UTC_TIMESTAMP(3)
 WHERE id = ? AND status = 'paid'`
 
-// resolveRefundStateSQL 以 CAS 把待退款状态推进到 resolved。
+// resolveRefundStateSQL 以 CAS 把待退款状态推进到 resolved，并记录退款原因。
+//
+// `requires_refund_note` 写退款原因（含操作人，由上层拼好）：
+// 它是运营事后核对「为什么这张单被退款」的唯一依据；
+// 为空时保留原值（认领阶段已写下的处理依据不应被无关推进覆盖）。
 const resolveRefundStateSQL = `
 UPDATE billing_invoices
 SET requires_refund_state = 'resolved',
-    updated_at = UTC_TIMESTAMP(3)
+    requires_refund_note  = COALESCE(NULLIF(?, ''), requires_refund_note),
+    updated_at            = UTC_TIMESTAMP(3)
 WHERE id = ? AND requires_refund_state = ?`
 
 // operatorPtr 把 0 视为「系统发起」→ nil。

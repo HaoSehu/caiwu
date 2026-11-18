@@ -278,7 +278,12 @@ func TestInvalidParams_422(t *testing.T) {
 
 func TestClientList_Success(t *testing.T) {
 	reader := newStubReader()
-	reader.byUser = []Ticket{*existingTicket(10, 5, StatusOpen), *existingTicket(11, 5, StatusClosed)}
+	closed := existingTicket(11, 5, StatusClosed)
+	// 关闭来源是本用例的断言对象：显式赋值，而不是依赖「fixture 恰好为空」
+	// 从而让断言变成「允许 null」的空转。
+	reason := CloseByClient
+	closed.CloseReason = &reason
+	reader.byUser = []Ticket{*existingTicket(10, 5, StatusOpen), *closed}
 	reader.total = 2
 	h, _ := newTestHandler(t, reader)
 
@@ -310,9 +315,15 @@ func TestClientList_Success(t *testing.T) {
 	if body.Data[0].ID != "10" || body.Data[0].Status != "open" || body.Data[0].Priority != "medium" {
 		t.Fatalf("工单 DTO 映射有误: %+v", body.Data[0])
 	}
-	// 已关闭工单必须带关闭来源（审计字段）
-	if body.Data[1].Status != "closed" || body.Data[1].CloseReason != nil {
-		t.Logf("closed 工单 close_reason 允许为 null（历史行），实际 %+v", body.Data[1])
+	// 已关闭工单的关闭来源是审计字段：列表 DTO 必须把它原样透出，
+	// 不能因为「历史行可能为 null」就对所有 closed 工单都放行——
+	// 旧写法在这里只 t.Logf，关闭来源被实现丢弃时测试仍是绿的（审计 TEST-VOID-1）。
+	if body.Data[1].Status != "closed" {
+		t.Fatalf("工单 11 应为 closed，实际 %q", body.Data[1].Status)
+	}
+	if body.Data[1].CloseReason == nil || *body.Data[1].CloseReason != string(CloseByClient) {
+		t.Fatalf("已关闭工单必须带关闭来源 %q（审计字段被丢弃），实际 %+v",
+			CloseByClient, body.Data[1].CloseReason)
 	}
 }
 

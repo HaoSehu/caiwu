@@ -360,7 +360,7 @@ phase: P0
 **新系统要求**：
 - 必须显式设计「官网 ↔ 用户中心单一登录态」。推荐方案：refresh token 走 `.{domain}` 的 HttpOnly + Secure + SameSite=Lax Cookie（顺带消除 R-18 的 XSS 可读问题）；或统一身份子域做 OIDC 式跳转。
 - 已登记 `C-IDN-023`（client / system，★★）。
-- P4 官网用 Next.js 时，SSR 路径需能读到登录态（Cookie 可用；localStorage 不可用）——这也是选 Cookie 方案的额外理由。
+- P4 官网**若**用 SSR（当前实现是 Vite SPA，见 §5.2），SSR 路径需能读到登录态（Cookie 可用；localStorage 不可用）——这也是选 Cookie 方案的额外理由。
 
 ### 3.5 `notification` — 消息 / 邮件 / 站内信
 
@@ -461,63 +461,37 @@ phase: P0
 reconstruction/
 ├── cmd/
 │   ├── api/                 # HTTP Server 入口，唯一装配层
-│   ├── worker/              # Asynq Worker
-│   ├── scheduler/           # robfig/cron
-│   ├── vnc-relay/           # TCP/WS 双向中继（已确认旧系统有独立进程）
-│   └── etl/                 # 独立 ETL 程序（P5，与业务代码隔离）
+│   ├── worker/              # 异步 Worker（当前为空壳，见 OPS-WORKER-STUB）
+│   ├── scheduler/           # 定时调度（当前为空壳）
+│   ├── vnc-relay/           # TCP/WS 双向中继（当前为空壳）
+│   ├── etl/                 # 独立 ETL 程序（migrate 已实现；archive/reconcile 未实现）
+│   └── adapter/             # 仓储适配器（域接口 → sqlc/SQL 实现）
 ├── internal/
-│   ├── platform/            # 横切，无业务
-│   │   ├── errs/            # problem+json + 业务错误码表
-│   │   ├── httpx/           # 分页/筛选/排序唯一实现
-│   │   ├── validate/
-│   │   ├── idempotency/
-│   │   ├── audit/
-│   │   ├── obs/             # OTel + Prometheus + slog
-│   │   ├── authz/           # 权限码 + 中间件
-│   │   ├── ratelimit/
-│   │   ├── rollout/         # 灰度
-│   │   ├── db/              # MySQL 连接池 + sqlc 适配
-│   │   ├── cache/
-│   │   ├── backup/
-│   │   └── archive/
+│   ├── platform/            # 横切，无业务（17 个包，见下）
 │   ├── platform/contract/   # 纯类型：DTO / 事件 / 枚举（无行为）
-│   ├── finance/             # ★核心
-│   │   ├── api.go           # 唯一导出面
-│   │   ├── account/         # 账户聚合
-│   │   ├── ledger/          # 台账写口
-│   │   ├── lots/            # 批次分配
-│   │   ├── reconcile/       # 对账
-│   │   ├── refund/
-│   │   └── internal/        # 本域私有
-│   ├── billing/             # ★核心
-│   │   ├── api.go
-│   │   ├── order/
-│   │   ├── invoice/
-│   │   ├── payment/         # 含回调验签、混合支付
-│   │   └── recharge/
+│   ├── finance/             # ★核心：扁平文件，无子包（见下方偏差）
+│   ├── billing/             # ★核心：扁平文件
 │   ├── catalog/
-│   ├── provisioning/
+│   ├── provisioning/        # 只有 model.go，无 http.go
 │   ├── upstream/
 │   ├── identity/
 │   ├── notification/
 │   ├── ticket/
 │   ├── content/
 │   ├── serviceconsole/
-│   ├── sms/
-│   ├── marketing/
-│   ├── referral/
-│   ├── plugin/              # 编译期注册表
-│   │   ├── registry.go
-│   │   └── sms/{aliyun,demo_sms,stay33}/
-│   └── gen/                 # oapi-codegen / sqlc 生成物（单向被依赖）
+│   ├── (sms/ 未建)          # 表已建（000019），域实现与 internal 包都不存在
+│   ├── (marketing/ 未建)    # 表已建（000020），域实现不存在
+│   ├── (referral/ 未建)     # 表已建（000021），域实现不存在
+│   ├── (plugin/ 未建)       # 表已建（000022），插件注册表不存在
+│   └── gen/                 # oapi-codegen 生成物（单向被依赖）
 ├── api/openapi.yaml
 ├── db/
 │   ├── migrations/
 │   └── queries/
-├── web/                     # 三个 React 端（P4，ADR-001 定三端）
-│   ├── admin/               # Arco
-│   ├── www/                 # Next.js 15 + TDesign
-│   └── console/             # TDesign（含云控制台能力，原 console-v5 已并入）
+├── frontend/                # 三个 React 端（P4，ADR-001 定三端）
+│   ├── admin/               # Vite + React 19 + Arco Design
+│   ├── www/                 # **同样是 Vite SPA**（不是 Next.js，见偏差 §5.2）
+│   └── console/             # Vite + React 19 + Arco Design（原 console-v5 已并入）
 └── docs/
 ```
 
@@ -532,6 +506,20 @@ reconstruction/
 | R5 | 跨域异步用领域事件 + Outbox |
 | R6 | 每域只经 `api.go` 导出 |
 | R7 | `internal/gen` 只能被业务域单向依赖 |
+
+> **R6 的实际执行情况（2026-11-19 核实，审计 `API-EXPORT-SURFACE`）**：
+> `ls internal/*/api.go` 只有 **3 个**：`billing` / `finance` / `notification`。
+> `catalog` / `content` / `identity` / `serviceconsole` / `ticket` / `upstream`
+> / `provisioning` **没有 `api.go`**，对外符号（如 `catalog.AdminProductLister`
+> 在 `catalog/http.go`、`identity.UserDirectory` 在 `identity/http.go`）直接
+> 定义在实现文件里。
+>
+> **为什么不硬修**：Go 的可见性只能到包级，`api.go` 只是「同包的约定文件」，
+> 无法在编译期阻止别人引用同包其它文件里的导出符号。把其余 7 个域的导出面
+> 重新划线会牵动 `http.go` 的类型声明与全仓引用点，**风险大于收益**。
+> 因此**如实记录为已知偏差**，并登记为 `QUEUE.md` 的 `P4-API-EXPORT-SURFACE`
+> （TODO）。真正能强制隔离的路径是 `internal/<域>/internal/` 子包，但那要求
+> 先把域拆成「公开 API 包 + 私有实现包」，属架构级重构，不在当前批次范围。
 
 **已识别的跨域同步调用点（P1 必须设计接口）**：
 
@@ -551,6 +539,23 @@ reconstruction/
 | `serviceconsole` | `catalog` | 控制台模板/动作能力 | `ConsoleActionPolicy::resolve`（`:59-80`）；动作常量 `:26-40` |
 
 ---
+
+### 5.2 计划结构 vs 实际结构（2026-11-19 核实）
+
+审计 `DOC-DOMAINMODEL-STACK` 指出本节的「计划」被当成「事实」在传。逐条对照：
+
+| 项 | 本节原计划 | 实际仓库 | 处置 |
+| --- | --- | --- | --- |
+| 目录名 | `web/{admin,www,console}` | **`frontend/{admin,console,www}`** | 已按实际改写上方树 |
+| 官网技术栈 | Next.js 15 + TDesign + ISR | **Vite + React 19 + Arco Design**（`frontend/www/package.json` 无 `next` / `tdesign`，`scripts.build` 是 `tsc --noEmit && vite build`） | **已知偏差**：`API-DESIGN.md` §2.4 的「SEO 要求：Next.js App Router + 构建期 ISR」**当前无法满足**。`frontend/www` 是纯客户端 SPA，首屏依赖 JS，`sitemap.xml` / `robots.txt` / JSON-LD 均未实现。见 `P4-WWW` 待办 |
+| admin / console 技术栈 | Arco / TDesign | 两端都是 **Arco Design 2.66.18 + React 19.3.1** | 已按实际改写 |
+| finance 子包 | `account/` `ledger/` `lots/` `reconcile/` `refund/` `internal/` | **扁平文件**：`account.go` `ledger.go` `lot.go` `reconcile.go` `refund.go` 等，**无子包** | **已知偏差**：`internal/<域>/internal/` 的「本域私有」隔离在 Go 里无法靠目录实现（同包即公开）。当前靠 `api.go` 约定 + 代码审查 |
+| billing 子包 | `order/` `invoice/` `payment/` `recharge/` | **扁平文件**（18 个源文件） | 同上 |
+| sms / marketing / referral / plugin | 四个 internal 目录 | **四个都不存在**，只有迁移表 | 域实现未开始，见 `QUEUE.md` / 审计 `API-EXPORT-SURFACE` |
+| `gen/` | `internal/gen` | `internal/gen`（oapi）+ `db/gen`（sqlc） | 实际是两个生成物目录 |
+
+> **这张表是唯一的「计划 vs 现实」对照**。以后要引用本节，先看这张表——
+> 上面的树是「目标结构」，不是「现状」。
 
 ## 6. 风险与未决项
 

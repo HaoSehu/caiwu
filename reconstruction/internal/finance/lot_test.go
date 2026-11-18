@@ -45,8 +45,23 @@ func (m *memLots) ListForFIFO(_ context.Context, accountID uint64) ([]FundingLot
 	return out, nil
 }
 
-// UpdateRemaining 实现**乐观 CAS**：只有读到的旧值仍等于库中值时才写入。
+// ListAll 返回该账户**全部**批次（含负数校准批次）。
 //
+// 与真实仓储的 listAllLotsSQL 同语义：不过滤 remaining、不加锁。
+// SumRemaining 依赖它，若替身仍只返回正剩余批次，恒等式测试会假通过。
+func (m *memLots) ListAll(_ context.Context, accountID uint64) ([]FundingLot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []FundingLot
+	for i := range m.lots {
+		if m.lots[i].AccountID == accountID {
+			out = append(out, m.lots[i])
+		}
+	}
+	return out, nil
+}
+
+// UpdateRemaining 实现**乐观 CAS**：只有读到的旧值仍等于库中值时才写入。
 // 这正是审查指出的关键点：签名不带 expected 时无法表达这个语义，
 // 两次并发分配会各自覆盖、静默丢一次消费。
 func (m *memLots) UpdateRemaining(_ context.Context, id uint64, expectedRemaining, newRemaining int64) (int64, error) {
@@ -93,6 +108,20 @@ func newLotSvc(t *testing.T) (*LotService, *memLots) {
 		t.Fatalf("NewLotService: %v", err)
 	}
 	return s, lots
+}
+
+// newLotSvcWithCons 返回服务与消费映射替身（RecordDebit/RecordCredit 用例需要）。
+func newLotSvcWithCons(t *testing.T) (*LotService, *memLots, *memCons) {
+	t.Helper()
+	lots := newMemLots()
+	cons := &memCons{}
+	s, err := NewLotService(lots, cons, func() time.Time {
+		return time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
+	})
+	if err != nil {
+		t.Fatalf("NewLotService: %v", err)
+	}
+	return s, lots, cons
 }
 
 func testLot(amount, remaining int64) *FundingLot {
@@ -323,6 +352,36 @@ func TestInvariantSumRemainingEqualsBalance(t *testing.T) {
 	const wantBalance = int64(700) // 1000 - 300
 	if sum != wantBalance {
 		t.Fatalf("批次剩余合计 %d != 账户余额 %d（账务恒等式被破坏）", sum, wantBalance)
+	}
+}
+
+// TestSumRemainingCarriesCalibrationLots **FIN-LOT-2 回归**。
+//
+// 旧实现用 ListForFIFO（`WHERE remaining_cents > 0`）求和，负数校准批次
+// 被排除在外，带校准批次的账户恒等式永远不成立。修复后用 ListAll。
+func TestSumRemainingCarriesCalibrationLots(t *testing.T) {
+	s, _ := newLotSvc(t)
+	ctx := context.Background()
+
+	// 正常入账 1000
+	if _, err := s.CreateLot(ctx, testLot(1000, 1000)); err != nil {
+		t.Fatal(err)
+	}
+	// 校准差额 -300（迁移期历史虚高消费的抵减）
+	cal := testLot(-300, -300)
+	cal.EntryID = 2
+	cal.DataQuality = "calibration_shortfall"
+	if _, err := s.CreateLot(ctx, cal); err != nil {
+		t.Fatalf("校准批次应允许负数: %v", err)
+	}
+
+	sum, err := s.SumRemaining(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1000 + (-300) = 700。若沿用 FIFO 列表求和会得到 1000（校准批次被过滤）。
+	if sum != 700 {
+		t.Fatalf("Σ 批次剩余 = %d，期望 700（必须计入负数校准批次）", sum)
 	}
 }
 

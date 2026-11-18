@@ -125,28 +125,37 @@ func scanWorkflowInvoice(rows *sql.Rows) (*billing.Invoice, error) {
 	return &inv, nil
 }
 
-// transitionStateSQL 是 CAS 状态推进。
+// transitionStateSQL 是 CAS 状态推进，同时把处理依据写进
+// `requires_refund_note`。
 //
 // **`AND requires_refund_state = ?` 是唯一的安全保证**：
 // 少了它，两个运营同时点「认领」都会返回成功。
+//
+// **note 必须一起写**：`billing_invoices.requires_refund_note`
+// （迁移 000010 第 374 行）是运营认领/冲抵/清除的**唯一事后解释**
+// （谁、为什么）。此前该参数被 `_ = note` 丢弃，审计线索永久丢失
+// （审计条目 CONTRACT-NOTE-1 / BE-REFUND-NOTE-DROPPED）。
+//
+// `COALESCE(NULLIF(?, ”), requires_refund_note)`：note 为空时保留原值，
+// 不让一次不带说明的推进把上一步的依据清掉（例如认领写了原因，
+// 后续自动推进到 resolved 时没有 note，不应抹掉认领理由）。
 const transitionStateSQL = `
 UPDATE billing_invoices
 SET requires_refund_state = ?,
+    requires_refund_note  = COALESCE(NULLIF(?, ''), requires_refund_note),
     updated_at            = UTC_TIMESTAMP(3)
 WHERE id = ? AND requires_refund_state = ?`
 
 // TransitionState 以 CAS 推进状态，返回受影响行数（0 = 已被别人改过）。
 //
-// **note 参数当前不入库**：`billing_invoices` 没有 `requires_refund_note` 列
-// （见迁移 000010）。域接口带这个参数是为了将来补审计列时不改签名；
-// 传进来的 note 现在会被丢弃——这一点在接口注释里也应声明。
+// note 是本次推进的处理依据（operator id + 说明），写入
+// `requires_refund_note`；为空时保留库内原值（见 transitionStateSQL 注释）。
 func (r *BillingRefundWorkflowRepo) TransitionState(ctx context.Context, invoiceID uint64, from, to billing.RequiresRefundState, note string) (int64, error) {
 	if invoiceID == 0 {
 		return 0, errors.New("adapter: invoiceID 不能为 0")
 	}
-	_ = note // 见函数注释：库内暂无该列
 	res, err := billingConn(ctx, r.db).ExecContext(ctx, transitionStateSQL,
-		string(to), invoiceID, string(from))
+		string(to), note, invoiceID, string(from))
 	if err != nil {
 		return 0, fmt.Errorf("adapter: 推进账单 %d 状态（%s→%s）失败: %w", invoiceID, from, to, err)
 	}

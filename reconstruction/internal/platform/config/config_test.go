@@ -36,8 +36,14 @@ func TestLoadMinimal(t *testing.T) {
 	if cfg.Env != "local" {
 		t.Errorf("默认 env = %q, want local", cfg.Env)
 	}
-	if cfg.HTTP.Addr != ":8080" {
-		t.Errorf("默认 http addr = %q", cfg.HTTP.Addr)
+	// 默认只监听回环：部署架构是 nginx → 127.0.0.1:8080。
+	// 默认 0.0.0.0 会让 env 漏写时把 /metrics 与 API 直接暴露到公网网卡。
+	if cfg.HTTP.Addr != "127.0.0.1:8080" {
+		t.Errorf("默认 http addr = %q, want 127.0.0.1:8080（fail-closed 回环）", cfg.HTTP.Addr)
+	}
+	if cfg.HTTP.ReadHeaderTimeout <= 0 || cfg.HTTP.IdleTimeout <= 0 {
+		t.Errorf("必须给 ReadHeaderTimeout/IdleTimeout 默认值，当前 %v/%v",
+			cfg.HTTP.ReadHeaderTimeout, cfg.HTTP.IdleTimeout)
 	}
 	if cfg.JWT.AccessTTL != 15*time.Minute {
 		t.Errorf("默认 access ttl = %v", cfg.JWT.AccessTTL)
@@ -45,8 +51,11 @@ func TestLoadMinimal(t *testing.T) {
 }
 
 // TestLoadReportsAllMissing 验证一次性报告所有缺失项（不是只报第一个）。
+//
+// api 在 local 不要求 REDIS_ADDR（用进程内吊销列表），
+// 恒定要求的只有 DB_* 与 JWT_SECRET；prod 的 Redis 强校验由
+// TestProdRequiresValidRedisAddr 覆盖。
 func TestLoadReportsAllMissing(t *testing.T) {
-	// 清空必填项
 	for _, k := range []string{"DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME", "REDIS_ADDR", "JWT_SECRET"} {
 		t.Setenv(k, "")
 	}
@@ -56,7 +65,7 @@ func TestLoadReportsAllMissing(t *testing.T) {
 		t.Fatal("缺必填项应报错")
 	}
 	msg := err.Error()
-	for _, k := range []string{"DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME", "REDIS_ADDR", "JWT_SECRET"} {
+	for _, k := range []string{"DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME", "JWT_SECRET"} {
 		if !strings.Contains(msg, k) {
 			t.Errorf("错误信息缺少 %s: %s", k, msg)
 		}
@@ -208,5 +217,95 @@ func TestNonProdToleratesLooseRedisAddr(t *testing.T) {
 	setEnv(t, env)
 	if _, err := Load(); err != nil {
 		t.Fatalf("local 不应校验 REDIS_ADDR 格式: %v", err)
+	}
+}
+
+// TestDSNEnablesMultiStatements 迁移 DSN 必须带 multiStatements=true。
+//
+// 业务连接池（db.buildDSN）必须保持 false（缩小注入面），
+// 而 migrate 的多语句迁移文件需要 true。两个 DSN 来源不能混用。
+func TestDSNEnablesMultiStatements(t *testing.T) {
+	cfg := DBConfig{Host: "db", Port: 3306, User: "u", Password: "p", Name: "n"}
+	if !strings.Contains(cfg.DSN(), "multiStatements=true") {
+		t.Errorf("迁移 DSN 必须带 multiStatements=true（否则多语句迁移失败）：%s", cfg.DSN())
+	}
+}
+
+// TestRoleRequiredMatrix 锁定「必填项按角色区分」。
+//
+// 这是 OPS-REDIS-1 / OPS-ENV-DOCS 的修法：worker/scheduler/vnc-relay 过去
+// 继承 api 的全部必填项，被迫复制 DB/JWT 密钥；现在按角色只要求它真正会用的。
+func TestRoleRequiredMatrix(t *testing.T) {
+	full := minimalEnv()
+
+	cases := []struct {
+		role    Role
+		env     map[string]string
+		wantErr bool
+		desc    string
+	}{
+		{
+			role: RoleWorker,
+			env:  map[string]string{"REDIS_ADDR": "127.0.0.1:6379"},
+			desc: "worker 只需 REDIS_ADDR，不该要求 DB_*/JWT_SECRET",
+		},
+		{
+			role:    RoleWorker,
+			env:     map[string]string{},
+			wantErr: true,
+			desc:    "worker 缺 REDIS_ADDR 必须失败（Asynq 硬依赖）",
+		},
+		{
+			role: RoleScheduler,
+			env:  map[string]string{},
+			desc: "scheduler 当前既不用 DB 也不验令牌，空 env 应可启动",
+		},
+		{
+			role: RoleVNCRelay,
+			env:  map[string]string{},
+			desc: "vnc-relay 空 env 应可启动",
+		},
+		{
+			role: RoleAPI,
+			env:  full,
+			desc: "api 完整必填集应通过",
+		},
+		{
+			role:    RoleAPI,
+			env:     map[string]string{},
+			wantErr: true,
+			desc:    "api 缺必填项必须失败",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.role)+"/"+tc.desc, func(t *testing.T) {
+			// 先把全部相关键清空，避免宿主机环境串味
+			for _, k := range []string{"DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME", "REDIS_ADDR", "JWT_SECRET"} {
+				t.Setenv(k, "")
+			}
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			_, err := LoadFor(tc.role)
+			if tc.wantErr && err == nil {
+				t.Fatalf("期望失败，实际通过（%s）", tc.desc)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("期望通过，实际失败: %v（%s）", err, tc.desc)
+			}
+		})
+	}
+}
+
+// TestTrustedProxiesMustBeCIDR 非法 CIDR 必须在启动期报错。
+//
+// 写错一个字符若被静默忽略，RealIP 会退化成「不信任任何代理」，
+// 审计 IP 悄悄变回 127.0.0.1 且没有任何提示。
+func TestTrustedProxiesMustBeCIDR(t *testing.T) {
+	env := minimalEnv()
+	env["TRUSTED_PROXIES"] = "127.0.0.1/32,not-a-cidr"
+	setEnv(t, env)
+	if _, err := Load(); err == nil {
+		t.Fatal("非法 TRUSTED_PROXIES 应导致启动失败")
 	}
 }

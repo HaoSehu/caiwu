@@ -193,9 +193,8 @@ func (r *FinanceLotRepo) Insert(ctx context.Context, l *finance.FundingLot) (uin
 // 不会出现 A 锁住批次 1 等 2、B 锁住批次 2 等 1 的交叉等待。
 //
 // `remaining_cents > 0` 与旧系统一致（SCHEMA-DESIGN §2.3 的 idx_fifo 正是为
-// 这个条件设计）。注意其副作用：**负数校准批次不会出现在结果里**，因此
-// `SumRemaining` 得到的是「正向可分配总额」，不能直接与账户余额做等值比对；
-// 带校准批次的对账需要另行聚合原始行（见 MIGRATION-MAP 的门禁 3 备注）。
+// 这个条件设计）。注意其副作用：**负数校准批次不会出现在结果里**，
+// 因此求和类校验**不能**用它（见 listAllLotsSQL 与 SumRemaining 的注释）。
 const listLotsForFIFOSQL = `
 SELECT id, lot_no, account_id, user_id, entry_id,
        source_type, source_id, origin_type, origin_id,
@@ -204,6 +203,23 @@ FROM finance_funding_lots
 WHERE account_id = ? AND remaining_cents > 0
 ORDER BY id ASC
 FOR UPDATE`
+
+// listAllLotsSQL 按主键升序读取某账户的**全部**批次（不加锁、不过滤剩余）。
+//
+// 与 FIFO 读的唯一差别：没有 `remaining_cents > 0`、没有 `FOR UPDATE`。
+// 它服务的是**账务恒等式校验**（`Σ 批次剩余 == 账户余额`）：
+// 负数校准批次的 remaining 必须计入求和，否则恒等式对迁移账户永远不成立
+// （审计 FIN-LOT-2）。
+//
+// 不加锁：对账是只读的，加锁会与业务写互相阻塞；且对账允许读到
+// 一致性快照之外的中间态（差异本来就该被发现）。
+const listAllLotsSQL = `
+SELECT id, lot_no, account_id, user_id, entry_id,
+       source_type, source_id, origin_type, origin_id,
+       amount_cents, remaining_cents, data_quality, created_at
+FROM finance_funding_lots
+WHERE account_id = ?
+ORDER BY id ASC`
 
 // financeLotRow 是 SELECT 结果的扫描载体，字段顺序与 SQL 列顺序一一对应。
 type financeLotRow struct {
@@ -244,10 +260,27 @@ func (r *FinanceLotRepo) ListForFIFO(ctx context.Context, accountID uint64) ([]f
 	if accountID == 0 {
 		return nil, errors.New("adapter: accountID 不能为 0")
 	}
+	return r.listLots(ctx, listLotsForFIFOSQL, accountID)
+}
 
-	rows, err := billingConn(ctx, r.db).QueryContext(ctx, listLotsForFIFOSQL, accountID)
+// ListAll 按主键升序返回该账户的全部批次（不加锁、不过滤剩余）。
+//
+// 供 `LotService.SumRemaining` 做账务恒等式校验：负数校准批次必须计入求和。
+func (r *FinanceLotRepo) ListAll(ctx context.Context, accountID uint64) ([]finance.FundingLot, error) {
+	if r == nil || r.db == nil {
+		return nil, errFinanceLotRepoNotReady
+	}
+	if accountID == 0 {
+		return nil, errors.New("adapter: accountID 不能为 0")
+	}
+	return r.listLots(ctx, listAllLotsSQL, accountID)
+}
+
+// listLots 是两种批次读取的公共扫描逻辑（仅 SQL 文本不同）。
+func (r *FinanceLotRepo) listLots(ctx context.Context, query string, accountID uint64) ([]finance.FundingLot, error) {
+	rows, err := billingConn(ctx, r.db).QueryContext(ctx, query, accountID)
 	if err != nil {
-		return nil, fmt.Errorf("adapter: 行锁读取账户 %d 的资金批次失败: %w", accountID, err)
+		return nil, fmt.Errorf("adapter: 读取账户 %d 的资金批次失败: %w", accountID, err)
 	}
 	defer rows.Close()
 

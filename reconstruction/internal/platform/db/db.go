@@ -33,8 +33,9 @@ func Open(ctx context.Context, cfg *config.DBConfig) (*sql.DB, error) {
 
 	pool.SetMaxOpenConns(cfg.MaxOpenConns)
 	pool.SetMaxIdleConns(cfg.MaxIdleConns)
-	// 连接寿命：避免长期连接在 MySQL 侧被 kill 后仍被复用
-	pool.SetConnMaxLifetime(30 * time.Minute)
+	// 连接寿命取配置：运维文档承诺 DB_CONN_MAX_LIFETIME 可调（如 MySQL
+	// wait_timeout 或中间件空闲回收比默认 5min 更短时），写死会让配置静默失效。
+	pool.SetConnMaxLifetime(cfg.ConnMaxLifetime)
 	pool.SetConnMaxIdleTime(5 * time.Minute)
 
 	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)

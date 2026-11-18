@@ -92,8 +92,10 @@ func (s *ReconciliationService) Record(ctx context.Context, d *ReconciliationDif
 	if d.ObjectType == "" {
 		return 0, errs.New(errs.CodeFINAmountInvalid, "object_type 不能为空")
 	}
-	if len(d.ObjectType) > 32 {
-		return 0, errs.New(errs.CodeFINAmountInvalid, "object_type 超过 32 字符")
+	// 列宽 64（迁移 000032 从 32 放宽）：对账按「对象类型 + 差异种类」编键
+	// （如 `finance_account:ledger_vs_account`），32 装不下。
+	if len(d.ObjectType) > 64 {
+		return 0, errs.New(errs.CodeFINAmountInvalid, "object_type 超过 64 字符")
 	}
 	if d.ObjectID == 0 {
 		return 0, errs.New(errs.CodeFINAmountInvalid, "object_id 不能为 0")

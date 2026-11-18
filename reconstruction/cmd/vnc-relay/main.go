@@ -28,7 +28,7 @@ var (
 )
 
 func main() {
-	cfg, err := config.Load()
+	cfg, err := config.LoadFor(config.RoleVNCRelay)
 	if err != nil {
 		slog.Error("config invalid", slog.String("error", err.Error()))
 		os.Exit(1)

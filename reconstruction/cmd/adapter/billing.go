@@ -75,6 +75,7 @@ const billingOrderColumns = `
   id, order_no, user_id, product_id, type, status, currency,
   amount_cents, discount_cents, member_discount_cents,
   paid_cents, refund_cents, billing_cycle, quantity,
+  product_snapshot,
   service_id, paid_at, refunded_at, cancelled_at, created_at`
 
 // billingOrderRow 是订单行的原始形状（NULL 语义保留在 sql.Null* 里）。
@@ -93,6 +94,7 @@ type billingOrderRow struct {
 	RefundCents         int64
 	BillingCycle        sql.NullString
 	Quantity            uint32
+	ProductSnapshot     []byte
 	ServiceID           sql.NullInt64
 	PaidAt              sql.NullTime
 	RefundedAt          sql.NullTime
@@ -106,6 +108,7 @@ func (r *billingOrderRow) scan(s billingScanner) error {
 		&r.ID, &r.OrderNo, &r.UserID, &r.ProductID, &r.Type, &r.Status, &r.Currency,
 		&r.AmountCents, &r.DiscountCents, &r.MemberDiscountCents,
 		&r.PaidCents, &r.RefundCents, &r.BillingCycle, &r.Quantity,
+		&r.ProductSnapshot,
 		&r.ServiceID, &r.PaidAt, &r.RefundedAt, &r.CancelledAt, &r.CreatedAt,
 	)
 }
@@ -184,10 +187,17 @@ func (r *BillingOrderRepo) Insert(ctx context.Context, o *billing.Order) (uint64
 	if o == nil {
 		return 0, errors.New("adapter: 订单不能为 nil")
 	}
+	// product_snapshot 列是 NOT NULL JSON：空切片会以「不是合法 JSON」被拒。
+	// 域层已校验非空，这里是适配器出口的最后一道兜底。
+	snapshot := o.ProductSnapshot
+	if len(snapshot) == 0 {
+		return 0, errors.New("adapter: 订单缺少 product_snapshot（下单必须冻结商品快照）")
+	}
 	res, err := billingConn(ctx, r.db).ExecContext(ctx, insertBillingOrderSQL,
 		o.OrderNo,
 		o.UserID,
 		nullU64Arg(o.ProductID),
+		snapshot,
 		o.Type,
 		string(o.Status),
 		o.Currency,
@@ -248,6 +258,7 @@ func toBillingOrder(row *billingOrderRow) (*billing.Order, error) {
 		RefundCents:         row.RefundCents,
 		BillingCycle:        billingCycleString(row.BillingCycle),
 		Quantity:            row.Quantity,
+		ProductSnapshot:     row.ProductSnapshot,
 		ServiceID:           serviceID,
 		PaidAt:              nullTimePtr(row.PaidAt),
 		RefundedAt:          nullTimePtr(row.RefundedAt),
@@ -418,8 +429,53 @@ func (r *BillingInvoiceRepo) MarkPaid(ctx context.Context, invoiceID uint64, pai
 	if affected == 0 {
 		return fmt.Errorf("adapter: 账单 %d 不在 unpaid 状态（已被并发推进），拒绝落账", invoiceID)
 	}
+	// **同步推进订单状态**（BIL-ORDER-2）：账单是资金真源，订单是购买契约。
+	// 只推进账单会让订单永久停在 pending、paid_cents 恒为 0，
+	// 管理端订单列表与账单状态长期不一致，按订单聚合的对账全部失真。
+	//
+	// 放在同一事务里（调用方经 billingConn 传入事务）：
+	// 账单已付与订单已付必须同生共死，否则又造出一个「账单 paid、订单 pending」
+	// 的中间态。CAS 条件 `status='pending'` 保证不会把已退款订单改回已付。
+	if err := markOrderPaidByInvoice(ctx, billingConn(ctx, r.db), invoiceID, paidAt); err != nil {
+		return err
+	}
 	return nil
 }
+
+// markOrderPaidByInvoice 把账单所属订单推进到 paid 并同步已付快照。
+//
+// 账单 `order_id` 可空（手工账单/补差账单可能不挂订单），此时 UPDATE 的 JOIN
+// 匹配不到行，自然无副作用。重复调用保持幂等：条件 `status='pending'` 只对
+// 未付订单生效，已被并发推进的行受影响 0 行不算错误（另一路径已推进到位）。
+func markOrderPaidByInvoice(ctx context.Context, conn billingQuerier, invoiceID uint64, paidAt time.Time) error {
+	res, err := conn.ExecContext(ctx, markOrderPaidByInvoiceSQL, paidAt, invoiceID)
+	if err != nil {
+		return fmt.Errorf("adapter: 账单 %d 推进所属订单失败: %w", invoiceID, err)
+	}
+	if _, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("adapter: 读取账单 %d 的订单推进行数失败: %w", invoiceID, err)
+	}
+	return nil
+}
+
+// markOrderPaidByInvoiceSQL 用账单反查订单并推进状态。
+//
+// `paid_cents` 从**该订单全部已付账单**重新聚合，而不是加本次金额：
+// 一个订单可能有多张账单（首付 + 补差），订单上的同名列只是展示快照，
+// 聚合口径必须与资金真源（账单）一致，否则按订单聚合的对账会漂移。
+//
+// 条件 `i.status='paid'`：只有刚刚被置为已付的账单才能触发订单推进。
+// 条件 `o.status='pending'`：已 cancelled/refunded 的订单不能被一笔迟到支付改回 paid。
+const markOrderPaidByInvoiceSQL = `
+UPDATE billing_orders o
+JOIN billing_invoices i ON i.order_id = o.id
+SET o.status = 'paid',
+    o.paid_cents = (
+      SELECT COALESCE(SUM(p.paid_cents), 0) FROM billing_invoices p WHERE p.order_id = o.id
+    ),
+    o.paid_at = ?,
+    o.updated_at = UTC_TIMESTAMP(3)
+WHERE i.id = ? AND i.status = 'paid' AND o.status = 'pending'`
 
 // GetForUpdate 行锁读账单（`billing.InvoiceFreshReader`）。
 //
@@ -922,14 +978,17 @@ WHERE user_id = ?
 ORDER BY id DESC
 LIMIT ? OFFSET ?`
 
-// insertBillingOrderSQL 显式写 product_snapshot='{}'（域模型暂无快照字段，
-// schema 约定「全空时写 '{}'」）；其余可空列由 nullU64Arg / nullTimeArg 传 NULL。
+// insertBillingOrderSQL 写入订单，**product_snapshot 由域模型搬运**。
+//
+// 早期版本硬编码 `'{}'`，而 `billing.Order` 没有快照字段——下单校验「快照非空」
+// 之后快照从未落库，历史订单无法还原当时价格与配置（审计 BIL-ORDER-1）。
+// 现在快照随 Order 传入；域层已校验非空，这里再做一次兜底（空切片会让 JSON 列报错）。
 const insertBillingOrderSQL = `
 INSERT INTO billing_orders (
   order_no, user_id, product_id, product_snapshot, type, status, currency,
   amount_cents, discount_cents, member_discount_cents, paid_cents, refund_cents,
   billing_cycle, quantity, service_id, paid_at, refunded_at, cancelled_at, created_at
-) VALUES (?, ?, ?, '{}', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 const getBillingInvoiceSQL = `
 SELECT ` + billingInvoiceColumns + `

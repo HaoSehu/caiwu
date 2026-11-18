@@ -222,10 +222,7 @@ func (r *FinanceRefundRepo) InsertAllocation(ctx context.Context, a *finance.Ref
 	)
 	if err != nil {
 		if isForeignKeyViolation(err) {
-			// fk_alloc_refund 失败 = 退款单不存在。正常流程里退款单先于分摊落库，
-			// 出现这个错误说明调用顺序被改坏，必须显式报出来而不是当一般 DB 故障。
-			return 0, fmt.Errorf("adapter: 分摊引用的退款单 %d 不存在（必须先写退款单）: %w",
-				a.RefundID, err)
+			return 0, classifyAllocationForeignKey(err, a)
 		}
 		return 0, fmt.Errorf("adapter: 插入退款分摊失败: %w", err)
 	}
@@ -236,8 +233,38 @@ func (r *FinanceRefundRepo) InsertAllocation(ctx context.Context, a *finance.Ref
 	return uint64(id), nil //nolint:gosec // LastInsertId 成功时必然 > 0，不会回绕
 }
 
-// sumAllocatedSQL 汇总某退款已分摊的金额。
+// classifyAllocationForeignKey 把 MySQL 1452 落到具体的外键上。
 //
+// 分摊表有两个外键：
+//   - `fk_alloc_refund`（refund_id）：退款单不存在，说明调用顺序被改坏
+//     （必须先写退款单），是程序缺陷；
+//   - `fk_alloc_consumption`（consumption_id，迁移 000032 新增）：
+//     分摊指向了不存在的消费记录。**这正是 FIN-REF-2 要挡住的**——
+//     旧代码允许写任意 ID，血缘链会断在一个不存在的节点上。
+//
+// 两者混报成「外键约束失败」会让排查方向跑偏：前者查调用顺序，
+// 后者查「调用方从哪拿到的 consumption_id」（通常是查错了账单或传了 0）。
+func classifyAllocationForeignKey(err error, a *finance.RefundAllocation) error {
+	var myErr *mysql.MySQLError
+	msg := ""
+	if errors.As(err, &myErr) {
+		msg = myErr.Message
+	}
+	switch {
+	case strings.Contains(msg, "fk_alloc_consumption"):
+		return fmt.Errorf(
+			"adapter: 分摊引用的消费记录 %d 不存在（退款分摊必须指向真实消费，否则血缘链断裂）: %w",
+			a.ConsumptionID, err)
+	case strings.Contains(msg, "fk_alloc_refund"):
+		return fmt.Errorf("adapter: 分摊引用的退款单 %d 不存在（必须先写退款单）: %w",
+			a.RefundID, err)
+	default:
+		// 新增外键后未经本函数适配时走到这里。保留原始错误，便于按约束名定位。
+		return fmt.Errorf("adapter: 退款分摊外键约束失败: %w", err)
+	}
+}
+
+// sumAllocatedSQL 汇总某退款已分摊的金额。
 // 表为空时 SUM 返回 NULL，用 COALESCE 折成 0：
 // 调用方（RefundService.VerifyAllocationComplete）直接拿它和退款额比较。
 const sumAllocatedSQL = `

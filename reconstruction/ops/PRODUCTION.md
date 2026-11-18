@@ -40,7 +40,7 @@ Internet
 | 加载方式 | systemd `EnvironmentFile=`，不走 Docker/容器编排 |
 | 敏感值 | `JWT_SECRET`（≥32 字节）、`DB_PASSWORD`、`REDIS_PASSWORD`、支付密钥 —— **只进 env 文件** |
 | 启动校验 | `config.Load()` 缺任一项即**失败退出**（不降级启动）；`config.String()` 对密钥脱敏 |
-| 环境分层 | `APP_ENV=local|staging|prod`；**同一二进制**跨环境复用，差异只在 env 文件 |
+| 环境分层 | `APP_ENV` = `local` / `staging` / `prod`；**同一二进制**跨环境复用，差异只在 env 文件 |
 
 **为什么不用配置文件（YAML/TOML）**：
 配置文件容易被误提交进 git（本项目已有前车之鉴：历史上曾把 45MB 生产库 dump 提交进仓库）。
@@ -127,13 +127,23 @@ ctx, cancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeou
 srv.Shutdown(ctx)   // 停止接受新连接，等待在途请求完成
 ```
 
-**配合项**：
+**配合项**（数值以 `internal/platform/config/config.go` 的默认值为准，2026-11-19 核对）：
 
-| 项 | 值 | 说明 |
+| 项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `HTTP_SHUTDOWN_TIMEOUT` | 15s | 必须 **< systemd `TimeoutStopSec`**（30s），否则 systemd 会 SIGKILL 兜底 |
-| Nginx | `proxy_read_timeout 30s` | 重启时若有长请求，Nginx 会先断开再让 Go 关闭 |
-| 滚动重启（多实例） | `systemctl restart` 逐个 | 单实例会有秒级 502，需靠 Nginx `proxy_next_upstream` 或双实例规避 |
+| `HTTP_SHUTDOWN_TIMEOUT` | **20s** | 必须 **< systemd `TimeoutStopSec`**（`caiwu-api.service` 是 30s），否则 systemd 会 SIGKILL 兜底 |
+| `HTTP_READ_TIMEOUT` | 15s | 读请求（含 header）超时 |
+| `HTTP_WRITE_TIMEOUT` | **30s** | 写响应超时 |
+| `HTTP_IDLE_TIMEOUT` | 60s | keep-alive 空闲连接存活 |
+| Nginx `proxy_read_timeout` | 30s | 与 Go 的 `WriteTimeout` **同值** |
+
+> **旧版本此处有两个错值，已更正**：曾写 `HTTP_SHUTDOWN_TIMEOUT` 默认 15s
+> （实际 20s）、Nginx 注释写「Go 的 WriteTimeout 默认 15s」（实际 30s）。
+> 来源：审计 `OPS-DOC-DRIFT`。
+>
+> **超时链的边界**：Nginx `proxy_read_timeout` 与 Go `HTTP_WRITE_TIMEOUT`
+> **同为 30s**，属「同时到点」——长请求可能被**两侧同时**判定超时，Nginx 记
+> 504 而 Go 记写失败。若要把判定权只留给一侧，应把 Nginx 调到 > 30s（例如 35s）。
 
 **单实例重启的 502 窗口**：`systemctl restart` 会先停后起，期间 Nginx 返回 502。
 若要消除，需：
@@ -160,11 +170,16 @@ srv.Shutdown(ctx)   // 停止接受新连接，等待在途请求完成
 ```bash
 # 部署流程（写进 runbook）
 cd /app
-./caiwu-etl migrate status
-./caiwu-etl migrate up --dry-run      # 先看会做什么
-./caiwu-etl migrate up
+./etl migrate status                     # 只读
+./etl migrate up --dry-run               # 先看会做什么
+./etl migrate up                         # 真执行；dirty 版本会拒绝继续
 sudo systemctl restart caiwu-api caiwu-worker caiwu-scheduler
 ```
+
+> 迁移目录默认 `<etl 所在目录>/db/migrations`（即 `/app/bin/db/migrations`），
+> `deploy.sh` 会随二进制一起 rsync 过去；手工执行时用 `--dir` 显式指定。
+> **不要**在服务器上依赖 `go install .../cmd/migrate`：那需要 `-tags mysql`
+> 才有驱动，且服务器上没有 Go 工具链。
 
 **为什么不做"启动自动迁移"**：
 多个实例同时启动会并发迁移；迁移失败时 systemd `Restart=always` 会陷入重启循环。
@@ -184,11 +199,22 @@ sudo systemctl restart caiwu-api caiwu-worker caiwu-scheduler
 | CA 根证书 | 出站 HTTPS（支付宝/微信/上游）握手失败 | 装 `ca-certificates` |
 | 临时目录 | 备份/归档写临时文件失败 | 设 `TMPDIR` 到可写目录 |
 
-**已做**：四个 `cmd/` 入口都加了 `import _ "time/tzdata"`，把时区数据库编进二进制
-（实测 +430KB）。**因此宿主机缺 tzdata 也不影响**——这一整类故障已消除。
+**已做**：四个 `cmd/` 入口里 **api / worker / scheduler / etl** 都加了
+`import _ "time/tzdata"`，把时区数据库编进二进制（实测 +430KB）。
+**因此宿主机缺 tzdata 也不影响**这几个进程——这一整类故障已消除。
+
+> **`vnc-relay` 没有 import `time/tzdata`（2026-11-19 核实，审计 `OPS-DOC-DRIFT`）**。
+> 它目前是空壳（`OPS-WORKER-STUB`），不做时间格式化，所以现在没有实际影响；
+> **但一旦它开始渲染时间戳，宿主机缺 tzdata 就会在运行期以 UTC 显示**。
+> 补齐方式：在 `cmd/vnc-relay/main.go` 加同一个 blank import。本文件上一版写
+> 「四个入口都加了」，与实测不符，已更正。
 
 > 仍保留启动期检查（`hostenv.checkTimezone`）：它顺带验证二进制本身没被裁坏，
 > 且给出明确的失败信息，而不是让 `LoadLocation` 在业务代码里悄悄返回 UTC。
+>
+> **检查只在 `cmd/api` 调用（`main.go` 的 `hostenv.CheckAll()`）**：worker /
+> scheduler / etl / vnc-relay 都不调用。本文件上一版说「`hostenv.CheckAll()` 缺
+> tzdata/CA 即退出」，对其它三个进程不成立。
 
 **服务器必须的软件包**：
 
@@ -237,7 +263,7 @@ bin/linux-amd64/api: ELF 64-bit LSB executable, x86-64, statically linked, strip
 | --- | --- |
 | **同一二进制** | `build-prod` 的产物在 local/staging/prod **完全一致**，差异只在 env 文件 |
 | **生成物入库** | `make generate-check` 在 CI 断言「重新生成无 diff」 |
-| **启动期校验** | `config.Load()` 缺项即退出；`hostenv.CheckAll()` 缺 tzdata/CA 即退出 |
+| **启动期校验** | `config.Load()` 缺项即退出（所有进程）；`hostenv.CheckAll()` 仅在 **api** 进程调用——缺 tzdata 致命、缺 CA/临时目录按告警（`CheckResult.Fatal` 区分） |
 | **CI 全绿才合并** | build / vet / lint / test / govulncheck / generate-check |
 | **部署脚本** | 见 §8；**禁止手工 scp + 手工 restart** |
 | **版本可见** | `/version` 返回 `version`/`commit`/`build_time`（`-ldflags` 注入） |
@@ -251,6 +277,12 @@ bin/linux-amd64/api: ELF 64-bit LSB executable, x86-64, statically linked, strip
 | `DB_HOST` | 127.0.0.1 | staging 库 | 生产库 |
 | `LOG_LEVEL` | `debug` | `info` | `info` |
 | `OTEL_*` | 空（禁用） | Collector 地址 | Collector 地址 |
+| `HTTP_ADDR` | `127.0.0.1:8080` | `127.0.0.1:8080` | `127.0.0.1:8080` |
+| `TRUSTED_PROXIES` | 空 | `127.0.0.1/32,::1/128` | `127.0.0.1/32,::1/128` |
+
+> **OTel 当前只有配置字段，尚未接入 exporter**（`go.mod` 无 otel 依赖，
+> `internal/platform/obs` 只有 Prometheus）。上面的 Collector 地址属于计划，
+> 在真接入前填与不填都不影响行为——但不要在部署分析里把它当作「已启用」。
 
 ---
 
@@ -322,4 +354,5 @@ sudo systemctl start caiwu-api caiwu-worker caiwu-scheduler caiwu-vnc-relay
 | 7 | Nginx 配置语法 | `nginx -t` |
 | 8 | `/metrics` 仅内网 | `curl -m2 http://<public-ip>/metrics` → 403 |
 | 9 | 日志进 journald | `journalctl -u caiwu-api -n 20` |
-| 10 | 备份可恢复 | 见 `ROLLBACK.md`（**需演练，本机无 docker 时无法验证**） |
+| 10 | 备份可恢复 | `systemctl start caiwu-backup-drill.service` 后看 exit 码（见 `ROLLBACK.md`） |
+| 11 | 备份演练定时器已启用 | `systemctl list-timers caiwu-backup-drill.timer` |

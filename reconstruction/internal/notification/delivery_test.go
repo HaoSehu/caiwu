@@ -480,10 +480,24 @@ func TestCompleteRejections(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := newFakeRepo()
-			_ = storedProcessing(repo)
+			// **必须有可读的 processing 任务**：旧写法 `_ = storedProcessing(repo)`
+			// 把返回值丢掉，于是「ID 为 0 / 租约为空」两个用例在参数校验处就返回，
+			// 与「任务是否被改动」完全无关——断言空转（审计 TEST-FAKE-1）。
+			//
+			// 预置之后，凡是**通过**参数校验的用例都会真的读到这一行；
+			// 拒绝必须发生在写库之前，下面的 `attempts`/`deliveries` 断言才有意义。
+			d := storedProcessing(repo)
 			s := newDeliveryService(t, repo)
 			_, err := s.Complete(context.Background(), tc.id, tc.lease, tc.outcome)
 			assertCode(t, err, tc.code)
+			// 核心安全性质：任何被拒绝的完成都不得推进任务状态或留下尝试日志，
+			// 否则会出现「失败但已投递」「成功但无审计」这类不可解释的洞。
+			if repo.deliveries[d.ID].Status != DeliveryProcessing {
+				t.Fatalf("被拒绝的完成不得改动任务状态，实际 %s", repo.deliveries[d.ID].Status)
+			}
+			if len(repo.attempts) != 0 {
+				t.Fatalf("被拒绝的完成不得写尝试日志，实际 %d 条", len(repo.attempts))
+			}
 		})
 	}
 }

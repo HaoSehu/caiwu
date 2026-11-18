@@ -72,6 +72,15 @@ type FundingLotRepository interface {
 	//
 	// 必须在事务内调用：出账要锁住这些批次直到消费映射写完。
 	ListForFIFO(ctx context.Context, accountID uint64) ([]FundingLot, error)
+	// ListAll 按主键升序返回该账户的**全部**批次（不加锁、不过滤剩余）。
+	//
+	// **专供账务恒等式校验**：`ListForFIFO` 的 SQL 带 `remaining_cents > 0`，
+	// 会把负数校准批次（迁移期差额）排除在外，用它求和得到的永远不是
+	// 「Σ 批次剩余」，带校准批次的账户必然假失败或假通过（审计 FIN-LOT-2）。
+	// 因此求和必须走本方法，由调用方自己按 remaining 累加。
+	//
+	// 不加锁：对账/门禁是只读，加了反而与业务写互相阻塞。
+	ListAll(ctx context.Context, accountID uint64) ([]FundingLot, error)
 	// UpdateRemaining 以**乐观锁**更新批次剩余。
 	//
 	// 必须实现为 `UPDATE ... SET remaining_cents = ? WHERE id = ? AND remaining_cents = ?`
@@ -223,8 +232,15 @@ func (s *LotService) Allocate(ctx context.Context, accountID uint64, needCents i
 // SumRemaining 返回某账户的批次剩余合计。
 //
 // **用于账务恒等式校验**：`Σ 批次剩余 == 账户余额`（C-FIN-010，门禁第 3 条）。
+//
+// **必须走 `ListAll` 而不是 `ListForFIFO`**：后者带 `remaining_cents > 0`，
+// 会把负数校准批次排除在外，求和结果不是 Σ 剩余。旧实现用 FIFO 列表求和，
+// 带校准批次的账户永远「不相等」——门禁要么系统性误报，要么被关掉（FIN-LOT-2）。
+//
+// 注意这里**不是**「可分配总额」：0 剩余批次对可分配额没有贡献，但对
+// Σ 剩余有（贡献 0），所以用同一份求和口径既正确又不影响分配逻辑。
 func (s *LotService) SumRemaining(ctx context.Context, accountID uint64) (int64, error) {
-	lots, err := s.lots.ListForFIFO(ctx, accountID)
+	lots, err := s.lots.ListAll(ctx, accountID)
 	if err != nil {
 		return 0, err
 	}

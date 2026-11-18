@@ -14,6 +14,25 @@
 
 `etl` **不在**此列：它是一次性程序（迁移/归档/对账），按需执行，不需要守护。
 
+## 一次性定时任务
+
+| 任务 | unit 文件 | 频率 | 为什么要有 |
+| --- | --- | --- | --- |
+| 备份校验与恢复演练 | `caiwu-backup-drill.service` + `.timer` | 每月 1 日 03:30 | 「备份存在」不等于「备份能恢复」；没有定时演练就没有任何证据 |
+
+```bash
+# 安装定时器（与常驻服务一起）
+sudo cp ops/systemd/caiwu-backup-drill.{service,timer} /etc/systemd/system/
+sudo install -m 0600 -o caiwu -g caiwu /dev/null /etc/caiwu/backup.env   # 只读备份账号
+sudo systemctl daemon-reload
+sudo systemctl enable --now caiwu-backup-drill.timer
+systemctl list-timers caiwu-backup-drill.timer    # 确认下次触发时间
+```
+
+> 演练脚本需要 `mysql` / `mysqldump` 客户端与一个可创建临时库的账号；
+> 建议专用 `backup` 账号（`SELECT` + `CREATE`/`DROP` 限于 `caiwu_drill_%`），
+> 不要直接用业务写口账号。
+
 ## 安装（人工执行）
 
 ```bash

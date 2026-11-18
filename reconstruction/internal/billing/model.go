@@ -124,10 +124,16 @@ type Order struct {
 	BillingCycle string
 	Quantity     uint32
 	ServiceID    *uint64
-	PaidAt       *time.Time
-	RefundedAt   *time.Time
-	CancelledAt  *time.Time
-	CreatedAt    time.Time
+	// ProductSnapshot 是**下单时冻结的商品快照**（JSON）。
+	//
+	// C-BIL-001：商品改价后历史订单必须能还原当时的价格与配置。
+	// 早期适配器固定写 `'{}'`、域模型也没有这个字段，于是校验「快照非空」
+	// 之后快照从未落库（审计 BIL-ORDER-1）。现在快照随 Order 一路传到仓储。
+	ProductSnapshot []byte
+	PaidAt          *time.Time
+	RefundedAt      *time.Time
+	CancelledAt     *time.Time
+	CreatedAt       time.Time
 }
 
 // Invoice 是账单的对外视图——**资金域的唯一真源**。

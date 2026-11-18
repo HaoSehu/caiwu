@@ -20,11 +20,33 @@
 --   - 列可空
 --   - 唯一索引只对非空值生效（MySQL 唯一索引允许多个 NULL）
 -- 新代码路径强制非空（`RefundService.Create` 校验），存量行不受影响。
-ALTER TABLE finance_refunds
-  ADD COLUMN idempotency_key VARCHAR(128) NULL
-    COMMENT '客户端 Idempotency-Key；存量迁移行为 NULL'
-    AFTER refund_no,
-  ADD UNIQUE KEY uk_user_idem (user_id, idempotency_key);
+-- **必须幂等**：整条迁移要能在同库上重复执行（UP→DOWN→UP 往返）。
+-- MySQL 8 不支持 ADD COLUMN IF NOT EXISTS，因此先查 information_schema。
+SET @has_idem_col := (
+  SELECT COUNT(*) FROM information_schema.columns
+  WHERE table_schema = DATABASE()
+    AND table_name = 'finance_refunds'
+    AND column_name = 'idempotency_key'
+);
+SET @ddl_idem_col := IF(@has_idem_col = 0,
+  'ALTER TABLE finance_refunds ADD COLUMN idempotency_key VARCHAR(128) NULL COMMENT ''客户端 Idempotency-Key；存量迁移行为 NULL'' AFTER refund_no',
+  'SELECT ''idempotency_key already exists, skipping'' AS note');
+PREPARE stmt_idem_col FROM @ddl_idem_col;
+EXECUTE stmt_idem_col;
+DEALLOCATE PREPARE stmt_idem_col;
+
+SET @has_uk_user_idem := (
+  SELECT COUNT(*) FROM information_schema.statistics
+  WHERE table_schema = DATABASE()
+    AND table_name = 'finance_refunds'
+    AND index_name = 'uk_user_idem'
+);
+SET @ddl_uk_user_idem := IF(@has_uk_user_idem = 0,
+  'ALTER TABLE finance_refunds ADD UNIQUE KEY uk_user_idem (user_id, idempotency_key)',
+  'SELECT ''uk_user_idem already exists, skipping'' AS note');
+PREPARE stmt_uk_user_idem FROM @ddl_uk_user_idem;
+EXECUTE stmt_uk_user_idem;
+DEALLOCATE PREPARE stmt_uk_user_idem;
 
 -- ── 2. 批次来源唯一 ─────────────────────────────────────────────
 --
@@ -36,5 +58,20 @@ ALTER TABLE finance_refunds
 --   SELECT entry_id, COUNT(*) FROM finance_funding_lots
 --   GROUP BY entry_id HAVING COUNT(*) > 1;
 -- 若为空才执行本迁移。
-ALTER TABLE finance_funding_lots
-  ADD UNIQUE KEY uk_entry (entry_id);
+-- **必须幂等**：down 保留 uk_entry（它被 fk_lot_entry 依赖，删不掉，见 down.sql），
+-- 因此「UP → DOWN → UP」的第二次 up 会撞上已存在的同名索引报 1061。
+-- MySQL 8 不支持 `ADD UNIQUE KEY IF NOT EXISTS`，只能先查
+-- information_schema.statistics 再动态执行；这样两个方向都可重复执行，
+-- 且 down 后 schema 仍与 000001 一致（不重建外键，见 down.sql 的说明）。
+SET @has_uk_entry := (
+  SELECT COUNT(*) FROM information_schema.statistics
+  WHERE table_schema = DATABASE()
+    AND table_name = 'finance_funding_lots'
+    AND index_name = 'uk_entry'
+);
+SET @ddl_uk_entry := IF(@has_uk_entry = 0,
+  'ALTER TABLE finance_funding_lots ADD UNIQUE KEY uk_entry (entry_id)',
+  'SELECT ''uk_entry already exists, skipping'' AS note');
+PREPARE stmt_uk_entry FROM @ddl_uk_entry;
+EXECUTE stmt_uk_entry;
+DEALLOCATE PREPARE stmt_uk_entry;

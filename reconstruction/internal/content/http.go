@@ -52,7 +52,9 @@ package content
 // 出现两种拼写会让前端按环境产生不同分支。
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
@@ -255,7 +257,7 @@ func (h *Handler) handleSiteListArticles(w http.ResponseWriter, r *http.Request)
 		h.writeProblem(w, r, err)
 		return
 	}
-	categoryID, err := parseOptionalUint(r.URL.Query().Get(fieldCategoryID), fieldCategoryID)
+	categoryID, err := parseOptionalCategoryID(r.URL.Query().Get(fieldCategoryID))
 	if err != nil {
 		h.writeProblem(w, r, err)
 		return
@@ -415,8 +417,23 @@ func (h *Handler) handleAdminCreateArticle(w http.ResponseWriter, r *http.Reques
 
 // handleAdminUpdateArticle 处理 PATCH /admin/content/articles/{id}。
 //
-// 请求体与创建同构（全量替换可编辑字段）；校验、slug 唯一性、分类归属
-// 都在实现侧完成。本层只负责身份、路径与 DTO 映射。
+// **语义是部分更新（API-DESIGN.md §4 D-3：`PATCH` 为主，仅改提供的字段）**。
+//
+// 实现方式：先读出当前文章，把请求体里**出现过的**字段合并进去，再整体交给
+// `ArticleUpdater.Update`（它按全量替换写库）。这样：
+//   - 只发 `{"title": "..."}` 不会再把置顶/摘要/定时发布静默清空
+//     （审计条目 BE-CONTENT-PATCH 的直接成因）；
+//   - 写库路径仍是一条全量 SET，不需要改适配器与 SQL。
+//
+// 为什么用 RawMessage 而不是指针承载字段：指针无法区分「未提供」与
+// 「显式 null」。对可空字段（summary / cover_image / publish_at / category_id）
+// 这两者语义完全不同——前者是「不动」，后者是「清空」。RawMessage 在
+// 字段缺席时为 nil、显式 null 时为字面量 `null`，恰好能分开。
+//
+// 已知限制：读当前值走的是 `GetForAdmin`（**不加行锁**），两个管理员同时
+// PATCH 同一篇文章时后写者会覆盖先写者修改的字段（lost update）。适配器
+// 的 CAS 只保护 status，不保护内容字段。要彻底消除需在适配器里做逐列
+// 增量 SQL；本批不扩到那里，已在 docs/DECISIONS.md ADR-013 记录。
 func (h *Handler) handleAdminUpdateArticle(w http.ResponseWriter, r *http.Request) {
 	actorID, err := h.adminActor(r.Context())
 	if err != nil {
@@ -429,12 +446,22 @@ func (h *Handler) handleAdminUpdateArticle(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	var req articleWriteRequest
+	var req articlePatchRequest
 	if derr := httpx.DecodeJSON(w, r, &req, 0); derr != nil {
 		h.writeProblem(w, r, derr)
 		return
 	}
-	in, err := req.toInput(actorID)
+	if req.empty() {
+		h.writeProblem(w, r, invalidField("body", "至少提供一个要修改的字段"))
+		return
+	}
+
+	current, err := h.articles.GetForAdmin(r.Context(), id)
+	if err != nil {
+		h.writeProblem(w, r, err)
+		return
+	}
+	in, err := req.mergeInto(current, actorID)
 	if err != nil {
 		h.writeProblem(w, r, err)
 		return
@@ -554,7 +581,7 @@ func (req *articleWriteRequest) toInput(actorID uint64) (*ArticleInput, error) {
 	if !kind.Valid() {
 		return nil, invalidField(fieldKind, "只允许 notice / help")
 	}
-	categoryID, err := parseOptionalUint(derefString(req.CategoryID), fieldCategoryID)
+	categoryID, err := parseOptionalCategoryID(derefString(req.CategoryID))
 	if err != nil {
 		return nil, err
 	}
@@ -587,6 +614,238 @@ func (req *articleWriteRequest) toInput(actorID uint64) (*ArticleInput, error) {
 	}, nil
 }
 
+// articlePatchRequest 是 PATCH 的请求体。
+//
+// 每个字段都是 `json.RawMessage`，只为区分三种状态：
+//   - **字段缺席** → nil（不修改）
+//   - **显式 null** → 字面量 `null`（清空；仅可空字段允许）
+//   - **提供值** → 原始 JSON（按字段类型解析）
+//
+// 用指针做不到这一点（指针 nil 同时代表「缺席」与「null」），而 PATCH
+// 的语义要求这两者不同——这正是 BE-CONTENT-PATCH 的根因。
+//
+// `status` 同样不在字段里：状态只能经 publish 端点的状态机推进，
+// 直接 PATCH 会被 DecodeJSON 当未知字段拒绝。
+type articlePatchRequest struct {
+	Kind            json.RawMessage `json:"kind"`
+	CategoryID      json.RawMessage `json:"category_id"`
+	Title           json.RawMessage `json:"title"`
+	Slug            json.RawMessage `json:"slug"`
+	Summary         json.RawMessage `json:"summary"`
+	Content         json.RawMessage `json:"content"`
+	Keywords        json.RawMessage `json:"keywords"`
+	CoverImage      json.RawMessage `json:"cover_image"`
+	IsPinned        json.RawMessage `json:"is_pinned"`
+	IsRecommended   json.RawMessage `json:"is_recommended"`
+	SortOrder       json.RawMessage `json:"sort_order"`
+	RequireRereadAt json.RawMessage `json:"require_reread_at"`
+	PublishAt       json.RawMessage `json:"publish_at"`
+	Operator        json.RawMessage `json:"operator"`
+	Remark          json.RawMessage `json:"remark"`
+}
+
+// empty 报告请求体是否一个字段都没有（全空 PATCH 无意义，按 422 拒绝
+// 而不是假装成功——后者会让客户端以为保存生效）。
+func (req *articlePatchRequest) empty() bool {
+	return req.Kind == nil && req.CategoryID == nil && req.Title == nil &&
+		req.Slug == nil && req.Summary == nil && req.Content == nil &&
+		req.Keywords == nil && req.CoverImage == nil && req.IsPinned == nil &&
+		req.IsRecommended == nil && req.SortOrder == nil && req.RequireRereadAt == nil &&
+		req.PublishAt == nil && req.Operator == nil && req.Remark == nil
+}
+
+// mergeInto 以当前文章为底，应用请求体里出现过的字段，产出**全量**输入。
+//
+// 合并而不是「只传增量」：`ArticleUpdater` 与适配器按全量 SET 写库，
+// 把合并放在 HTTP 层可以不动 SQL、不动适配器，同时让 PATCH 语义正确。
+//
+// 校验（必填、长度、slug 形状、分类归属）仍由 `ArticleInput.Validate`
+// 与实现侧负责；本函数只做类型解析与「未提供则沿用现值」。
+func (req *articlePatchRequest) mergeInto(current *Article, actorID uint64) (*ArticleInput, error) {
+	if current == nil {
+		return nil, errs.New(errs.CodePLTInternal, "content: 待修改文章为空（实现缺陷）")
+	}
+
+	in := &ArticleInput{
+		Type:            current.Type,
+		CategoryID:      current.CategoryID,
+		Title:           current.Title,
+		Slug:            current.Slug,
+		Summary:         current.Summary,
+		Content:         current.Content,
+		Keywords:        current.Keywords,
+		CoverImage:      current.CoverImage,
+		SortOrder:       current.SortOrder,
+		IsPinned:        current.IsPinned,
+		IsRecommended:   current.IsRecommended,
+		RequireRereadAt: current.RequireRereadAt,
+		PublishAt:       current.PublishAt,
+		Operator:        current.Operator,
+		Remark:          current.Remark,
+		ActorID:         actorID,
+	}
+
+	if req.Kind != nil {
+		v, err := decodePatchString(req.Kind, fieldKind, false)
+		if err != nil {
+			return nil, err
+		}
+		in.Type = Type(strings.TrimSpace(*v))
+	}
+	if req.Title != nil {
+		v, err := decodePatchString(req.Title, "title", false)
+		if err != nil {
+			return nil, err
+		}
+		in.Title = *v
+	}
+	if req.Slug != nil {
+		v, err := decodePatchString(req.Slug, fieldSlug, false)
+		if err != nil {
+			return nil, err
+		}
+		in.Slug = *v
+	}
+	if req.Content != nil {
+		// 正文刻意不 TrimSpace（排版的一部分，见 ArticleInput.Normalized）。
+		v, err := decodePatchString(req.Content, "content", false)
+		if err != nil {
+			return nil, err
+		}
+		in.Content = *v
+	}
+
+	// 可空字符串：null 表示清空。
+	if req.Summary != nil {
+		v, err := decodePatchString(req.Summary, "summary", true)
+		if err != nil {
+			return nil, err
+		}
+		in.Summary = v
+	}
+	if req.Keywords != nil {
+		v, err := decodePatchString(req.Keywords, "keywords", true)
+		if err != nil {
+			return nil, err
+		}
+		in.Keywords = v
+	}
+	if req.CoverImage != nil {
+		v, err := decodePatchString(req.CoverImage, "cover_image", true)
+		if err != nil {
+			return nil, err
+		}
+		in.CoverImage = v
+	}
+	if req.Operator != nil {
+		v, err := decodePatchString(req.Operator, "operator", true)
+		if err != nil {
+			return nil, err
+		}
+		in.Operator = v
+	}
+	if req.Remark != nil {
+		v, err := decodePatchString(req.Remark, "remark", true)
+		if err != nil {
+			return nil, err
+		}
+		in.Remark = v
+	}
+
+	if req.CategoryID != nil {
+		v, err := decodePatchString(req.CategoryID, fieldCategoryID, true)
+		if err != nil {
+			return nil, err
+		}
+		categoryID, err := parseOptionalCategoryID(derefString(v))
+		if err != nil {
+			return nil, err
+		}
+		in.CategoryID = categoryID
+	}
+	if req.RequireRereadAt != nil {
+		v, err := decodePatchString(req.RequireRereadAt, "require_reread_at", true)
+		if err != nil {
+			return nil, err
+		}
+		t, err := parseOptionalRFC3339(v, "require_reread_at")
+		if err != nil {
+			return nil, err
+		}
+		in.RequireRereadAt = t
+	}
+	if req.PublishAt != nil {
+		v, err := decodePatchString(req.PublishAt, "publish_at", true)
+		if err != nil {
+			return nil, err
+		}
+		t, err := parseOptionalRFC3339(v, "publish_at")
+		if err != nil {
+			return nil, err
+		}
+		in.PublishAt = t
+	}
+	if req.IsPinned != nil {
+		v, err := decodePatchBool(req.IsPinned, "is_pinned")
+		if err != nil {
+			return nil, err
+		}
+		in.IsPinned = *v
+	}
+	if req.IsRecommended != nil {
+		v, err := decodePatchBool(req.IsRecommended, "is_recommended")
+		if err != nil {
+			return nil, err
+		}
+		in.IsRecommended = *v
+	}
+	if req.SortOrder != nil {
+		var v int32
+		if err := json.Unmarshal(req.SortOrder, &v); err != nil {
+			return nil, invalidField("sort_order", "必须是 32 位整数")
+		}
+		in.SortOrder = v
+	}
+
+	return in, nil
+}
+
+// decodePatchString 解析 PATCH 里的字符串字段。
+//
+// nullable 为 false 时拒绝 null（如 title/content/slug/kind 不可清空）；
+// 为 true 时 null → nil（清空语义）。空串在可空字段上视同 null，
+// 与 ArticleInput.Normalized 的口径一致。
+func decodePatchString(raw json.RawMessage, field string, nullable bool) (*string, error) {
+	if isJSONNull(raw) {
+		if !nullable {
+			return nil, invalidField(field, "不能为 null")
+		}
+		return nil, nil
+	}
+	var v string
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, invalidField(field, "必须是字符串")
+	}
+	return &v, nil
+}
+
+// decodePatchBool 解析 PATCH 里的布尔字段（null 不接受）。
+func decodePatchBool(raw json.RawMessage, field string) (*bool, error) {
+	if isJSONNull(raw) {
+		return nil, invalidField(field, "不能为 null")
+	}
+	var v bool
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, invalidField(field, "必须是布尔值")
+	}
+	return &v, nil
+}
+
+// isJSONNull 报告原始 JSON 是否是字面量 null（含前后空白）。
+func isJSONNull(raw json.RawMessage) bool {
+	return string(bytes.TrimSpace(raw)) == "null"
+}
+
 // parseAdminArticleQuery 解析管理端列表的过滤条件。
 func parseAdminArticleQuery(r *http.Request, page httpx.PageRequest) (AdminArticleQuery, error) {
 	query := r.URL.Query()
@@ -609,7 +868,7 @@ func parseAdminArticleQuery(r *http.Request, page httpx.PageRequest) (AdminArtic
 	}
 	q.Status = status
 
-	categoryID, err := parseOptionalUint(query.Get(fieldCategoryID), fieldCategoryID)
+	categoryID, err := parseOptionalCategoryID(query.Get(fieldCategoryID))
 	if err != nil {
 		return AdminArticleQuery{}, err
 	}
@@ -672,15 +931,18 @@ func parseOptionalBool(raw, field string) (bool, error) {
 	}
 }
 
-// parseOptionalUint 解析可选的正整数 ID（空串表示不过滤）。
-func parseOptionalUint(raw, field string) (*uint64, error) {
+// parseOptionalCategoryID 解析可选的分类 ID（空串表示不过滤/清空）。
+//
+// 不抽成带 field 参数的通用函数：本域只有分类这一个可空 ID，
+// 参数永远取同一个常量，留着只会让读者以为它服务多个字段。
+func parseOptionalCategoryID(raw string) (*uint64, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil, nil
 	}
 	v, err := strconv.ParseUint(raw, 10, 64)
 	if err != nil || v == 0 {
-		return nil, invalidField(field, "必须是正整数")
+		return nil, invalidField(fieldCategoryID, "必须是正整数")
 	}
 	return &v, nil
 }

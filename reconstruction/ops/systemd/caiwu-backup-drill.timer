@@ -1,0 +1,20 @@
+# 每月 1 日 03:30（本地时区）执行备份演练。
+#
+# 为什么是每月而不是每日：演练要 dump 全库并恢复到临时库，开销是普通备份的
+# 数倍；每日 dump 由现有备份流程负责，这里只回答「备份到底能不能恢复」。
+# 选 03:30 是写入低峰：并发写会让行数/校验和漂移，造成误报。
+#
+# 错过的窗口不补跑（Persistent=false 的默认值）：演练结果只在「当天数据」上
+# 有意义，隔天补跑的结论会误导。
+
+[Unit]
+Description=caiwu backup drill monthly timer
+
+[Timer]
+OnCalendar=*-*-01 03:30:00
+# 固定到 Asia/Shanghai，避免容器/精简系统的 Local 是 UTC 时差 8 小时
+Persistent=false
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

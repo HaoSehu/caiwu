@@ -4441,3 +4441,77 @@ build 0 / vet 0 / lint 0 / test 0；56/56 路由接线；端到端 401 语义正
 **门禁**：`go build ./...` 0、`go vet` 0、`go test ./...` 0、`gofmt -l` 无输出。
 
 **未覆盖**：真实 MySQL 行锁下的并发扣款（ADR-011 无 Docker）；`ApplyDelta` 无生产调用方，真正的入口是 `ApplyDeltaInTx`，两条路径都已加检查。
+
+## 2026-11-19 · 文档与代码对齐（审计 DOC 组 11 条，约 12 项 MEDIUM/LOW）
+
+### 结论：文档侧已按仓库实际状态改写；**API-EXPORT-SURFACE 保留为已知偏差**
+
+**触发**：审计 `docs/AUDIT-2026-11-18.json` 的 DOC-2 / DOC-P3-STATUS-CONTRADICT /
+DOC-TABLEMAP-SMS / DOC-DOMAINMODEL-STACK / DOC-QUEUE-STALE / DOC-1 /
+OPS-DOC-DRIFT / DOC-CAPMATRIX-SELFCONTRADICT / DOC-STALE-1 / API-EXPORT-SURFACE /
+OPS-AUDIT-TRACE。
+
+**修法**：不删问题记录，改成「文档反映现实 + 每处指向审计条目」。
+
+| 审计 | 文档 | 改了什么（可核实） |
+| --- | --- | --- |
+| `DOC-QUEUE-STALE` | `docs/QUEUE.md` | 统计重算为 PASS 12 / DOING 22 / TODO 8 / BLOCKED 3（共 45，`grep -cE "^\| P[0-9]-"` 实测）；删「能力覆盖 0/246」；「上线条件」由 4 条改为 11 条可核实原因；新增 6 条任务行承接已确认未实现项 |
+| `DOC-2` | `docs/STATE.md` | `P3-FINANCE` 子批表加「HTTP 入口」列：`FIN-004/005/007/009` 标「无路由 / 无仓储 / 无表」；`FIN-010` 标「`etl reconcile` 仍报尚未实现」 |
+| `DOC-P3-STATUS-CONTRADICT` | `docs/QUEUE.md` | `P3-BILLING` / `P3-FINANCE` 的 PASS 范围写明「服务层范围」，并逐条补 HTTP 接线真相（退款已接线但被权益回收桩挡在 409，不是「handler 未接线」） |
+| `DOC-TABLEMAP-SMS` | `docs/TABLE-MAP.md` | sms 段 13 行 `sms_sms_*` → `sms_*`；新增「已知偏差与覆盖缺口」节（14 张差集逐张说明）；补 6 张新表的迁移编号 |
+| `DOC-DOMAINMODEL-STACK` | `docs/DOMAIN-MODEL.md` | 目录树改为实际结构（`frontend/`、Vite SPA、finance/billing 扁平文件、sms/marketing/referral/plugin 未建）；新增 §5.2「计划 vs 实际」对照表 |
+| `DOC-1` / `DOC-STALE-1` | `cmd/api/routes.go` | 文件头「接线状态」重写：56/56 wired=true、无路由级错误桩、唯一仍在调用的是权益回收桩；「为什么不是整域 503」改为历史理由 + 保留原因；`notWiredDetail` 注释去掉已不存在的 `UserDirectory` 例子 |
+| `DOC-STALE-1` | `cmd/api/routes.go` 注释、`docs/AUDIT-DEBT.md` | ① routes.go 头注释写明「`unwiredGate` 恒直通 + 唯一在用的桩是权益回收」（原文举的 `UserDirectory` / `ProfileUpdater` 缺适配器例子已过时）；② `AUDIT-DEBT.md` 新增 D-10 记录 `BalanceBridge.refs` 内存态。**未修的一处**：`cmd/adapter/billing_balance.go:46` 的「已在 StartupCheck 里记录这个限制」仍是假声明——该文件**不在本批允许改的路径内**，已记录在 D-10 的「当前缓解」段 |
+| `OPS-DOC-DRIFT` | `ops/PRODUCTION.md`、`ops/nginx/caiwu.conf` | `HTTP_SHUTDOWN_TIMEOUT` 15s→**20s**；Go `WriteTimeout` 15s→**30s**；「四个入口都有 tzdata」→ 实际 vnc-relay 没有；「`CheckAll` 缺 CA 即退出」→ 实际只在 api 调用且 CA/临时目录非致命；Nginx 注释的「Go WriteTimeout 15s」→ 30s，并写明两侧同值会同时到点 |
+| `DOC-CAPMATRIX-SELFCONTRADICT` | `docs/CAPABILITY-MATRIX.md` | §19 的「尚未执行 / needs-review」改为两份 PASS 报告的真实结论；frontmatter 加 `review:` 与双维度说明（文档交付 PASS ≠ 能力已实现） |
+| `OPS-AUDIT-TRACE` | `docs/API-DESIGN.md`、`docs/SCHEMA-DESIGN.md` | 写明 `trace_id` 无任何写入路径、`platform/audit` 零 import；`request_id` 不会落进台账 |
+| `API-EXPORT-SURFACE` | `docs/DOMAIN-MODEL.md` R6 + `docs/QUEUE.md` | **保留为已知偏差**（见下），不硬改 8 个域 |
+
+### `API-EXPORT-SURFACE` 评估结论：不做重构，登记为已知偏差
+
+- 现状：`internal/*/api.go` 只有 3 个（billing / finance / notification）；
+  其余 7 个域的对外符号定义在 `http.go` 等实现文件里（`catalog.AdminProductLister`
+  `catalog/http.go:64`、`identity.UserDirectory` `identity/http.go:115` 等）。
+- **为什么不做**：Go 的可见性止于包级，`api.go` 只是同包内的约定文件，无法在
+  编译期阻止跨文件引用导出符号；把 8 个域的导出面重新划线要改动 `http.go`
+  的类型声明与全仓引用点，风险远大于收益（且 `api.go` 约定本身不产生强制力）。
+  真正能强制隔离的是 `internal/<域>/internal/` 子包，那是架构级重构。
+- **登记**：`QUEUE.md` 的 `P4-API-EXPORT-SURFACE`（TODO）+ `DOMAIN-MODEL.md` §5.1
+  R6 下的偏差说明。**没有为了让检查变绿而删掉 R6。**
+
+### 顺带发现并记录的其他偏差（未越界修改）
+
+- `docs/LEDGER.md`：两行 `needs-review` 与 P0-FINAL 行矛盾（P0 双审已 PASS）→ 已更正。
+- `docs/ASSUMPTIONS.md` L-7「Redis 适配层尚未实现」→ 实际 `cache.RevokerAdapter`
+  已实现且有编译期断言；L-4 refresh token 仍未实现（确认）。
+- `docs/AUDIT-DEBT.md` D-1 的「退款入口尚未接线」已过时 → 改为「已接线但被 409 挡」；
+  D-2 的「platform/outbox 尚未实现」→ 包与表已实现，缺的是业务登记点；
+  D-8 的「TxContext 尚未实现」→ 已实现（`asFinanceTx` + `scopeFrom`）；
+  新增 D-10（`BalanceBridge.refs` 内存态）。
+
+### 门禁（2026-11-19 本次实跑）
+
+- `go build ./...`（本机需直调 toolchain 1.26.11，见 `STATE.md` §三）：**exit 0**
+- `go vet ./cmd/api/ ./cmd/adapter/`：**exit 0**
+- `go test -count=1 ./cmd/api/ ./cmd/adapter/`：**ok / ok（exit 0）**
+- `go run ./cmd/spectest`：**exit 0** —「契约核对通过：运行期路由 56 条，spec 路径 327 个，全部一致」
+- `gofmt -l cmd/api/routes.go`：无输出
+  （注：`gofmt -l cmd/` 会列出 5 个**本批未改动**的未跟踪文件，属其他工作流遗留，不在本批范围）
+- 文档改动不改代码行为；未新增任何 skip / 删断言 / 放宽阈值 / `//nolint`。
+
+### 统计口径修正（本批顺带核实）
+
+- `api/openapi.yaml`：**327 路径 / 398 操作 / 181 schema**；operation 级
+  `x-implemented` **全覆盖 398/398**（true 60 / false 338）。
+- 迁移：`db/migrations/*.up.sql` 共 **90 张表**、18 个 up 文件。
+- 路由：`cmd/api/routes.go` 的 `apiRoutes` 共 **56 条，全部 `wired=true`**。
+- `internal/`：**10 个业务域 + platform（17 包）+ gen**；`api.go` 只有 3 个域有。
+- `ops/PRODUCTION.md` 修正两处默认值（`HTTP_SHUTDOWN_TIMEOUT` 20s、
+  `HTTP_WRITE_TIMEOUT` 30s）并说明 `vnc-relay` 无 tzdata、`hostenv.CheckAll`
+  只在 `cmd/api` 调用。
+
+### 未覆盖
+
+- 本批**只改文档与注释**，没有修复任何 DOC 条目的底层代码问题（退款桩、
+  缺表、无路由等）。这些已逐条落到 `QUEUE.md` 的新任务行，**状态是 TODO/DOING，
+  不是 DONE**。

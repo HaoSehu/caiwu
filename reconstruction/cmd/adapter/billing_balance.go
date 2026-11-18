@@ -31,6 +31,12 @@ import (
 type BalanceBridge struct {
 	accounts *finance.AccountService
 	ledger   *finance.LedgerService
+	// lots 记录「这笔扣款从哪些批次扣的」。
+	//
+	// **不得为 nil**：出账不扣批次会让 `Σ 批次剩余 == 账户余额` 永久断裂，
+	// 且退款分摊找不到 `finance_consumptions` 挂点（审计 FIN-LOT-1）。
+	// 每一次 Deduct/Restore 都要在写完台账后调它。
+	lots *finance.DebitLotRecorder
 	// currency 是本桥接使用的币种（当前系统只有 CNY）
 	currency finance.Currency
 	// refs 记录 Deduct 返回的 ref → 扣款明细，供 Restore 使用。
@@ -57,16 +63,28 @@ type deductRef struct {
 }
 
 // NewBalanceBridge 构造桥接。
-func NewBalanceBridge(accounts *finance.AccountService, ledger *finance.LedgerService) (*BalanceBridge, error) {
+//
+// lots **不得为 nil**：余额扣款必须同时扣批次并写消费映射（FIN-LOT-1）。
+// 少这一环时 `Σ 批次剩余 = 余额` 在每次扣款后都多出一笔差额，
+// 而差额没有任何行能说明它去哪了。
+func NewBalanceBridge(
+	accounts *finance.AccountService,
+	ledger *finance.LedgerService,
+	lots *finance.DebitLotRecorder,
+) (*BalanceBridge, error) {
 	if accounts == nil {
 		return nil, errors.New("adapter: *finance.AccountService 不能为 nil")
 	}
 	if ledger == nil {
 		return nil, errors.New("adapter: *finance.LedgerService 不能为 nil（否则余额动了却无台账）")
 	}
+	if lots == nil {
+		return nil, errors.New("adapter: *finance.DebitLotRecorder 不能为 nil（否则出账不扣批次，账实不符）")
+	}
 	return &BalanceBridge{
 		accounts: accounts,
 		ledger:   ledger,
+		lots:     lots,
 		currency: finance.CurrencyCNY,
 		refs:     map[string]deductRef{},
 	}, nil
@@ -124,7 +142,7 @@ func (b *BalanceBridge) Deduct(ctx context.Context, userID uint64, amountCents i
 		return "", errors.New("adapter: 扣款未返回账户与行锁凭据（finance 契约被违反）")
 	}
 
-	if _, werr := b.ledger.Write(ctx, &finance.LedgerEntry{
+	entryID, werr := b.ledger.Write(ctx, &finance.LedgerEntry{
 		// AccountID 必须显式带上：cash 行缺它会被 validateEntry 直接拒绝
 		// （「cash 台账行必须带 account_id」），且 Write 会拿它与行锁凭据比对。
 		// 早期漏设时表现为「余额支付 100% 失败」，而报错在 ledger 层，不易定位。
@@ -140,8 +158,19 @@ func (b *BalanceBridge) Deduct(ctx context.Context, userID uint64, amountCents i
 		// SourceID 由调用方语义决定（这里是发票支付），当前接口未透传；
 		// 留空会让台账无法回溯到具体账单——已知缺口，见 AUDIT-DEBT。
 		OperatorType: "system",
-	}, lock); werr != nil {
+	}, lock)
+	if werr != nil {
 		return "", fmt.Errorf("adapter: 写扣款台账失败（资金已变动，必须回滚）: %w", werr)
+	}
+
+	// **出账必须扣批次并写消费映射**（FIN-LOT-1）。
+	//
+	// 放在台账之后：消费映射需要出账台账行 ID，且 `fk_cons_entry` 要求
+	// 台账行先落库。任何一步失败都整笔回滚——批次扣了而映射没写，
+	// 会让「这笔钱从哪几个批次来」永久失去证据。
+	if lerr := b.lots.RecordDebit(ctx, acc.ID, userID, entryID, amountCents,
+		"billing_invoice_payment", nil); lerr != nil {
+		return "", fmt.Errorf("adapter: 扣减批次/写消费映射失败（资金已变动，必须回滚）: %w", lerr)
 	}
 
 	b.mu.Lock()
@@ -251,7 +280,7 @@ func (b *BalanceBridge) Restore(ctx context.Context, userID uint64, _ int64, ref
 	}
 
 	// 回补也必须写台账：余额动了却没有流水，同样破坏对账恒等式。
-	if _, werr := b.ledger.Write(ctx, &finance.LedgerEntry{
+	entryID, werr := b.ledger.Write(ctx, &finance.LedgerEntry{
 		// 同 Deduct：回补也是 cash 行，缺 account_id 会被拒绝，
 		// 且必须与行锁凭据指向同一账户（否则「锁 A 记 B」）。
 		AccountID:         &acc.ID,
@@ -263,11 +292,24 @@ func (b *BalanceBridge) Restore(ctx context.Context, userID uint64, _ int64, ref
 		Currency:          b.currency,
 		SourceType:        "billing_payment_restore",
 		OperatorType:      "system",
-	}, lock); werr != nil {
+	}, lock)
+	if werr != nil {
 		b.mu.Lock()
 		b.refs[ref] = d
 		b.mu.Unlock()
 		return fmt.Errorf("adapter: 写回补台账失败（资金已变动，必须回滚）: %w", werr)
+	}
+
+	// **入账必须建批次**（与 Deduct 对称）：只加余额不建批次，
+	// `Σ 批次剩余 = 余额` 会在回补后出现一个「有余额但无来源」的差额，
+	// 对账时表现为批次恒等式失败，却没有任何一笔能定位。
+	// entry_id 是幂等键，重复回补会被唯一约束挡住（不会重复建批次）。
+	if cerr := b.lots.RecordCredit(ctx, acc.ID, userID, entryID, d.AmountCents,
+		"billing_payment_restore", nil); cerr != nil {
+		b.mu.Lock()
+		b.refs[ref] = d
+		b.mu.Unlock()
+		return fmt.Errorf("adapter: 建回补批次失败（资金已变动，必须回滚）: %w", cerr)
 	}
 	return nil
 }

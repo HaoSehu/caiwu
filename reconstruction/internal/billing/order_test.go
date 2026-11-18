@@ -107,14 +107,6 @@ func TestGetOrderNotFound(t *testing.T) {
 	}
 }
 
-// TestGetOrderRejectsZeroID ID 为 0 必须拒绝。
-func TestGetOrderRejectsZeroID(t *testing.T) {
-	s := newOrderSvc(t)
-	if _, err := s.Get(context.Background(), 0); err == nil {
-		t.Fatal("ID 为 0 应报错")
-	}
-}
-
 // TestListOrdersPaging 分页。
 func TestListOrdersPaging(t *testing.T) {
 	var items []*Order
@@ -228,5 +220,19 @@ func TestMetaForUpwardRounding(t *testing.T) {
 	}
 }
 
-// 确保 errs 被使用
-var _ = errs.CodeBILOrderStatusInvalid
+// TestGetRejectsZeroID ID 为 0 必须返回 BIL_ORDER_STATUS_INVALID，
+// 且**不得触达仓储**（此前只用 `var _ = errs.CodeBILOrderStatusInvalid`
+// 消除 import，等于没有任何断言——审计 TEST-VOID-1）。
+//
+// 原来只断言 `err != nil`：把错误码从 BIL_ORDER_STATUS_INVALID 改成任何
+// 别的码都不会变红，客户端据此区分「参数错误」的能力没有被保护。
+func TestGetRejectsZeroID(t *testing.T) {
+	s := newOrderSvc(t)
+	_, err := s.Get(context.Background(), 0)
+	if err == nil {
+		t.Fatal("订单 ID 为 0 必须拒绝")
+	}
+	if e := errs.As(err); e == nil || e.Code != errs.CodeBILOrderStatusInvalid {
+		t.Fatalf("错误码应为 %s，实际 %v", errs.CodeBILOrderStatusInvalid, err)
+	}
+}

@@ -5,13 +5,13 @@
 //	迁移工具必须绕过业务「唯一写口」（如 finance:rebuild 直接 delete/insert），
 //	这种能力**不能**与业务代码共用同一入口，否则会破坏写口的排他性。
 //
-// 子命令（P5 实现）：
+// 子命令：
 //
-//	etl migrate     数据迁移（幂等、可重跑、带校验和）
-//	etl archive     归档（导出 → 校验 → 清除 → 演练）
-//	etl reconcile   对账（复用 finance hot-standby-drift 三方比对）
+//	etl migrate     数据库迁移（golang-migrate 库调用；status/up/down）
+//	etl archive     归档（导出 → 校验 → 清除 → 演练）—— P5 落地
+//	etl reconcile   对账（复用 finance hot-standby-drift 三方比对）—— P5 落地
 //
-// P2 阶段：仅搭骨架。
+// 《重构任务文档》第二节
 package main
 
 import (
@@ -41,7 +41,9 @@ func main() {
 	)
 
 	switch os.Args[1] {
-	case "migrate", "archive", "reconcile":
+	case "migrate":
+		os.Exit(runMigrate(os.Args[2:]))
+	case "archive", "reconcile":
 		fmt.Fprintf(os.Stderr, "subcommand %q 尚未实现（P5 落地）\n", os.Args[1])
 		os.Exit(1)
 	case "-h", "--help", "help":
@@ -60,8 +62,13 @@ func usage() {
   caiwu-etl <subcommand> [flags]
 
 子命令:
-  migrate     数据迁移（幂等、可重跑、带校验和）
-  archive     归档（导出 → 校验 → 清除 → 演练）
-  reconcile   对账（复用 finance hot-standby-drift 三方比对）
+  migrate     数据库迁移（golang-migrate 库调用）
+                status            当前版本
+                up [--dry-run]    执行全部迁移
+                down --yes [--steps N]  回滚（财务域禁止）
+  archive     归档（导出 → 校验 → 清除 → 演练，P5）
+  reconcile   对账（复用 finance hot-standby-drift 三方比对，P5）
+
+迁移目录默认 <可执行文件目录>/db/migrations，可用 --dir 覆盖。
 `)
 }
