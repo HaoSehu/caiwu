@@ -13,6 +13,7 @@ env:
   GO_VERSION: "1.26"
   OAPI_CODEGEN_VERSION: "v2.8.2"
   GOLANGCI_VERSION: "v1.62.2"
+  SQLC_VERSION: "v1.31.1"
 
 jobs:
   build-test:
@@ -73,20 +74,17 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: true
 
-      - name: Install oapi-codegen
-        run: go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@${{ env.OAPI_CODEGEN_VERSION }}
+      # 与本地 `make generate-check` 同口径：api + db 两套生成物都要断言。
+      # 只跑 generate-api 会让 sqlc 生成物漂移在 CI 侧完全失守（F-8）。
+      - name: Install generators
+        run: |
+          go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@${{ env.OAPI_CODEGEN_VERSION }}
+          go install github.com/sqlc-dev/sqlc/cmd/sqlc@${{ env.SQLC_VERSION }}
 
-      - name: Generate
+      - name: make generate-check
         run: |
           export PATH="$PATH:$(go env GOPATH)/bin"
-          make generate-api
-
-      - name: Assert no diff
-        run: |
-          if ! git diff --exit-code -- internal/gen; then
-            echo "::error::生成物与提交内容不一致。请本地运行 make generate-api 并提交。"
-            exit 1
-          fi
+          make generate-check
 
   security:
     name: Security
