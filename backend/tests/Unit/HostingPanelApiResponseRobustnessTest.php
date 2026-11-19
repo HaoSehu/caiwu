@@ -6,6 +6,7 @@ namespace Tests\Unit;
 
 use App\Models\Supplier;
 use App\Services\Upstream\Drivers\HostingPanelApi\HostingPanelApiTransport;
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Facades\Cache;
 use ReflectionMethod;
 use Tests\TestCase;
@@ -51,16 +52,49 @@ class HostingPanelApiResponseRobustnessTest extends TestCase
     }
 
     /**
-     * 无请求头（请求失败场景）时必须返回空数组而不是抛 ErrorException。
-     * 修复前这里抛 "Undefined variable $http_response_header"。
+     * 取响应头的兜底路径必须在任何情况下都返回数组、且不触发弃用告警：
+     *  - PHP 8.5 下直接读 $http_response_header 会产生 Deprecated；
+     *  - 请求失败时该变量不存在，直接读会抛 "Undefined variable"。
+     * 修复后统一走 lastResponseHeaders()，无响应时得空数组。
      */
-    public function test_missing_response_header_variable_yields_empty_headers(): void
+    public function test_last_response_headers_never_throws_and_returns_array(): void
     {
-        $headers = [];
+        $headers = $this->invoke('lastResponseHeaders');
 
-        $code = $this->invoke('resolveHttpCode', $headers);
+        $this->assertIsArray($headers);
+        // 空响应头解析出的 HTTP 码是 0，调用方据此判定"没拿到 HTTP 响应"
+        $this->assertSame(0, $this->invoke('resolveHttpCode', $headers));
+    }
 
-        $this->assertSame(0, $code, '无响应头时应解析出 0，而不是崩溃');
+    /**
+     * 在 8.4+ 环境下，取响应头不得触碰预定义变量（否则产生弃用告警）。
+     * 这里用自定义错误处理器把任何 Deprecated/E_NOTICE 升级为断言失败。
+     */
+    public function test_last_response_headers_does_not_emit_deprecation(): void
+    {
+        if (! function_exists('http_get_last_response_headers')) {
+            $this->markTestSkipped('当前 PHP < 8.4，走的是预定义变量兜底分支');
+        }
+
+        $captured = [];
+        set_error_handler(function (int $errno, string $message) use (&$captured): bool {
+            $captured[] = $message;
+
+            return true;
+        });
+
+        try {
+            $this->invoke('lastResponseHeaders');
+        } finally {
+            restore_error_handler();
+        }
+
+        $deprecations = array_values(array_filter(
+            $captured,
+            static fn (string $message): bool => str_contains($message, 'http_response_header')
+        ));
+
+        $this->assertSame([], $deprecations, '不得再访问被弃用的 $http_response_header');
     }
 
     /**
@@ -73,7 +107,7 @@ class HostingPanelApiResponseRobustnessTest extends TestCase
             'buildInvalidJsonMessage',
             200,
             'application/json; charset=utf-8',
-            "<!DOCTYPE html><html><body>edge error</body></html>"
+            '<!DOCTYPE html><html><body>edge error</body></html>'
         );
 
         $this->assertStringContainsString('HTTP 200', $message);
@@ -94,10 +128,10 @@ class HostingPanelApiResponseRobustnessTest extends TestCase
 
         $responses = [
             'detail_1' => \Illuminate\Http\Client\Response::fromPsrResponse(
-                new \GuzzleHttp\Psr7\Response(200, ['Content-Type' => 'application/json'], '{"status":200,"data":{"host":{"id":45548}}}')
+                new Response(200, ['Content-Type' => 'application/json'], '{"status":200,"data":{"host":{"id":45548}}}')
             ),
             'runtime_1' => \Illuminate\Http\Client\Response::fromPsrResponse(
-                new \GuzzleHttp\Psr7\Response(200, ['Content-Type' => 'application/json;'], 'not-json')
+                new Response(200, ['Content-Type' => 'application/json;'], 'not-json')
             ),
         ];
 

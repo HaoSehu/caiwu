@@ -595,10 +595,12 @@ class HostingPanelApiTransport extends UpstreamJwtSessionManager implements Prov
         error_clear_last();
         $output = @file_get_contents($url, false, $context);
         $lastError = error_get_last();
-        // $http_response_header 只由 file_get_contents 在拿到响应时注入到本地作用域；
-        // 请求失败（DNS/连接被重置/超时）时它根本不存在，直接读会抛 ErrorException
-        // "Undefined variable" 并吞掉下面本该报告的真实失败原因。必须 isset 兜底。
-        $responseHeaders = isset($http_response_header) && is_array($http_response_header) ? $http_response_header : [];
+        // PHP 8.5 起 $http_response_header 这个预定义局部变量已被弃用（调用即报
+        // Deprecated），官方替代是 http_get_last_response_headers()（PHP 8.4+）。
+        // 而旧写法在请求失败（DNS 失败／连接重置／超时）时该变量根本不存在，
+        // 直接读取会抛 ErrorException "Undefined variable"，把真实的网络错误吞掉——
+        // 这正是生产里 [ZJMF 财务认证刷新失败] / [上游商品库存同步失败] 的根因。
+        $responseHeaders = $this->lastResponseHeaders();
         $httpCode = $this->resolveHttpCode($responseHeaders);
 
         if ($output === false) {
@@ -680,10 +682,12 @@ class HostingPanelApiTransport extends UpstreamJwtSessionManager implements Prov
         error_clear_last();
         $output = @file_get_contents($url, false, $context);
         $lastError = error_get_last();
-        // $http_response_header 只由 file_get_contents 在拿到响应时注入到本地作用域；
-        // 请求失败（DNS/连接被重置/超时）时它根本不存在，直接读会抛 ErrorException
-        // "Undefined variable" 并吞掉下面本该报告的真实失败原因。必须 isset 兜底。
-        $responseHeaders = isset($http_response_header) && is_array($http_response_header) ? $http_response_header : [];
+        // PHP 8.5 起 $http_response_header 这个预定义局部变量已被弃用（调用即报
+        // Deprecated），官方替代是 http_get_last_response_headers()（PHP 8.4+）。
+        // 而旧写法在请求失败（DNS 失败／连接重置／超时）时该变量根本不存在，
+        // 直接读取会抛 ErrorException "Undefined variable"，把真实的网络错误吞掉——
+        // 这正是生产里 [ZJMF 财务认证刷新失败] / [上游商品库存同步失败] 的根因。
+        $responseHeaders = $this->lastResponseHeaders();
         $httpCode = $this->resolveHttpCode($responseHeaders);
         $contentType = $this->resolveHeaderValue($responseHeaders, 'Content-Type');
 
@@ -748,10 +752,12 @@ class HostingPanelApiTransport extends UpstreamJwtSessionManager implements Prov
             $requestHeaders[] = 'authorization: JWT '.trim($jwt);
         }
 
+        // 头名统一规范大小写：池化请求会与 withBody() 自动加的 Content-Type 合并，
+        // 小写形式会导致同一个头出现两次（见 buildHeaderMap 的说明）。
         foreach ($headers as $header) {
             $header = trim((string) $header);
             if ($header !== '') {
-                $requestHeaders[] = $header;
+                $requestHeaders[] = $this->canonicalizeHeaderLine($header);
             }
         }
 
@@ -886,6 +892,17 @@ class HostingPanelApiTransport extends UpstreamJwtSessionManager implements Prov
         ];
     }
 
+    /**
+     * 把调用方传入的 `'Name: value'` 头列表转成 map。
+     *
+     * 头名必须规范化成 `Content-Type` 这种形式，不能原样保留调用方给的大小写。
+     * 原因：parallelPost/parallelGet 随后调用 `withHeaders($map)->withBody($body, $mime)`，
+     * 而 withHeaders() 内部是 array_merge_recursive，withBody() 又会独立加上一个
+     * 规范大小写的 `Content-Type`。调用方若传小写 `'content-type: ...'`，两个键并存，
+     * Guzzle 头映射大小写不敏感 → 请求带上两个 Content-Type，上游据此判为非法请求
+     * （极点云返回 HTTP 200 + 字符串 "Header Content-Type Error"），表现为
+     * 「未解析到有效数据」——即生产里每天 3000 条的电源状态同步告警。
+     */
     private function buildHeaderMap(array $headers): array
     {
         $headerMap = [];
@@ -899,10 +916,42 @@ class HostingPanelApiTransport extends UpstreamJwtSessionManager implements Prov
                 continue;
             }
 
-            $headerMap[$name] = $value;
+            $headerMap[$this->canonicalHeaderName($name)] = $value;
         }
 
         return $headerMap;
+    }
+
+    /**
+     * 归一化 HTTP 头名大小写（content-type → Content-Type），避免同一逻辑头在
+     * 大小写不敏感的头映射里出现两次。规范形式即 `ucwords` + 连字符分词。
+     */
+    private function canonicalHeaderName(string $name): string
+    {
+        return implode('-', array_map(
+            static fn (string $part): string => ucfirst(strtolower($part)),
+            explode('-', strtolower(str_replace('_', '-', trim($name))))
+        ));
+    }
+
+    /**
+     * 把 `'name: value'` 行里的头名规范大小写，值原样保留（去掉首尾空白）。
+     * 没有冒号的行原样返回，交给下游按原语义处理。
+     */
+    private function canonicalizeHeaderLine(string $line): string
+    {
+        $parts = explode(':', $line, 2);
+
+        if (count($parts) !== 2) {
+            return $line;
+        }
+
+        $name = trim($parts[0]);
+        if ($name === '') {
+            return $line;
+        }
+
+        return $this->canonicalHeaderName($name).': '.trim($parts[1]);
     }
 
     private function buildHttpClientOptions(): array
@@ -1118,6 +1167,37 @@ class HostingPanelApiTransport extends UpstreamJwtSessionManager implements Prov
         }
 
         return false;
+    }
+
+    /**
+     * 取回上一次 file_get_contents() 的响应头。
+     *
+     * 历史写法直接读预定义局部变量 $http_response_header 有两个问题：
+     *  1. PHP 8.5 起该变量被标记弃用，读取即产生 Deprecated 告警；
+     *  2. 请求失败（DNS 失败/连接被重置/超时）时该变量不会被定义，直接读取抛
+     *     ErrorException「Undefined variable」，把真实的网络错误整个吞掉。
+     *
+     * 因此优先用 PHP 8.4+ 的 http_get_last_response_headers()（请求失败返回 null），
+     * 再看预定义局部变量（PHP <8.4 或已注入的旧行为），都没有就返回空数组。
+     * 返回空数组时 resolveHttpCode() 得 0，调用方据此判定"没有拿到 HTTP 响应"。
+     */
+    private function lastResponseHeaders(): array
+    {
+        if (function_exists('http_get_last_response_headers')) {
+            // 8.4+ 环境：官方替代，请求失败时返回 null。
+            $headers = http_get_last_response_headers();
+
+            return is_array($headers) ? $headers : [];
+        }
+
+        // 仅 PHP < 8.4 会走到这里：预定义局部变量由 file_get_contents 注入。
+        // 注意不能写 isset($http_response_header) —— 在 PHP 8.5 上那本身就是弃用点
+        // （已验证：即便变量不存在，isset 也会触发 Deprecated）。get_defined_vars()
+        // 是纯映射读取，不触碰该弃用检查，且变量缺失时自然没有该键。
+        $locals = get_defined_vars();
+        $legacy = $locals['http_response_header'] ?? null;
+
+        return is_array($legacy) ? $legacy : [];
     }
 
     private function resolveHttpCode(array $responseHeaders): int

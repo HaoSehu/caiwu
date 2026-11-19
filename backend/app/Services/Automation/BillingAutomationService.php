@@ -20,6 +20,12 @@ use Illuminate\Support\Facades\Log;
 
 class BillingAutomationService
 {
+    /**
+     * 续费履约终态：上游提交结果未确认，停止自动重试、等待人工核实。
+     * 与 ServiceRenewService::RENEW_FULFILLMENT_MANUAL_REVIEW 必须保持一致。
+     */
+    private const RENEW_FULFILLMENT_MANUAL_REVIEW = 'manual_review';
+
     public function __construct(
         private SettingService $settingService,
         private ServiceRenewService $serviceRenewService,
@@ -710,6 +716,32 @@ class BillingAutomationService
                     }
                 }
 
+                // 上游提交结果未确认的单据：已由 ServiceRenewService 判为 manual_review，
+                // 明确停止自动重试（再提交可能二次扣供应商余额）。这里只把履约标记收尾，
+                // 让账单退出"待重试"状态，而不是每小时重跑一遍再打两条日志。
+                $currentProvisionData = $service
+                    ? (is_array($service->provision_data ?? null) ? $service->provision_data : [])
+                    : [];
+                if ($service && $this->isRenewAwaitingManualReview($invoice, $currentProvisionData)) {
+                    $invoice->forceFill([
+                        'fulfillment_pending' => false,
+                        'fulfillment_cleared_at' => now(),
+                    ])->saveQuietly();
+                    // 旧数据没有 manual_review 状态、只靠 renew_error 兜底命中；
+                    // 补写终态，让后续判定走状态字段而不是字符串匹配。
+                    $this->serviceRenewService->markRenewAwaitingManualReview($service, $invoice, (string) ($currentProvisionData['renew_error'] ?? ''));
+
+                    Log::warning('[定时任务] 续费履约转人工核实，停止自动重试', [
+                        'invoice_id' => $invoice->id,
+                        'invoice_no' => $invoice->invoice_no ?? '',
+                        'service_id' => (int) $service->id,
+                        'renew_error' => (string) ($currentProvisionData['renew_error'] ?? ''),
+                    ]);
+                    $count++;
+
+                    continue;
+                }
+
                 // 重新触发续费履约；只有已实际完成时才能清除 pending。
                 $service = $this->serviceRenewService->processPaidRenewInvoice($invoice);
                 if (! $this->serviceRenewService->isRenewInvoiceFulfilled($invoice, $service)) {
@@ -741,5 +773,30 @@ class BillingAutomationService
         }
 
         return $count;
+    }
+
+    /**
+     * 该续费账单是否已进入"上游提交结果未确认、待人工核实"终态。
+     *
+     * 判定依据是 ServiceRenewService 写入的 renew_fulfillment_status=manual_review
+     * （同时以 renew_error 兜底旧数据）。命中即不可自动重试——上游可能已扣供应商
+     * 余额，重复提交会造成二次扣款。
+     *
+     * @param  array<string,mixed>  $provisionData
+     */
+    private function isRenewAwaitingManualReview(Invoice $invoice, array $provisionData): bool
+    {
+        $status = (string) ($provisionData['renew_fulfillment_status'] ?? '');
+        $error = (string) ($provisionData['renew_error'] ?? '');
+
+        $belongsToThisInvoice = (int) ($provisionData['renew_invoice_id'] ?? 0) === (int) $invoice->id
+            || (int) ($provisionData['last_renew_invoice_id'] ?? 0) === (int) $invoice->id;
+
+        if (! $belongsToThisInvoice) {
+            return false;
+        }
+
+        return $status === self::RENEW_FULFILLMENT_MANUAL_REVIEW
+            || str_contains($error, '结果未确认');
     }
 }

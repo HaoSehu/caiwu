@@ -65,6 +65,53 @@ class HostingPanelApiParallelPostTest extends TestCase
         $this->assertSame(['JWT jwt-abc'], $request->headers()['authorization'] ?? []);
     }
 
+    /**
+     * 插件源码必须保持原样，修复放在 app 传输层。
+     *
+     * 背景：zjmf_finance 插件有源码哈希校验（integration_plugins.source_hash）。
+     * 直接改插件源码会被判定为"审核后替换源码"并阻断插件加载，因此修复只能做在
+     * HostingPanelApiTransport::buildHeaders/buildHeaderMap：把调用方给的头名
+     * 规范化，再交给 withHeaders()。
+     *
+     * 本用例固定这一契约：插件原样传小写 'content-type'，传输层必须只发出一个
+     * Content-Type，否则上游返回 200 + "Header Content-Type Error"。
+     */
+    public function test_transport_collapses_lowercase_content_type_from_plugin(): void
+    {
+        Http::fake([
+            'https://finance.example.test/provision/default*' => Http::response(['status' => 200, 'data' => ['status' => 'on']]),
+        ]);
+
+        $transport = new HostingPanelApiTransport;
+        $transport->parallelPost(
+            $this->supplier(),
+            [
+                'runtime_1' => [
+                    'uri' => '/provision/default',
+                    'payload' => ['id' => 45548, 'func' => 'status'],
+                ],
+            ],
+            'jwt-abc',
+            ['content-type: application/x-www-form-urlencoded']
+        );
+
+        $recorded = Http::recorded();
+        $this->assertNotEmpty($recorded, '并发请求未被录制');
+        $request = $recorded[0][0];
+
+        // 大小写不敏感地统计 Content-Type 出现的值个数：修复前为 2（小写键 + 规范键并存）
+        $headerBag = $request->headers();
+        $contentTypeValues = [];
+        foreach ($headerBag as $name => $values) {
+            if (strtolower((string) $name) === 'content-type') {
+                $contentTypeValues = array_merge($contentTypeValues, (array) $values);
+            }
+        }
+
+        $this->assertCount(1, $contentTypeValues, 'Content-Type 头只允许出现一次，实际: '.json_encode($headerBag));
+        $this->assertSame('application/x-www-form-urlencoded', $contentTypeValues[0]);
+    }
+
     public function test_parallel_post_401_forgets_cached_jwt(): void
     {
         Http::fake([

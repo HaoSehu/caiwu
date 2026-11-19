@@ -55,6 +55,17 @@ class ServiceRenewService
 
     private const RENEW_FULFILLMENT_FAILED = 'failed';
 
+    /**
+     * 上游提交结果未确认，已停止自动重试、等待人工核实。
+     *
+     * 与 failed 的区别：failed 表示"确定没成功，可安全重试"；
+     * manual_review 表示"不确定上游是否已扣供应商余额"，**禁止**再自动提交。
+     */
+    private const RENEW_FULFILLMENT_MANUAL_REVIEW = 'manual_review';
+
+    /** 上游提交结果未确认时使用的固定提示语，人工核实清单据此筛选。 */
+    private const RENEW_UNCONFIRMED_MESSAGE = '上次续费可能已提交上游但结果未确认，已中止自动重试，请人工核实供应商账单';
+
     private const RENEW_ATTEMPT_ACTION = 'renew';
 
     private const CYCLE_SORT_MAP = [
@@ -1003,10 +1014,23 @@ class ServiceRenewService
                             ? $exception->getMessage()
                             : '上游续费失败，请联系管理员处理');
 
-                    $service = $this->markRenewFulfillment($currentService ?? $service, $invoice, self::RENEW_FULFILLMENT_FAILED, [
-                        'renew_error' => $message,
-                        'last_renew_attempt_at' => now()->format('Y-m-d H:i:s'),
-                    ]);
+                    // 上游提交结果未确认（pending_submit / submitted 无账单号）时，
+                    // 不能再当作"确定失败"处理：那会让履约补偿每小时重新提交一次上游，
+                    // 而每次都可能二次扣供应商余额。改判为 manual_review 终态，
+                    // 由人工核实清单接管（见 listRenewAwaitingManualReview）。
+                    $isUnconfirmedSubmission = $message === self::RENEW_UNCONFIRMED_MESSAGE;
+
+                    $service = $this->markRenewFulfillment(
+                        $currentService ?? $service,
+                        $invoice,
+                        $isUnconfirmedSubmission
+                            ? self::RENEW_FULFILLMENT_MANUAL_REVIEW
+                            : self::RENEW_FULFILLMENT_FAILED,
+                        [
+                            'renew_error' => $message,
+                            'last_renew_attempt_at' => now()->format('Y-m-d H:i:s'),
+                        ]
+                    );
                     $failureProvisionData = $this->serviceProvisionData($service);
                     $this->recordRenewInvoiceAttempt($service, $effectiveProduct, $invoice, $failureProvisionData, 'failed', $message, [
                         'upstream_host_id' => $hostId > 0 ? $hostId : null,
@@ -1518,14 +1542,16 @@ class ServiceRenewService
         }
 
         if ($status === 'submitted') {
-            throw new BusinessException('上次续费已在上游创建账单但账单号未确认，已中止自动重试，请人工核实');
+            // 与 pending_submit 同属"结果未确认"：上游可能已建单/扣款，
+            // 必须转人工核实，不得当作可重试的确定失败。
+            throw new BusinessException(self::RENEW_UNCONFIRMED_MESSAGE);
         }
 
         if ($status === 'pending_submit') {
             // pending_submit 在调用上游前落库，进程中断后无法区分「调用前崩溃」与
             // 「上游已受理、结果未落库」。保守中止重试，宁可人工核实也不重复提交
             // /host/renew（上游重复创建账单会二次扣供应商余额）。
-            throw new BusinessException('上次续费可能已提交上游但结果未确认，已中止自动重试，请人工核实供应商账单');
+            throw new BusinessException(self::RENEW_UNCONFIRMED_MESSAGE);
         }
 
         Log::info('[服务续费·幂等] 检测到未提交完成的续费尝试，允许重新发起', [
@@ -1563,6 +1589,19 @@ class ServiceRenewService
                 'upstream_amount' => $upstream,
             ]);
         }
+    }
+
+    /**
+     * 把续费账单显式转入"待人工核实"终态。
+     *
+     * 履约补偿任务读旧数据时（只有 renew_error、没有 manual_review 状态）用它补写
+     * 状态字段，后续判定即可只依赖状态而不是提示语文本。
+     */
+    public function markRenewAwaitingManualReview(Service $service, Invoice $invoice, string $message = ''): Service
+    {
+        return $this->markRenewFulfillment($service, $invoice, self::RENEW_FULFILLMENT_MANUAL_REVIEW, [
+            'renew_error' => $message !== '' ? $message : self::RENEW_UNCONFIRMED_MESSAGE,
+        ]);
     }
 
     private function markRenewFulfillment(Service $service, Invoice $invoice, string $status, array $payload = []): Service
