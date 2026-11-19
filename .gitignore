@@ -258,6 +258,29 @@ backend/storage/app/installer/
 # 上面的 *.sql 是为防止误提交生产 dump（含 PII）。但 golang-migrate 迁移文件
 # 必须入库（CI 断言生成物无 diff、双审需看 diff），故对迁移目录开精确例外。
 !/reconstruction/db/migrations/*.sql
+# sqlc 查询文件（db/queries/**）也必须入库：它们是生成 db/gen 的输入，
+# 不入库则 `make generate-check` 在干净克隆上无法重生成。
+!/reconstruction/db/queries/**/*.sql
 # 但快照/dump 仍然禁止
 /reconstruction/**/*dump*.sql
 /reconstruction/**/*schema*.sql
+
+# ── reconstruction 前端（P4）──
+reconstruction/frontend/*/node_modules/
+reconstruction/frontend/*/dist/
+reconstruction/frontend/*/dist-e2e/
+reconstruction/frontend/*/playwright-report/
+reconstruction/frontend/*/test-results/
+reconstruction/frontend/*/.vite/
+
+# ── reconstruction 构建产物与本机临时文件（2026-11-18 提交前清理）──
+# 编译出的可执行文件：由 make build 现场生成，体积大且随平台变化
+/reconstruction/*.exe
+/reconstruction/bin/
+# 工作流脚本：本机配置，不入库（CLAUDE.md 明确「本机配置，不入库」）
+/reconstruction/.claude-wf-*.js
+/reconstruction/.claude-workflow-*.js
+# 临时目录与误生成文件
+/reconstruction/.tmp/
+/reconstruction/.tmpmig/
+/reconstruction/notification
