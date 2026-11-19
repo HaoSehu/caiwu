@@ -127,46 +127,6 @@ export interface SmsSignatureRecord {
   created_at: string | null;
 }
 
-/** 租户/平台短信模板（发送时按 id 引用） */
-export interface SmsTemplateRecord {
-  id: number;
-  name: string;
-  /** verify 验证码 / notify 通知 / marketing 营销 */
-  scene: string;
-  scene_label: string;
-  status: string;
-  status_label: string;
-  content: string;
-  variables: string[];
-  remark: string;
-  reject_reason: string;
-  /** true = 平台预置免审核模板（只读可用） */
-  is_platform: boolean;
-  provider_status: string;
-  provider_status_label: string;
-  provider_review_required: boolean;
-  provider_review_label: string;
-  provider_status_text: string;
-  provider_reason: string;
-  provider_synced_at: string | null;
-  usage_count: number;
-  sendable: boolean;
-  submitted_at: string | null;
-  reviewed_at: string | null;
-  created_at: string | null;
-}
-
-/** 发送表单可选模板（只含可用项） */
-export interface SmsSendOptionTemplate {
-  id: number;
-  name: string;
-  scene: string;
-  scene_label: string;
-  content: string;
-  variables: string[];
-  is_platform: boolean;
-}
-
 export interface SmsOverviewSummary {
   sent: number;
   success: number;
@@ -195,7 +155,6 @@ export interface SmsOverviewPayload {
 
 export interface SmsSendOptionsPayload {
   signatures: Array<{ id: number; name: string; is_default: boolean; sendable: boolean }>;
-  templates?: SmsSendOptionTemplate[];
   channels: Array<{ id: number; name: string; [key: string]: unknown }>;
   unit_price_cents: number;
   package_available: number;

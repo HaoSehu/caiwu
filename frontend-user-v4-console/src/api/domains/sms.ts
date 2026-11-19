@@ -16,7 +16,6 @@ import type {
   SmsSendOptionsPayload,
   SmsSignatureRecord,
   SmsSmartCheckSettings,
-  SmsTemplateRecord,
   SmsTestSendResult,
 } from '@/types/sms';
 
@@ -64,24 +63,6 @@ export default {
     postEnvelope<SmsSignatureRecord>(`/v2/client/sms/signatures/${id}/upstream-syncs`, {}),
   offlineSignature: (id: number | string) =>
     postEnvelope<SmsSignatureRecord>(`/v2/client/sms/signatures/${id}/offlinings`, {}),
-
-  // 模板：与签名同构（提交开关由后端下发 submit_enabled 控制入口）
-  templates: (params?: QueryParams) =>
-    getEnvelope<PagedList<SmsTemplateRecord> & { submit_enabled?: boolean }>('/v2/client/sms/templates', { params }),
-  platformTemplates: () =>
-    getEnvelope<{ list: SmsTemplateRecord[]; total: number }>('/v2/client/sms/templates/platform'),
-  template: (id: number | string) => getEnvelope<SmsTemplateRecord>(`/v2/client/sms/templates/${id}`),
-  createTemplate: (data: Record<string, unknown>) => postEnvelope<SmsTemplateRecord>('/v2/client/sms/templates', data),
-  updateTemplate: (id: number | string, data: Record<string, unknown>) =>
-    request.patch<ApiEnvelope<SmsTemplateRecord>, ApiEnvelope<SmsTemplateRecord>>(
-      `/v2/client/sms/templates/${id}`,
-      data,
-    ),
-  deleteTemplate: (id: number | string) => request.delete(`/v2/client/sms/templates/${id}`),
-  submitTemplate: (id: number | string) =>
-    postEnvelope<SmsTemplateRecord>(`/v2/client/sms/templates/${id}/submissions`, {}),
-  syncTemplate: (id: number | string) =>
-    postEnvelope<SmsTemplateRecord>(`/v2/client/sms/templates/${id}/upstream-syncs`, {}),
 
   // 资源包：我的 / 流水。
   // 货架与建单不在这里：购买已经统一收到官网（/products/sms）完成，
