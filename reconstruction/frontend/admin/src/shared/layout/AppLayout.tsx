@@ -36,7 +36,10 @@ const MENU_GROUPS: { key: string; title: string; items: { key: string; title: st
   {
     key: 'identity',
     title: '用户',
-    items: [{ key: '/identity/users', title: '用户管理' }],
+    items: [
+      { key: '/identity/users', title: '用户管理' },
+      { key: '/identity/verifications', title: '实名审核' },
+    ],
   },
 ]
 

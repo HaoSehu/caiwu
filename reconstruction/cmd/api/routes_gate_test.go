@@ -4,7 +4,7 @@ package main
 //
 // # 背景
 //
-// 审计指出：`apiRoutes` 现在 56 条全部 `wired=true`，于是 `unwiredSet` 恒为空、
+// 审计指出：`apiRoutes` 现在 60 条全部 `wired=true`，于是 `unwiredSet` 恒为空、
 // `unwiredGate` 恒直通，`notWiredDetail` 看起来是死代码；而 routes.go 的注释仍
 // 宣称「缺依赖的路由由网关先行拦成 503」「错误桩正常情况下不可达」。
 //
@@ -37,7 +37,7 @@ import (
 // TestAllRoutesCurrentlyWired 当前路由表必须全部 wired=true 且无缺口说明。
 //
 // 这不是「为了跑绿」的断言：`wired=false` 意味着对外承诺 503，
-// 而 56 条路由都已由真实 handler 服务（见 routes_ticket_test 与
+// 而 60 条路由都已由真实 handler 服务（见 routes_ticket_test 与
 // TestBuildHandlersWithLazyDB）。两边不一致时，本用例与那些用例会从相反方向变红。
 func TestAllRoutesCurrentlyWired(t *testing.T) {
 	if len(apiRoutes) == 0 {

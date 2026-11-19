@@ -48,6 +48,9 @@ test.beforeEach(async ({ page }) => {
         data: [
           // 字段与 internal/identity/http.go 的 adminUserDTO 一致：
           // id/user_id 是字符串，展示名是 display_name，没有 email。
+          // 详情专用字段（real_name / verified_at / referral_* / admin_note 等）
+          // 在 Go 侧没有 omitempty，列表行也会以零值发出，这里一并列出——
+          // 漏掉它们会让前端守卫把响应判成非法形状。
           {
             id: '1',
             account: 'a@example.com',
@@ -60,6 +63,12 @@ test.beforeEach(async ({ page }) => {
             status: 'active',
             total_sales_cents: 123456,
             company: '',
+            real_name: '张三',
+            verified_at: '2026-01-01T00:00:00Z',
+            referral_code: null,
+            referrer_user_id: null,
+            admin_note: null,
+            promotion_ambassador_id: null,
             last_login_at: '2026-01-01T00:00:00Z',
             last_login_ip: '203.0.113.1',
             created_at: '2026-01-01T00:00:00Z',
@@ -76,6 +85,12 @@ test.beforeEach(async ({ page }) => {
             status: 'disabled',
             total_sales_cents: 0,
             company: '乙公司',
+            real_name: '',
+            verified_at: null,
+            referral_code: null,
+            referrer_user_id: null,
+            admin_note: null,
+            promotion_ambassador_id: null,
             last_login_at: null,
             last_login_ip: null,
             created_at: '2026-01-02T00:00:00Z',

@@ -203,6 +203,14 @@ type HandlerDeps struct {
 	Directory UserDirectory
 	// Profiles 提供会员自助改资料。
 	Profiles ProfileUpdater
+	// UserServices 提供管理端「某会员的服务实例」列表（数据归 catalog 域）。
+	UserServices UserServiceLister
+	// VerificationDirectory 提供管理端实名审核列表（只读）。
+	VerificationDirectory VerificationDirectory
+	// UserDetails 提供详情页的额外运营字段（admin_note / 推广大使档位）。
+	UserDetails AdminUserDetailReader
+	// Verifications 是实名状态机（approve/reject 的 CAS 推进）。
+	Verifications *VerificationService
 	// ClaimsFrom 读取中间件写入 context 的已校验 claims（装配层注入）。
 	ClaimsFrom func(ctx context.Context) (*authz.Claims, bool)
 	// Issuer 签发访问令牌（装配层注入 *authz.Manager）。
@@ -215,13 +223,19 @@ type HandlerDeps struct {
 //
 // 无内部可变状态，可并发共享；零值不可用，必须以 NewHandler 构造。
 type Handler struct {
-	users      *UserService
-	admins     *AdminService
-	directory  UserDirectory
-	profiles   ProfileUpdater
-	claimsFrom func(ctx context.Context) (*authz.Claims, bool)
-	issuer     TokenIssuer
-	revoker    TokenRevoker
+	users     *UserService
+	admins    *AdminService
+	directory UserDirectory
+	profiles  ProfileUpdater
+	// userServices / verificationDirectory / verifications 支撑管理端审核与
+	// 跨域服务列表（见 admin_ops.go）。三者都必须非 nil。
+	userServices          UserServiceLister
+	verificationDirectory VerificationDirectory
+	userDetails           AdminUserDetailReader
+	verifications         *VerificationService
+	claimsFrom            func(ctx context.Context) (*authz.Claims, bool)
+	issuer                TokenIssuer
+	revoker               TokenRevoker
 }
 
 // NewHandler 构造 Handler；任一依赖为 nil 即拒绝（fail-closed）。
@@ -237,6 +251,14 @@ func NewHandler(deps HandlerDeps) (*Handler, error) {
 		return nil, errors.New("identity: HandlerDeps.Directory 不能为 nil（否则管理端列表无法取数）")
 	case deps.Profiles == nil:
 		return nil, errors.New("identity: HandlerDeps.Profiles 不能为 nil（否则改资料无实现）")
+	case deps.UserServices == nil:
+		return nil, errors.New("identity: HandlerDeps.UserServices 不能为 nil（否则管理端服务列表无法取数）")
+	case deps.VerificationDirectory == nil:
+		return nil, errors.New("identity: HandlerDeps.VerificationDirectory 不能为 nil（否则实名审核列表无法取数）")
+	case deps.UserDetails == nil:
+		return nil, errors.New("identity: HandlerDeps.UserDetails 不能为 nil（否则详情页缺运营字段）")
+	case deps.Verifications == nil:
+		return nil, errors.New("identity: HandlerDeps.Verifications 不能为 nil（否则审核无法推进状态）")
 	case deps.ClaimsFrom == nil:
 		return nil, errors.New("identity: HandlerDeps.ClaimsFrom 不能为 nil（否则无法取当前用户）")
 	case deps.Issuer == nil:
@@ -245,13 +267,17 @@ func NewHandler(deps HandlerDeps) (*Handler, error) {
 		return nil, errors.New("identity: HandlerDeps.Revoker 不能为 nil（否则登出静默不生效）")
 	}
 	return &Handler{
-		users:      deps.Users,
-		admins:     deps.Admins,
-		directory:  deps.Directory,
-		profiles:   deps.Profiles,
-		claimsFrom: deps.ClaimsFrom,
-		issuer:     deps.Issuer,
-		revoker:    deps.Revoker,
+		users:                 deps.Users,
+		admins:                deps.Admins,
+		directory:             deps.Directory,
+		profiles:              deps.Profiles,
+		userServices:          deps.UserServices,
+		verificationDirectory: deps.VerificationDirectory,
+		userDetails:           deps.UserDetails,
+		verifications:         deps.Verifications,
+		claimsFrom:            deps.ClaimsFrom,
+		issuer:                deps.Issuer,
+		revoker:               deps.Revoker,
 	}, nil
 }
 
@@ -282,6 +308,12 @@ func (h *Handler) MountAdmin(r chi.Router) {
 	r.Get("/admin/identity/users/{id}", h.handleAdminGetUser)
 	r.Post("/admin/identity/users/{id}/disable", h.handleAdminDisableUser)
 	r.Post("/admin/identity/users/{id}/enable", h.handleAdminEnableUser)
+	// 跨域：服务实例归 catalog，由注入的 UserServiceLister 提供数据。
+	r.Get("/admin/identity/users/{id}/services", h.handleAdminListUserServices)
+	// 实名审核（见 admin_ops.go）；{id} 是会员 ID，状态挂在 identity_users。
+	r.Get("/admin/identity/verifications", h.handleAdminListVerifications)
+	r.Post("/admin/identity/verifications/{id}/approve", h.handleAdminApproveVerification)
+	r.Post("/admin/identity/verifications/{id}/reject", h.handleAdminRejectVerification)
 }
 
 // Routes 返回包含本域全部路由的子路由器。
@@ -470,18 +502,10 @@ func (h *Handler) handleClientChangePassword(w http.ResponseWriter, r *http.Requ
 
 // handleAdminListUsers 处理 GET /admin/identity/users。
 func (h *Handler) handleAdminListUsers(w http.ResponseWriter, r *http.Request) {
-	if err := h.requireAdmin(r.Context()); err != nil {
-		h.writeError(w, r, err)
+	preq, ok := h.beginAdminList(w, r)
+	if !ok {
 		return
 	}
-
-	preq, err := httpx.ParsePage(r, adminUsersDefaultPageSize, nil)
-	if err != nil {
-		h.writeError(w, r, err)
-		return
-	}
-	preq = clampPage(preq)
-
 	q, err := parseUserListQuery(r, preq)
 	if err != nil {
 		h.writeError(w, r, err)
@@ -498,6 +522,30 @@ func (h *Handler) handleAdminListUsers(w http.ResponseWriter, r *http.Request) {
 	for i := range rows {
 		items = append(items, newAdminUserDTOFromSummary(&rows[i]))
 	}
+	writeAdminListPage(w, r, preq, total, items)
+}
+
+// beginAdminList 是管理端列表的公共前置：鉴权 + 分页解析 + page 上界收敛。
+//
+// 抽出来是为了让四个管理端列表（会员 / 服务 / 实名）走**同一份**分页与鉴权
+// 口径——任何一处单独写都会在 page 溢出或 claims 缺失时产生不同行为。
+// 返回 false 表示响应已写出（错误已映射），调用方直接 return。
+func (h *Handler) beginAdminList(w http.ResponseWriter, r *http.Request) (httpx.PageRequest, bool) {
+	if err := h.requireAdmin(r.Context()); err != nil {
+		h.writeError(w, r, err)
+		return httpx.PageRequest{}, false
+	}
+	preq, err := httpx.ParsePage(r, adminUsersDefaultPageSize, nil)
+	if err != nil {
+		h.writeError(w, r, err)
+		return httpx.PageRequest{}, false
+	}
+	return clampPage(preq), true
+}
+
+// writeAdminListPage 写出列表分页信封（total 已安全收敛到 int）。
+func writeAdminListPage[T any](w http.ResponseWriter, r *http.Request,
+	preq httpx.PageRequest, total int64, items []T) {
 	httpx.WriteJSON(w, http.StatusOK, httpx.NewPage(preq, safeTotal(total), items, r))
 }
 
@@ -520,7 +568,15 @@ func (h *Handler) handleAdminGetUser(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, newAdminUserDTOFromUser(u))
+	// 详情页额外运营字段（admin_note / promotion_ambassador_id）单独一次定点读：
+	// 它们不在 User 的 25 列契约里（见 admin_ops.go 的 AdminUserDetail 注释）。
+	// 读失败按「会员不存在」之外的仓储故障处理，不返回半份详情。
+	detail, derr := h.userDetails.GetAdminUserDetail(r.Context(), id)
+	if derr != nil {
+		h.writeError(w, r, derr)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newAdminUserDTOFromUser(u, detail))
 }
 
 // handleAdminDisableUser 处理 POST /admin/identity/users/{id}/disable。
@@ -995,6 +1051,11 @@ func newClientProfileDTO(p *UserProfile) clientProfileDTO {
 //
 // 刻意不含 email：当前没有 email_masked 列，而完整邮箱属于 PII；
 // 宁可字段缺省（null）也不把明文邮箱放进列表响应。
+//
+// 详情页需要的运营字段（real_name / verified_at / referral_* / admin_note 等）
+// 只在 newAdminUserDTOFromUser 里填充：列表行不查这些列，字段留零值。
+// 列表与详情共用一个 DTO 是为了前端只维护一套形状——但**列表行绝不因此
+// 多查一列 PII**，缺省即 null/空串。
 type adminUserDTO struct {
 	ID                 string  `json:"id"`
 	Account            string  `json:"account"`
@@ -1007,9 +1068,20 @@ type adminUserDTO struct {
 	Status             string  `json:"status"`
 	TotalSalesCents    int64   `json:"total_sales_cents"`
 	Company            string  `json:"company"`
-	LastLoginAt        *string `json:"last_login_at"`
-	LastLoginIP        *string `json:"last_login_ip"`
-	CreatedAt          string  `json:"created_at"`
+	// 以下是详情页字段（列表行为零值）。
+	//
+	// RealName 是实名姓名（非证件号）：审核与客服需要看到「实名是谁」，
+	// 而证件号是密文、恒不回显（见 admin_ops.go 的说明）。
+	RealName       string  `json:"real_name"`
+	VerifiedAt     *string `json:"verified_at"`
+	ReferralCode   *string `json:"referral_code"`
+	ReferrerUserID *string `json:"referrer_user_id"`
+	// AdminNote / PromotionAmbassadorID 只由详情路径填充（见 AdminUserDetail）。
+	AdminNote             *string `json:"admin_note"`
+	PromotionAmbassadorID *string `json:"promotion_ambassador_id"`
+	LastLoginAt           *string `json:"last_login_at"`
+	LastLoginIP           *string `json:"last_login_ip"`
+	CreatedAt             string  `json:"created_at"`
 }
 
 // newAdminUserDTOFromSummary 映射列表行。
@@ -1030,8 +1102,10 @@ func newAdminUserDTOFromSummary(s *UserSummary) adminUserDTO {
 }
 
 // newAdminUserDTOFromUser 映射详情（含运营字段，仍不含任何凭据/完整 PII）。
-func newAdminUserDTOFromUser(u *User) adminUserDTO {
-	return adminUserDTO{
+//
+// detail 为 nil 时（例如测试里的简化替身）不填充额外字段，其余字段照常。
+func newAdminUserDTOFromUser(u *User, detail *AdminUserDetail) adminUserDTO {
+	dto := adminUserDTO{
 		ID:                 idString(u.ID),
 		Account:            u.Account,
 		DisplayName:        u.DisplayName,
@@ -1043,10 +1117,19 @@ func newAdminUserDTOFromUser(u *User) adminUserDTO {
 		Status:             userStatusLabel(u.Status),
 		TotalSalesCents:    u.TotalSalesCents,
 		Company:            u.Company,
+		RealName:           u.RealName,
+		VerifiedAt:         optTimeValue(u.VerifiedAt),
+		ReferralCode:       optText(u.ReferralCode),
+		ReferrerUserID:     optIDString(u.ReferrerUserID),
 		LastLoginAt:        optTimeValue(u.LastLoginAt),
 		LastLoginIP:        optText(u.LastLoginIP),
 		CreatedAt:          timeValue(u.CreatedAt),
 	}
+	if detail != nil {
+		dto.AdminNote = detail.AdminNote
+		dto.PromotionAmbassadorID = optIDString(detail.PromotionAmbassadorID)
+	}
+	return dto
 }
 
 // verificationLabel 把实名状态映射为稳定字符串。

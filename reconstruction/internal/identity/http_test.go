@@ -85,6 +85,57 @@ func (s *stubDirectory) ListUsers(_ context.Context, q UserListQuery) ([]UserSum
 	return s.rows, s.total, nil
 }
 
+// stubUserServices 是 UserServiceLister 的替身。
+type stubUserServices struct {
+	rows  []UserServiceSummary
+	total int64
+	err   error
+	got   UserServiceQuery
+	user  uint64
+}
+
+func (s *stubUserServices) ListUserServices(_ context.Context, userID uint64, q UserServiceQuery) ([]UserServiceSummary, int64, error) {
+	s.user, s.got = userID, q
+	if s.err != nil {
+		return nil, 0, s.err
+	}
+	return s.rows, s.total, nil
+}
+
+// stubVerificationDirectory 是 VerificationDirectory 的替身。
+type stubVerificationDirectory struct {
+	rows  []VerificationSummary
+	total int64
+	err   error
+	got   VerificationListQuery
+}
+
+func (s *stubVerificationDirectory) ListVerifications(_ context.Context, q VerificationListQuery) ([]VerificationSummary, int64, error) {
+	s.got = q
+	if s.err != nil {
+		return nil, 0, s.err
+	}
+	return s.rows, s.total, nil
+}
+
+// stubUserDetails 是 AdminUserDetailReader 的替身。
+type stubUserDetails struct {
+	detail *AdminUserDetail
+	err    error
+	gotID  uint64
+}
+
+func (s *stubUserDetails) GetAdminUserDetail(_ context.Context, userID uint64) (*AdminUserDetail, error) {
+	s.gotID = userID
+	if s.err != nil {
+		return nil, s.err
+	}
+	if s.detail == nil {
+		return &AdminUserDetail{}, nil
+	}
+	return s.detail, nil
+}
+
 // stubProfiles 是 ProfileUpdater 的替身：回显 patch 后的资料。
 type stubProfiles struct {
 	err   error
@@ -110,16 +161,41 @@ func (s *stubProfiles) UpdateProfile(_ context.Context, userID uint64, patch Pro
 
 // httpFixture 是 HTTP 测试的完整依赖。
 type httpFixture struct {
-	users     *memUsers
-	admins    *memAdmins
-	sessions  *memRevoker
-	directory *stubDirectory
-	profiles  *stubProfiles
-	issuer    *stubIssuer
-	revoker   *stubRevoker
-	handler   *Handler
+	users      *memUsers
+	admins     *memAdmins
+	sessions   *memRevoker
+	directory  *stubDirectory
+	profiles   *stubProfiles
+	services   *stubUserServices
+	verifDir   *stubVerificationDirectory
+	userDetail *stubUserDetails
+	verifSvc   *VerificationService
+	issuer     *stubIssuer
+	revoker    *stubRevoker
+	handler    *Handler
 	// claims 是「当前请求已通过鉴权」的替身；nil 表示匿名。
 	claims *authz.Claims
+}
+
+// httpVerifRepo 把 memUsers 适配成 VerificationRepository（供审核 handler 测试）。
+//
+// 用真实 CAS 语义（当前状态不等则 0 行），这样「只有 pending 可操作」在
+// HTTP 层也得到验证，而不是被一个恒成功的替身掩盖。
+type httpVerifRepo struct{ users *memUsers }
+
+func (r *httpVerifRepo) Get(ctx context.Context, id uint64) (*User, error) {
+	return r.users.Get(ctx, id)
+}
+
+func (r *httpVerifRepo) TransitionVerification(_ context.Context, userID uint64,
+	from, to VerificationStatus, message string) (int64, error) {
+	u, ok := r.users.users[userID]
+	if !ok || u.IsDeleted() || u.VerificationStatus != from {
+		return 0, nil
+	}
+	u.VerificationStatus = to
+	u.VerificationMessage = message
+	return 1, nil
 }
 
 // newHTTPFixture 装配一个带单用户/单管理员的 Handler。
@@ -138,19 +214,30 @@ func newHTTPFixture(t *testing.T, hash string) *httpFixture {
 			VerificationStatus: VerificationVerified, TotalSalesCents: 12345,
 			CreatedAt: nowTime(), PhoneMasked: ptr("138****5678"),
 		}}},
-		profiles: &stubProfiles{},
-		issuer:   &stubIssuer{},
-		revoker:  &stubRevoker{},
+		profiles:   &stubProfiles{},
+		services:   &stubUserServices{},
+		verifDir:   &stubVerificationDirectory{},
+		userDetail: &stubUserDetails{},
+		issuer:     &stubIssuer{},
+		revoker:    &stubRevoker{},
 	}
 	f.admins.roles[1] = testRole(1, "ops", "user.manage")
 	f.admins.bindings[1] = []uint64{1}
 
 	var err error
+	f.verifSvc, err = NewVerificationService(&httpVerifRepo{users: f.users})
+	if err != nil {
+		t.Fatalf("NewVerificationService: %v", err)
+	}
 	f.handler, err = NewHandler(HandlerDeps{
-		Users:     newUserSvc(t, f.users, f.sessions),
-		Admins:    newAdminSvc(t, f.admins, f.sessions),
-		Directory: f.directory,
-		Profiles:  f.profiles,
+		Users:                 newUserSvc(t, f.users, f.sessions),
+		Admins:                newAdminSvc(t, f.admins, f.sessions),
+		Directory:             f.directory,
+		Profiles:              f.profiles,
+		UserServices:          f.services,
+		VerificationDirectory: f.verifDir,
+		UserDetails:           f.userDetail,
+		Verifications:         f.verifSvc,
 		ClaimsFrom: func(context.Context) (*authz.Claims, bool) {
 			if f.claims == nil {
 				return nil, false
@@ -226,7 +313,9 @@ func TestNewHandlerFailClosed(t *testing.T) {
 		f := newHTTPFixture(t, testHash(t, "passw0rd-x"))
 		return HandlerDeps{
 			Users: f.users0(t), Admins: f.admins0(t), Directory: f.directory,
-			Profiles: f.profiles,
+			Profiles:     f.profiles,
+			UserServices: f.services, VerificationDirectory: f.verifDir,
+			UserDetails: f.userDetail, Verifications: f.verifSvc,
 			ClaimsFrom: func(context.Context) (*authz.Claims, bool) {
 				return nil, false
 			},
@@ -234,13 +323,17 @@ func TestNewHandlerFailClosed(t *testing.T) {
 		}
 	}
 	cases := map[string]func(*HandlerDeps){
-		"Users":      func(d *HandlerDeps) { d.Users = nil },
-		"Admins":     func(d *HandlerDeps) { d.Admins = nil },
-		"Directory":  func(d *HandlerDeps) { d.Directory = nil },
-		"Profiles":   func(d *HandlerDeps) { d.Profiles = nil },
-		"ClaimsFrom": func(d *HandlerDeps) { d.ClaimsFrom = nil },
-		"Issuer":     func(d *HandlerDeps) { d.Issuer = nil },
-		"Revoker":    func(d *HandlerDeps) { d.Revoker = nil },
+		"Users":                 func(d *HandlerDeps) { d.Users = nil },
+		"Admins":                func(d *HandlerDeps) { d.Admins = nil },
+		"Directory":             func(d *HandlerDeps) { d.Directory = nil },
+		"Profiles":              func(d *HandlerDeps) { d.Profiles = nil },
+		"UserServices":          func(d *HandlerDeps) { d.UserServices = nil },
+		"VerificationDirectory": func(d *HandlerDeps) { d.VerificationDirectory = nil },
+		"UserDetails":           func(d *HandlerDeps) { d.UserDetails = nil },
+		"Verifications":         func(d *HandlerDeps) { d.Verifications = nil },
+		"ClaimsFrom":            func(d *HandlerDeps) { d.ClaimsFrom = nil },
+		"Issuer":                func(d *HandlerDeps) { d.Issuer = nil },
+		"Revoker":               func(d *HandlerDeps) { d.Revoker = nil },
 	}
 	for name, mutate := range cases {
 		deps := base()
@@ -284,6 +377,10 @@ func TestRoutesAreMounted(t *testing.T) {
 		"GET /admin/identity/users/{id}",
 		"POST /admin/identity/users/{id}/disable",
 		"POST /admin/identity/users/{id}/enable",
+		"GET /admin/identity/users/{id}/services",
+		"GET /admin/identity/verifications",
+		"POST /admin/identity/verifications/{id}/approve",
+		"POST /admin/identity/verifications/{id}/reject",
 	}
 	for _, w := range want {
 		if !containsString(got, w) {
@@ -317,6 +414,10 @@ func TestUnauthenticatedRequests(t *testing.T) {
 		{http.MethodPost, "/client/auth/me/password", `{"current_password":"a","new_password":"bbbbbbbb"}`},
 		{http.MethodGet, "/admin/identity/users", ""},
 		{http.MethodGet, "/admin/identity/users/508", ""},
+		{http.MethodGet, "/admin/identity/users/508/services", ""},
+		{http.MethodGet, "/admin/identity/verifications", ""},
+		{http.MethodPost, "/admin/identity/verifications/508/approve", ""},
+		{http.MethodPost, "/admin/identity/verifications/508/reject", `{"message":"x"}`},
 		{http.MethodPost, "/admin/identity/users/508/disable", ""},
 		{http.MethodPost, "/admin/identity/users/508/enable", ""},
 	}

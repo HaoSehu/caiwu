@@ -6,7 +6,7 @@
 //
 // # 接线状态（2026-11-19 核实）
 //
-// 九个域的 HTTP handler 全部已挂载，路由表 **56 条全部 `wired=true`**。
+// 九个域的 HTTP handler 全部已挂载，路由表 **60 条全部 `wired=true`**。
 // 因此：
 //
 //   - `unwiredSet` 恒为空、`unwiredGate` 恒直通——「未接线 = 503」现在没有
@@ -16,6 +16,9 @@
 //     仓储（catalog / finance / identity / content / notification / ticket /
 //     serviceconsole / upstream / billing）都已注入（例如
 //     `identity.UserDirectory` 由 `adapter.IdentityProfileRepo.ListUsers` 实现，
+//     `identity.UserServiceLister` / `identity.VerificationDirectory` 由
+//     `adapter.IdentityAdminOpsRepo` 实现——前者跨域读 `catalog_services` 的只读
+//     投影（identity 不直接查 catalog 表），后者是实名审核列表的只读投影，
 //     `content` 的三个读/写能力由 `ContentAdminRepo` 实现）；
 //   - **唯一仍会被调用的桩是权益回收**（`financeUnwiredRevoker` /
 //     `billingUnwiredRevoker`）。它不是死代码，也不由 `unwiredGate` 拦截：
@@ -48,7 +51,7 @@
 // 「服务暂不可用」，而不是经 `errs.From` 归一成 500 `PLT_INTERNAL` 把装配缺口
 // 伪装成服务端 bug。
 //
-// **当前已无路由依赖缺失**（56/56 `wired=true`），所以上面这条路径平时不触发；
+// **当前已无路由依赖缺失**（60/60 `wired=true`），所以上面这条路径平时不触发；
 // 保留它是为了：① 将来某个域新增路由但适配器未跟上时，能立刻以 503 暴露而不是
 // 500；② `TestUnwiredGateReturns503Problem` 与 `TestAllRoutesCurrentlyWired`
 // 两条回归用例依赖它存在。
@@ -115,7 +118,7 @@ const codeNotWired errs.Code = "PLT_SERVICE_UNAVAILABLE"
 
 // notWiredDetail 是对外说明（必须让人一眼看出是装配缺口）。
 //
-// 沿用「仓储未接线」的措辞：路由级缺口现在虽为 0（56/56 wired=true），但这条
+// 沿用「仓储未接线」的措辞：路由级缺口现在虽为 0（60/60 wired=true），但这条
 // 措辞仍是最准确的表述——将来新增路由而适配器未跟上时，缺口性质就是它。
 // 对外不必区分「仓储没写」与「消费方能力接口没实现」。
 const notWiredDetail = "服务暂不可用：仓储未接线"
@@ -207,6 +210,12 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/admin/identity/users/{id}", authAdmin, "identity", true, ""},
 	{http.MethodPost, "/admin/identity/users/{id}/disable", authAdmin, "identity", true, ""},
 	{http.MethodPost, "/admin/identity/users/{id}/enable", authAdmin, "identity", true, ""},
+	// 服务实例跨域：数据由 catalog 的只读投影（adapter.IdentityAdminOpsRepo）提供。
+	{http.MethodGet, "/admin/identity/users/{id}/services", authAdmin, "identity", true, ""},
+	// 实名审核：{id} 是会员 ID（状态挂在 identity_users，无独立主键）。
+	{http.MethodGet, "/admin/identity/verifications", authAdmin, "identity", true, ""},
+	{http.MethodPost, "/admin/identity/verifications/{id}/approve", authAdmin, "identity", true, ""},
+	{http.MethodPost, "/admin/identity/verifications/{id}/reject", authAdmin, "identity", true, ""},
 
 	// ── content ─────────────────────────────────────────────────────────
 	{http.MethodGet, "/site/articles", authPublic, "content", true, ""},
@@ -404,7 +413,7 @@ func unwiredSet(covered map[string]bool) map[string]string {
 
 // unwiredGate 在路由匹配之后、handler 之前把未接线路由拦成 503。
 //
-// **当前 `unwired` 恒为空**（56 条路由全部 wired=true），因此本中间件是直通的。
+// **当前 `unwired` 恒为空**（60 条路由全部 wired=true），因此本中间件是直通的。
 // 保留它有两个理由：
 //   - 它是 `wired` 标记唯一的执行点——删掉后一旦有路由被标 false，
 //     请求会直达 handler 被 errs.From 归一成 500，重演 BE-TICKET-1；
@@ -670,14 +679,28 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager) (*apiHandlers, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 实名状态机与审核列表读到同一张 identity_users；CAS 写由 userRepo 承担，
+	// 审核列表只读投影由 adminOps 承担。二者独立构造，各自 fail-closed。
+	verifications, err := identity.NewVerificationService(userRepo)
+	if err != nil {
+		return nil, err
+	}
+	adminOps, err := adapter.NewIdentityAdminOpsRepo(db)
+	if err != nil {
+		return nil, err
+	}
 	h.identity, err = identity.NewHandler(identity.HandlerDeps{
-		Users:      users,
-		Admins:     admins,
-		Directory:  identityProfile,
-		Profiles:   identityProfile,
-		ClaimsFrom: claimsFromContext,
-		Issuer:     authMgr,
-		Revoker:    authMgr,
+		Users:                 users,
+		Admins:                admins,
+		Directory:             identityProfile,
+		Profiles:              identityProfile,
+		UserServices:          adminOps,
+		VerificationDirectory: adminOps,
+		UserDetails:           adminOps,
+		Verifications:         verifications,
+		ClaimsFrom:            claimsFromContext,
+		Issuer:                authMgr,
+		Revoker:               authMgr,
 	})
 	if err != nil {
 		return nil, err
@@ -1056,7 +1079,7 @@ func notWiredHandler(domain string) http.HandlerFunc {
 //     **会被调用**——每次退款都先走它，失败即整笔拒绝（409）。这是刻意的
 //     fail-closed 闸门，不是死代码，也不由 `unwiredGate` 拦截；
 //   - 其余桩（若有）对应的路由若被标 `wired=false` 才由网关拦成 503；
-//     当前 56 条全部 `wired=true`，故这条路径平时不触发（见 unwiredGate 注释）。
+//     当前 60 条全部 `wired=true`，故这条路径平时不触发（见 unwiredGate 注释）。
 
 // managerSessionRevoker 把 authz.Manager 的主体级吊销适配成 identity.SessionRevoker。
 //

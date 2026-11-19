@@ -98,6 +98,59 @@ func TestIdentityZeroValueReposFailClosed(t *testing.T) {
 	if _, err := level.ListDiscountsByLevel(ctx, 1); !errors.Is(err, errIdentityRepoNil) {
 		t.Fatalf("ListDiscountsByLevel err = %v, want errIdentityRepoNil", err)
 	}
+
+	ops := &IdentityAdminOpsRepo{}
+	if _, _, err := ops.ListUserServices(ctx, 1, identity.UserServiceQuery{Limit: 20}); !errors.Is(err, errIdentityRepoNil) {
+		t.Fatalf("ListUserServices err = %v, want errIdentityRepoNil", err)
+	}
+	if _, _, err := ops.ListVerifications(ctx, identity.VerificationListQuery{Limit: 20}); !errors.Is(err, errIdentityRepoNil) {
+		t.Fatalf("ListVerifications err = %v, want errIdentityRepoNil", err)
+	}
+}
+
+// TestIdentityAdminOpsRejectNilDB 新适配器同样必须在构造期拒绝 nil DB。
+func TestIdentityAdminOpsRejectNilDB(t *testing.T) {
+	if _, err := NewIdentityAdminOpsRepo(nil); err == nil {
+		t.Fatal("NewIdentityAdminOpsRepo(nil) 应报错")
+	}
+}
+
+// TestIdentityServiceStatusFilter 状态过滤白名单与库内值必须一一对应。
+//
+// 断言 `unknown` 不被接受：静默不过滤会让「筛选没生效」看起来像查询到了数据。
+func TestIdentityServiceStatusFilter(t *testing.T) {
+	cases := map[string]int8{
+		"provisioning": 0, "active": 1, "suspended": 2, "terminated": 3, "failed": 4,
+	}
+	for in, want := range cases {
+		got, apply, err := identityServiceStatusFilter(in)
+		if err != nil || !apply || got != want {
+			t.Fatalf("%q → (%d,%v,%v)，期望 (%d,true,nil)", in, got, apply, err, want)
+		}
+	}
+	if _, apply, err := identityServiceStatusFilter(""); err != nil || apply {
+		t.Fatalf("空状态应为「不过滤」，得到 apply=%v err=%v", apply, err)
+	}
+	if _, _, err := identityServiceStatusFilter("unknown"); err == nil {
+		t.Fatal("非法状态必须报错，不得静默不过滤")
+	}
+	// expired 是派生条件（不走库内状态），由 ListUserServices 单独处理。
+	if _, _, err := identityServiceStatusFilter("expired"); err == nil {
+		t.Fatal("expired 不应被当成库内状态")
+	}
+}
+
+// TestIdentityServiceStatusLabel 库内值 → 稳定字符串；未知值绝不映射成 active。
+func TestIdentityServiceStatusLabel(t *testing.T) {
+	cases := map[int8]string{
+		0: "provisioning", 1: "active", 2: "suspended", 3: "terminated", 4: "failed",
+		9: "unknown",
+	}
+	for in, want := range cases {
+		if got := identityServiceStatusLabel(in); got != want {
+			t.Fatalf("%d → %q，期望 %q", in, got, want)
+		}
+	}
 }
 
 // TestIdentityExecutorPrefersTxScope **核心**：事务内手写 SQL 必须走 *sql.Tx。

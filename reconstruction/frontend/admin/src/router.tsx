@@ -4,6 +4,9 @@ import { Navigate } from 'react-router'
 import { AppLayout } from './shared/layout/AppLayout'
 import { LoginPage } from './features/auth/pages/LoginPage'
 import { UserListPage } from './features/identity/pages/UserListPage'
+import { UserDetailPage } from './features/identity/pages/UserDetailPage'
+import { UserServicesPage } from './features/identity/pages/UserServicesPage'
+import { VerificationListPage } from './features/identity/pages/VerificationListPage'
 import { FinanceLedgerPage } from './features/finance/pages/FinanceLedgerPage'
 import { ProductListPage } from './features/catalog/pages/ProductListPage'
 import { InvoiceListPage } from './features/billing/pages/InvoiceListPage'
@@ -34,6 +37,11 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, element: <Navigate to="/identity/users" replace /> },
       { path: 'identity/users', element: <UserListPage /> },
+      // 详情与服务实例是两级下钻：列表 → 会员 → 该会员的服务
+      { path: 'identity/users/:id', element: <UserDetailPage /> },
+      { path: 'identity/users/:id/services', element: <UserServicesPage /> },
+      // 实名审核独立成员（不是会员列表的子页）：待审核队列是运营的日常入口
+      { path: 'identity/verifications', element: <VerificationListPage /> },
       { path: 'finance/ledger', element: <FinanceLedgerPage /> },
       { path: 'catalog/products', element: <ProductListPage /> },
       { path: 'billing/invoices', element: <InvoiceListPage /> },

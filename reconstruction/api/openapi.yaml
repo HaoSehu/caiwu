@@ -4878,8 +4878,17 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: adminListUserServices
-      x-implemented: false
+      x-implemented: true
       summary: 会员服务列表
+      description: |
+        数据来自 catalog 域（`catalog_services`），经装配层的只读投影注入 identity
+        （域隔离：identity 不直接查 catalog 表）。
+
+        **不含** `provision_data`（内含加密凭据）与 `locked_pricing` /
+        `renew_coupon_snapshot`（计费内部结构）。
+
+        `status` 的 `expired` 是**派生条件**（到期时间已过且未终止），
+        其余与库内 0..4 状态一一对应；`failed`（异常）也可作为过滤值。
       tags: [services]
       parameters:
         - $ref: '#/components/parameters/Page'
@@ -4888,7 +4897,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [active, suspended, expired, terminated, pending]
+            enum: [provisioning, active, suspended, expired, terminated, failed]
       responses:
         '200':
           description: 服务分页
@@ -4902,7 +4911,9 @@ paths:
                       data:
                         type: array
                         items:
-                          $ref: '#/components/schemas/AdminServiceInstance'
+                          $ref: '#/components/schemas/ServiceInstance'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /api/v1/admin/identity/users/{id}/services/{service_id}/transfers:
     parameters:
@@ -10333,6 +10344,107 @@ paths:
         '204':
           description: 已删除
 
+  /api/v1/admin/identity/verifications:
+    get:
+      operationId: adminListIdentityVerifications
+      x-implemented: true
+      summary: 实名审核列表
+      description: |
+        只列「已提交实名」的记录（`verification_status` 1/2/3）。0=从未提交，
+        不属于审核队列。
+
+        **PII 脱敏**：不返回账号 / 邮箱 / 完整手机号；`id_card_masked` 当前
+        恒为 `null`——证件号在库里是密文，本批次没有解密设施，绝不把密文当
+        证件号回显（见 `docs/design/p1/ENCRYPTED-SECRETS.md`）。
+      tags: [verification]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, approved, rejected]
+      responses:
+        '200':
+          description: 实名记录分页
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PagedEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/AdminVerificationRecord'
+
+  /api/v1/admin/identity/verifications/{id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      operationId: adminApproveIdentityVerification
+      x-implemented: true
+      summary: 实名审核通过
+      description: |
+        `{id}` 是**会员 ID**（实名状态挂在 `identity_users`，没有独立主键）。
+
+        状态机：只有 `pending` 能进入 `verified`（CAS 以当前状态为条件）。
+        非 pending（含已认证后重复审核）返回 422，而不是静默成功。
+      tags: [verification]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+                  maxLength: 255
+                  description: 审核说明；省略时落默认值
+      responses:
+        '204':
+          description: 已通过
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /api/v1/admin/identity/verifications/{id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    post:
+      operationId: adminRejectIdentityVerification
+      x-implemented: true
+      summary: 实名审核驳回
+      description: |
+        `{id}` 是**会员 ID**。只有 `pending` 能进入 `failed`（CAS）。
+
+        `message` **必填**：它会写进 `verification_message` 并展示给用户，
+        空原因等于让用户面对「被驳回但不知道为什么」。
+      tags: [verification]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+      responses:
+        '204':
+          description: 已驳回
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
   /api/v1/admin/verifications:
     get:
       operationId: adminListVerifications
@@ -12269,6 +12381,42 @@ components:
           type: ['string', 'null']
           format: date-time
 
+    AdminVerificationRecord:
+      type: object
+      required: [id, display_name, real_name, verification_status, verification_message, created_at]
+      description: |
+        实名审核列表行，形状以 `internal/identity/admin_ops.go` 的
+        `adminVerificationDTO` 为准（ADR-013）。
+
+        `id` 是**会员 ID**（实名状态挂在 `identity_users`，没有独立主键）。
+
+        `id_card_masked` 当前恒为 `null`：证件号在库里是密文，本批次没有
+        解密设施，绝不把密文当证件号回显（密文形似 Base64，前端会误展示）。
+        字段保留是为了让前端按同一形状渲染，接入解密后只填掩码值。
+      properties:
+        id:
+          type: string
+        display_name:
+          type: string
+        phone_masked:
+          type: ['string', 'null']
+          description: "脱敏手机号，如 `138****5678`"
+        real_name:
+          type: string
+        verification_status:
+          type: string
+          enum: [none, pending, approved, rejected, unknown]
+        verification_message:
+          type: string
+        verified_at:
+          type: ['string', 'null']
+          format: date-time
+        id_card_masked:
+          type: ['string', 'null']
+          description: "当前恒为 null（密文不可逆）"
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+
     AdminServiceInstance:
       allOf:
         - $ref: '#/components/schemas/ServiceInstance'
@@ -13455,6 +13603,22 @@ components:
           description: 累计销售额（分）
         company:
           type: string
+        real_name:
+          type: string
+          description: 实名姓名（审核/客服展示用）；**证件号永不出现在本视图**（密文，无法解密回显）
+        verified_at:
+          type: ['string', 'null']
+          format: date-time
+        referral_code:
+          type: ['string', 'null']
+        referrer_user_id:
+          type: ['string', 'null']
+        admin_note:
+          type: ['string', 'null']
+          description: 运营备注；仅详情路径填充（列表为 null）
+        promotion_ambassador_id:
+          type: ['string', 'null']
+          description: 推广大使档位（marketing 域 ID）；仅详情路径填充（列表为 null）
         last_login_at:
           type: ['string', 'null']
           format: date-time
