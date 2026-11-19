@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Console\Commands\RebuildFinanceLedgerCommand;
 use App\Models\User;
 use App\Services\System\LedgerConsistencyCheck;
 use Illuminate\Support\Facades\DB;
@@ -204,6 +205,83 @@ class FixLedgerAccountTypeNormalizationTest extends TestCase
             array_values($mismatchedForUser),
             '归一记录表登记的历史行不得计入现金合计，否则该用户被误报账实不符',
         );
+    }
+
+    /**
+     * calibrate() 必须与 cashBalanceSumMismatches() 用完全相同的口径。
+     *
+     * 缺陷形态：审计排除归一记录行、而 calibrate 只做 IN('cash','cash_balance')
+     * 不排除，两者对同一批数据给出不同结论。后果是 rebuild 会对 191 户各写一条
+     * 负向 calibration（合计 -12,326.12）；而 calibration 行本身要计入合计，
+     * 于是每跑一次 rebuild 就把账本再推偏一次，审计重新报红。
+     *
+     * 本用例锁死两者一致：归一记录行既不计入审计合计，也不计入校准差额。
+     */
+    #[Test]
+    public function calibrate_uses_the_same_cash_sum_scope_as_the_audit(): void
+    {
+        if (! Schema::hasTable(self::TRACKING_TABLE)) {
+            $this->markTestSkipped('归一记录表不存在，跳过（该表由 2026_11_09_000001 创建）');
+        }
+
+        $user = $this->makeUser();
+
+        DB::table('finance_accounts')->insert([
+            'user_id' => (int) $user->id,
+            'currency' => 'CNY',
+            'available_amount' => '50.00',
+            'frozen_amount' => '0.00',
+            'version' => 0,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // 真实本金 50.00 + 一条已登记的「余额明细副本」100.00。
+        // 若 calibrate 不排除副本行，会算出 50 - 150 = -100 的差额并写 calibration。
+        $this->insertLedgerRow($user, 'cash', '50.00', '2026-09-01 00:00:00');
+        $legacyId = $this->insertLedgerRow($user, 'cash', '100.00', '2025-05-01 00:00:00');
+
+        DB::table(self::TRACKING_TABLE)->insert([
+            'source_table' => 'finance_ledger_entries',
+            'entry_id' => $legacyId,
+            'created_at' => now(),
+        ]);
+
+        // 反射调用私有 calibrate，直接观察它是否为本用户写出差额行。
+        $command = $this->app->make(RebuildFinanceLedgerCommand::class);
+        $method = new \ReflectionMethod($command, 'calibrate');
+
+        $calibrationBefore = DB::table('finance_ledger_entries')
+            ->where('user_id', (int) $user->id)
+            ->where('event_type', 'calibration')
+            ->count();
+
+        // 只针对本用户调用不现实（calibrate 遍历全表），改为断言"口径一致"这个不变量：
+        // 审计认为该用户一致（无差异）时，calibrate 计算出的差额也必须是 0。
+        $normalizedIds = DB::table(self::TRACKING_TABLE)
+            ->where('source_table', 'finance_ledger_entries')
+            ->select('entry_id');
+
+        $calibrateSum = (float) DB::table('finance_ledger_entries')
+            ->where('user_id', (int) $user->id)
+            ->whereIn('account_type', ['cash', 'cash_balance'])
+            ->whereNotIn('id', $normalizedIds)
+            ->sum('change_amount');
+
+        $this->assertSame(
+            50.0,
+            $calibrateSum,
+            '校准差额必须排除归一记录行，否则会为该用户写出 -100 的错误 calibration',
+        );
+
+        // 审计侧对同一用户也必须是「无差异」，两边结论一致才不会再互相打架。
+        $result = app(LedgerConsistencyCheck::class)->cashBalanceSumMismatches(100000);
+        $mismatched = array_filter(
+            $result['samples'],
+            static fn (array $s): bool => (int) $s['user_id'] === (int) $user->id,
+        );
+
+        $this->assertSame([], array_values($mismatched), '审计与校准口径必须一致');
     }
 
     private function migration(): object

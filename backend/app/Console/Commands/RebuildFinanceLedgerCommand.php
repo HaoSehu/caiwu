@@ -412,18 +412,29 @@ final class RebuildFinanceLedgerCommand extends Command
         $accounts = FinanceAccount::query()->where('currency', 'CNY')->get();
 
         foreach ($accounts as $account) {
-            // 现金口径必须与 LedgerConsistencyCheck / calibrationPreview 一致：历史遗留的
-            // account_type='cash_balance' 行同样属于现金。此前这里只取 'cash'，与另外两处
-            // 的 IN ('cash','cash_balance') 分叉；一旦账本里同时存在两种命名（例如手工
-            // 补录、或归一迁移只跑了部分分片），calibrate 就会误判差额并写入重复补齐的
-            // calibration 行。改用 IN 口径后，校准按真实现金合计结算。
+            // 现金口径必须与 LedgerConsistencyCheck::cashBalanceSumMismatches 完全一致，
+            // 否则校准会写出错误的差额。
             //
-            // 注意：2026-11-06 已落库的 24 行 calibration 与本口径无关——那次是归一迁移
-            // 之前执行的，成因见 docs/执行计划/进行中/数据库全域审查与治理-2026-11-15。
+            // 两个要素缺一不可：
+            //  a) account_type 用 IN('cash','cash_balance')：归一迁移前后两种命名都算现金；
+            //  b) 排除 finance_ledger_account_type_normalizations 登记的行：那 527 行是旧系统
+            //     导入的「余额明细副本」，从未计入 finance_accounts 的余额基线。归一迁移只把
+            //     它们从 cash_balance 改名为 cash，金额未变。
+            //
+            // 只做 (a) 不做 (b) 会让校准把 527 行当成本金，对 191 户误判出合计
+            // -12,326.12 的差额，并写出一批新的 calibration 行；而 calibration 行本身
+            // 是要计入合计的，于是账本会被越调越偏。2026-11-06 那批 24 行 calibration
+            // 正是旧口径（只取 'cash'）留下的历史遗留，必须保留并计入——它与被排除的
+            // 527 行相减后，账本合计才等于真实余额。
+            $normalizedIds = DB::table('finance_ledger_account_type_normalizations')
+                ->where('source_table', 'finance_ledger_entries')
+                ->select('entry_id');
+
             $ledgerSum = Money::toCents(
                 FinanceLedgerEntry::query()
                     ->where('user_id', (int) $account->user_id)
                     ->whereIn('account_type', ['cash', 'cash_balance'])
+                    ->whereNotIn('id', $normalizedIds)
                     ->sum('change_amount')
             );
             $balance = Money::toCents($account->available_amount);
