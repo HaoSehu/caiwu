@@ -595,7 +595,10 @@ class HostingPanelApiTransport extends UpstreamJwtSessionManager implements Prov
         error_clear_last();
         $output = @file_get_contents($url, false, $context);
         $lastError = error_get_last();
-        $responseHeaders = is_array($http_response_header) ? $http_response_header : [];
+        // $http_response_header 只由 file_get_contents 在拿到响应时注入到本地作用域；
+        // 请求失败（DNS/连接被重置/超时）时它根本不存在，直接读会抛 ErrorException
+        // "Undefined variable" 并吞掉下面本该报告的真实失败原因。必须 isset 兜底。
+        $responseHeaders = isset($http_response_header) && is_array($http_response_header) ? $http_response_header : [];
         $httpCode = $this->resolveHttpCode($responseHeaders);
 
         if ($output === false) {
@@ -677,7 +680,10 @@ class HostingPanelApiTransport extends UpstreamJwtSessionManager implements Prov
         error_clear_last();
         $output = @file_get_contents($url, false, $context);
         $lastError = error_get_last();
-        $responseHeaders = is_array($http_response_header) ? $http_response_header : [];
+        // $http_response_header 只由 file_get_contents 在拿到响应时注入到本地作用域；
+        // 请求失败（DNS/连接被重置/超时）时它根本不存在，直接读会抛 ErrorException
+        // "Undefined variable" 并吞掉下面本该报告的真实失败原因。必须 isset 兜底。
+        $responseHeaders = isset($http_response_header) && is_array($http_response_header) ? $http_response_header : [];
         $httpCode = $this->resolveHttpCode($responseHeaders);
         $contentType = $this->resolveHeaderValue($responseHeaders, 'Content-Type');
 

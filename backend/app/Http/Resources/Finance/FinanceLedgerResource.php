@@ -130,7 +130,10 @@ class FinanceLedgerResource extends JsonResource
             return true;
         }
 
-        $paymentRaw = method_exists($payment, 'callbackPayload') ? $payment->callbackPayload() : [];
+        // $payment 来自 $this->whenLoaded('payment')：关联已预加载但主键为空时它会返回
+        // null（而非缺失标记），所以这里必须判空。其余字段都用 `$payment instanceof Payment`
+        // 保护，只有这一处曾直接 method_exists(null, ...) 触发 TypeError → 账单列表 500。
+        $paymentRaw = $payment instanceof Payment ? $payment->callbackPayload() : [];
         $values = [
             $this->operator_name ?? '',
             $this->trace_id ?? '',
