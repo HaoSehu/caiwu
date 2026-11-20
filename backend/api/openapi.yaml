@@ -643,7 +643,7 @@ paths:
           $ref: '#/components/schemas/PaymentGatewayCode'
     post:
       operationId: paymentWebhook
-      x-implemented: false
+      x-implemented: true
       summary: 支付网关异步通知
       description: |
         未认证入口。**限流在验签之前**（防高频刷写）。
@@ -3880,7 +3880,7 @@ paths:
   /api/v1/client/verification:
     get:
       operationId: clientGetVerification
-      x-implemented: false
+      x-implemented: true
       summary: 当前实名状态
       tags: [verification]
       responses:
@@ -3896,7 +3896,7 @@ paths:
   /api/v1/client/verification/fee_config:
     get:
       operationId: clientGetVerificationFeeConfig
-      x-implemented: false
+      x-implemented: true
       summary: 实名收费标准
       tags: [verification]
       responses:
@@ -3910,7 +3910,7 @@ paths:
   /api/v1/client/verification/sessions:
     post:
       operationId: clientCreateVerificationSession
-      x-implemented: false
+      x-implemented: true
       summary: 发起实名认证
       description: 返回第三方认证跳转地址或 SDK 参数；如收费则同时生成账单。
       tags: [verification]
@@ -3960,7 +3960,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientGetVerificationSession
-      x-implemented: false
+      x-implemented: true
       summary: 查询认证状态
       tags: [verification]
       responses:
@@ -3978,7 +3978,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientRestartVerificationSession
-      x-implemented: false
+      x-implemented: true
       summary: 重启认证
       tags: [verification]
       responses:
@@ -3996,7 +3996,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientCloseVerificationSession
-      x-implemented: false
+      x-implemented: true
       summary: 关闭认证
       tags: [verification]
       responses:

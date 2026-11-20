@@ -408,6 +408,33 @@ type BillingUserCoupon struct {
 	UpdatedAt    time.Time      `db:"updated_at" json:"updated_at"`
 }
 
+// 商品发布审批队列：编辑与发布权限分离，append-only 证据
+type CatalogApprovalRequest struct {
+	ID uint64 `db:"id" json:"id"`
+	// 审批对象类型：product_release/template/product
+	SubjectType string `db:"subject_type" json:"subject_type"`
+	// 审批对象 ID
+	SubjectID uint64 `db:"subject_id" json:"subject_id"`
+	// 动作：publish/price_change/offline/template_change
+	Action string `db:"action" json:"action"`
+	// low/medium/high
+	RiskLevel string `db:"risk_level" json:"risk_level"`
+	// 提交内容指纹，防止审批后内容被篡改
+	PayloadHash string `db:"payload_hash" json:"payload_hash"`
+	// pending/approved/rejected/expired
+	Status string `db:"status" json:"status"`
+	// 提交人（identity_admin_users.id）
+	RequestedBy sql.NullInt64 `db:"requested_by" json:"requested_by"`
+	// 决策人
+	DecidedBy sql.NullInt64 `db:"decided_by" json:"decided_by"`
+	// 提交或驳回原因
+	Reason string `db:"reason" json:"reason"`
+	// 决策时间
+	DecidedAt sql.NullTime `db:"decided_at" json:"decided_at"`
+	CreatedAt time.Time    `db:"created_at" json:"created_at"`
+	UpdatedAt time.Time    `db:"updated_at" json:"updated_at"`
+}
+
 // 品类属性 Schema：按产品类型版本化的字段字典，驱动服务端配置校验
 type CatalogAttributeSchema struct {
 	ID uint64 `db:"id" json:"id"`
@@ -1057,6 +1084,31 @@ type IdentityAdminUserRole struct {
 	RoleID      uint64 `db:"role_id" json:"role_id"`
 }
 
+// 开放 API 调用记录：审计元信息与业务码，不记录请求体
+type IdentityApiCallLog struct {
+	ID uint64 `db:"id" json:"id"`
+	// 被调用的 API 密钥（identity_api_keys.id，跨域只存 ID 不建 FK）
+	ApiKeyID uint64 `db:"api_key_id" json:"api_key_id"`
+	// 密钥所属会员 ID
+	UserID uint64 `db:"user_id" json:"user_id"`
+	// HTTP 方法：GET/POST/DELETE
+	Method string `db:"method" json:"method"`
+	// 请求路径，**不含** query string
+	Path string `db:"path" json:"path"`
+	// HTTP 响应状态码
+	Status int16 `db:"status" json:"status"`
+	// 响应体里的业务 code，0 表示成功
+	BusinessCode int32 `db:"business_code" json:"business_code"`
+	// 客户端 IP（IPv6 最长 45 字符）
+	IpAddress string `db:"ip_address" json:"ip_address"`
+	// 服务端处理耗时（毫秒）
+	DurationMs uint32 `db:"duration_ms" json:"duration_ms"`
+	// 与响应头同源的请求链路标识
+	RequestID string `db:"request_id" json:"request_id"`
+	// 调用发生时间
+	CreatedAt time.Time `db:"created_at" json:"created_at"`
+}
+
 // 会员 API 密钥：对外公开 ID 与密文分离，支持签名校验、作用域授权、限速与过期
 type IdentityApiKey struct {
 	ID uint64 `db:"id" json:"id"`
@@ -1230,6 +1282,31 @@ type IdentityUserNotification struct {
 	UpdatedAt time.Time        `db:"updated_at" json:"updated_at"`
 }
 
+// 验证码挑战表，仅保存 HMAC 摘要不存明文
+type IdentityVerificationChallenge struct {
+	ID uint64 `db:"id" json:"id"`
+	// 挑战标识，随机 16 字节十六进制
+	ChallengeID string `db:"challenge_id" json:"challenge_id"`
+	// 用途：register、login、password_reset 等（开放取值）
+	Purpose string `db:"purpose" json:"purpose"`
+	// 发送方式：sms、email
+	Method string `db:"method" json:"method"`
+	// 目标账号的 HMAC-SHA256 摘要，不存明文
+	TargetHash string `db:"target_hash" json:"target_hash"`
+	// 会话绑定值的 HMAC-SHA256 摘要
+	BindingHash string `db:"binding_hash" json:"binding_hash"`
+	// challenge_id 与验证码拼接后的 HMAC-SHA256 摘要
+	CodeHash string `db:"code_hash" json:"code_hash"`
+	// pending、active、consumed、expired
+	Status string `db:"status" json:"status"`
+	// 已校验次数
+	Attempts uint32 `db:"attempts" json:"attempts"`
+	// 过期时间
+	ExpiresAt time.Time `db:"expires_at" json:"expires_at"`
+	// 创建时间
+	CreatedAt time.Time `db:"created_at" json:"created_at"`
+}
+
 // 实名认证历史：每次提交的证件信息、认证状态与完成时间
 type IdentityVerificationHistory struct {
 	ID       uint64 `db:"id" json:"id"`
@@ -1255,6 +1332,54 @@ type IdentityVerificationHistory struct {
 	CompletedAt sql.NullTime   `db:"completed_at" json:"completed_at"`
 	CreatedAt   time.Time      `db:"created_at" json:"created_at"`
 	UpdatedAt   time.Time      `db:"updated_at" json:"updated_at"`
+}
+
+// 实名认证会话：七态状态机、脱敏证件快照、费用与账单关联
+type IdentityVerificationSession struct {
+	ID uint64 `db:"id" json:"id"`
+	// 会员 ID（identity_users.id，跨域只存 ID 不建 FK）
+	UserID uint64 `db:"user_id" json:"user_id"`
+	// personal / enterprise（提交时的类型快照）
+	CustomerType string `db:"customer_type" json:"customer_type"`
+	// 脱敏姓名（首尾各留 1 字）；**不存明文**
+	RealNameMasked string `db:"real_name_masked" json:"real_name_masked"`
+	// 脱敏证件号（前 4 后 4）；**不存明文**
+	IDNumberMasked string `db:"id_number_masked" json:"id_number_masked"`
+	// 企业名称（企业实名时提交）
+	CompanyName string `db:"company_name" json:"company_name"`
+	// 联系手机号（原样，仅用于渠道对接）
+	ContactPhone string `db:"contact_phone" json:"contact_phone"`
+	// created/redirecting/pending/approved/rejected/expired/closed
+	Status string `db:"status" json:"status"`
+	// 认证服务商标识（插件 driver_key 快照）
+	Provider string `db:"provider" json:"provider"`
+	// 服务商侧会话/认证 ID（如 certify_id）
+	ProviderRef sql.NullString `db:"provider_ref" json:"provider_ref"`
+	// 第三方认证跳转地址
+	RedirectUrl sql.NullString `db:"redirect_url" json:"redirect_url"`
+	// 本次认证费用（分）；0=免费
+	FeeCents int64 `db:"fee_cents" json:"fee_cents"`
+	// 收费生成的账单 ID（billing 域，只存 ID 不建 FK）
+	InvoiceID sql.NullInt64 `db:"invoice_id" json:"invoice_id"`
+	// 驳回原因
+	RejectReason sql.NullString `db:"reject_reason" json:"reject_reason"`
+	// 创建幂等键；同用户同键重放返回同一会话
+	IdempotencyKey sql.NullString `db:"idempotency_key" json:"idempotency_key"`
+	CreatedAt      time.Time      `db:"created_at" json:"created_at"`
+	UpdatedAt      time.Time      `db:"updated_at" json:"updated_at"`
+	// 终态时间（approved/rejected/expired/closed）
+	FinishedAt sql.NullTime `db:"finished_at" json:"finished_at"`
+}
+
+// 营销商品分组：为会员等级折扣的营销规则提供商品范围
+type MarketingProductGroup struct {
+	ID uint64 `db:"id" json:"id"`
+	// 营销分组名
+	Name string `db:"name" json:"name"`
+	// 排序值，越小越靠前
+	SortOrder uint32    `db:"sort_order" json:"sort_order"`
+	CreatedAt time.Time `db:"created_at" json:"created_at"`
+	UpdatedAt time.Time `db:"updated_at" json:"updated_at"`
 }
 
 // 推广大使表，记录新购与续费返利比例（基点）及启用状态
@@ -1424,6 +1549,67 @@ type NotificationMessageDeliveryAttemptLog struct {
 	CreatedAt time.Time `db:"created_at" json:"created_at"`
 	// 尝试结束时间；processing 期间为 NULL
 	FinishedAt sql.NullTime `db:"finished_at" json:"finished_at"`
+}
+
+// 消息投递日志：逐条记录渠道、模板、参数快照与失败原因
+type NotificationMessageLog struct {
+	ID uint64 `db:"id" json:"id"`
+	// plugin 域插件 ID（跨域只存 ID 不建 FK）
+	PluginID sql.NullInt64 `db:"plugin_id" json:"plugin_id"`
+	// 驱动标识（smtp/aliyun/…）
+	DriverKey string `db:"driver_key" json:"driver_key"`
+	// 链路追踪号
+	TraceID string `db:"trace_id" json:"trace_id"`
+	// 投递幂等键
+	DeliveryKey string `db:"delivery_key" json:"delivery_key"`
+	// 渠道：email/sms/webhook/...
+	Channel string `db:"channel" json:"channel"`
+	// 接收方（已脱敏或哈希，视渠道而定）
+	Recipient string `db:"recipient" json:"recipient"`
+	// 模板编码
+	TemplateCode string `db:"template_code" json:"template_code"`
+	// 主题（邮件用）
+	Subject string `db:"subject" json:"subject"`
+	// 渲染后的正文
+	Content sql.NullString `db:"content" json:"content"`
+	// 模板参数快照
+	ParamsJson *json.RawMessage `db:"params_json" json:"params_json"`
+	// 上游服务商标识
+	Provider string `db:"provider" json:"provider"`
+	// 上游请求 ID
+	RequestID string `db:"request_id" json:"request_id"`
+	// pending/sent/failed
+	Status string `db:"status" json:"status"`
+	// 失败摘要
+	ErrorMsg sql.NullString `db:"error_msg" json:"error_msg"`
+	// 发送成功时间
+	SentAt sql.NullTime `db:"sent_at" json:"sent_at"`
+	// 来源业务类型
+	OriginType sql.NullString `db:"origin_type" json:"origin_type"`
+	// 来源业务 ID
+	OriginID  sql.NullInt64 `db:"origin_id" json:"origin_id"`
+	CreatedAt time.Time     `db:"created_at" json:"created_at"`
+	UpdatedAt time.Time     `db:"updated_at" json:"updated_at"`
+}
+
+// 消息的接收人明细：记录投递对象与站内信已读状态
+type NotificationMessageRecipient struct {
+	ID uint64 `db:"id" json:"id"`
+	// 逻辑消息 ID（notification_messages.id）
+	MessageID uint64 `db:"message_id" json:"message_id"`
+	// customer 客户 / admin 管理员 / robot 群机器人
+	Audience string `db:"audience" json:"audience"`
+	// 客户或管理员账号；群机器人恒为 0
+	AccountID uint64 `db:"account_id" json:"account_id"`
+	// 账号或机器人的唯一标识
+	TargetKey string `db:"target_key" json:"target_key"`
+	// 来源分组标识
+	GroupKey string `db:"group_key" json:"group_key"`
+	// 来源分组名称快照
+	GroupName string `db:"group_name" json:"group_name"`
+	// 站内信阅读时间；NULL 表示未读
+	ReadAt    sql.NullTime `db:"read_at" json:"read_at"`
+	CreatedAt time.Time    `db:"created_at" json:"created_at"`
 }
 
 // 消息场景与通知模板关联：承载一个场景多渠道多模板关系
@@ -2056,6 +2242,105 @@ type SmsGuardEvent struct {
 	HitAt time.Time `db:"hit_at" json:"hit_at"`
 }
 
+// 短信发送批次：一次发送一条，含计费结果与状态
+type SmsMessage struct {
+	ID uint64 `db:"id" json:"id"`
+	// 平台批次号（SMS+YYMMDD+8 位序列），全局唯一
+	MessageID string `db:"message_id" json:"message_id"`
+	// 发送租户
+	UserID uint64 `db:"user_id" json:"user_id"`
+	// 开放 API 调用时的密钥 ID；控制台直发为 NULL
+	ApiKeyID sql.NullInt64 `db:"api_key_id" json:"api_key_id"`
+	// 来源：console_test/open_api
+	Source string `db:"source" json:"source"`
+	// 客户幂等键，(user_id,idempotency_key) 唯一
+	IdempotencyKey string `db:"idempotency_key" json:"idempotency_key"`
+	// 请求内容摘要，同键不同内容返回 409
+	RequestHash string `db:"request_hash" json:"request_hash"`
+	// 使用的签名 ID
+	SignatureID sql.NullInt64 `db:"signature_id" json:"signature_id"`
+	// 签名原文快照
+	SignatureNameSnapshot string `db:"signature_name_snapshot" json:"signature_name_snapshot"`
+	// 平台通道 ID；NULL=渠道默认
+	ChannelID sql.NullInt64 `db:"channel_id" json:"channel_id"`
+	// 通道名称快照
+	ChannelNameSnapshot string `db:"channel_name_snapshot" json:"channel_name_snapshot"`
+	// 上游批次号
+	ProviderMessageID string `db:"provider_message_id" json:"provider_message_id"`
+	// 平台业务模板编码；空=直接发正文
+	TemplateCode string `db:"template_code" json:"template_code"`
+	// 租户/平台模板 ID；直接发正文时为 NULL
+	TemplateID sql.NullInt64 `db:"template_id" json:"template_id"`
+	// 渲染后的正文（模板变量已替换）
+	ContentRendered string `db:"content_rendered" json:"content_rendered"`
+	// 请求参数的原始快照（签名/模板/通道等）
+	RequestSnapshotJson *json.RawMessage `db:"request_snapshot_json" json:"request_snapshot_json"`
+	// 去重后的号码数
+	TotalCount uint32 `db:"total_count" json:"total_count"`
+	// 发送成功号码数
+	SuccessCount uint32 `db:"success_count" json:"success_count"`
+	// 发送失败号码数
+	FailedCount uint32 `db:"failed_count" json:"failed_count"`
+	// 被平台风控/黑名单拦截的号码数
+	BlockedCount uint32 `db:"blocked_count" json:"blocked_count"`
+	// 本次计费的条数（按 per_count 累加成本口径）
+	ConsumedCount uint32 `db:"consumed_count" json:"consumed_count"`
+	// 平台计费条数（= 发送成功条数，按售价口径）
+	BillableCount uint32 `db:"billable_count" json:"billable_count"`
+	// 资源包扣减的条数
+	PackageConsumed uint32 `db:"package_consumed" json:"package_consumed"`
+	// 下单时单价（分/条）
+	UnitPriceCents uint32 `db:"unit_price_cents" json:"unit_price_cents"`
+	// 本次从余额扣除的金额（分）
+	BalanceCostCents uint32 `db:"balance_cost_cents" json:"balance_cost_cents"`
+	// 批次状态
+	Status string `db:"status" json:"status"`
+	// 结算状态：none/settled/released/failed
+	SettlementStatus string `db:"settlement_status" json:"settlement_status"`
+	// 批次级错误码，0=无
+	ErrorCode uint16 `db:"error_code" json:"error_code"`
+	// 批次级错误文本
+	ErrorMessage string `db:"error_message" json:"error_message"`
+	// 调用方 IP（开放 API 场景）
+	IpAddress string `db:"ip_address" json:"ip_address"`
+	// 链路追踪号
+	TraceID string `db:"trace_id" json:"trace_id"`
+	// 批次完成时间
+	FinishedAt sql.NullTime `db:"finished_at" json:"finished_at"`
+	CreatedAt  time.Time    `db:"created_at" json:"created_at"`
+	UpdatedAt  time.Time    `db:"updated_at" json:"updated_at"`
+}
+
+// 短信号码级明细：状态、原因码与计费条数，是风控与计费的共同证据
+type SmsMessageRecipient struct {
+	ID uint64 `db:"id" json:"id"`
+	// 所属批次（sms_messages.id）
+	BatchID uint64 `db:"batch_id" json:"batch_id"`
+	// 批次号冗余，用于按批次号查询
+	MessageID string `db:"message_id" json:"message_id"`
+	// 号码序号，保持发送顺序
+	Seq uint32 `db:"seq" json:"seq"`
+	// 号码（密文存储，仅发送与合规查看）
+	Recipient string `db:"recipient" json:"recipient"`
+	// 脱敏号码 138****1234，列表默认展示
+	RecipientMasked string `db:"recipient_masked" json:"recipient_masked"`
+	// 号码 HMAC，用于筛选与黑名单命中判断
+	RecipientHash string `db:"recipient_hash" json:"recipient_hash"`
+	// pending/success/failed/blocked
+	Status string `db:"status" json:"status"`
+	// 拦截方；空=未拦截
+	BlockedBy string `db:"blocked_by" json:"blocked_by"`
+	// 原因码
+	ReasonCode string `db:"reason_code" json:"reason_code"`
+	// 原因文本（面向用户）
+	ReasonText string `db:"reason_text" json:"reason_text"`
+	// 上游错误码
+	ProviderCode string `db:"provider_code" json:"provider_code"`
+	// 该号码计费条数（成功且 >0）
+	BillableCount uint16    `db:"billable_count" json:"billable_count"`
+	CreatedAt     time.Time `db:"created_at" json:"created_at"`
+}
+
 // 资源包只增流水：发放/消耗/恢复/过期/收回/调整；退款必须写 revoke 行回收权益（R-26）
 type SmsPackTransaction struct {
 	ID uint64 `db:"id" json:"id"`
@@ -2311,6 +2596,51 @@ type SmsTemplate struct {
 	UsageCount uint32       `db:"usage_count" json:"usage_count"`
 	CreatedAt  sql.NullTime `db:"created_at" json:"created_at"`
 	UpdatedAt  sql.NullTime `db:"updated_at" json:"updated_at"`
+}
+
+// 系统安装版本账本：单行记录数据库构建成功时的代码版本
+type SystemInstallation struct {
+	// 安装记录主键，恒为 1
+	ID uint8 `db:"id" json:"id"`
+	// 数据库构建成功时的代码版本
+	AppVersion string `db:"app_version" json:"app_version"`
+	// 首次采纳既有数据库的时间，NULL 表示未采纳
+	AdoptedAt sql.NullTime `db:"adopted_at" json:"adopted_at"`
+	// 最后一次成功升级的时间
+	UpgradedAt sql.NullTime `db:"upgraded_at" json:"upgraded_at"`
+	CreatedAt  time.Time    `db:"created_at" json:"created_at"`
+	UpdatedAt  time.Time    `db:"updated_at" json:"updated_at"`
+}
+
+// 系统升级执行记录：每次升级的来源/目标版本、状态、失败摘要
+type SystemUpgradeRun struct {
+	ID uint64 `db:"id" json:"id"`
+	// 来源代码版本；首次采纳时为 NULL
+	FromVersion sql.NullString `db:"from_version" json:"from_version"`
+	// 目标代码版本
+	ToVersion string `db:"to_version" json:"to_version"`
+	// 执行状态：running/completed/failed/recovery_required/adopted
+	Status string `db:"status" json:"status"`
+	// 本次开始时待执行迁移数
+	PendingCount uint32 `db:"pending_count" json:"pending_count"`
+	// 本次实际执行迁移数
+	ExecutedCount uint32 `db:"executed_count" json:"executed_count"`
+	// 本次执行的迁移文件名列表（JSON 数组）
+	ExecutedMigrations *json.RawMessage `db:"executed_migrations" json:"executed_migrations"`
+	// 升级前数据库备份文件路径
+	BackupPath sql.NullString `db:"backup_path" json:"backup_path"`
+	// 失败摘要，最多 1000 字符
+	ErrorMessage sql.NullString `db:"error_message" json:"error_message"`
+	// 执行者；系统自动记为 SYSTEM
+	Operator sql.NullString `db:"operator" json:"operator"`
+	// 触发者 IP
+	ClientIp sql.NullString `db:"client_ip" json:"client_ip"`
+	// 升级开始时间
+	StartedAt time.Time `db:"started_at" json:"started_at"`
+	// 升级结束时间，未结束时 NULL
+	FinishedAt sql.NullTime `db:"finished_at" json:"finished_at"`
+	CreatedAt  time.Time    `db:"created_at" json:"created_at"`
+	UpdatedAt  time.Time    `db:"updated_at" json:"updated_at"`
 }
 
 // 工单表：会员提交的问题、优先级、处理状态与关闭来源

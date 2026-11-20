@@ -207,10 +207,17 @@ var apiRoutes = []apiRoute{
 
 	// ── identity ────────────────────────────────────────────────────────
 	// 公开端：登录（不读 claims）
+	{http.MethodPost, "/client/webhooks/payments/{gateway}", authPublic, "billing", true, ""},
 	{http.MethodPost, "/client/auth/login", authPublic, "identity", true, ""},
 	{http.MethodPost, "/admin/auth/login", authPublic, "identity", true, ""},
 	// 会员端
 	{http.MethodPost, "/client/auth/logout", authClient, "identity", true, ""},
+	{http.MethodGet, "/client/verification", authClient, "identity", true, ""},
+	{http.MethodGet, "/client/verification/fee_config", authClient, "identity", true, ""},
+	{http.MethodPost, "/client/verification/sessions", authClient, "identity", true, ""},
+	{http.MethodGet, "/client/verification/sessions/{id}", authClient, "identity", true, ""},
+	{http.MethodPost, "/client/verification/sessions/{id}/restart", authClient, "identity", true, ""},
+	{http.MethodPost, "/client/verification/sessions/{id}/close", authClient, "identity", true, ""},
 	{http.MethodGet, "/client/auth/me", authClient, "identity", true, ""},
 	{http.MethodGet, "/client/api_keys", authClient, "identity", true, ""},
 	{http.MethodPost, "/client/api_keys/{id}/disable", authClient, "identity", true, ""},
@@ -299,6 +306,16 @@ type apiHandlers struct {
 	serviceconsole *serviceconsole.Handler
 	upstream       *upstream.Handler
 	billing        *billing.Handler
+	// 新增能力的 handler。它们**不并入**各自的域 Handler：
+	// 域 Handler 的 Deps 把依赖都设成必填（fail-closed），把这些可选能力塞进去
+	// 会让「未接线」变成「整个域起不来」。
+	callback      *billing.CallbackHandler
+	mixPay        *billing.MixPayHandler
+	verification  *identity.VerificationHandler
+	notice        *notification.NoticeHandler
+	ticketExtra   *ticket.ExtraHandler
+	billingAdmin  *billing.AdminExtraHandler
+	financeAdmin  *finance.AdminExtraHandler
 }
 
 // mountAPIRoutes 按路由表挂载，并按类别套鉴权中间件（API-DESIGN.md §1.7）。
@@ -332,6 +349,11 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		handlers.catalog.MountSite(r)
 		handlers.content.MountSite(r)
 		handlers.identity.MountPublic(r)
+		// 支付回调是**公开端点**：网关不带 JWT，靠验签认证。
+		// 挂进 client 组会让每个真实回调先吃 401。
+		if handlers.callback != nil {
+			handlers.callback.MountWebhook(r)
+		}
 		registerLeftovers(r, authPublic, covered)
 	})
 
@@ -348,6 +370,9 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		handlers.ticket.MountClient(r)
 		handlers.serviceconsole.MountClient(r)
 		handlers.billing.MountClient(r)
+		if handlers.verification != nil {
+			handlers.verification.MountClient(r)
+		}
 		registerLeftovers(r, authClient, covered)
 	})
 
@@ -921,6 +946,50 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager) (*apiHandlers, error) {
 		return nil, err
 	}
 
+	// ── 支付回调 ──────────────────────────────────────────────────────
+	//
+	// 验签器是**显式拒绝桩**（见 adapter.UnconfiguredCallbackVerifier 的注释）：
+	// 真实网关公钥与签名算法未接入前，接受任何回调等于允许伪造「已付款」。
+	// 接上真实验签器后只换构造参数，handler 与路由不用动。
+	billingCallbackRepo, err := adapter.NewBillingCallbackRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	billingCallbackSvc, err := billing.NewCallbackService(
+		billingCallbackRepo, adapter.UnconfiguredCallbackVerifier{})
+	if err != nil {
+		return nil, err
+	}
+	h.callback, err = billing.NewCallbackHandler(billing.CallbackDeps{Callbacks: billingCallbackSvc})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── 实名认证 ──────────────────────────────────────────────────────
+	verificationSessions, err := adapter.NewIdentityVerificationSessionRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	verificationFees, err := adapter.NewIdentityVerificationFeeRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	// charges 传 nil：收费走 billing 建账单 + finance 扣余额，属资金链路，
+	// 尚未接线。服务层在「配置要收费但无收费能力」时**拒绝**而不是免费放行
+	// （见 verification_service.go 的 fail-closed 注释）。
+	verificationFlow, err := identity.NewVerificationFlowService(
+		verificationSessions, userRepo, nil, verificationFees)
+	if err != nil {
+		return nil, err
+	}
+	h.verification, err = identity.NewVerificationHandler(identity.VerificationHandlerDeps{
+		Flow:       verificationFlow,
+		ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	return h, nil
 }
 
@@ -948,6 +1017,12 @@ func probeCovered(h *apiHandlers) map[string]bool {
 	h.serviceconsole.MountAdmin(probe)
 	h.upstream.MountAdmin(probe)
 	h.billing.MountClient(probe)
+	if h.callback != nil {
+		h.callback.MountWebhook(probe)
+	}
+	if h.verification != nil {
+		h.verification.MountClient(probe)
+	}
 	h.billing.MountAdmin(probe)
 
 	covered := make(map[string]bool, len(apiRoutes))
