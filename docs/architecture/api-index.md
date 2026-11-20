@@ -2,7 +2,7 @@
 
 **契约真源**：[`backend/api/openapi.yaml`](../../backend/api/openapi.yaml)（OpenAPI 3.1，331 个 path）
 
-**已挂路由**：[`backend/cmd/api/routes.go`](../../backend/cmd/api/routes.go) 的 `apiRoutes` 表，**61 条**。
+**已挂路由**：[`backend/cmd/api/routes.go`](../../backend/cmd/api/routes.go) 的 `apiRoutes` 表，**94 条**。
 
 > ⚠️ OpenAPI 里有但 `apiRoutes` 没有的端点 = **未实现**。不要凭 spec 判断功能可用。
 
@@ -14,7 +14,7 @@
 
 `scope` ∈ `client` / `admin` / `site` / `open`
 
-## 已实现端点（61 条，按域）
+## 已实现端点（94 条，按域）
 
 ### catalog（7）
 
