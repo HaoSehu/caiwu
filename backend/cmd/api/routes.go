@@ -181,12 +181,29 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/site/products", authPublic, "catalog", true, ""},
 	{http.MethodGet, "/site/products/{id}", authPublic, "catalog", true, ""},
 	{http.MethodGet, "/site/product_groups", authPublic, "catalog", true, ""},
+	{http.MethodGet, "/site/product_types", authPublic, "catalog", true, ""},
+	{http.MethodGet, "/site/product_groups/{id}/children", authPublic, "catalog", true, ""},
+	{http.MethodGet, "/site/product_groups/{id}/products", authPublic, "catalog", true, ""},
+	{http.MethodGet, "/site/help_articles", authPublic, "content", true, ""},
+	{http.MethodGet, "/site/help_articles/{id}", authPublic, "content", true, ""},
+	{http.MethodGet, "/site/notices", authPublic, "content", true, ""},
+	{http.MethodGet, "/site/notices/{id}", authPublic, "content", true, ""},
+	{http.MethodGet, "/site/content/overview", authPublic, "content", true, ""},
+
 	{http.MethodGet, "/client/services", authClient, "catalog", true, ""},
 	{http.MethodGet, "/client/services/overview", authClient, "catalog", true, ""},
 	{http.MethodGet, "/client/services/{id}", authClient, "catalog", true, ""},
 	{http.MethodGet, "/client/services/{id}/power_state", authClient, "catalog", true, ""},
 	{http.MethodGet, "/client/services/{id}/operation_logs", authClient, "catalog", true, ""},
 	{http.MethodGet, "/admin/catalog/products", authAdmin, "catalog", true, ""},
+	{http.MethodGet, "/admin/product_groups", authAdmin, "catalog", true, ""},
+	{http.MethodGet, "/admin/product_types", authAdmin, "catalog", true, ""},
+	{http.MethodGet, "/admin/product_releases", authAdmin, "catalog", true, ""},
+	{http.MethodGet, "/admin/catalog/products/{id}", authAdmin, "catalog", true, ""},
+	{http.MethodGet, "/admin/content/categories", authAdmin, "content", true, ""},
+	{http.MethodGet, "/admin/content/articles/{id}", authAdmin, "content", true, ""},
+	{http.MethodGet, "/admin/media_files", authAdmin, "content", true, ""},
+
 
 	// ── finance ─────────────────────────────────────────────────────────
 	{http.MethodGet, "/client/finance/balance", authClient, "finance", true, ""},
@@ -337,6 +354,8 @@ type apiHandlers struct {
 	ticketExtra   *ticket.ExtraHandler
 	billingAdmin  *billing.AdminExtraHandler
 	financeAdmin  *finance.AdminExtraHandler
+	catalogExtra  *catalog.AdminExtraHandler
+	contentExtra  *content.AdminExtraHandler
 }
 
 // mountAPIRoutes 按路由表挂载，并按类别套鉴权中间件（API-DESIGN.md §1.7）。
@@ -374,6 +393,12 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		// 挂进 client 组会让每个真实回调先吃 401。
 		if handlers.callback != nil {
 			handlers.callback.MountWebhook(r)
+		}
+		if handlers.catalogExtra != nil {
+			handlers.catalogExtra.MountSiteExtra(r)
+		}
+		if handlers.contentExtra != nil {
+			handlers.contentExtra.MountSiteExtra(r)
 		}
 		registerLeftovers(r, authPublic, covered)
 	})
@@ -419,6 +444,12 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		}
 		if handlers.financeAdmin != nil {
 			handlers.financeAdmin.MountAdmin(r)
+		}
+		if handlers.catalogExtra != nil {
+			handlers.catalogExtra.MountAdminExtra(r)
+		}
+		if handlers.contentExtra != nil {
+			handlers.contentExtra.MountAdminExtra(r)
 		}
 		registerLeftovers(r, authAdmin, covered)
 	})
@@ -1114,6 +1145,31 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager) (*apiHandlers, error) {
 		return nil, err
 	}
 
+	// ── 管理端目录/内容补全 ──────────────────────────────────────────
+	catalogExtraRepo, err := adapter.NewCatalogAdminExtraRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	h.catalogExtra, err = catalog.NewAdminExtraHandler(catalog.AdminExtraDeps{
+		Groups: catalogExtraRepo, Types: catalogExtraRepo, Releases: catalogExtraRepo,
+		Products: catalogExtraRepo, SiteGroups: catalogExtraRepo,
+		ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+	contentExtraRepo, err := adapter.NewContentAdminExtraRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	h.contentExtra, err = content.NewAdminExtraHandler(content.AdminExtraDeps{
+		Articles: articles, Media: contentExtraRepo,
+		Categories: contentExtraRepo, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	return h, nil
 }
 
@@ -1156,6 +1212,14 @@ func probeCovered(h *apiHandlers) map[string]bool {
 	}
 	if h.financeAdmin != nil {
 		h.financeAdmin.MountAdmin(probe)
+	}
+	if h.catalogExtra != nil {
+		h.catalogExtra.MountAdminExtra(probe)
+		h.catalogExtra.MountSiteExtra(probe)
+	}
+	if h.contentExtra != nil {
+		h.contentExtra.MountAdminExtra(probe)
+		h.contentExtra.MountSiteExtra(probe)
 	}
 
 	covered := make(map[string]bool, len(apiRoutes))

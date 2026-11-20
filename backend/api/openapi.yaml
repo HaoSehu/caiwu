@@ -5542,7 +5542,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: adminGetProduct
-      x-implemented: false
+      x-implemented: true
       summary: 商品详情
       tags: [catalog]
       responses:
@@ -5607,7 +5607,7 @@ paths:
   /api/v1/admin/product_groups:
     get:
       operationId: adminListProductGroups
-      x-implemented: false
+      x-implemented: true
       summary: 商品分组树
       tags: [catalog]
       parameters:
@@ -5693,7 +5693,7 @@ paths:
   /api/v1/admin/product_types:
     get:
       operationId: adminListProductTypes
-      x-implemented: false
+      x-implemented: true
       summary: 产品类型列表
       tags: [catalog]
       responses:
@@ -5750,7 +5750,7 @@ paths:
   /api/v1/admin/product_releases:
     get:
       operationId: adminListProductReleases
-      x-implemented: false
+      x-implemented: true
       summary: 发布包列表
       tags: [catalog]
       parameters:
@@ -6572,7 +6572,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: adminGetContentArticle
-      x-implemented: false
+      x-implemented: true
       summary: 文章详情
       tags: [content]
       responses:
@@ -6618,7 +6618,7 @@ paths:
   /api/v1/admin/content/categories:
     get:
       operationId: adminListContentCategories
-      x-implemented: false
+      x-implemented: true
       summary: 文章分类
       tags: [content]
       responses:
@@ -6675,7 +6675,7 @@ paths:
   /api/v1/admin/media_files:
     get:
       operationId: adminListMediaFiles
-      x-implemented: false
+      x-implemented: true
       summary: 媒体库
       tags: [content]
       parameters:
@@ -8945,7 +8945,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: siteGetProductGroupChildren
-      x-implemented: false
+      x-implemented: true
       summary: 子分组
       tags: [site]
       security: []
@@ -8970,7 +8970,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: siteGetProductGroupProducts
-      x-implemented: false
+      x-implemented: true
       summary: 分组下商品
       tags: [site]
       security: []
@@ -9148,7 +9148,7 @@ paths:
   /api/v1/site/product_types:
     get:
       operationId: siteListProductTypes
-      x-implemented: false
+      x-implemented: true
       summary: 产品类型
       tags: [site]
       security: []
@@ -9169,7 +9169,7 @@ paths:
   /api/v1/site/notices:
     get:
       operationId: siteListNotices
-      x-implemented: false
+      x-implemented: true
       summary: 公告列表
       tags: [site]
       security: []
@@ -9196,7 +9196,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: siteGetNotice
-      x-implemented: false
+      x-implemented: true
       summary: 公告详情
       tags: [site]
       security: []
@@ -9213,7 +9213,7 @@ paths:
   /api/v1/site/help_articles:
     get:
       operationId: siteListHelpArticles
-      x-implemented: false
+      x-implemented: true
       summary: 帮助文章列表
       tags: [site]
       security: []
@@ -9244,7 +9244,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: siteGetHelpArticle
-      x-implemented: false
+      x-implemented: true
       summary: 帮助文章详情
       tags: [site]
       security: []
@@ -9261,7 +9261,7 @@ paths:
   /api/v1/site/content/overview:
     get:
       operationId: siteGetContentOverview
-      x-implemented: false
+      x-implemented: true
       summary: 内容概览
       tags: [site]
       security: []
