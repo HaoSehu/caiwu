@@ -4351,7 +4351,7 @@ paths:
   /api/v1/admin/finance/stuck_payments:
     get:
       operationId: adminListStuckPayments
-      x-implemented: false
+      x-implemented: true
       summary: 滞留支付
       description: |
         已扣款但业务未完成、或预扣余额回补失败的支付。含可手动重放的
@@ -4598,7 +4598,7 @@ paths:
   /api/v1/admin/finance/reports/new_customer_daily:
     get:
       operationId: adminGetNewCustomerDailyReport
-      x-implemented: false
+      x-implemented: true
       summary: 新客日报
       tags: [finance-ops]
       parameters:

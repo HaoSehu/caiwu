@@ -210,6 +210,8 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/client/finance/ledger", authClient, "finance", true, ""},
 	{http.MethodGet, "/client/finance/services/{serviceId}/ledger", authClient, "finance", true, ""},
 	{http.MethodGet, "/admin/finance/ledger", authAdmin, "finance", true, ""},
+	{http.MethodGet, "/admin/finance/stuck_payments", authAdmin, "finance", true, ""},
+	{http.MethodGet, "/admin/finance/reports/new_customer_daily", authAdmin, "finance", true, ""},
 
 	// ── billing（退款链路已接线；权益回收是报错桩，见文件头）──────────────
 	{http.MethodGet, "/client/billing/orders", authClient, "billing", true, ""},
@@ -706,10 +708,28 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager) (*apiHandlers, error) {
 		return nil, err
 	}
 
+	pendingRepo, err := adapter.NewFinancePendingRestoreRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	stuckSvc, err := finance.NewStuckPaymentService(pendingRepo)
+	if err != nil {
+		return nil, err
+	}
+	newCustomerRepo, err := adapter.NewFinanceNewCustomerDailyRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	newCustomerSvc, err := finance.NewNewCustomerReportService(newCustomerRepo)
+	if err != nil {
+		return nil, err
+	}
 	h.finance, err = finance.NewHandler(finance.HandlerDeps{
-		Accounts:   accounts,
-		Ledger:     ledgerQuery,
-		ClaimsFrom: claimsFromContext,
+		Accounts:     accounts,
+		Ledger:       ledgerQuery,
+		ClaimsFrom:   claimsFromContext,
+		Stuck:        stuckSvc,
+		NewCustomers: newCustomerSvc,
 	})
 	if err != nil {
 		return nil, err
@@ -1144,6 +1164,7 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager) (*apiHandlers, error) {
 	if err != nil {
 		return nil, err
 	}
+
 
 	// ── 管理端目录/内容补全 ──────────────────────────────────────────
 	catalogExtraRepo, err := adapter.NewCatalogAdminExtraRepo(db)

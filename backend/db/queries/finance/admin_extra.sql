@@ -85,7 +85,7 @@ SELECT COUNT(*) FROM finance_operations WHERE status = 'ack_pending';
 UPDATE finance_operations
 SET status = sqlc.arg('status'),
     error_message = sqlc.arg('note'),
-    finished_at = UTC_TIMESTAMP(3)
+    finished_at = CURRENT_TIMESTAMP(3)
 WHERE id = sqlc.arg('id') AND status = 'ack_pending';
 
 -- ---------------------------------------------------------------------------

@@ -961,6 +961,25 @@ type FinanceOperation struct {
 	FinishedAt   sql.NullTime     `db:"finished_at" json:"finished_at"`
 }
 
+// 滞留的余额回补：回补失败时落库，运营可枚举/手动重放，避免用户资金永久滞留
+type FinancePendingRestore struct {
+	ID uint64 `db:"id" json:"id"`
+	// 触发回补的账单（billing 域，跨域只存 ID）
+	InvoiceID uint64 `db:"invoice_id" json:"invoice_id"`
+	// 被预扣余额的用户（identity 域）
+	UserID uint64 `db:"user_id" json:"user_id"`
+	// 应回补金额（分），不是账单金额
+	AmountCents int64 `db:"amount_cents" json:"amount_cents"`
+	// Deduct 返回的资金流水号；回补的唯一凭据
+	Ref string `db:"ref" json:"ref"`
+	// 最近一次回补失败原因，供运营判断是否人工冲正
+	LastError string `db:"last_error" json:"last_error"`
+	// 成功回补的闭环时间；NULL = 尚未闭环
+	ReplayedAt sql.NullTime `db:"replayed_at" json:"replayed_at"`
+	CreatedAt  time.Time    `db:"created_at" json:"created_at"`
+	UpdatedAt  time.Time    `db:"updated_at" json:"updated_at"`
+}
+
 // 对账差异；必须有运营处理入口
 type FinanceReconciliationDiff struct {
 	ID            uint64 `db:"id" json:"id"`

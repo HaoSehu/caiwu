@@ -72,6 +72,18 @@ type Querier interface {
 	// ListLedgerEntries 的配对数。WHERE 必须与列表**逐字一致**：两边一旦漂移，
 	// 就会表现成「最后一页之后仍显示有数据」这类只能靠翻页发现的错乱。
 	CountLedgerEntries(ctx context.Context, arg CountLedgerEntriesParams) (int64, error)
+	// ListMediaFilesForAdmin 的配对数。WHERE 必须与列表**逐字一致**。
+	CountMediaFilesForAdmin(ctx context.Context, arg CountMediaFilesForAdminParams) (int64, error)
+	// 为什么需要：管理端「新客户日报」（admin/finance/reports/new_customer_daily）。
+	//
+	// 口径：按**注册时间**（identity_users.created_at）落在 [from, to) 的自然日分组。
+	//
+	// 调用方要注意：
+	//   · 日期区间由调用方按**本地时区**换算成 UTC 边界后传入，SQL 不做时区转换——
+	//     时区规则变更时只改 Go 侧一处；
+	//   · 不统计软删会员（deleted_at IS NULL）：注销账号不计入新增；
+	//   · 返回的 date 是 DATE 类型，无时区歧义。
+	CountNewCustomersDaily(ctx context.Context, arg CountNewCustomersDailyParams) ([]CountNewCustomersDailyRow, error)
 	// ---------------------------------------------------------------------------
 	// 新客日报
 	// ---------------------------------------------------------------------------
@@ -82,6 +94,10 @@ type Querier interface {
 	// ListNoticeReadsByUser 的配对数。
 	CountNoticeReadsByUser(ctx context.Context, userID uint64) (int64, error)
 	CountOrdersByUser(ctx context.Context, userID uint64) (int64, error)
+	// 与 ListPendingRestores 使用**同一** WHERE 条件，否则分页元数据会漂移。
+	CountPendingRestores(ctx context.Context) (int64, error)
+	// ListProductReleasesForAdmin 的配对数。WHERE 必须与列表**逐字一致**。
+	CountProductReleasesForAdmin(ctx context.Context, arg CountProductReleasesForAdminParams) (int64, error)
 	// ListProductsForAdmin 的配对数。WHERE 必须与列表**逐字一致**：
 	// 条件漂移会让分页出现「最后一页为空」或「越界仍显示有数据」。
 	CountProductsForAdmin(ctx context.Context, arg CountProductsForAdminParams) (int64, error)
@@ -91,6 +107,8 @@ type Querier interface {
 	// ListPublishedArticles 的配套总数。**筛选条件必须与列表逐字一致**，
 	// 否则前端分页会出现「最后一页为空 / 页码越界」。
 	CountPublishedArticles(ctx context.Context, contentType string) (int64, error)
+	// ListPublishedNoticesForSite 的配对数。WHERE 必须与列表**逐字一致**。
+	CountPublishedNoticesForSite(ctx context.Context) (int64, error)
 	// ListReconciliationDiffsPage 的配对数；WHERE 必须与列表逐字一致。
 	CountReconciliationDiffs(ctx context.Context, arg CountReconciliationDiffsParams) (int64, error)
 	// 为什么需要：控制台「服务概览」按商品类型分组统计（前 5 个 + 兜底「其它」）。
@@ -127,6 +145,8 @@ type Querier interface {
 	// ListUsersForAdmin 的配对数。WHERE 必须与列表**逐字一致**，
 	// 否则分页会出现「最后一页为空 / 越界仍显示有数据」。
 	CountUsersForAdmin(ctx context.Context, arg CountUsersForAdminParams) (int64, error)
+	// ListVisibleProductsByGroups 的配对数。WHERE 必须与列表**逐字一致**。
+	CountVisibleProductsByGroups(ctx context.Context, groupIds []sql.NullInt64) (int64, error)
 	// 取该用户进行中的会话（created / redirecting / pending）。
 	// 同时最多一条由服务层保证；这里 LIMIT 1 只是防御（若出现多条，
 	// 取最新一条，避免一行脏数据让整个端点 500）。
@@ -203,7 +223,7 @@ type Querier interface {
 	//
 	// # 需要协调者执行的生成
 	//
-	// 本文件新增 8 条查询，`sqlc generate` 后应在 `db/gen/` 产出：
+	// 本文件新增 13 条查询，`sqlc generate` 后应在 `db/gen/` 产出（前 8 条对应查询侧，后面是写路径与跨域投影）：
 	//
 	//   ListAdminOrders           → ListAdminOrdersParams / ListAdminOrdersRow
 	//   CountAdminOrders          → CountAdminOrdersParams
@@ -358,6 +378,8 @@ type Querier interface {
 	// 不变量 C-BIL-001：订单是购买契约，记录「买什么、多少钱、履约状态」。
 	// **订单不是资金真源**——金额汇总以账单为准（C-BIL-002）。
 	GetOrderByID(ctx context.Context, id uint64) (GetOrderByIDRow, error)
+	// 重放前按 id 读一条；无行返回 sql.ErrNoRows，由调用方映射为「不存在」。
+	GetPendingRestore(ctx context.Context, id uint64) (GetPendingRestoreRow, error)
 	// catalog 域：商品 / 分组 / 产品类型 / 发布包 / 服务实例 / 上游绑定 查询（只读）
 	//
 	// 不变量与前提（见 000011_catalog.up.sql 与 docs/API-DESIGN.md）：
@@ -379,6 +401,13 @@ type Querier interface {
 	// 也指向它，所以**不过滤 status**；但必须过滤 deleted_at（见文件头软删约定）。
 	// 调用方注意：无行时返回 sql.ErrNoRows，须转成 404，不能当成「商品不存在」的 500。
 	GetProductByID(ctx context.Context, id uint64) (GetProductByIDRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 商品详情（管理端）
+	// ─────────────────────────────────────────────────────────────
+	// 管理端商品详情。**不过滤 deleted_at**（与 ListProductsForAdmin 同口径：
+	// 运营要能翻到已软删的行做排查）。
+	// 调用方注意：无行时返回 sql.ErrNoRows，须转成 404。
+	GetProductForAdmin(ctx context.Context, id uint64) (CatalogProduct, error)
 	// ── 发布包（只读；C-CAT-007 不可变快照）────────────────────────
 	// 商品当前生效的发布包：以 catalog_products.active_release_id 为唯一真源
 	// （迁移注释：读路径以它为准），**不要**改成「取最新 published」——灰度/回滚后
@@ -389,6 +418,11 @@ type Querier interface {
 	// 产品类型详情。类型是能力契约（purchase_template_key / console_template_key /
 	// capabilities_json 决定前端渲染与开通方式），调用方不要只取 code/label。
 	GetProductTypeByID(ctx context.Context, id uint64) (CatalogProductType, error)
+	// 站点公告详情（含正文）。可见性三条件与 GetArticleBySlugPublic 同口径；
+	// 时间点由调用方传入（`publish_at IS NULL OR publish_at <= ?`），
+	// 不在 SQL 里取 NOW()：列表与详情的「现在」必须来自同一个时钟。
+	// 调用方注意：无行返回 sql.ErrNoRows，须与「不存在」同形处理。
+	GetPublishedNoticeForSite(ctx context.Context, arg GetPublishedNoticeForSiteParams) (ContentArticle, error)
 	// ─────────────────────────────────────────────────────────────
 	// 3. 服务运行态快照（每服务一行）
 	// ─────────────────────────────────────────────────────────────
@@ -529,6 +563,18 @@ type Querier interface {
 	// ---------------------------------------------------------------------------
 	// 定点读取属于该用户的会话；软删不存在（本表无 deleted_at，会话是追加型事实）。
 	GetVerificationSessionByUserAndID(ctx context.Context, arg GetVerificationSessionByUserAndIDParams) (IdentityVerificationSession, error)
+	// ─────────────────────────────────────────────────────────────
+	// 站点分组可见性
+	// ─────────────────────────────────────────────────────────────
+	// 站点可见性判定：二级分组与它的一级父分组都必须 is_visible = 1。
+	// 「不可见即不存在」——对外统一 404，避免用状态码枚举隐藏分组。
+	// 取整行（而不是只取 id）：调用方要据此拼面包屑与分组卡片。
+	// 调用方注意：无行返回 sql.ErrNoRows。
+	GetVisibleSecondGroupForSite(ctx context.Context, id uint64) (CatalogSecondProductGroup, error)
+	// 站点可见性判定：三级、二级、一级三层都必须 is_visible = 1
+	// （隐藏任意一层都让三级分组在站点上没有可达路径）。
+	// 调用方注意：无行返回 sql.ErrNoRows。
+	GetVisibleThirdGroupForSite(ctx context.Context, id uint64) (CatalogThirdProductGroup, error)
 	// ---------------------------------------------------------------------------
 	// 管理员登录审计（identity_admin_login_logs）
 	// ---------------------------------------------------------------------------
@@ -619,6 +665,8 @@ type Querier interface {
 	// 幂等靠 uk_event_key：重复事件会返回 MySQL 1062；调用方应捕获 1062 后改用
 	// GetMessageByEventKey 回读既有主键，而不是把整个业务事务判失败。
 	InsertMessage(ctx context.Context, arg InsertMessageParams) (sql.Result, error)
+	// 回补失败时落库。ref 唯一键兜底：同一笔扣款只会有一条滞留记录。
+	InsertPendingRestore(ctx context.Context, arg InsertPendingRestoreParams) (sql.Result, error)
 	// 写入负数红字账单。
 	//
 	// 继承原单的 service_id（实例账单页签按它过滤），**不继承 order_id**
@@ -707,6 +755,52 @@ type Querier interface {
 	// 管理员不存在时返回空集而非报错：调用方应先用 GetAdminByUsername/Get 判定存在性。
 	// 角色是权限真源，读一次即可签发令牌，禁止每个请求都查（审计与权限页除外）。
 	ListAdminRoles(ctx context.Context, arg ListAdminRolesParams) ([]IdentityRole, error)
+	// catalog 域：管理端目录补全 + 站点补全查询
+	//
+	// # 对应端点
+	//
+	//   GET /api/v1/admin/product_groups               → ListAll{First,Second,Third}ProductGroups
+	//   GET /api/v1/admin/product_types                → ListProductTypesForAdmin
+	//   GET /api/v1/site/product_types                 → ListProductTypesForSite
+	//   GET /api/v1/admin/product_releases             → List/CountProductReleasesForAdmin
+	//   GET /api/v1/admin/catalog/products/{id}        → GetProductForAdmin
+	//   GET /api/v1/site/product_groups/{id}/children  → GetVisibleSecondGroupForSite
+	//                                                    + ListSiteThirdGroupsBySecond
+	//   GET /api/v1/site/product_groups/{id}/products  → GetVisible{Second,Third}GroupForSite
+	//                                                    + ListVisibleProductsByGroups
+	//                                                    （分组商品查询见下一节）
+	//
+	// # 与本文件对应的 Go 实现
+	//
+	// `cmd/adapter/catalog_admin_extra.go`（`CatalogAdminExtraRepo`）。该文件目前
+	// **手写 SQL**（与 `cmd/adapter/billing_admin_extra.go`、`content.go` 同一先例）：
+	// 本批硬约束不允许执行 `sqlc generate`，而适配器若引用尚未生成的函数会直接编译失败。
+	// 本文件登记语句供协调者统一生成；生成后适配器可逐条迁到生成函数，
+	// 迁移时**列集与参数顺序不得变化**。
+	//
+	// 参数用 `sqlc.arg(...)` 命名而不是裸 `?`：同一参数在 WHERE 里出现两次时，
+	// 命名参数只生成一个字段，裸 `?` 会生成两个（顺序错位不会被编译期发现）。
+	//
+	// # 不变量
+	//
+	//   · 金额列（products.setup_fee_cents、pricing 内的价格键）一律整数分，直接透传；
+	//   · 三张分组表的列结构不同，**不 UNION**（缺列会被伪造成 NULL，调用方无法区分
+	//     「没有这一列」与「这一列为空」），拆成三条查询由调用方按 parent 组装；
+	//   · 管理端发布包列表**不过滤 status**（默认全状态）；状态过滤由调用方给出
+	//     一个「对外状态 → 落库状态」的展开串（逗号分隔），用 FIND_IN_SET 表达；
+	//   · products 详情查询**不过滤 deleted_at**：管理端要能打开已软删商品
+	//     （与 ListProductsForAdmin 口径一致，见 catalog.sql 的软删约定）；
+	//     站点路径全部带 deleted_at IS NULL。
+	// ─────────────────────────────────────────────────────────────
+	// 分组：三张表分别全量读取（树组装与结构校验在域内完成）
+	// ─────────────────────────────────────────────────────────────
+	// 一级分组全量。code 是用户端「已开通产品」的分组键（P0 R-15/R-16）。
+	ListAllFirstProductGroups(ctx context.Context) ([]CatalogFirstProductGroup, error)
+	// 二级分组全量（含隐藏行）。站点可见性由调用方按 is_visible 判定，
+	// 不在这里过滤：管理端需要看到隐藏分组。
+	ListAllSecondProductGroups(ctx context.Context) ([]CatalogSecondProductGroup, error)
+	// 三级分组全量（含隐藏行）。catalog_products.product_group_id 指向本表。
+	ListAllThirdProductGroups(ctx context.Context) ([]CatalogThirdProductGroup, error)
 	// 分类下的已发布文章（用户端分类浏览页）。
 	// 过滤与 ListPublishedArticles 对齐：status = 1 且未软删；
 	// 管理端要看草稿/已下线文章请不要复用本查询（它没有 status 参数，
@@ -803,8 +897,10 @@ type Querier interface {
 	//      「未读 + 最近 7 天已读」（InboxService::list），本实现返回全部。
 	//      7 天窗口是旧实现的隐藏规则，spec 未声明；按 spec 简化为「过滤条件只有 unread_only」。
 	//   2. 旧 `GET /notices/{id}` 会在读取时自动标记已读并自增 view_count。
-	//      本实现把两者分开：已读走显式 PUT read_state，GET 不再产生写副作用
-	//      （Notice schema 也没有 view_count 字段）。
+	//      本实现**保留「读取即已读」**（现有公告详情页不会自己调 read_state，
+	//      去掉会让角标不清除），但**不自增 view_count**（content 域计数器，
+	//      Notice schema 也不暴露它）。GetClientNotice 是读侧，已读写入由
+	//      适配器在同一请求内幂等完成（保留首次阅读时间）。
 	//
 	// 公共谓词在适配器里以常量拼接（`cmd/adapter/notification_notice.go`），
 	// 列表与配对数**必须共用同一份 WHERE**，否则分页会出现「最后一页之后还有数据」。
@@ -841,6 +937,47 @@ type Querier interface {
 	// 排序 `created_at DESC, id DESC`：最新在前；同毫秒用 id 兜底保证分页稳定。
 	// 走 idx_user_read / idx_user_created（migration 000014）。
 	ListClientNotifications(ctx context.Context, arg ListClientNotificationsParams) ([]ListClientNotificationsRow, error)
+	// content 域：管理端内容补全 + 站点补全查询
+	//
+	// # 对应端点
+	//
+	//   GET /api/v1/admin/content/categories   → ListContentCategoriesForAdmin
+	//   GET /api/v1/admin/content/articles/{id} → 复用 content.sql 的 GetArticleByID
+	//   GET /api/v1/admin/media_files          → List/CountMediaFilesForAdmin
+	//   GET /api/v1/site/help_articles         → 复用 content.sql 的 ListPublishedArticles
+	//   GET /api/v1/site/help_articles/{id}    → 复用 content.sql 的 GetArticleByID
+	//   GET /api/v1/site/notices               → List/CountPublishedNoticesForSite
+	//   GET /api/v1/site/notices/{id}          → GetPublishedNoticeForSite
+	//   GET /api/v1/site/content/overview      → ListPublishedArticlesForOverview
+	//                                            + ListEnabledContentCategories
+	//
+	// # 与本文件对应的 Go 实现
+	//
+	// `cmd/adapter/content_admin_extra.go`（`ContentAdminExtraRepo`）。与
+	// `cmd/adapter/content.go` 同一先例：本批不允许执行 `sqlc generate`，
+	// 适配器以**手写 SQL** 实现（列清单集中为常量，扫描与 SQL 共用同一顺序）。
+	// 本文件先登记语句供协调者统一生成；生成后适配器可逐条迁到生成函数，
+	// 迁移时列集与参数顺序不得变化。
+	//
+	// # 不变量
+	//
+	//   · content_articles 只有软删：列表/统计默认 `deleted_at IS NULL`；
+	//     管理端详情**不过滤**（审计与已读记录仍需能读到），已由 GetArticleByID 提供；
+	//   · content_categories / content_media_files 无软删，取不到就是真的不存在；
+	//   · 媒体列表按 kind 过滤（image/video/document/other）时，kind 由 mime_type
+	//     前缀派生，**不落库**——落库会让「mime 改了但 kind 没改」成为第二种真源。
+	//     因此 SQL 里用 mime 前缀条件表达，避免全表取回再在 Go 里过滤（分页会错）。
+	//   · 本域无金额列，故无 *_cents；size_bytes 是文件字节数，不做换算。
+	// ─────────────────────────────────────────────────────────────
+	// 文章分类（管理端：含禁用）
+	// ─────────────────────────────────────────────────────────────
+	// 管理端分类列表：**不过滤 status**（运营需要看到被禁用的分类并重新启用）。
+	// 返回扁平行，按 (content_type, sort_order, id) 排序：公告与帮助是两套独立
+	// 导航，调用方按 content_type 分组后即可直接渲染。
+	//
+	// article_count 用相关子查询：分类数是个位数，按分类各扫一次
+	// idx_type_status 的成本可忽略；换成 JOIN + GROUP BY 会把没有文章的分类漏掉。
+	ListContentCategoriesForAdmin(ctx context.Context) ([]ListContentCategoriesForAdminRow, error)
 	// 管理端投递记录列表（排障）：返回整行，**含 payload_encrypted**——重试路径要
 	// 原样回放该密文。适配器必须把它搬进域对象，但 handler 的 DTO 绝不输出它
 	// （本域红线：密文不进任何响应，见 internal/notification/http.go 文件头）。
@@ -857,6 +994,9 @@ type Querier interface {
 	//   3. 返回空集 = 该供应商无可调通道，调用方必须让位到下一个供应商，
 	//      不要在这里回落到停用绑定。
 	ListEnabledBindingsBySupplier(ctx context.Context, supplierID uint64) ([]ListEnabledBindingsBySupplierRow, error)
+	// 站点概览/导航：只取启用分类（禁用分类在前端没有可达路径）。
+	// 排序 (content_type, sort_order, id)，调用方按 content_type 分组。
+	ListEnabledContentCategories(ctx context.Context) ([]ContentCategory, error)
 	// 回收第一步：列出租约已过期、仍停在 processing 的行（worker 崩溃/被杀）。
 	// 走 idx_due 的前缀（status），LIMIT 防止一次回收过多拖长事务。
 	// 调用方注意：必须逐行调用 RecoverExpiredLease（带 status/lease_key 再校验一次），
@@ -925,6 +1065,22 @@ type Querier interface {
 	// 注意：group_name 必填，不接受空串表示「全部分组」——
 	// 无过滤的全表扫描会随素材增长变慢，需要「全部」的场景请由上层按分组分别取。
 	ListMediaFiles(ctx context.Context, arg ListMediaFilesParams) ([]ContentMediaFile, error)
+	// ─────────────────────────────────────────────────────────────
+	// 媒体库（管理端）
+	// ─────────────────────────────────────────────────────────────
+	// 管理端媒体列表：可按分组（空串 = 全部分组）与 kind 过滤。
+	//
+	// kind 是**派生值**（由 mime_type 前缀推出），SQL 里用前缀条件表达：
+	//   image    → mime_type LIKE 'image/%'
+	//   video    → mime_type LIKE 'video/%'
+	//   document → 常见文档/文本/表格 mime 集合
+	//   other    → 以上都不命中（含 mime_type IS NULL）
+	// `kind` 空串表示不过滤。
+	//
+	// 排序 (created_at DESC, id DESC)：最新上传在前；同一毫秒按 ID 兜底，
+	// 否则分页会漏行或重行。总数由 CountMediaFilesForAdmin 单独查，
+	// WHERE 必须逐字一致。
+	ListMediaFilesForAdmin(ctx context.Context, arg ListMediaFilesForAdminParams) ([]ContentMediaFile, error)
 	// ---------------------------------------------------------------------------
 	// 会员等级与折扣（identity_member_levels / identity_member_level_group_discounts）
 	// ---------------------------------------------------------------------------
@@ -953,14 +1109,44 @@ type Querier interface {
 	// 按用户列出订单，主键倒序（最新在前）。
 	// 分页用 LIMIT/OFFSET；总数由 CountOrdersByUser 单独查（避免 SQL_CALC_FOUND_ROWS）。
 	ListOrdersByUser(ctx context.Context, arg ListOrdersByUserParams) ([]ListOrdersByUserRow, error)
+	// 为什么需要：管理端「滞留支付」列表（admin/finance/stuck_payments）。
+	//
+	// 调用方要注意：
+	//   · 只返回**未闭环**记录（replayed_at IS NULL）——已闭环的不是「滞留」；
+	//   · 按 created_at 升序（先进先出）：运营应优先处理积压最久的钱；
+	//   · 不选 ref：它是回补凭据，进客户端属信息泄露；重放只需 id。
+	ListPendingRestores(ctx context.Context, arg ListPendingRestoresParams) ([]ListPendingRestoresRow, error)
 	// 商品的全部发布包（含 draft/offline/superseded，审计与回滚需要看到历史）。
 	// 按 version 倒序；version 在商品维度唯一（uk_product_version），分页稳定。
 	// 调用方注意：manifest_json 内的金额键是整数分，读取时不得产生小数。
 	ListProductReleases(ctx context.Context, arg ListProductReleasesParams) ([]CatalogProductRelease, error)
+	// ─────────────────────────────────────────────────────────────
+	// 发布包（只读；C-CAT-007 不可变快照）
+	// ─────────────────────────────────────────────────────────────
+	// 管理端发布包列表。
+	//
+	// `product_id = 0` 表示不按商品过滤（AUTO_INCREMENT 主键恒 >= 1）；
+	// `status_csv` 是落库状态的逗号串，空串表示全状态。状态用 FIND_IN_SET
+	// 而不是 `IN (sqlc.slice(...))`：后者要求至少一个值，无法表达「不过滤」，
+	// 调用方就得为两种情形各写一条查询。
+	//
+	// 排序 (version DESC, id DESC)：version 在商品维度唯一，id 兜底保证
+	// 「同一商品多条同版本」这类脏数据下分页不重不漏。
+	// 总数由 CountProductReleasesForAdmin 单独查，WHERE 必须逐字一致。
+	ListProductReleasesForAdmin(ctx context.Context, arg ListProductReleasesForAdminParams) ([]CatalogProductRelease, error)
 	// 全部产品类型（含 is_enabled=0 的停用项），按 sort_order, id 排序。
 	// 不分页：全表仅个位数行。站点侧如需只展示启用类型，由调用方按 is_enabled 过滤即可，
 	// 不要为此在 SQL 里再加条件，否则管理端要再复制一份查询。
 	ListProductTypes(ctx context.Context) ([]CatalogProductType, error)
+	// ─────────────────────────────────────────────────────────────
+	// 产品类型
+	// ─────────────────────────────────────────────────────────────
+	// 管理端：全部产品类型（含 is_enabled=0 的停用项）。
+	// 类型是能力契约（billing_mode / fulfillment_mode / capabilities_json 决定
+	// 购买页、控制台与开通方式），调用方不要只取 code/label。
+	ListProductTypesForAdmin(ctx context.Context) ([]CatalogProductType, error)
+	// 站点：只下发启用类型（停用类型不可购买，出现在官网只会引导到死链）。
+	ListProductTypesForSite(ctx context.Context) ([]CatalogProductType, error)
 	// 按 product_type 取商品（分类视图）。
 	// 故意**不过滤 status**：管理员按类型批量调整分类时需要看到下架商品。
 	// 调用方注意：站点侧若只展示上架商品，不要复用本查询——请用 ListProductsOnSale，
@@ -1009,6 +1195,32 @@ type Querier interface {
 	// **不返回 content 正文**（LONGTEXT）：列表只给摘要，正文走 GetArticleBySlug。
 	// 分页 LIMIT/OFFSET，总数由 CountPublishedArticles 单独查（不用 SQL_CALC_FOUND_ROWS）。
 	ListPublishedArticles(ctx context.Context, arg ListPublishedArticlesParams) ([]ListPublishedArticlesRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 站点内容概览（公告 + 帮助 + 分类）
+	// ─────────────────────────────────────────────────────────────
+	// 站点概览的两段内容**各取一次**（调用方两次调用本查询，参数不同）：
+	//   content_type = 'notice' + notice_limit
+	//   content_type = 'help'   + help_limit
+	//
+	// 为什么不用窗口函数一次取回两段：`ROW_NUMBER()` 的子查询在 sqlc 的 MySQL
+	// 分析器里无法带出外层过滤列（实测报 `column "rn" does not exist`）。
+	// 两次查询的代价可忽略（各自命中 idx_type_pin_sort），而窗口函数版本会让
+	// 协调者执行 `sqlc generate` 直接失败。
+	//
+	// 已发布口径与 ListPublishedArticles 一致：status = 1 且未软删。
+	// 不返回正文（概览只给摘要）。
+	ListPublishedArticlesForOverview(ctx context.Context, arg ListPublishedArticlesForOverviewParams) ([]ListPublishedArticlesForOverviewRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 站点：公告列表 / 详情
+	// ─────────────────────────────────────────────────────────────
+	// 公告与帮助共用同一张表，只有 content_type 不同；可见性口径与
+	// ListPublishedArticles 完全一致（status=1 + 未软删）。这里**不**按
+	// publish_at 过滤的原因同 content.sql：定时发布由调度器改 status。
+	// 区别只在排序之外的字段：公告列表要 is_pinned（置顶优先），
+	// 而 is_read / read_at 属于登录态（notification_notice_reads），
+	// 公开端点不查它，由客户端端点单独提供。
+	// 站点公告列表（分页）。不返回正文。
+	ListPublishedNoticesForSite(ctx context.Context, arg ListPublishedNoticesForSiteParams) ([]ListPublishedNoticesForSiteRow, error)
 	// 管理端财务运营补充端点（internal/finance/admin_extra.go）的查询声明。
 	//
 	// 覆盖六条端点：
@@ -1017,11 +1229,11 @@ type Querier interface {
 	//   GET  /api/v1/admin/finance/reports/product_income
 	//   GET  /api/v1/admin/finance/reports/new_customer_daily
 	//
-	// 写操作（resolve reconciliation diff / resolve ack_pending）**不在这里**：
-	// 它们分别是「条件更新 finance_reconciliation_diffs」与「条件更新 finance_operations」，
-	// 已由 `cmd/adapter/finance_reconcile_repo.go` 与 `cmd/adapter/finance_operation_repo.go`
-	// 以手写 SQL 实现（两者都带 `AND status = ...` 的 CAS 谓词）。重复声明会让
-	// 两个写口的口径有机会漂移，因此只保留一份。
+	// 写操作里**只有 ack_pending 核销**放在这里：
+	// 它按结论决定终态（succeeded / failed），与 `finance_operation_repo.go` 里
+	// 「一律 failed」的幂等服务内部核销语义不同，必须单独声明。
+	// 对账差异的 Resolve 仍复用 `finance_reconcile_repo.go` 的条件更新（同一口径，
+	// 不重复声明，避免两个写口漂移）。
 	//
 	// 约束：
 	//   - 金额一律 BIGINT 分；`SUM(BIGINT)` 在 MySQL 里是 DECIMAL，必须先
@@ -1035,6 +1247,8 @@ type Querier interface {
 	//     因此取出的日期就是 UTC 日期，与 OpenAPI 的 `format: date` 一致。
 	//   - 分页必须 `LIMIT ? OFFSET ?`，总数由配对的 Count 查询单独给出；
 	//     两者 WHERE 必须逐字一致。
+	//   - 收入与退款**分开聚合**：一张账单可对应多笔退款、一笔退款也可能跨多个账单，
+	//     与收入行 JOIN 会放大收入（fan-out）。合并（求和）在 Go 侧按同一个键完成。
 	// ---------------------------------------------------------------------------
 	// 对账差异（finance_reconciliation_diffs，000001 §6）
 	// ---------------------------------------------------------------------------
@@ -1063,6 +1277,9 @@ type Querier interface {
 	// 不选 provision_data / locked_pricing 等大 JSON，列表页不需要。
 	// 分页用 LIMIT/OFFSET，总数由 CountServicesByUser 单独查。
 	ListServicesByUser(ctx context.Context, arg ListServicesByUserParams) ([]ListServicesByUserRow, error)
+	// 某个（已通过可见性校验的）二级分组下的可见三级分组。
+	// 排序 (sort_order, id)：sort_order 可重复，id 兜底保证前端两次刷新顺序一致。
+	ListSiteThirdGroupsBySecond(ctx context.Context, secondProductGroupID uint64) ([]CatalogThirdProductGroup, error)
 	// 管理端供应商列表：分页 + 可选 status 过滤（NULL = 不过滤）。
 	// 排序 sort_order ASC, id ASC：sort_order 不是唯一值，必须加 id 兜底，
 	// 否则同一 sort_order 的行在 LIMIT/OFFSET 翻页时可能重复或漏出。
@@ -1140,6 +1357,18 @@ type Querier interface {
 	// 分页 LIMIT/OFFSET；总数由 CountUsersForAdmin 单独查，WHERE 必须逐字一致。
 	ListUsersForAdmin(ctx context.Context, arg ListUsersForAdminParams) ([]ListUsersForAdminRow, error)
 	// ─────────────────────────────────────────────────────────────
+	// 分组商品（站点）
+	// ─────────────────────────────────────────────────────────────
+	// IN 列表用 sqlc.slice 表达（值全部走参数，不是字符串拼接）；
+	// 列表与计数的 WHERE 必须逐字一致。
+	// 这些三级分组下的**上架且未软删**商品，分页。
+	// 排序 (sort_order, id) 与站点商品列表一致（同一商品在两个视图里的相对位置稳定）。
+	//
+	// 分组 ID 列表用 `sqlc.slice('group_ids')`：它展开成一个 `?` 占位符序列，
+	// 值全部走参数（不是字符串拼接）。`ListVisibleProductsByGroups` 在 Go 侧
+	// 用等价的 `IN (?, ?, ...)` 拼接实现，**列集与 WHERE 的其余部分必须逐字一致**。
+	ListVisibleProductsByGroups(ctx context.Context, arg ListVisibleProductsByGroupsParams) ([]ListVisibleProductsByGroupsRow, error)
+	// ─────────────────────────────────────────────────────────────
 	// 红字冲正（写）
 	// ─────────────────────────────────────────────────────────────
 	// 冲正前锁原单。**必须在事务内调用**：FOR UPDATE 的行锁在自动提交下
@@ -1199,6 +1428,8 @@ type Querier interface {
 	// 调用方注意：受影响行数 0 表示「此前已读」，据此可跳过未读数重算；
 	// user_id / article_id 的跨域存在性由 identity 与 content 的接口保证，本文件不做校验（无外键）。
 	MarkNoticeRead(ctx context.Context, arg MarkNoticeReadParams) (sql.Result, error)
+	// 闭环：只有**尚未闭环**的记录才能被标记，CAS 语义防止并发重放重复确认。
+	MarkPendingRestoreReplayed(ctx context.Context, id uint64) (sql.Result, error)
 	// 软撤回本人回复：recalled_at 非空即视为已召回，正文保留供审计。
 	// 双重校验 id + user_id：防止越权撤回他人回复（管理端也不应借这条语句代客撤回）。
 	// `recalled_at IS NULL` 让重复撤回变成 0 行而非刷新时间戳，保证幂等。
@@ -1216,6 +1447,8 @@ type Querier interface {
 	//   4. 检查失败**只**记录，不改 status——是否自动摘除通道由运维决定；
 	//   5. :exec 不返回行数：绑定被并发删除时静默无操作是可接受的。
 	RecordBindingCheck(ctx context.Context, arg RecordBindingCheckParams) error
+	// 记录最近一次重放失败原因；不影响 replayed_at。
+	RecordPendingRestoreError(ctx context.Context, arg RecordPendingRestoreErrorParams) (sql.Result, error)
 	// 回收第二步：把过期租约判为终态。**不自动重发**——发送可能已产生副作用，
 	// 重发会造成重复通知；站内消息（channel = 'message'）可安全记 failed，
 	// 外部渠道（email/sms 等）结果不确定，必须记 unknown。
@@ -1244,6 +1477,21 @@ type Querier interface {
 	// next_attempt_at / queue_after 取 DB 时钟：worker 与 DB 的时钟漂移会让
 	// 「刚重置的任务」在 worker 看来仍未到期，重试要等一个退避周期才生效。
 	ResetDeliveryToPending(ctx context.Context, id uint64) (sql.Result, error)
+	// 运营核销：ack_pending → 由结论决定的终态。
+	//
+	// **终态由 `sqlc.arg('status')` 传入，不在 SQL 里写死 failed**：
+	//   confirmed_success → succeeded（钱确已生效；同键重试必须走重放，不能再扣一次）
+	//   confirmed_failure → failed   （钱未生效，允许同键重试）
+	//   compensated       → failed   （已线下补偿，原操作不再重试）
+	// 若一律写 failed，`OperationService.Begin` 会把 failed 当成可重新占用，
+	// 同一幂等键的下一次请求会真的执行第二笔资金操作。
+	//
+	// `error_message` 承载「操作人 + 结论 + 依据 + 复核人」的整段审计文字，
+	// 由 Go 侧拼装（`finance.AckResolvePrefixFormat`），前缀长度与域层列宽预留同源。
+	//
+	// **条件 `status='ack_pending'`**：返回 0 行 = 已被别人核销，服务层据此 409。
+	// 去掉该条件会让两个管理员并发核销互相覆盖对方的处理意见。
+	ResolveAckPendingByOutcome(ctx context.Context, arg ResolveAckPendingByOutcomeParams) (int64, error)
 	// SUM(BIGINT) is DECIMAL in MySQL. Preserve it until Go checks the int64 boundary.
 	//
 	// refund 按 **source_type='refund'** 统计，不按 event_type='refund_credit'：
@@ -1257,7 +1505,10 @@ type Querier interface {
 	// 不会让任何已签发令牌失效（红队 H-3）。
 	SetUserStatus(ctx context.Context, arg SetUserStatusParams) (sql.Result, error)
 	// 当日付费会员数（去重）与实收。口径与商品收入报表一致（new/renew/upgrade）。
+	// `COUNT(DISTINCT user_id)`：同一天付两张账单的会员只算一个「付费会员」。
 	SumPaidInvoicesByDay(ctx context.Context, arg SumPaidInvoicesByDayParams) ([]SumPaidInvoicesByDayRow, error)
+	// 第一列显式 `NULL`：三套收入查询的列形统一为「可空 ID + label + 金额」，
+	// Go 侧不必按分组维度分支扫描（分支正是串列与漏列的高发处）。
 	SumProductIncomeByDay(ctx context.Context, arg SumProductIncomeByDayParams) ([]SumProductIncomeByDayRow, error)
 	// 按三级商品分组汇总（`catalog_products.product_group_id` 的直接归属）。
 	// 不使用 marketing 的 `catalog_product_groups`：那是营销组（多对多），
@@ -1278,6 +1529,7 @@ type Querier interface {
 	// 按商品汇总窗口内**已完成**的退款金额。
 	// 退款与收入分开聚合：一张账单可能对应多笔退款、一笔退款也可能跨多个账单，
 	// 与收入行 JOIN 会放大收入（fan-out）。
+	// label 必须与收入侧同源（同一个 LEFT JOIN），否则两侧合并时键对不上。
 	SumProductRefundsByProduct(ctx context.Context, arg SumProductRefundsByProductParams) ([]SumProductRefundsByProductRow, error)
 	// 强制复读：公告设置了 require_reread_at 且用户的已读时间早于它时，
 	// 刷新为当前时间。MarkAllClientNoticesRead 的第二步（见上）。

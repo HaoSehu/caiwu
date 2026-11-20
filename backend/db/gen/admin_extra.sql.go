@@ -149,15 +149,69 @@ func (q *Queries) CountAdminOrders(ctx context.Context, arg CountAdminOrdersPara
 	return count, err
 }
 
+const countMediaFilesForAdmin = `-- name: CountMediaFilesForAdmin :one
+SELECT COUNT(*)
+FROM content_media_files
+WHERE (? = '' OR group_name = ?)
+  AND (? = ''
+       OR (? = 'image'
+           AND mime_type IS NOT NULL AND mime_type LIKE 'image/%')
+       OR (? = 'video'
+           AND mime_type IS NOT NULL AND mime_type LIKE 'video/%')
+       OR (? = 'document'
+           AND mime_type IS NOT NULL
+           AND (mime_type LIKE 'text/%'
+                OR mime_type LIKE 'application/pdf'
+                OR mime_type LIKE 'application/msword%'
+                OR mime_type LIKE 'application/vnd.ms-%'
+                OR mime_type LIKE 'application/vnd.openxmlformats-officedocument.%'
+                OR mime_type LIKE 'application/rtf%'
+                OR mime_type LIKE 'application/json%'
+                OR mime_type LIKE 'application/xml%'))
+       OR (? = 'other'
+           AND (mime_type IS NULL
+                OR (mime_type NOT LIKE 'image/%'
+                    AND mime_type NOT LIKE 'video/%'
+                    AND mime_type NOT LIKE 'text/%'
+                    AND mime_type NOT LIKE 'application/pdf'
+                    AND mime_type NOT LIKE 'application/msword%'
+                    AND mime_type NOT LIKE 'application/vnd.ms-%'
+                    AND mime_type NOT LIKE 'application/vnd.openxmlformats-officedocument.%'
+                    AND mime_type NOT LIKE 'application/rtf%'
+                    AND mime_type NOT LIKE 'application/json%'
+                    AND mime_type NOT LIKE 'application/xml%'))))
+`
+
+type CountMediaFilesForAdminParams struct {
+	GroupName string      `db:"group_name" json:"group_name"`
+	Kind      interface{} `db:"kind" json:"kind"`
+}
+
+// ListMediaFilesForAdmin 的配对数。WHERE 必须与列表**逐字一致**。
+func (q *Queries) CountMediaFilesForAdmin(ctx context.Context, arg CountMediaFilesForAdminParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countMediaFilesForAdmin,
+		arg.GroupName,
+		arg.GroupName,
+		arg.Kind,
+		arg.Kind,
+		arg.Kind,
+		arg.Kind,
+		arg.Kind,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countNewUsersByDay = `-- name: CountNewUsersByDay :many
 
-SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS stat_day,
+SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS day_key,
        COUNT(*) AS new_users
 FROM identity_users
 WHERE created_at >= ?
   AND created_at < ?
-GROUP BY stat_day
-ORDER BY stat_day ASC
+GROUP BY day_key
+ORDER BY day_key ASC
 `
 
 type CountNewUsersByDayParams struct {
@@ -166,7 +220,7 @@ type CountNewUsersByDayParams struct {
 }
 
 type CountNewUsersByDayRow struct {
-	StatDay  string `db:"stat_day" json:"stat_day"`
+	DayKey   string `db:"day_key" json:"day_key"`
 	NewUsers int64  `db:"new_users" json:"new_users"`
 }
 
@@ -185,7 +239,7 @@ func (q *Queries) CountNewUsersByDay(ctx context.Context, arg CountNewUsersByDay
 	items := []CountNewUsersByDayRow{}
 	for rows.Next() {
 		var i CountNewUsersByDayRow
-		if err := rows.Scan(&i.StatDay, &i.NewUsers); err != nil {
+		if err := rows.Scan(&i.DayKey, &i.NewUsers); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -197,6 +251,47 @@ func (q *Queries) CountNewUsersByDay(ctx context.Context, arg CountNewUsersByDay
 		return nil, err
 	}
 	return items, nil
+}
+
+const countProductReleasesForAdmin = `-- name: CountProductReleasesForAdmin :one
+SELECT COUNT(*)
+FROM catalog_product_releases
+WHERE (? = 0 OR product_id = ?)
+  AND (? = '' OR FIND_IN_SET(status, ?))
+`
+
+type CountProductReleasesForAdminParams struct {
+	ProductID uint64 `db:"product_id" json:"product_id"`
+	StatusCsv string `db:"status_csv" json:"status_csv"`
+}
+
+// ListProductReleasesForAdmin 的配对数。WHERE 必须与列表**逐字一致**。
+func (q *Queries) CountProductReleasesForAdmin(ctx context.Context, arg CountProductReleasesForAdminParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countProductReleasesForAdmin,
+		arg.ProductID,
+		arg.ProductID,
+		arg.StatusCsv,
+		arg.StatusCsv,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countPublishedNoticesForSite = `-- name: CountPublishedNoticesForSite :one
+SELECT COUNT(*)
+FROM content_articles
+WHERE content_type = 'notice'
+  AND status = 1
+  AND deleted_at IS NULL
+`
+
+// ListPublishedNoticesForSite 的配对数。WHERE 必须与列表**逐字一致**。
+func (q *Queries) CountPublishedNoticesForSite(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPublishedNoticesForSite)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const countReconciliationDiffs = `-- name: CountReconciliationDiffs :one
@@ -212,6 +307,32 @@ type CountReconciliationDiffsParams struct {
 // ListReconciliationDiffsPage 的配对数；WHERE 必须与列表逐字一致。
 func (q *Queries) CountReconciliationDiffs(ctx context.Context, arg CountReconciliationDiffsParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countReconciliationDiffs, arg.Status, arg.Status)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countVisibleProductsByGroups = `-- name: CountVisibleProductsByGroups :one
+SELECT COUNT(*)
+FROM catalog_products
+WHERE product_group_id IN (/*SLICE:group_ids*/?)
+  AND status = 1
+  AND deleted_at IS NULL
+`
+
+// ListVisibleProductsByGroups 的配对数。WHERE 必须与列表**逐字一致**。
+func (q *Queries) CountVisibleProductsByGroups(ctx context.Context, groupIds []sql.NullInt64) (int64, error) {
+	query := countVisibleProductsByGroups
+	var queryParams []interface{}
+	if len(groupIds) > 0 {
+		for _, v := range groupIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:group_ids*/?", strings.Repeat(",?", len(groupIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:group_ids*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -381,7 +502,7 @@ type GetAdminOrderRow struct {
 //
 // # 需要协调者执行的生成
 //
-// 本文件新增 8 条查询，`sqlc generate` 后应在 `db/gen/` 产出：
+// 本文件新增 13 条查询，`sqlc generate` 后应在 `db/gen/` 产出（前 8 条对应查询侧，后面是写路径与跨域投影）：
 //
 //	ListAdminOrders           → ListAdminOrdersParams / ListAdminOrdersRow
 //	CountAdminOrders          → CountAdminOrdersParams
@@ -426,6 +547,173 @@ func (q *Queries) GetAdminOrder(ctx context.Context, id uint64) (GetAdminOrderRo
 		&i.CancelledAt,
 		&i.CreatedAt,
 		&i.Remark,
+	)
+	return i, err
+}
+
+const getProductForAdmin = `-- name: GetProductForAdmin :one
+
+SELECT id, name, product_group_id, service_type_code, product_type,
+       console_template, purchase_template_key, active_release_id,
+       custom_display_name, remark, pricing, setup_fee_cents,
+       config_options, purchase_requires, stock, status, sort_order,
+       auto_setup, created_at, updated_at, deleted_at
+FROM catalog_products
+WHERE id = ?
+`
+
+// ─────────────────────────────────────────────────────────────
+// 商品详情（管理端）
+// ─────────────────────────────────────────────────────────────
+// 管理端商品详情。**不过滤 deleted_at**（与 ListProductsForAdmin 同口径：
+// 运营要能翻到已软删的行做排查）。
+// 调用方注意：无行时返回 sql.ErrNoRows，须转成 404。
+func (q *Queries) GetProductForAdmin(ctx context.Context, id uint64) (CatalogProduct, error) {
+	row := q.db.QueryRowContext(ctx, getProductForAdmin, id)
+	var i CatalogProduct
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.ProductGroupID,
+		&i.ServiceTypeCode,
+		&i.ProductType,
+		&i.ConsoleTemplate,
+		&i.PurchaseTemplateKey,
+		&i.ActiveReleaseID,
+		&i.CustomDisplayName,
+		&i.Remark,
+		&i.Pricing,
+		&i.SetupFeeCents,
+		&i.ConfigOptions,
+		&i.PurchaseRequires,
+		&i.Stock,
+		&i.Status,
+		&i.SortOrder,
+		&i.AutoSetup,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const getPublishedNoticeForSite = `-- name: GetPublishedNoticeForSite :one
+SELECT id, content_type, category_id, title, slug, summary, excerpt, content,
+       category_name, keywords, cover_image, status, is_pinned, is_recommended,
+       sort_order, view_count, require_reread_at, publish_at, last_published_at,
+       created_by, updated_by, operator, remark, trace_id,
+       created_at, updated_at, deleted_at
+FROM content_articles
+WHERE id = ?
+  AND content_type = 'notice'
+  AND status = 1
+  AND deleted_at IS NULL
+  AND (publish_at IS NULL OR publish_at <= ?)
+`
+
+type GetPublishedNoticeForSiteParams struct {
+	ID        uint64       `db:"id" json:"id"`
+	PublishAt sql.NullTime `db:"publish_at" json:"publish_at"`
+}
+
+// 站点公告详情（含正文）。可见性三条件与 GetArticleBySlugPublic 同口径；
+// 时间点由调用方传入（`publish_at IS NULL OR publish_at <= ?`），
+// 不在 SQL 里取 NOW()：列表与详情的「现在」必须来自同一个时钟。
+// 调用方注意：无行返回 sql.ErrNoRows，须与「不存在」同形处理。
+func (q *Queries) GetPublishedNoticeForSite(ctx context.Context, arg GetPublishedNoticeForSiteParams) (ContentArticle, error) {
+	row := q.db.QueryRowContext(ctx, getPublishedNoticeForSite, arg.ID, arg.PublishAt)
+	var i ContentArticle
+	err := row.Scan(
+		&i.ID,
+		&i.ContentType,
+		&i.CategoryID,
+		&i.Title,
+		&i.Slug,
+		&i.Summary,
+		&i.Excerpt,
+		&i.Content,
+		&i.CategoryName,
+		&i.Keywords,
+		&i.CoverImage,
+		&i.Status,
+		&i.IsPinned,
+		&i.IsRecommended,
+		&i.SortOrder,
+		&i.ViewCount,
+		&i.RequireRereadAt,
+		&i.PublishAt,
+		&i.LastPublishedAt,
+		&i.CreatedBy,
+		&i.UpdatedBy,
+		&i.Operator,
+		&i.Remark,
+		&i.TraceID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const getVisibleSecondGroupForSite = `-- name: GetVisibleSecondGroupForSite :one
+
+SELECT g.id, g.first_product_group_id, g.name, g.slug, g.description,
+       g.banner_image, g.sort_order, g.is_visible, g.created_at, g.updated_at
+FROM catalog_second_product_groups g
+JOIN catalog_first_product_groups f ON f.id = g.first_product_group_id
+WHERE g.id = ? AND g.is_visible = 1 AND f.is_visible = 1
+`
+
+// ─────────────────────────────────────────────────────────────
+// 站点分组可见性
+// ─────────────────────────────────────────────────────────────
+// 站点可见性判定：二级分组与它的一级父分组都必须 is_visible = 1。
+// 「不可见即不存在」——对外统一 404，避免用状态码枚举隐藏分组。
+// 取整行（而不是只取 id）：调用方要据此拼面包屑与分组卡片。
+// 调用方注意：无行返回 sql.ErrNoRows。
+func (q *Queries) GetVisibleSecondGroupForSite(ctx context.Context, id uint64) (CatalogSecondProductGroup, error) {
+	row := q.db.QueryRowContext(ctx, getVisibleSecondGroupForSite, id)
+	var i CatalogSecondProductGroup
+	err := row.Scan(
+		&i.ID,
+		&i.FirstProductGroupID,
+		&i.Name,
+		&i.Slug,
+		&i.Description,
+		&i.BannerImage,
+		&i.SortOrder,
+		&i.IsVisible,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getVisibleThirdGroupForSite = `-- name: GetVisibleThirdGroupForSite :one
+SELECT t.id, t.second_product_group_id, t.name, t.slug, t.description,
+       t.sort_order, t.is_visible, t.created_at, t.updated_at
+FROM catalog_third_product_groups t
+JOIN catalog_second_product_groups g ON g.id = t.second_product_group_id
+JOIN catalog_first_product_groups f ON f.id = g.first_product_group_id
+WHERE t.id = ? AND t.is_visible = 1 AND g.is_visible = 1 AND f.is_visible = 1
+`
+
+// 站点可见性判定：三级、二级、一级三层都必须 is_visible = 1
+// （隐藏任意一层都让三级分组在站点上没有可达路径）。
+// 调用方注意：无行返回 sql.ErrNoRows。
+func (q *Queries) GetVisibleThirdGroupForSite(ctx context.Context, id uint64) (CatalogThirdProductGroup, error) {
+	row := q.db.QueryRowContext(ctx, getVisibleThirdGroupForSite, id)
+	var i CatalogThirdProductGroup
+	err := row.Scan(
+		&i.ID,
+		&i.SecondProductGroupID,
+		&i.Name,
+		&i.Slug,
+		&i.Description,
+		&i.SortOrder,
+		&i.IsVisible,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -806,6 +1094,327 @@ func (q *Queries) ListAdminOrders(ctx context.Context, arg ListAdminOrdersParams
 	return items, nil
 }
 
+const listAllFirstProductGroups = `-- name: ListAllFirstProductGroups :many
+
+
+SELECT id, code, product_type, name, slug, description, icon, banner_image,
+       sort_order, is_visible, is_system, created_at, updated_at
+FROM catalog_first_product_groups
+ORDER BY sort_order, id
+`
+
+// catalog 域：管理端目录补全 + 站点补全查询
+//
+// # 对应端点
+//
+//	GET /api/v1/admin/product_groups               → ListAll{First,Second,Third}ProductGroups
+//	GET /api/v1/admin/product_types                → ListProductTypesForAdmin
+//	GET /api/v1/site/product_types                 → ListProductTypesForSite
+//	GET /api/v1/admin/product_releases             → List/CountProductReleasesForAdmin
+//	GET /api/v1/admin/catalog/products/{id}        → GetProductForAdmin
+//	GET /api/v1/site/product_groups/{id}/children  → GetVisibleSecondGroupForSite
+//	                                                 + ListSiteThirdGroupsBySecond
+//	GET /api/v1/site/product_groups/{id}/products  → GetVisible{Second,Third}GroupForSite
+//	                                                 + ListVisibleProductsByGroups
+//	                                                 （分组商品查询见下一节）
+//
+// # 与本文件对应的 Go 实现
+//
+// `cmd/adapter/catalog_admin_extra.go`（`CatalogAdminExtraRepo`）。该文件目前
+// **手写 SQL**（与 `cmd/adapter/billing_admin_extra.go`、`content.go` 同一先例）：
+// 本批硬约束不允许执行 `sqlc generate`，而适配器若引用尚未生成的函数会直接编译失败。
+// 本文件登记语句供协调者统一生成；生成后适配器可逐条迁到生成函数，
+// 迁移时**列集与参数顺序不得变化**。
+//
+// 参数用 `sqlc.arg(...)` 命名而不是裸 `?`：同一参数在 WHERE 里出现两次时，
+// 命名参数只生成一个字段，裸 `?` 会生成两个（顺序错位不会被编译期发现）。
+//
+// # 不变量
+//
+//	· 金额列（products.setup_fee_cents、pricing 内的价格键）一律整数分，直接透传；
+//	· 三张分组表的列结构不同，**不 UNION**（缺列会被伪造成 NULL，调用方无法区分
+//	  「没有这一列」与「这一列为空」），拆成三条查询由调用方按 parent 组装；
+//	· 管理端发布包列表**不过滤 status**（默认全状态）；状态过滤由调用方给出
+//	  一个「对外状态 → 落库状态」的展开串（逗号分隔），用 FIND_IN_SET 表达；
+//	· products 详情查询**不过滤 deleted_at**：管理端要能打开已软删商品
+//	  （与 ListProductsForAdmin 口径一致，见 catalog.sql 的软删约定）；
+//	  站点路径全部带 deleted_at IS NULL。
+//
+// ─────────────────────────────────────────────────────────────
+// 分组：三张表分别全量读取（树组装与结构校验在域内完成）
+// ─────────────────────────────────────────────────────────────
+// 一级分组全量。code 是用户端「已开通产品」的分组键（P0 R-15/R-16）。
+func (q *Queries) ListAllFirstProductGroups(ctx context.Context) ([]CatalogFirstProductGroup, error) {
+	rows, err := q.db.QueryContext(ctx, listAllFirstProductGroups)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CatalogFirstProductGroup{}
+	for rows.Next() {
+		var i CatalogFirstProductGroup
+		if err := rows.Scan(
+			&i.ID,
+			&i.Code,
+			&i.ProductType,
+			&i.Name,
+			&i.Slug,
+			&i.Description,
+			&i.Icon,
+			&i.BannerImage,
+			&i.SortOrder,
+			&i.IsVisible,
+			&i.IsSystem,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllSecondProductGroups = `-- name: ListAllSecondProductGroups :many
+SELECT id, first_product_group_id, name, slug, description, banner_image,
+       sort_order, is_visible, created_at, updated_at
+FROM catalog_second_product_groups
+ORDER BY sort_order, id
+`
+
+// 二级分组全量（含隐藏行）。站点可见性由调用方按 is_visible 判定，
+// 不在这里过滤：管理端需要看到隐藏分组。
+func (q *Queries) ListAllSecondProductGroups(ctx context.Context) ([]CatalogSecondProductGroup, error) {
+	rows, err := q.db.QueryContext(ctx, listAllSecondProductGroups)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CatalogSecondProductGroup{}
+	for rows.Next() {
+		var i CatalogSecondProductGroup
+		if err := rows.Scan(
+			&i.ID,
+			&i.FirstProductGroupID,
+			&i.Name,
+			&i.Slug,
+			&i.Description,
+			&i.BannerImage,
+			&i.SortOrder,
+			&i.IsVisible,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllThirdProductGroups = `-- name: ListAllThirdProductGroups :many
+SELECT id, second_product_group_id, name, slug, description,
+       sort_order, is_visible, created_at, updated_at
+FROM catalog_third_product_groups
+ORDER BY sort_order, id
+`
+
+// 三级分组全量（含隐藏行）。catalog_products.product_group_id 指向本表。
+func (q *Queries) ListAllThirdProductGroups(ctx context.Context) ([]CatalogThirdProductGroup, error) {
+	rows, err := q.db.QueryContext(ctx, listAllThirdProductGroups)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CatalogThirdProductGroup{}
+	for rows.Next() {
+		var i CatalogThirdProductGroup
+		if err := rows.Scan(
+			&i.ID,
+			&i.SecondProductGroupID,
+			&i.Name,
+			&i.Slug,
+			&i.Description,
+			&i.SortOrder,
+			&i.IsVisible,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listContentCategoriesForAdmin = `-- name: ListContentCategoriesForAdmin :many
+
+
+SELECT c.id, c.content_type, c.name, c.slug, c.description, c.status,
+       c.sort_order, c.created_by, c.updated_by, c.created_at, c.updated_at,
+       (SELECT COUNT(*)
+          FROM content_articles a
+         WHERE a.category_id = c.id
+           AND a.deleted_at IS NULL) AS article_count
+FROM content_categories c
+ORDER BY c.content_type ASC, c.sort_order ASC, c.id ASC
+`
+
+type ListContentCategoriesForAdminRow struct {
+	ID           uint64         `db:"id" json:"id"`
+	ContentType  string         `db:"content_type" json:"content_type"`
+	Name         string         `db:"name" json:"name"`
+	Slug         string         `db:"slug" json:"slug"`
+	Description  sql.NullString `db:"description" json:"description"`
+	Status       int8           `db:"status" json:"status"`
+	SortOrder    int32          `db:"sort_order" json:"sort_order"`
+	CreatedBy    sql.NullInt64  `db:"created_by" json:"created_by"`
+	UpdatedBy    sql.NullInt64  `db:"updated_by" json:"updated_by"`
+	CreatedAt    time.Time      `db:"created_at" json:"created_at"`
+	UpdatedAt    time.Time      `db:"updated_at" json:"updated_at"`
+	ArticleCount int64          `db:"article_count" json:"article_count"`
+}
+
+// content 域：管理端内容补全 + 站点补全查询
+//
+// # 对应端点
+//
+//	GET /api/v1/admin/content/categories   → ListContentCategoriesForAdmin
+//	GET /api/v1/admin/content/articles/{id} → 复用 content.sql 的 GetArticleByID
+//	GET /api/v1/admin/media_files          → List/CountMediaFilesForAdmin
+//	GET /api/v1/site/help_articles         → 复用 content.sql 的 ListPublishedArticles
+//	GET /api/v1/site/help_articles/{id}    → 复用 content.sql 的 GetArticleByID
+//	GET /api/v1/site/notices               → List/CountPublishedNoticesForSite
+//	GET /api/v1/site/notices/{id}          → GetPublishedNoticeForSite
+//	GET /api/v1/site/content/overview      → ListPublishedArticlesForOverview
+//	                                         + ListEnabledContentCategories
+//
+// # 与本文件对应的 Go 实现
+//
+// `cmd/adapter/content_admin_extra.go`（`ContentAdminExtraRepo`）。与
+// `cmd/adapter/content.go` 同一先例：本批不允许执行 `sqlc generate`，
+// 适配器以**手写 SQL** 实现（列清单集中为常量，扫描与 SQL 共用同一顺序）。
+// 本文件先登记语句供协调者统一生成；生成后适配器可逐条迁到生成函数，
+// 迁移时列集与参数顺序不得变化。
+//
+// # 不变量
+//
+//	· content_articles 只有软删：列表/统计默认 `deleted_at IS NULL`；
+//	  管理端详情**不过滤**（审计与已读记录仍需能读到），已由 GetArticleByID 提供；
+//	· content_categories / content_media_files 无软删，取不到就是真的不存在；
+//	· 媒体列表按 kind 过滤（image/video/document/other）时，kind 由 mime_type
+//	  前缀派生，**不落库**——落库会让「mime 改了但 kind 没改」成为第二种真源。
+//	  因此 SQL 里用 mime 前缀条件表达，避免全表取回再在 Go 里过滤（分页会错）。
+//	· 本域无金额列，故无 *_cents；size_bytes 是文件字节数，不做换算。
+//
+// ─────────────────────────────────────────────────────────────
+// 文章分类（管理端：含禁用）
+// ─────────────────────────────────────────────────────────────
+// 管理端分类列表：**不过滤 status**（运营需要看到被禁用的分类并重新启用）。
+// 返回扁平行，按 (content_type, sort_order, id) 排序：公告与帮助是两套独立
+// 导航，调用方按 content_type 分组后即可直接渲染。
+//
+// article_count 用相关子查询：分类数是个位数，按分类各扫一次
+// idx_type_status 的成本可忽略；换成 JOIN + GROUP BY 会把没有文章的分类漏掉。
+func (q *Queries) ListContentCategoriesForAdmin(ctx context.Context) ([]ListContentCategoriesForAdminRow, error) {
+	rows, err := q.db.QueryContext(ctx, listContentCategoriesForAdmin)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListContentCategoriesForAdminRow{}
+	for rows.Next() {
+		var i ListContentCategoriesForAdminRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ContentType,
+			&i.Name,
+			&i.Slug,
+			&i.Description,
+			&i.Status,
+			&i.SortOrder,
+			&i.CreatedBy,
+			&i.UpdatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ArticleCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEnabledContentCategories = `-- name: ListEnabledContentCategories :many
+SELECT id, content_type, name, slug, description, status, sort_order,
+       created_by, updated_by, created_at, updated_at
+FROM content_categories
+WHERE status = 1
+ORDER BY content_type ASC, sort_order ASC, id ASC
+`
+
+// 站点概览/导航：只取启用分类（禁用分类在前端没有可达路径）。
+// 排序 (content_type, sort_order, id)，调用方按 content_type 分组。
+func (q *Queries) ListEnabledContentCategories(ctx context.Context) ([]ContentCategory, error) {
+	rows, err := q.db.QueryContext(ctx, listEnabledContentCategories)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ContentCategory{}
+	for rows.Next() {
+		var i ContentCategory
+		if err := rows.Scan(
+			&i.ID,
+			&i.ContentType,
+			&i.Name,
+			&i.Slug,
+			&i.Description,
+			&i.Status,
+			&i.SortOrder,
+			&i.CreatedBy,
+			&i.UpdatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIdentityUserBriefs = `-- name: ListIdentityUserBriefs :many
 SELECT id, account, display_name, phone_masked, customer_type
 FROM identity_users
@@ -914,6 +1523,293 @@ func (q *Queries) ListInvoiceRefunds(ctx context.Context, invoiceID sql.NullInt6
 	return items, nil
 }
 
+const listMediaFilesForAdmin = `-- name: ListMediaFilesForAdmin :many
+
+SELECT id, filename, path, url, mime_type, size_bytes, width, height,
+       group_name, disk, object_key, uploaded_by, created_at, updated_at
+FROM content_media_files
+WHERE (? = '' OR group_name = ?)
+  AND (? = ''
+       OR (? = 'image'
+           AND mime_type IS NOT NULL AND mime_type LIKE 'image/%')
+       OR (? = 'video'
+           AND mime_type IS NOT NULL AND mime_type LIKE 'video/%')
+       OR (? = 'document'
+           AND mime_type IS NOT NULL
+           AND (mime_type LIKE 'text/%'
+                OR mime_type LIKE 'application/pdf'
+                OR mime_type LIKE 'application/msword%'
+                OR mime_type LIKE 'application/vnd.ms-%'
+                OR mime_type LIKE 'application/vnd.openxmlformats-officedocument.%'
+                OR mime_type LIKE 'application/rtf%'
+                OR mime_type LIKE 'application/json%'
+                OR mime_type LIKE 'application/xml%'))
+       OR (? = 'other'
+           AND (mime_type IS NULL
+                OR (mime_type NOT LIKE 'image/%'
+                    AND mime_type NOT LIKE 'video/%'
+                    AND mime_type NOT LIKE 'text/%'
+                    AND mime_type NOT LIKE 'application/pdf'
+                    AND mime_type NOT LIKE 'application/msword%'
+                    AND mime_type NOT LIKE 'application/vnd.ms-%'
+                    AND mime_type NOT LIKE 'application/vnd.openxmlformats-officedocument.%'
+                    AND mime_type NOT LIKE 'application/rtf%'
+                    AND mime_type NOT LIKE 'application/json%'
+                    AND mime_type NOT LIKE 'application/xml%'))))
+ORDER BY created_at DESC, id DESC
+LIMIT ? OFFSET ?
+`
+
+type ListMediaFilesForAdminParams struct {
+	GroupName string      `db:"group_name" json:"group_name"`
+	Kind      interface{} `db:"kind" json:"kind"`
+	Limit     int32       `db:"limit" json:"limit"`
+	Offset    int32       `db:"offset" json:"offset"`
+}
+
+// ─────────────────────────────────────────────────────────────
+// 媒体库（管理端）
+// ─────────────────────────────────────────────────────────────
+// 管理端媒体列表：可按分组（空串 = 全部分组）与 kind 过滤。
+//
+// kind 是**派生值**（由 mime_type 前缀推出），SQL 里用前缀条件表达：
+//
+//	image    → mime_type LIKE 'image/%'
+//	video    → mime_type LIKE 'video/%'
+//	document → 常见文档/文本/表格 mime 集合
+//	other    → 以上都不命中（含 mime_type IS NULL）
+//
+// `kind` 空串表示不过滤。
+//
+// 排序 (created_at DESC, id DESC)：最新上传在前；同一毫秒按 ID 兜底，
+// 否则分页会漏行或重行。总数由 CountMediaFilesForAdmin 单独查，
+// WHERE 必须逐字一致。
+func (q *Queries) ListMediaFilesForAdmin(ctx context.Context, arg ListMediaFilesForAdminParams) ([]ContentMediaFile, error) {
+	rows, err := q.db.QueryContext(ctx, listMediaFilesForAdmin,
+		arg.GroupName,
+		arg.GroupName,
+		arg.Kind,
+		arg.Kind,
+		arg.Kind,
+		arg.Kind,
+		arg.Kind,
+		arg.Limit,
+		arg.Offset,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ContentMediaFile{}
+	for rows.Next() {
+		var i ContentMediaFile
+		if err := rows.Scan(
+			&i.ID,
+			&i.Filename,
+			&i.Path,
+			&i.Url,
+			&i.MimeType,
+			&i.SizeBytes,
+			&i.Width,
+			&i.Height,
+			&i.GroupName,
+			&i.Disk,
+			&i.ObjectKey,
+			&i.UploadedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductReleasesForAdmin = `-- name: ListProductReleasesForAdmin :many
+
+SELECT id, product_id, version, manifest_json, checksum, status,
+       requested_by, approved_by, publish_at, published_at,
+       superseded_by, reason, created_at, updated_at
+FROM catalog_product_releases
+WHERE (? = 0 OR product_id = ?)
+  AND (? = '' OR FIND_IN_SET(status, ?))
+ORDER BY version DESC, id DESC
+LIMIT ? OFFSET ?
+`
+
+type ListProductReleasesForAdminParams struct {
+	ProductID uint64 `db:"product_id" json:"product_id"`
+	StatusCsv string `db:"status_csv" json:"status_csv"`
+	Limit     int32  `db:"limit" json:"limit"`
+	Offset    int32  `db:"offset" json:"offset"`
+}
+
+// ─────────────────────────────────────────────────────────────
+// 发布包（只读；C-CAT-007 不可变快照）
+// ─────────────────────────────────────────────────────────────
+// 管理端发布包列表。
+//
+// `product_id = 0` 表示不按商品过滤（AUTO_INCREMENT 主键恒 >= 1）；
+// `status_csv` 是落库状态的逗号串，空串表示全状态。状态用 FIND_IN_SET
+// 而不是 `IN (sqlc.slice(...))`：后者要求至少一个值，无法表达「不过滤」，
+// 调用方就得为两种情形各写一条查询。
+//
+// 排序 (version DESC, id DESC)：version 在商品维度唯一，id 兜底保证
+// 「同一商品多条同版本」这类脏数据下分页不重不漏。
+// 总数由 CountProductReleasesForAdmin 单独查，WHERE 必须逐字一致。
+func (q *Queries) ListProductReleasesForAdmin(ctx context.Context, arg ListProductReleasesForAdminParams) ([]CatalogProductRelease, error) {
+	rows, err := q.db.QueryContext(ctx, listProductReleasesForAdmin,
+		arg.ProductID,
+		arg.ProductID,
+		arg.StatusCsv,
+		arg.StatusCsv,
+		arg.Limit,
+		arg.Offset,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CatalogProductRelease{}
+	for rows.Next() {
+		var i CatalogProductRelease
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProductID,
+			&i.Version,
+			&i.ManifestJson,
+			&i.Checksum,
+			&i.Status,
+			&i.RequestedBy,
+			&i.ApprovedBy,
+			&i.PublishAt,
+			&i.PublishedAt,
+			&i.SupersededBy,
+			&i.Reason,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductTypesForAdmin = `-- name: ListProductTypesForAdmin :many
+
+SELECT id, code, label, icon, purchase_template_key, console_template_key,
+       capabilities_json, billing_mode, fulfillment_mode, plugin_driven,
+       sort_order, is_enabled, created_at, updated_at
+FROM catalog_product_types
+ORDER BY sort_order, id
+`
+
+// ─────────────────────────────────────────────────────────────
+// 产品类型
+// ─────────────────────────────────────────────────────────────
+// 管理端：全部产品类型（含 is_enabled=0 的停用项）。
+// 类型是能力契约（billing_mode / fulfillment_mode / capabilities_json 决定
+// 购买页、控制台与开通方式），调用方不要只取 code/label。
+func (q *Queries) ListProductTypesForAdmin(ctx context.Context) ([]CatalogProductType, error) {
+	rows, err := q.db.QueryContext(ctx, listProductTypesForAdmin)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CatalogProductType{}
+	for rows.Next() {
+		var i CatalogProductType
+		if err := rows.Scan(
+			&i.ID,
+			&i.Code,
+			&i.Label,
+			&i.Icon,
+			&i.PurchaseTemplateKey,
+			&i.ConsoleTemplateKey,
+			&i.CapabilitiesJson,
+			&i.BillingMode,
+			&i.FulfillmentMode,
+			&i.PluginDriven,
+			&i.SortOrder,
+			&i.IsEnabled,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductTypesForSite = `-- name: ListProductTypesForSite :many
+SELECT id, code, label, icon, purchase_template_key, console_template_key,
+       capabilities_json, billing_mode, fulfillment_mode, plugin_driven,
+       sort_order, is_enabled, created_at, updated_at
+FROM catalog_product_types
+WHERE is_enabled = 1
+ORDER BY sort_order, id
+`
+
+// 站点：只下发启用类型（停用类型不可购买，出现在官网只会引导到死链）。
+func (q *Queries) ListProductTypesForSite(ctx context.Context) ([]CatalogProductType, error) {
+	rows, err := q.db.QueryContext(ctx, listProductTypesForSite)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CatalogProductType{}
+	for rows.Next() {
+		var i CatalogProductType
+		if err := rows.Scan(
+			&i.ID,
+			&i.Code,
+			&i.Label,
+			&i.Icon,
+			&i.PurchaseTemplateKey,
+			&i.ConsoleTemplateKey,
+			&i.CapabilitiesJson,
+			&i.BillingMode,
+			&i.FulfillmentMode,
+			&i.PluginDriven,
+			&i.SortOrder,
+			&i.IsEnabled,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProvisionAttemptsForServices = `-- name: ListProvisionAttemptsForServices :many
 
 SELECT service_id, attempt_status
@@ -967,6 +1863,181 @@ func (q *Queries) ListProvisionAttemptsForServices(ctx context.Context, serviceI
 	return items, nil
 }
 
+const listPublishedArticlesForOverview = `-- name: ListPublishedArticlesForOverview :many
+
+SELECT id, content_type, category_id, title, slug, summary, excerpt,
+       category_name, cover_image, is_pinned, sort_order, view_count, publish_at,
+       created_at, updated_at
+FROM content_articles
+WHERE content_type = ?
+  AND status = 1
+  AND deleted_at IS NULL
+ORDER BY is_pinned DESC, sort_order ASC, publish_at DESC, id DESC
+LIMIT ?
+`
+
+type ListPublishedArticlesForOverviewParams struct {
+	ContentType string `db:"content_type" json:"content_type"`
+	Limit       int32  `db:"limit" json:"limit"`
+}
+
+type ListPublishedArticlesForOverviewRow struct {
+	ID           uint64         `db:"id" json:"id"`
+	ContentType  string         `db:"content_type" json:"content_type"`
+	CategoryID   sql.NullInt64  `db:"category_id" json:"category_id"`
+	Title        string         `db:"title" json:"title"`
+	Slug         string         `db:"slug" json:"slug"`
+	Summary      sql.NullString `db:"summary" json:"summary"`
+	Excerpt      sql.NullString `db:"excerpt" json:"excerpt"`
+	CategoryName sql.NullString `db:"category_name" json:"category_name"`
+	CoverImage   sql.NullString `db:"cover_image" json:"cover_image"`
+	IsPinned     uint8          `db:"is_pinned" json:"is_pinned"`
+	SortOrder    int32          `db:"sort_order" json:"sort_order"`
+	ViewCount    uint64         `db:"view_count" json:"view_count"`
+	PublishAt    sql.NullTime   `db:"publish_at" json:"publish_at"`
+	CreatedAt    time.Time      `db:"created_at" json:"created_at"`
+	UpdatedAt    time.Time      `db:"updated_at" json:"updated_at"`
+}
+
+// ─────────────────────────────────────────────────────────────
+// 站点内容概览（公告 + 帮助 + 分类）
+// ─────────────────────────────────────────────────────────────
+// 站点概览的两段内容**各取一次**（调用方两次调用本查询，参数不同）：
+//
+//	content_type = 'notice' + notice_limit
+//	content_type = 'help'   + help_limit
+//
+// 为什么不用窗口函数一次取回两段：`ROW_NUMBER()` 的子查询在 sqlc 的 MySQL
+// 分析器里无法带出外层过滤列（实测报 `column "rn" does not exist`）。
+// 两次查询的代价可忽略（各自命中 idx_type_pin_sort），而窗口函数版本会让
+// 协调者执行 `sqlc generate` 直接失败。
+//
+// 已发布口径与 ListPublishedArticles 一致：status = 1 且未软删。
+// 不返回正文（概览只给摘要）。
+func (q *Queries) ListPublishedArticlesForOverview(ctx context.Context, arg ListPublishedArticlesForOverviewParams) ([]ListPublishedArticlesForOverviewRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPublishedArticlesForOverview, arg.ContentType, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPublishedArticlesForOverviewRow{}
+	for rows.Next() {
+		var i ListPublishedArticlesForOverviewRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ContentType,
+			&i.CategoryID,
+			&i.Title,
+			&i.Slug,
+			&i.Summary,
+			&i.Excerpt,
+			&i.CategoryName,
+			&i.CoverImage,
+			&i.IsPinned,
+			&i.SortOrder,
+			&i.ViewCount,
+			&i.PublishAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPublishedNoticesForSite = `-- name: ListPublishedNoticesForSite :many
+
+SELECT id, content_type, category_id, title, slug, summary, excerpt,
+       category_name, cover_image, is_pinned, sort_order, view_count, publish_at,
+       created_at, updated_at
+FROM content_articles
+WHERE content_type = 'notice'
+  AND status = 1
+  AND deleted_at IS NULL
+ORDER BY is_pinned DESC, sort_order ASC, publish_at DESC, id DESC
+LIMIT ? OFFSET ?
+`
+
+type ListPublishedNoticesForSiteParams struct {
+	Limit  int32 `db:"limit" json:"limit"`
+	Offset int32 `db:"offset" json:"offset"`
+}
+
+type ListPublishedNoticesForSiteRow struct {
+	ID           uint64         `db:"id" json:"id"`
+	ContentType  string         `db:"content_type" json:"content_type"`
+	CategoryID   sql.NullInt64  `db:"category_id" json:"category_id"`
+	Title        string         `db:"title" json:"title"`
+	Slug         string         `db:"slug" json:"slug"`
+	Summary      sql.NullString `db:"summary" json:"summary"`
+	Excerpt      sql.NullString `db:"excerpt" json:"excerpt"`
+	CategoryName sql.NullString `db:"category_name" json:"category_name"`
+	CoverImage   sql.NullString `db:"cover_image" json:"cover_image"`
+	IsPinned     uint8          `db:"is_pinned" json:"is_pinned"`
+	SortOrder    int32          `db:"sort_order" json:"sort_order"`
+	ViewCount    uint64         `db:"view_count" json:"view_count"`
+	PublishAt    sql.NullTime   `db:"publish_at" json:"publish_at"`
+	CreatedAt    time.Time      `db:"created_at" json:"created_at"`
+	UpdatedAt    time.Time      `db:"updated_at" json:"updated_at"`
+}
+
+// ─────────────────────────────────────────────────────────────
+// 站点：公告列表 / 详情
+// ─────────────────────────────────────────────────────────────
+// 公告与帮助共用同一张表，只有 content_type 不同；可见性口径与
+// ListPublishedArticles 完全一致（status=1 + 未软删）。这里**不**按
+// publish_at 过滤的原因同 content.sql：定时发布由调度器改 status。
+// 区别只在排序之外的字段：公告列表要 is_pinned（置顶优先），
+// 而 is_read / read_at 属于登录态（notification_notice_reads），
+// 公开端点不查它，由客户端端点单独提供。
+// 站点公告列表（分页）。不返回正文。
+func (q *Queries) ListPublishedNoticesForSite(ctx context.Context, arg ListPublishedNoticesForSiteParams) ([]ListPublishedNoticesForSiteRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPublishedNoticesForSite, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPublishedNoticesForSiteRow{}
+	for rows.Next() {
+		var i ListPublishedNoticesForSiteRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ContentType,
+			&i.CategoryID,
+			&i.Title,
+			&i.Slug,
+			&i.Summary,
+			&i.Excerpt,
+			&i.CategoryName,
+			&i.CoverImage,
+			&i.IsPinned,
+			&i.SortOrder,
+			&i.ViewCount,
+			&i.PublishAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReconciliationDiffsPage = `-- name: ListReconciliationDiffsPage :many
 
 
@@ -993,11 +2064,11 @@ type ListReconciliationDiffsPageParams struct {
 //	GET  /api/v1/admin/finance/reports/product_income
 //	GET  /api/v1/admin/finance/reports/new_customer_daily
 //
-// 写操作（resolve reconciliation diff / resolve ack_pending）**不在这里**：
-// 它们分别是「条件更新 finance_reconciliation_diffs」与「条件更新 finance_operations」，
-// 已由 `cmd/adapter/finance_reconcile_repo.go` 与 `cmd/adapter/finance_operation_repo.go`
-// 以手写 SQL 实现（两者都带 `AND status = ...` 的 CAS 谓词）。重复声明会让
-// 两个写口的口径有机会漂移，因此只保留一份。
+// 写操作里**只有 ack_pending 核销**放在这里：
+// 它按结论决定终态（succeeded / failed），与 `finance_operation_repo.go` 里
+// 「一律 failed」的幂等服务内部核销语义不同，必须单独声明。
+// 对账差异的 Resolve 仍复用 `finance_reconcile_repo.go` 的条件更新（同一口径，
+// 不重复声明，避免两个写口漂移）。
 //
 // 约束：
 //   - 金额一律 BIGINT 分；`SUM(BIGINT)` 在 MySQL 里是 DECIMAL，必须先
@@ -1011,6 +2082,8 @@ type ListReconciliationDiffsPageParams struct {
 //     因此取出的日期就是 UTC 日期，与 OpenAPI 的 `format: date` 一致。
 //   - 分页必须 `LIMIT ? OFFSET ?`，总数由配对的 Count 查询单独给出；
 //     两者 WHERE 必须逐字一致。
+//   - 收入与退款**分开聚合**：一张账单可对应多笔退款、一笔退款也可能跨多个账单，
+//     与收入行 JOIN 会放大收入（fan-out）。合并（求和）在 Go 侧按同一个键完成。
 //
 // ---------------------------------------------------------------------------
 // 对账差异（finance_reconciliation_diffs，000001 §6）
@@ -1045,6 +2118,156 @@ func (q *Queries) ListReconciliationDiffsPage(ctx context.Context, arg ListRecon
 			&i.ResolvedAt,
 			&i.ResolvedBy,
 			&i.ResolutionNote,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSiteThirdGroupsBySecond = `-- name: ListSiteThirdGroupsBySecond :many
+SELECT id, second_product_group_id, name, slug, description,
+       sort_order, is_visible, created_at, updated_at
+FROM catalog_third_product_groups
+WHERE second_product_group_id = ? AND is_visible = 1
+ORDER BY sort_order, id
+`
+
+// 某个（已通过可见性校验的）二级分组下的可见三级分组。
+// 排序 (sort_order, id)：sort_order 可重复，id 兜底保证前端两次刷新顺序一致。
+func (q *Queries) ListSiteThirdGroupsBySecond(ctx context.Context, secondProductGroupID uint64) ([]CatalogThirdProductGroup, error) {
+	rows, err := q.db.QueryContext(ctx, listSiteThirdGroupsBySecond, secondProductGroupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CatalogThirdProductGroup{}
+	for rows.Next() {
+		var i CatalogThirdProductGroup
+		if err := rows.Scan(
+			&i.ID,
+			&i.SecondProductGroupID,
+			&i.Name,
+			&i.Slug,
+			&i.Description,
+			&i.SortOrder,
+			&i.IsVisible,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listVisibleProductsByGroups = `-- name: ListVisibleProductsByGroups :many
+
+SELECT id, name, product_group_id, service_type_code, product_type,
+       console_template, purchase_template_key, active_release_id,
+       custom_display_name, remark, pricing, setup_fee_cents,
+       config_options, purchase_requires, stock, sort_order,
+       auto_setup, created_at
+FROM catalog_products
+WHERE product_group_id IN (/*SLICE:group_ids*/?)
+  AND status = 1
+  AND deleted_at IS NULL
+ORDER BY sort_order, id
+LIMIT ? OFFSET ?
+`
+
+type ListVisibleProductsByGroupsParams struct {
+	GroupIds []sql.NullInt64 `db:"group_ids" json:"group_ids"`
+	Limit    int32           `db:"limit" json:"limit"`
+	Offset   int32           `db:"offset" json:"offset"`
+}
+
+type ListVisibleProductsByGroupsRow struct {
+	ID                  uint64           `db:"id" json:"id"`
+	Name                string           `db:"name" json:"name"`
+	ProductGroupID      sql.NullInt64    `db:"product_group_id" json:"product_group_id"`
+	ServiceTypeCode     sql.NullString   `db:"service_type_code" json:"service_type_code"`
+	ProductType         string           `db:"product_type" json:"product_type"`
+	ConsoleTemplate     string           `db:"console_template" json:"console_template"`
+	PurchaseTemplateKey sql.NullString   `db:"purchase_template_key" json:"purchase_template_key"`
+	ActiveReleaseID     sql.NullInt64    `db:"active_release_id" json:"active_release_id"`
+	CustomDisplayName   sql.NullString   `db:"custom_display_name" json:"custom_display_name"`
+	Remark              sql.NullString   `db:"remark" json:"remark"`
+	Pricing             json.RawMessage  `db:"pricing" json:"pricing"`
+	SetupFeeCents       int64            `db:"setup_fee_cents" json:"setup_fee_cents"`
+	ConfigOptions       *json.RawMessage `db:"config_options" json:"config_options"`
+	PurchaseRequires    *json.RawMessage `db:"purchase_requires" json:"purchase_requires"`
+	Stock               int32            `db:"stock" json:"stock"`
+	SortOrder           int32            `db:"sort_order" json:"sort_order"`
+	AutoSetup           int8             `db:"auto_setup" json:"auto_setup"`
+	CreatedAt           sql.NullTime     `db:"created_at" json:"created_at"`
+}
+
+// ─────────────────────────────────────────────────────────────
+// 分组商品（站点）
+// ─────────────────────────────────────────────────────────────
+// IN 列表用 sqlc.slice 表达（值全部走参数，不是字符串拼接）；
+// 列表与计数的 WHERE 必须逐字一致。
+// 这些三级分组下的**上架且未软删**商品，分页。
+// 排序 (sort_order, id) 与站点商品列表一致（同一商品在两个视图里的相对位置稳定）。
+//
+// 分组 ID 列表用 `sqlc.slice('group_ids')`：它展开成一个 `?` 占位符序列，
+// 值全部走参数（不是字符串拼接）。`ListVisibleProductsByGroups` 在 Go 侧
+// 用等价的 `IN (?, ?, ...)` 拼接实现，**列集与 WHERE 的其余部分必须逐字一致**。
+func (q *Queries) ListVisibleProductsByGroups(ctx context.Context, arg ListVisibleProductsByGroupsParams) ([]ListVisibleProductsByGroupsRow, error) {
+	query := listVisibleProductsByGroups
+	var queryParams []interface{}
+	if len(arg.GroupIds) > 0 {
+		for _, v := range arg.GroupIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:group_ids*/?", strings.Repeat(",?", len(arg.GroupIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:group_ids*/?", "NULL", 1)
+	}
+	queryParams = append(queryParams, arg.Limit)
+	queryParams = append(queryParams, arg.Offset)
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListVisibleProductsByGroupsRow{}
+	for rows.Next() {
+		var i ListVisibleProductsByGroupsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.ProductGroupID,
+			&i.ServiceTypeCode,
+			&i.ProductType,
+			&i.ConsoleTemplate,
+			&i.PurchaseTemplateKey,
+			&i.ActiveReleaseID,
+			&i.CustomDisplayName,
+			&i.Remark,
+			&i.Pricing,
+			&i.SetupFeeCents,
+			&i.ConfigOptions,
+			&i.PurchaseRequires,
+			&i.Stock,
+			&i.SortOrder,
+			&i.AutoSetup,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1106,8 +2329,46 @@ func (q *Queries) LockInvoiceForReversal(ctx context.Context, id uint64) (LockIn
 	return i, err
 }
 
+const resolveAckPendingByOutcome = `-- name: ResolveAckPendingByOutcome :execrows
+UPDATE finance_operations
+SET status = ?,
+    error_message = ?,
+    finished_at = CURRENT_TIMESTAMP(3)
+WHERE id = ? AND status = 'ack_pending'
+`
+
+type ResolveAckPendingByOutcomeParams struct {
+	Status string         `db:"status" json:"status"`
+	Note   sql.NullString `db:"note" json:"note"`
+	ID     uint64         `db:"id" json:"id"`
+}
+
+// 运营核销：ack_pending → 由结论决定的终态。
+//
+// **终态由 `sqlc.arg('status')` 传入，不在 SQL 里写死 failed**：
+//
+//	confirmed_success → succeeded（钱确已生效；同键重试必须走重放，不能再扣一次）
+//	confirmed_failure → failed   （钱未生效，允许同键重试）
+//	compensated       → failed   （已线下补偿，原操作不再重试）
+//
+// 若一律写 failed，`OperationService.Begin` 会把 failed 当成可重新占用，
+// 同一幂等键的下一次请求会真的执行第二笔资金操作。
+//
+// `error_message` 承载「操作人 + 结论 + 依据 + 复核人」的整段审计文字，
+// 由 Go 侧拼装（`finance.AckResolvePrefixFormat`），前缀长度与域层列宽预留同源。
+//
+// **条件 `status='ack_pending'`**：返回 0 行 = 已被别人核销，服务层据此 409。
+// 去掉该条件会让两个管理员并发核销互相覆盖对方的处理意见。
+func (q *Queries) ResolveAckPendingByOutcome(ctx context.Context, arg ResolveAckPendingByOutcomeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, resolveAckPendingByOutcome, arg.Status, arg.Note, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const sumPaidInvoicesByDay = `-- name: SumPaidInvoicesByDay :many
-SELECT DATE_FORMAT(paid_at, '%Y-%m-%d') AS stat_day,
+SELECT DATE_FORMAT(paid_at, '%Y-%m-%d') AS day_key,
        COUNT(DISTINCT user_id) AS paid_users,
        CAST(COALESCE(SUM(paid_cents), 0) AS CHAR) AS income_cents
 FROM billing_invoices
@@ -1116,8 +2377,8 @@ WHERE status = 'paid'
   AND paid_at IS NOT NULL
   AND paid_at >= ?
   AND paid_at < ?
-GROUP BY stat_day
-ORDER BY stat_day ASC
+GROUP BY day_key
+ORDER BY day_key ASC
 `
 
 type SumPaidInvoicesByDayParams struct {
@@ -1126,12 +2387,13 @@ type SumPaidInvoicesByDayParams struct {
 }
 
 type SumPaidInvoicesByDayRow struct {
-	StatDay     string      `db:"stat_day" json:"stat_day"`
+	DayKey      string      `db:"day_key" json:"day_key"`
 	PaidUsers   int64       `db:"paid_users" json:"paid_users"`
 	IncomeCents interface{} `db:"income_cents" json:"income_cents"`
 }
 
 // 当日付费会员数（去重）与实收。口径与商品收入报表一致（new/renew/upgrade）。
+// `COUNT(DISTINCT user_id)`：同一天付两张账单的会员只算一个「付费会员」。
 func (q *Queries) SumPaidInvoicesByDay(ctx context.Context, arg SumPaidInvoicesByDayParams) ([]SumPaidInvoicesByDayRow, error) {
 	rows, err := q.db.QueryContext(ctx, sumPaidInvoicesByDay, arg.PaidAt, arg.PaidAt_2)
 	if err != nil {
@@ -1141,7 +2403,7 @@ func (q *Queries) SumPaidInvoicesByDay(ctx context.Context, arg SumPaidInvoicesB
 	items := []SumPaidInvoicesByDayRow{}
 	for rows.Next() {
 		var i SumPaidInvoicesByDayRow
-		if err := rows.Scan(&i.StatDay, &i.PaidUsers, &i.IncomeCents); err != nil {
+		if err := rows.Scan(&i.DayKey, &i.PaidUsers, &i.IncomeCents); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1156,7 +2418,8 @@ func (q *Queries) SumPaidInvoicesByDay(ctx context.Context, arg SumPaidInvoicesB
 }
 
 const sumProductIncomeByDay = `-- name: SumProductIncomeByDay :many
-SELECT DATE_FORMAT(i.paid_at, '%Y-%m-%d') AS stat_day,
+SELECT NULL AS id,
+       DATE_FORMAT(i.paid_at, '%Y-%m-%d') AS label,
        CAST(COALESCE(SUM(i.paid_cents), 0) AS CHAR) AS income_cents,
        COUNT(DISTINCT i.order_id) AS order_count
 FROM billing_invoices i
@@ -1165,8 +2428,8 @@ WHERE i.status = 'paid'
   AND i.paid_at IS NOT NULL
   AND i.paid_at >= ?
   AND i.paid_at < ?
-GROUP BY stat_day
-ORDER BY stat_day ASC
+GROUP BY label
+ORDER BY label ASC
 `
 
 type SumProductIncomeByDayParams struct {
@@ -1175,11 +2438,14 @@ type SumProductIncomeByDayParams struct {
 }
 
 type SumProductIncomeByDayRow struct {
-	StatDay     string      `db:"stat_day" json:"stat_day"`
+	ID          string      `db:"id" json:"id"`
+	Label       string      `db:"label" json:"label"`
 	IncomeCents interface{} `db:"income_cents" json:"income_cents"`
 	OrderCount  int64       `db:"order_count" json:"order_count"`
 }
 
+// 第一列显式 `NULL`：三套收入查询的列形统一为「可空 ID + label + 金额」，
+// Go 侧不必按分组维度分支扫描（分支正是串列与漏列的高发处）。
 func (q *Queries) SumProductIncomeByDay(ctx context.Context, arg SumProductIncomeByDayParams) ([]SumProductIncomeByDayRow, error) {
 	rows, err := q.db.QueryContext(ctx, sumProductIncomeByDay, arg.PaidAt, arg.PaidAt_2)
 	if err != nil {
@@ -1189,7 +2455,12 @@ func (q *Queries) SumProductIncomeByDay(ctx context.Context, arg SumProductIncom
 	items := []SumProductIncomeByDayRow{}
 	for rows.Next() {
 		var i SumProductIncomeByDayRow
-		if err := rows.Scan(&i.StatDay, &i.IncomeCents, &i.OrderCount); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Label,
+			&i.IncomeCents,
+			&i.OrderCount,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1205,7 +2476,7 @@ func (q *Queries) SumProductIncomeByDay(ctx context.Context, arg SumProductIncom
 
 const sumProductIncomeByGroup = `-- name: SumProductIncomeByGroup :many
 SELECT p.product_group_id AS group_id,
-       COALESCE(g.name, '') AS group_name,
+       COALESCE(g.name, '') AS label,
        CAST(COALESCE(SUM(i.paid_cents), 0) AS CHAR) AS income_cents,
        COUNT(DISTINCT i.order_id) AS order_count
 FROM billing_invoices i
@@ -1227,7 +2498,7 @@ type SumProductIncomeByGroupParams struct {
 
 type SumProductIncomeByGroupRow struct {
 	GroupID     sql.NullInt64 `db:"group_id" json:"group_id"`
-	GroupName   string        `db:"group_name" json:"group_name"`
+	Label       string        `db:"label" json:"label"`
 	IncomeCents interface{}   `db:"income_cents" json:"income_cents"`
 	OrderCount  int64         `db:"order_count" json:"order_count"`
 }
@@ -1246,7 +2517,7 @@ func (q *Queries) SumProductIncomeByGroup(ctx context.Context, arg SumProductInc
 		var i SumProductIncomeByGroupRow
 		if err := rows.Scan(
 			&i.GroupID,
-			&i.GroupName,
+			&i.Label,
 			&i.IncomeCents,
 			&i.OrderCount,
 		); err != nil {
@@ -1266,7 +2537,7 @@ func (q *Queries) SumProductIncomeByGroup(ctx context.Context, arg SumProductInc
 const sumProductIncomeByProduct = `-- name: SumProductIncomeByProduct :many
 
 SELECT i.product_id,
-       COALESCE(p.name, '') AS product_name,
+       COALESCE(p.name, '') AS label,
        CAST(COALESCE(SUM(i.paid_cents), 0) AS CHAR) AS income_cents,
        COUNT(DISTINCT i.order_id) AS order_count
 FROM billing_invoices i
@@ -1287,7 +2558,7 @@ type SumProductIncomeByProductParams struct {
 
 type SumProductIncomeByProductRow struct {
 	ProductID   sql.NullInt64 `db:"product_id" json:"product_id"`
-	ProductName string        `db:"product_name" json:"product_name"`
+	Label       string        `db:"label" json:"label"`
 	IncomeCents interface{}   `db:"income_cents" json:"income_cents"`
 	OrderCount  int64         `db:"order_count" json:"order_count"`
 }
@@ -1313,7 +2584,7 @@ func (q *Queries) SumProductIncomeByProduct(ctx context.Context, arg SumProductI
 		var i SumProductIncomeByProductRow
 		if err := rows.Scan(
 			&i.ProductID,
-			&i.ProductName,
+			&i.Label,
 			&i.IncomeCents,
 			&i.OrderCount,
 		); err != nil {
@@ -1331,14 +2602,14 @@ func (q *Queries) SumProductIncomeByProduct(ctx context.Context, arg SumProductI
 }
 
 const sumProductRefundsByDay = `-- name: SumProductRefundsByDay :many
-SELECT DATE_FORMAT(r.created_at, '%Y-%m-%d') AS stat_day,
+SELECT NULL AS id,
+       DATE_FORMAT(r.created_at, '%Y-%m-%d') AS label,
        CAST(COALESCE(SUM(r.amount_cents), 0) AS CHAR) AS refund_cents
 FROM finance_refunds r
 WHERE r.status = 'completed'
   AND r.created_at >= ?
   AND r.created_at < ?
-GROUP BY stat_day
-ORDER BY stat_day ASC
+GROUP BY label
 `
 
 type SumProductRefundsByDayParams struct {
@@ -1347,7 +2618,8 @@ type SumProductRefundsByDayParams struct {
 }
 
 type SumProductRefundsByDayRow struct {
-	StatDay     string      `db:"stat_day" json:"stat_day"`
+	ID          string      `db:"id" json:"id"`
+	Label       string      `db:"label" json:"label"`
 	RefundCents interface{} `db:"refund_cents" json:"refund_cents"`
 }
 
@@ -1360,7 +2632,7 @@ func (q *Queries) SumProductRefundsByDay(ctx context.Context, arg SumProductRefu
 	items := []SumProductRefundsByDayRow{}
 	for rows.Next() {
 		var i SumProductRefundsByDayRow
-		if err := rows.Scan(&i.StatDay, &i.RefundCents); err != nil {
+		if err := rows.Scan(&i.ID, &i.Label, &i.RefundCents); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1376,14 +2648,16 @@ func (q *Queries) SumProductRefundsByDay(ctx context.Context, arg SumProductRefu
 
 const sumProductRefundsByGroup = `-- name: SumProductRefundsByGroup :many
 SELECT p.product_group_id AS group_id,
+       COALESCE(g.name, '') AS label,
        CAST(COALESCE(SUM(r.amount_cents), 0) AS CHAR) AS refund_cents
 FROM finance_refunds r
 JOIN billing_invoices i ON i.id = r.invoice_id
 LEFT JOIN catalog_products p ON p.id = i.product_id
+LEFT JOIN catalog_third_product_groups g ON g.id = p.product_group_id
 WHERE r.status = 'completed'
   AND r.created_at >= ?
   AND r.created_at < ?
-GROUP BY p.product_group_id
+GROUP BY p.product_group_id, g.name
 `
 
 type SumProductRefundsByGroupParams struct {
@@ -1393,6 +2667,7 @@ type SumProductRefundsByGroupParams struct {
 
 type SumProductRefundsByGroupRow struct {
 	GroupID     sql.NullInt64 `db:"group_id" json:"group_id"`
+	Label       string        `db:"label" json:"label"`
 	RefundCents interface{}   `db:"refund_cents" json:"refund_cents"`
 }
 
@@ -1405,7 +2680,7 @@ func (q *Queries) SumProductRefundsByGroup(ctx context.Context, arg SumProductRe
 	items := []SumProductRefundsByGroupRow{}
 	for rows.Next() {
 		var i SumProductRefundsByGroupRow
-		if err := rows.Scan(&i.GroupID, &i.RefundCents); err != nil {
+		if err := rows.Scan(&i.GroupID, &i.Label, &i.RefundCents); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1421,13 +2696,15 @@ func (q *Queries) SumProductRefundsByGroup(ctx context.Context, arg SumProductRe
 
 const sumProductRefundsByProduct = `-- name: SumProductRefundsByProduct :many
 SELECT i.product_id,
+       COALESCE(p.name, '') AS label,
        CAST(COALESCE(SUM(r.amount_cents), 0) AS CHAR) AS refund_cents
 FROM finance_refunds r
 JOIN billing_invoices i ON i.id = r.invoice_id
+LEFT JOIN catalog_products p ON p.id = i.product_id
 WHERE r.status = 'completed'
   AND r.created_at >= ?
   AND r.created_at < ?
-GROUP BY i.product_id
+GROUP BY i.product_id, p.name
 `
 
 type SumProductRefundsByProductParams struct {
@@ -1437,12 +2714,14 @@ type SumProductRefundsByProductParams struct {
 
 type SumProductRefundsByProductRow struct {
 	ProductID   sql.NullInt64 `db:"product_id" json:"product_id"`
+	Label       string        `db:"label" json:"label"`
 	RefundCents interface{}   `db:"refund_cents" json:"refund_cents"`
 }
 
 // 按商品汇总窗口内**已完成**的退款金额。
 // 退款与收入分开聚合：一张账单可能对应多笔退款、一笔退款也可能跨多个账单，
 // 与收入行 JOIN 会放大收入（fan-out）。
+// label 必须与收入侧同源（同一个 LEFT JOIN），否则两侧合并时键对不上。
 func (q *Queries) SumProductRefundsByProduct(ctx context.Context, arg SumProductRefundsByProductParams) ([]SumProductRefundsByProductRow, error) {
 	rows, err := q.db.QueryContext(ctx, sumProductRefundsByProduct, arg.CreatedAt, arg.CreatedAt_2)
 	if err != nil {
@@ -1452,7 +2731,7 @@ func (q *Queries) SumProductRefundsByProduct(ctx context.Context, arg SumProduct
 	items := []SumProductRefundsByProductRow{}
 	for rows.Next() {
 		var i SumProductRefundsByProductRow
-		if err := rows.Scan(&i.ProductID, &i.RefundCents); err != nil {
+		if err := rows.Scan(&i.ProductID, &i.Label, &i.RefundCents); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -94,6 +94,11 @@ var (
 // 全部字段**必须非 nil**：资金链路上缺任何一环都应启动失败，而不是运行时降级。
 // 字段类型是接口而非具体实现，便于接入替身与后续替换。
 type HandlerDeps struct {
+	// Stuck 滞留支付查询。**可为 nil**：它是运维能力，未接线时
+	// stuck_payments 端点不挂载，不影响余额/流水等核心读路径。
+	Stuck *StuckPaymentService
+	// NewCustomers 新客户日报；**可为 nil**，同上。
+	NewCustomers *NewCustomerReportService
 	// Accounts 提供余额读取（finance.AccountReader）。
 	Accounts AccountReader
 	// Ledger 提供流水查询（本文件定义的 LedgerQueryReader）。
@@ -109,6 +114,10 @@ type Handler struct {
 	accounts   AccountReader
 	ledger     LedgerQueryReader
 	claimsFrom func(ctx context.Context) (*authz.Claims, bool)
+	// stuck 是滞留支付查询；nil 表示未接线，相关路由不挂载（404 而非 500）。
+	stuck *StuckPaymentService
+	// newCustomers 是新客户日报；nil 时端点返回 404。
+	newCustomers *NewCustomerReportService
 }
 
 // NewHandler 构造 Handler；任一依赖为 nil 即拒绝（fail-closed）。
@@ -127,6 +136,8 @@ func NewHandler(deps HandlerDeps) (*Handler, error) {
 		accounts:   deps.Accounts,
 		ledger:     deps.Ledger,
 		claimsFrom: deps.ClaimsFrom,
+		stuck:        deps.Stuck,
+		newCustomers: deps.NewCustomers,
 	}, nil
 }
 
@@ -142,6 +153,12 @@ func (h *Handler) MountClient(r chi.Router) {
 // MountAdmin 注册管理端路由（装配层负责套 `requireAuth(manager, authz.TypAdmin)`）。
 func (h *Handler) MountAdmin(r chi.Router) {
 	r.Get("/admin/finance/ledger", h.handleAdminLedger)
+	if h.stuck != nil {
+		r.Get("/admin/finance/stuck_payments", h.handleAdminListStuckPayments)
+	}
+	// 日报始终注册：未接线时返回明确的「尚未接线」，而不是 404——
+	// 后者会让调用方以为路径写错。
+	r.Get("/admin/finance/reports/new_customer_daily", h.handleAdminNewCustomerDaily)
 }
 
 // Routes 返回包含本域全部路由的子路由器。
