@@ -32,6 +32,9 @@
 - 禁止手改 `backend/internal/gen/**` 与 `backend/db/gen/**`（生成物）
 - 不自动 commit / push
 - 不删除 `docs/` 下任何文件，除非明确要求
+- 调用 `oil-delegate` 必须显式 `--mode read` 或使用只读角色（`--role review|critique|diagnose`），禁止走默认 write 模式
+
+> `oil-delegate` 默认以 `write` + 各 CLI 权限绕过（`--dangerously-skip-permissions` 等）启动外部 agent，等于在本仓库跑一个无审批的第二 agent。上面三条已有的 Never（不自动 commit/push、不删 docs、只读 `old_backend/`）都会被它绕过。
 
 ## 验证命令（均来自 package.json 与 CI，可直接复制）
 

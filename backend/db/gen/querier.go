@@ -59,6 +59,14 @@ type Querier interface {
 	// ListPublishedArticles 的配套总数。**筛选条件必须与列表逐字一致**，
 	// 否则前端分页会出现「最后一页为空 / 页码越界」。
 	CountPublishedArticles(ctx context.Context, contentType string) (int64, error)
+	// 为什么需要：控制台「服务概览」按商品类型分组统计（前 5 个 + 兜底「其它」）。
+	//
+	// 调用方要注意：
+	//   · 只统计**未终止**的服务（status <> 3）：终止态是历史凭证，不该出现在概览里，
+	//     否则用户会看到「我有 20 台服务器」而实际只有 3 台在跑；
+	//   · `expiring_count` 只统计 30 天内到期的（expires_at 非空且 <= 阈值）；
+	//   · product_type 可能为历史值（vps/dedicated/...），调用方原样透传，不在这里归一。
+	CountServicesByProductType(ctx context.Context, arg CountServicesByProductTypeParams) ([]CountServicesByProductTypeRow, error)
 	// 与 ListServicesByUser 同条件的计数；两处条件必须同步改。
 	CountServicesByUser(ctx context.Context, userID uint64) (int64, error)
 	// 列表总数。过滤条件必须与 ListSuppliers 保持一致，否则分页页数会抖。

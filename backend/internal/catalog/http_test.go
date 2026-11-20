@@ -1474,3 +1474,68 @@ func TestClientOperationLogsRuntimeErrorIs500(t *testing.T) {
 		t.Fatalf("读取故障应 500，实际 %d（body=%s）", rec.Code, rec.Body.String())
 	}
 }
+
+// ── 服务概览（/client/services/overview）─────────────────────────────────
+
+// TestClientServicesOverviewGroupsByType 按商品类型分组，前 5 个 + 兜底。
+func TestClientServicesOverviewGroupsByType(t *testing.T) {
+	var items []*Service
+	id := uint64(1)
+	// 造 7 个类型，每种 1 个服务 —— 应该只返回前 5 个 + 1 个 other。
+	for i := 1; i <= 7; i++ {
+		s := testService(id, 7, ServiceActive, nil)
+		s.ProductID = uint64(i)
+		items = append(items, s)
+		id++
+	}
+	f := newAuthFixture(t, withServiceRepo(&memServices{items: indexServices(items...)}))
+
+	rec := f.do("/client/services/overview", clientClaims("7"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("期望 200，实际 %d（body=%s）", rec.Code, rec.Body.String())
+	}
+	body := decodeJSON[struct {
+		Data []serviceGroupOverviewDTO `json:"data"`
+	}](t, rec)
+	if len(body.Data) != 6 {
+		t.Fatalf("应返回 5 个分组 + 1 个 other，实际 %d：%+v", len(body.Data), body.Data)
+	}
+	last := body.Data[len(body.Data)-1]
+	if !last.IsFallback || last.Code != "other" {
+		t.Fatalf("末项应为 other 兜底，实际 %+v", last)
+	}
+	if last.Count != 2 {
+		t.Fatalf("other 应合并 2 个类型，实际 %d", last.Count)
+	}
+}
+
+// TestClientServicesOverviewExcludesTerminated 已终止的服务不计入概览。
+func TestClientServicesOverviewExcludesTerminated(t *testing.T) {
+	a := testService(1, 7, ServiceActive, nil)
+	b := testService(2, 7, ServiceTerminated, nil)
+	f := newAuthFixture(t, withServiceRepo(&memServices{items: indexServices(a, b)}))
+
+	rec := f.do("/client/services/overview", clientClaims("7"))
+	body := decodeJSON[struct {
+		Data []serviceGroupOverviewDTO `json:"data"`
+	}](t, rec)
+	total := 0
+	for _, g := range body.Data {
+		total += g.Count
+	}
+	if total != 1 {
+		t.Fatalf("终止态不应计入，总数应为 1，实际 %d", total)
+	}
+}
+
+// TestClientServicesOverviewEmptyIsArray 无服务时 data 是空数组，不是 null。
+func TestClientServicesOverviewEmptyIsArray(t *testing.T) {
+	f := newAuthFixture(t)
+	rec := f.do("/client/services/overview", clientClaims("7"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("期望 200，实际 %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"data":[]`) {
+		t.Fatalf("空结果应为 []：%s", rec.Body.String())
+	}
+}

@@ -52,6 +52,61 @@ func (q *Queries) CountProductsOnSale(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const countServicesByProductType = `-- name: CountServicesByProductType :many
+SELECT p.product_type AS code,
+       COUNT(*) AS total,
+       CAST(COALESCE(SUM(CASE
+         WHEN s.expires_at IS NOT NULL AND s.expires_at <= ?
+         THEN 1 ELSE 0 END), 0) AS SIGNED) AS expiring
+FROM catalog_services s
+JOIN catalog_products p ON p.id = s.product_id
+WHERE s.user_id = ? AND s.status <> 3
+GROUP BY p.product_type
+ORDER BY total DESC, p.product_type
+`
+
+type CountServicesByProductTypeParams struct {
+	ExpiringBefore sql.NullTime `db:"expiring_before" json:"expiring_before"`
+	UserID         uint64       `db:"user_id" json:"user_id"`
+}
+
+type CountServicesByProductTypeRow struct {
+	Code     string `db:"code" json:"code"`
+	Total    int64  `db:"total" json:"total"`
+	Expiring int64  `db:"expiring" json:"expiring"`
+}
+
+// 为什么需要：控制台「服务概览」按商品类型分组统计（前 5 个 + 兜底「其它」）。
+//
+// 调用方要注意：
+//
+//	· 只统计**未终止**的服务（status <> 3）：终止态是历史凭证，不该出现在概览里，
+//	  否则用户会看到「我有 20 台服务器」而实际只有 3 台在跑；
+//	· `expiring_count` 只统计 30 天内到期的（expires_at 非空且 <= 阈值）；
+//	· product_type 可能为历史值（vps/dedicated/...），调用方原样透传，不在这里归一。
+func (q *Queries) CountServicesByProductType(ctx context.Context, arg CountServicesByProductTypeParams) ([]CountServicesByProductTypeRow, error) {
+	rows, err := q.db.QueryContext(ctx, countServicesByProductType, arg.ExpiringBefore, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountServicesByProductTypeRow{}
+	for rows.Next() {
+		var i CountServicesByProductTypeRow
+		if err := rows.Scan(&i.Code, &i.Total, &i.Expiring); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countServicesByUser = `-- name: CountServicesByUser :one
 SELECT COUNT(*)
 FROM catalog_services

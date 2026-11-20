@@ -30,6 +30,11 @@ type ServiceRepository interface {
 	ListByUser(ctx context.Context, userID uint64, limit, offset int32) ([]Service, error)
 	// CountByUser 统计某用户的服务实例总数（供分页元数据）。
 	CountByUser(ctx context.Context, userID uint64) (int64, error)
+	// CountByProductType 按商品类型分组统计某用户的活跃服务数。
+	//
+	// 只统计**未终止**的服务（status <> 3）；expiringBefore 是「即将到期」的截止时间，
+	// 落在其前的计为 expiring。返回按 total 降序。
+	CountByProductType(ctx context.Context, userID uint64, expiringBefore time.Time) ([]ProductTypeCount, error)
 	// ListExpiring 列出到期时间落在 (before-lookback, before] 区间内的服务。
 	//
 	// 区间左端由调用方以 `before` 派生，SQL 侧必须同时满足：
@@ -69,6 +74,16 @@ const (
 const maxExpiredLookback = 30 * 24 * time.Hour
 
 // ServiceService 是服务实例查询用例层。
+// ProductTypeCount 是「某商品类型下有多少服务」的统计行。
+type ProductTypeCount struct {
+	// Code 是商品类型（cloud_server/game_cloud/vps/…），非闭集，原样透传。
+	Code string
+	// Total 该类型下的活跃服务数。
+	Total int64
+	// Expiring 其中 30 天内到期的数量。
+	Expiring int64
+}
+
 type ServiceService struct {
 	repo ServiceRepository
 }
@@ -165,6 +180,16 @@ func (s *ServiceService) ListByUser(ctx context.Context, userID uint64, page, pa
 // 终止态服务同样排除：终止是终态，再提醒续费只会让用户困惑。
 // 这些判断在仓储 SQL 与这里各做一次：SQL 保证效率，这里保证正确性
 // （适配器漏写条件时宁可少发提醒，也不能骚扰用户）。
+// CountByProductType 按商品类型分组统计活跃服务数。
+//
+// 只统计未终止的服务；调用方传入「即将到期」的截止时间（通常是 now+30d）。
+func (s *ServiceService) CountByProductType(ctx context.Context, userID uint64, expiringBefore time.Time) ([]ProductTypeCount, error) {
+	if err := validateUserID(userID); err != nil {
+		return nil, err
+	}
+	return s.repo.CountByProductType(ctx, userID, expiringBefore)
+}
+
 func (s *ServiceService) ListExpiring(ctx context.Context, before time.Time, limit int32) ([]Service, error) {
 	if before.IsZero() {
 		return nil, errs.New(errs.CodePLTValidationFailed,

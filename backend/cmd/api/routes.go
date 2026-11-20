@@ -182,6 +182,7 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/site/products/{id}", authPublic, "catalog", true, ""},
 	{http.MethodGet, "/site/product_groups", authPublic, "catalog", true, ""},
 	{http.MethodGet, "/client/services", authClient, "catalog", true, ""},
+	{http.MethodGet, "/client/services/overview", authClient, "catalog", true, ""},
 	{http.MethodGet, "/client/services/{id}", authClient, "catalog", true, ""},
 	{http.MethodGet, "/client/services/{id}/power_state", authClient, "catalog", true, ""},
 	{http.MethodGet, "/client/services/{id}/operation_logs", authClient, "catalog", true, ""},

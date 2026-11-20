@@ -149,6 +149,26 @@ func (r *CatalogServiceRepo) CountByUser(ctx context.Context, userID uint64) (in
 	return n, nil
 }
 
+// CountByProductType 按商品类型分组统计活跃服务数。
+func (r *CatalogServiceRepo) CountByProductType(ctx context.Context, userID uint64, expiringBefore time.Time) ([]catalog.ProductTypeCount, error) {
+	rows, err := r.q.CountServicesByProductType(ctx, dbgen.CountServicesByProductTypeParams{
+		ExpiringBefore: sql.NullTime{Time: expiringBefore, Valid: true},
+		UserID:         userID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("adapter: 按类型统计服务失败: %w", err)
+	}
+	out := make([]catalog.ProductTypeCount, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, catalog.ProductTypeCount{
+			Code:     row.Code,
+			Total:    row.Total,
+			Expiring: row.Expiring,
+		})
+	}
+	return out, nil
+}
+
 // ListExpiring 列出即将到期的服务实例。
 //
 // 已终止的服务由 SQL 排除（续费提醒对它们没有意义）。

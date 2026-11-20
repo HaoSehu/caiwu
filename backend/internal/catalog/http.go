@@ -131,9 +131,88 @@ func (h *Handler) MountSite(r chi.Router) {
 	r.Get("/site/product_groups", h.handleSiteProductGroups)
 }
 
+// overviewMaxGroups 是概览返回的分组上限（超出并入「其它」）。
+const overviewMaxGroups = 5
+
+// handleClientServicesOverview 返回当前用户服务的分组概览。
+//
+// 按商品类型（product_type）聚合，取前 5 个，其余并入 `other`（is_fallback=true）。
+// 只统计未终止的服务——终止态是历史凭证，算进来会让「我有 20 台」与实际不符。
+func (h *Handler) handleClientServicesOverview(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.clientUserID(w, r)
+	if !ok {
+		return
+	}
+
+	// 「即将到期」的窗口固定 30 天，与 spec 的 expiring_count 描述一致。
+	expiringBefore := time.Now().UTC().Add(30 * 24 * time.Hour)
+	rows, err := h.services.CountByProductType(r.Context(), userID, expiringBefore)
+	if err != nil {
+		errs.WriteProblem(w, r, classifyServiceError(err))
+		return
+	}
+
+	out := make([]serviceGroupOverviewDTO, 0, len(rows)+1)
+	var restTotal, restExpiring int64
+	for i, row := range rows {
+		if i < overviewMaxGroups {
+			out = append(out, serviceGroupOverviewDTO{
+				Code: row.Code, Name: groupDisplayName(row.Code),
+				Count: safeInt(row.Total), ExpiringCount: safeInt(row.Expiring),
+				IsFallback: false,
+			})
+			continue
+		}
+		restTotal += row.Total
+		restExpiring += row.Expiring
+	}
+	if restTotal > 0 {
+		out = append(out, serviceGroupOverviewDTO{
+			Code: "other", Name: "其它服务",
+			Count: safeInt(restTotal), ExpiringCount: safeInt(restExpiring),
+			IsFallback: true,
+		})
+	}
+
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		Data []serviceGroupOverviewDTO `json:"data"`
+	}{Data: out})
+}
+
+// serviceGroupOverviewDTO 是概览的一个分组。
+type serviceGroupOverviewDTO struct {
+	Code          string `json:"code"`
+	Name          string `json:"name"`
+	Count         int    `json:"count"`
+	ExpiringCount int    `json:"expiring_count"`
+	IsFallback    bool   `json:"is_fallback"`
+}
+
+// groupDisplayName 把商品类型代码转成展示名。
+//
+// 未知类型原样返回代码：新增商品类型时不该因为没登记展示名就显示空白。
+func groupDisplayName(code string) string {
+	if name, ok := productTypeLabels[code]; ok {
+		return name
+	}
+	return code
+}
+
+// productTypeLabels 是已知商品类型的展示名。
+var productTypeLabels = map[string]string{
+	"cloud_server": "云服务器",
+	"game_cloud":   "游戏云",
+	"vps":          "VPS",
+	"dedicated":    "独立服务器",
+	"hosting":      "虚拟主机",
+	"domain":       "域名",
+	"other":        "其它",
+}
+
 // MountClient 注册客户端路由（装配层负责套 requireAuth(client)）。
 func (h *Handler) MountClient(r chi.Router) {
 	r.Get("/client/services", h.handleClientListServices)
+	r.Get("/client/services/overview", h.handleClientServicesOverview)
 	r.Get("/client/services/{id}", h.handleClientGetService)
 	r.Get("/client/services/{id}/power_state", h.handleClientGetServicePowerState)
 	r.Get("/client/services/{id}/operation_logs", h.handleClientListServiceOperationLogs)

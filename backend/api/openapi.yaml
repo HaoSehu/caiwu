@@ -1395,7 +1395,7 @@ paths:
   /api/v1/client/services/overview:
     get:
       operationId: clientGetServicesOverview
-      x-implemented: false
+      x-implemented: true
       summary: 分组概览
       description: |
         按一级菜单 code 聚合的计数概览（前 5 个可见菜单 + 「其他服务」兜底）。

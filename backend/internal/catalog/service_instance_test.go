@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -56,6 +57,35 @@ func (m *memServices) CountByUser(_ context.Context, userID uint64) (int64, erro
 		}
 	}
 	return n, nil
+}
+
+// CountByProductType 按 ProductTypeCode 分组统计（内存实现）。
+//
+// 与生产 SQL 同口径：只统计未终止的服务，expiring 只算 expires_at <= 阈值的。
+func (m *memServices) CountByProductType(_ context.Context, userID uint64, expiringBefore time.Time) ([]ProductTypeCount, error) {
+	agg := map[string]*ProductTypeCount{}
+	for _, s := range m.items {
+		if s.UserID != userID || s.Status == ServiceTerminated {
+			continue
+		}
+		// Service 上没有 product_type（它在 catalog_products）；内存实现按
+		// ProductID 分组即可验证 handler 的「前 N + 兜底」逻辑。
+		code := fmt.Sprintf("type-%d", s.ProductID)
+		c, ok := agg[code]
+		if !ok {
+			c = &ProductTypeCount{Code: code}
+			agg[code] = c
+		}
+		c.Total++
+		if s.ExpiresAt != nil && !s.ExpiresAt.After(expiringBefore) {
+			c.Expiring++
+		}
+	}
+	out := make([]ProductTypeCount, 0, len(agg))
+	for _, c := range agg {
+		out = append(out, *c)
+	}
+	return out, nil
 }
 
 func (m *memServices) ListExpiring(_ context.Context, _ time.Time, limit int32) ([]Service, error) {
