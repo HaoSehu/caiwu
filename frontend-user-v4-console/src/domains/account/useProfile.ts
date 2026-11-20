@@ -52,7 +52,6 @@ export function useProfile() {
     email: '',
     nickname: '',
     phone: '',
-    cash_balance: '0.00',
     createdAt: '',
     is_verified: 0,
     real_name: '',
@@ -97,7 +96,7 @@ export function useProfile() {
     { key: 'marketing_alert', name: '营销提醒接收', desc: '接收产品更新、活动优惠和运营消息。', enabled: false },
   ]);
 
-  const balanceText = computed(() => `¥${profileForm.cash_balance || '0.00'}`);
+  const balanceText = computed(() => userStore.balanceText);
   const enabledNotificationCount = computed(() => notificationList.filter((item) => item.enabled).length);
   const securityItems = computed(() => [
     {
@@ -495,7 +494,6 @@ export function useProfile() {
     profileForm.email = String(info.email || '');
     profileForm.nickname = String(info.nickname || '');
     profileForm.phone = String(info.phone || '');
-    profileForm.cash_balance = String(info.cash_balance || '0.00');
     profileForm.createdAt = String(info.created_at || '');
     profileForm.is_verified = Number(info.is_verified || 0);
     profileForm.real_name = String(info.real_name || '');

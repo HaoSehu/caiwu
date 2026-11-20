@@ -2,7 +2,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv } from "vite";
 
-import { createApiConnectSrcPlugin } from "../shared/vite/apiConnectSrcPlugin.mjs";
+import { goApi } from "../shared/vite/goApi.mjs";
 import vue from "@vitejs/plugin-vue";
 import AutoImport from "unplugin-auto-import/vite";
 import Components from "unplugin-vue-components/vite";
@@ -134,22 +134,7 @@ export default defineConfig(({ mode }) => {
         resolvers: [createTDesignResolver()],
       }),
       createPrecompressedAssetsPlugin(),
-      createApiConnectSrcPlugin({
-        ...env,
-        // e2e / preview 走 /api 相对代理，接口请求同源；但后端返回的 site_logo、site_favicon
-        // 是 http://<后端>/media/* 的绝对地址，不经代理也不在 'self' 范围内。
-        // 这里把代理目标显式交给 CSP 插件，保证允许的正是后端真实源站。
-        //
-        // 但「开发默认值」绝不能漏进生产产物：.gitignore 忽略 www 的整个 .env*，
-        // 干净 clone / CI 上没有任何 VITE_API_BASE_URL 时，兜底会把
-        // http://127.0.0.1:8000 写进 dist/index.html 的 img-src/connect-src/media-src，
-        // 既放行了不该放行的源，也让「生产 CSP 只允许 https」这条约束失效。
-        // 因此仅非 production 构建才允许取兜底值；生产构建只认显式配置的变量。
-        VITE_CSP_API_ORIGIN:
-          env.VITE_CSP_API_ORIGIN ||
-          env.VITE_PREVIEW_API_TARGET ||
-          (mode === "production" ? "" : "http://127.0.0.1:8000"),
-      }),
+      goApi(env),
       {
         name: "client-first-screen-hints",
         apply: "build",
@@ -269,12 +254,6 @@ export default defineConfig(({ mode }) => {
     preview: {
       // e2e 冒烟（.env.e2e 的 VITE_API_BASE_URL=/api）经此处代理到本地后端，规避跨源。
       // 端口不写死：后端端口在本地/CI 可能不同，用 VITE_PREVIEW_API_TARGET 覆盖，默认仍是 8000。
-      proxy: {
-        "/api": {
-          target: env.VITE_PREVIEW_API_TARGET || "http://127.0.0.1:8000",
-          changeOrigin: true,
-        },
-      },
     },
     optimizeDeps: {
       // 与另两端一致关闭依赖扫描：只预构建下面显式列出的包，避免首次启动时

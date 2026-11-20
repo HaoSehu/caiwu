@@ -5,14 +5,13 @@ import NProgress from 'nprogress';
 import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
 
 import { getClientToken } from '@/app/runtime/session';
+import { isUnauthorized } from '@/domains/auth/passwordLogin';
 import router from '@/router';
 import { getPermissionStore, useSiteBrandingStore, useUserStore } from '@/store';
 import { CLIENT_LOGIN_PATH, resolveLoginRedirectPath } from '@/utils/loginRedirect';
 
 const DYNAMIC_IMPORT_RELOAD_KEY = 'client-router-dynamic-import-reload';
 const dynamicImportErrorPattern = /Failed to fetch dynamically imported module|Importing a module script failed/i;
-
-let fetchingUser = false;
 
 NProgress.configure({ showSpinner: false });
 
@@ -55,29 +54,18 @@ router.beforeEach(async (to, _from, next) => {
     const userStore = useUserStore();
     userStore.syncTokenFromSession();
 
-    // 登录/注册会话载荷不含账户策略与实名状态，profileHydrated 为真时也不能直接跳过：
-    // 否则已实名用户会被误判为未实名弹引导。缺字段时补一次权威的 auth/info。
-    const needAuthoritativeProfile =
-      !userStore.profileHydrated ||
-      !userStore.userInfo.name ||
-      !userStore.userInfo.account_policy ||
-      userStore.userInfo.verification_status === undefined;
-
-    if (needAuthoritativeProfile && !fetchingUser) {
-      fetchingUser = true;
+    if (!userStore.profileHydrated) {
       try {
-        await userStore.getUserInfo();
-      } catch {
-        fetchingUser = false;
-        userStore.clearLocalSession();
-        MessagePlugin.warning('登录状态已失效，请重新登录');
-        next({
-          path: CLIENT_LOGIN_PATH,
-          query: { redirect: to.fullPath },
-        });
-        return;
+        await userStore.ensureUserInfo();
+      } catch (error) {
+        const current = getClientToken();
+        if (!current || (current === token && isUnauthorized(error))) {
+          userStore.clearLocalSession();
+          next({ path: CLIENT_LOGIN_PATH, query: { redirect: to.fullPath } });
+          return;
+        }
+        if (current === token) MessagePlugin.warning('账户资料暂时无法读取，请稍后重试');
       }
-      fetchingUser = false;
     }
   }
 

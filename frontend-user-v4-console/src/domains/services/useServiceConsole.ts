@@ -35,6 +35,7 @@ export function useServiceConsole() {
     activeTab,
     operationStatus,
     serviceId,
+    serviceIdText,
     availableTabs,
     canManageConsole,
     canSyncStatus,
@@ -201,7 +202,7 @@ export function useServiceConsole() {
     resetLogsFilters,
     logsHasActiveFilters,
     handleFinancePageSizeChange,
-  } = useConsoleTabs({ serviceId });
+  } = useConsoleTabs({ serviceId, serviceIdText });
 
   // 计算属性：同步状态处理
   async function handleSyncStatus() {

@@ -38,6 +38,34 @@ export const E2E_USER_INFO = {
   },
 };
 
+/**
+ * `GET /api/v1/client/auth/me` 的 **Go 平铺契约**（无 `code/data` 信封）。
+ *
+ * 与 `E2E_USER_INFO` 是两种形状：后者是旧 PHP `/v2/client/auth/info` 的信封内
+ * 字段，保留给尚未迁移的用例；新页面（含路由守卫）读的是这里。
+ * `readClientProfile` 要求 `id` 与 `account` 非空，缺任一项会直接抛错。
+ */
+export const E2E_CLIENT_ME = {
+  id: '1',
+  account: 'e2e@example.com',
+  display_name: '测试用户',
+  email: 'e2e@example.com',
+  phone_masked: '138****0000',
+  customer_type: 'personal',
+  member_level_id: null as string | null,
+  verification_status: 'approved',
+  verified: true,
+  status: 'active',
+  created_at: '2026-01-01T00:00:00Z',
+};
+
+/** Go 余额接口 `GET /api/v1/client/finance/balance` 的平铺响应（整数分）。 */
+export const E2E_BALANCE = {
+  currency: 'CNY',
+  available_cents: 100000,
+  frozen_cents: 0,
+};
+
 export const E2E_SITE_CONFIG = {
   site_name: '创欧云',
   browser_title: '创欧云用户控制台',
@@ -77,8 +105,18 @@ export async function mockSiteConfig(page: Page, data: Record<string, unknown> =
 }
 
 /** 当前登录用户信息：requireAuth 路由在 profileHydrated 为空时会调用。 */
-export async function mockAuthInfo(page: Page, data: Record<string, unknown> = E2E_USER_INFO) {
-  await page.route('**/api/v2/client/auth/info', (route) => route.fulfill(jsonResponse(envelope(data))));
+export async function mockAuthInfo(page: Page, data: Record<string, unknown> = E2E_CLIENT_ME) {
+  // 认证已切到 Go：`clientAuthApi.info()` 现在打 `GET /api/v1/client/auth/me`，
+  // 响应是**裸对象**（无 `code/data` 信封）。只 mock 旧的 `/api/v2/client/auth/info`
+  // 会让路由守卫拿到 500，导航被静默吞掉——所有「已登录」页面都会卡在首屏。
+  await page.route('**/api/v1/client/auth/me*', (route) => route.fulfill(jsonResponse(data)));
+  // 旧 PHP 入口保留兼容（尚未迁移的页面仍可能调用），响应带信封。
+  await page.route('**/api/v2/client/auth/info*', (route) => route.fulfill(jsonResponse(envelope(E2E_USER_INFO))));
+}
+
+/** Go 余额接口：`getUserInfo` 与 `refreshBalance` 会并发调用它。 */
+export async function mockClientBalance(page: Page, data: Record<string, unknown> = E2E_BALANCE) {
+  await page.route('**/api/v1/client/finance/balance*', (route) => route.fulfill(jsonResponse(data)));
 }
 
 /** 一次性配齐「已登录 + 公共接口」。 */
@@ -86,6 +124,9 @@ export async function mockAuthenticatedSession(page: Page) {
   await seedClientSession(page);
   await mockSiteConfig(page);
   await mockAuthInfo(page);
+  // 余额与用户资料同批拉取（store.getUserInfo 的 Promise.all）；不 mock 它，
+  // 页面会多发一轮失败的余额请求，且余额区域会停在不可用态。
+  await mockClientBalance(page);
 }
 
 /** 收集页面控制台错误与未捕获异常，用于断言无 JS 异常。 */

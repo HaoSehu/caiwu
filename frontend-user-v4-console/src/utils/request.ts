@@ -78,25 +78,8 @@ if (!apiBaseUrl) {
   throw new Error('VITE_API_BASE_URL 必须配置');
 }
 
-// 认证前的公开接口（与后端 v2-client.php 公开路由保持一致）不携带 token：
-// 避免残留凭证在登录流程中触发 401 弹跳。
-const PUBLIC_AUTH_PATHS = [
-  '/v2/site/',
-  '/v2/client/login',
-  '/v2/client/register',
-  '/v2/client/auth/captcha-config',
-  '/v2/client/auth/captcha-script',
-  '/v2/client/auth/login-by-code',
-  '/v2/client/auth/phone-code',
-  '/v2/client/auth/email-code',
-  '/v2/client/auth/reset-password',
-  '/v2/client/auth/login-as/exchange',
-  '/v2/client/verification/callback',
-  '/v2/client/verification/scan',
-];
-
 function isPublicAuthRequest(url: string) {
-  return PUBLIC_AUTH_PATHS.some((path) => url.startsWith(path));
+  return url === '/client/auth/login' || url.startsWith('/site/');
 }
 
 const httpClient = createHttpClient({

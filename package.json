@@ -11,13 +11,13 @@
   "scripts": {
     "dev:user-v3-www": "npm run dev --workspace caiwu-user-v3-www",
     "dev:user-v4-console": "npm run dev --workspace caiwu-user-v4-console",
-    "build:user-v3-www": "node backend/scripts/build_frontends.mjs --target=www",
-    "build:user-v4-console": "node backend/scripts/build_frontends.mjs --target=console",
-    "build:frontends": "node backend/scripts/build_frontends.mjs",
-    "build:frontends:dry": "node backend/scripts/build_frontends.mjs --dry-run",
-    "test:build-config": "node backend/scripts/build_frontends.test.mjs",
-    "docs:check": "node backend/scripts/check_docs.mjs",
-    "docs:freshness": "node backend/scripts/check_docs.mjs --strict-freshness",
+    "build:user-v3-www": "node old_backend/scripts/build_frontends.mjs --target=www",
+    "build:user-v4-console": "node old_backend/scripts/build_frontends.mjs --target=console",
+    "build:frontends": "node old_backend/scripts/build_frontends.mjs",
+    "build:frontends:dry": "node old_backend/scripts/build_frontends.mjs --dry-run",
+    "test:build-config": "node old_backend/scripts/build_frontends.test.mjs",
+    "docs:check": "node old_backend/scripts/check_docs.mjs",
+    "docs:freshness": "node old_backend/scripts/check_docs.mjs --strict-freshness",
     "lint:shared": "npm run lint --workspace shared",
     "lint:user-v3-www": "npm run lint --workspace caiwu-user-v3-www",
     "lint:user-v4-console": "npm run lint --workspace caiwu-user-v4-console",
@@ -31,13 +31,18 @@
     "format": "prettier --write \"frontend-admin-v4/**/*.{js,jsx,ts,tsx,vue,json}\" \"frontend-user-v4-console/**/*.{js,jsx,ts,tsx,vue,json}\"",
     "format:check": "prettier --check \"frontend-admin-v4/**/*.{js,jsx,ts,tsx,vue,json}\" \"frontend-user-v4-console/**/*.{js,jsx,ts,tsx,vue,json}\"",
     "verify:frontends": "npm run lint:frontends && npm run typecheck:frontends && npm run build:frontends && npm run verify:refactor --workspace caiwu-user-v3-www && npm run verify:refactor --workspace caiwu-user-v4-console",
-    "workspace:health": "node backend/scripts/workspace_health_check.mjs",
+    "workspace:health": "node old_backend/scripts/workspace_health_check.mjs",
     "prepare": "husky",
     "lint:commit": "commitlint --edit",
     "dev:admin-v4": "npm run dev --workspace caiwu-admin-v4",
-    "build:admin-v4": "node backend/scripts/build_frontends.mjs --target=admin",
+    "build:admin-v4": "node old_backend/scripts/build_frontends.mjs --target=admin",
     "typecheck:admin-v4": "npm run build:type --workspace caiwu-admin-v4",
-    "lint:admin-v4": "npm run lint --workspace caiwu-admin-v4"
+    "lint:admin-v4": "npm run lint --workspace caiwu-admin-v4",
+    "dev:api": "go -C backend run ./cmd/api",
+    "build:api": "go -C backend build ./...",
+    "test:api": "go -C backend test -count=1 ./...",
+    "migrate:api": "go -C backend run ./cmd/etl migrate up --dir db/migrations",
+    "gen:api-types": "openapi-typescript backend/api/openapi.yaml -o shared/types/api/openapi.d.ts"
   },
   "lint-staged": {
     "frontend-admin-v4/**/*.{js,jsx,ts,tsx,vue}": [
@@ -60,8 +65,8 @@
     "shared/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx,vue}": [
       "eslint --fix --no-warn-ignored --config shared/eslint.config.js"
     ],
-    "backend/**/*.php": [
-      "php backend/vendor/bin/pint --test"
+    "old_backend/**/*.php": [
+      "php old_backend/vendor/bin/pint --test"
     ]
   },
   "devDependencies": {
@@ -75,6 +80,7 @@
     "globals": "^16.0.0",
     "husky": "^9.1.7",
     "lint-staged": "^15.5.1",
+    "openapi-typescript": "^7.13.0",
     "prettier": "^3.5.0",
     "typescript": "^5.8.3",
     "vue-eslint-parser": "^10.1.3",

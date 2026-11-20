@@ -90,6 +90,41 @@ export interface ClientAuthSessionPayload {
   [key: string]: unknown;
 }
 
+/**
+ * 密码登录（POST /api/v1/client/auth/login）的响应体：顶层裸对象，无 code/data 信封、无用户资料。
+ * 用户资料必须随后用同一 token 调 GET /api/v1/client/auth/me 获取。
+ */
+export interface ClientTokenPayload {
+  access_token?: string;
+  token_type?: string;
+  expires_in?: number;
+}
+
+/** GET /api/v1/client/auth/me 的响应体（字段命名以下划线为准，id 为字符串大整数）。 */
+export interface ClientMePayload {
+  id: string;
+  account: string;
+  display_name: string;
+  email: string | null;
+  phone_masked: string | null;
+  customer_type: string;
+  member_level_id: string | null;
+  verification_status: string;
+  verified: boolean;
+  status: string;
+  created_at: string;
+}
+
+/**
+ * 余额快照：available_cents 为整数分。
+ * undefined 表示「未知」（读取失败或后端未下发），与真实的 0 必须区分。
+ */
+export interface ClientBalancePayload {
+  currency: string;
+  available_cents: number;
+  frozen_cents: number;
+}
+
 export interface ClientNotificationPreferences {
   login_notify?: number | boolean;
   login_location_alert?: number | boolean;
@@ -887,76 +922,6 @@ export interface SecurityRulePayload {
 
 export interface ServiceReinstallPayload extends ClientActionResultPayload {}
 
-export interface FinanceLedgerDisplayMeta {
-  badge_type?: string;
-  business_scene_label?: string;
-  [key: string]: unknown;
-}
-
-export interface FinanceLedgerInvoice {
-  id?: number;
-  invoice_no?: string;
-  type?: string;
-  type_label?: string;
-  business_scene?: string;
-  business_scene_label?: string;
-  status?: number | string;
-  status_label?: string;
-  amount?: number | string;
-  paid_amount?: number | string;
-  [key: string]: unknown;
-}
-
-export interface FinanceLedgerPayment {
-  id?: number;
-  payment_no?: string;
-  gateway?: string;
-  gateway_key?: string;
-  gateway_label?: string;
-  status?: number | string;
-  status_label?: string;
-  trade_no?: string;
-  amount?: number | string;
-  paid_at?: string;
-  [key: string]: unknown;
-}
-
-export interface FinanceLedgerUser {
-  id?: number;
-  email?: string;
-  nickname?: string;
-  display_name?: string;
-  [key: string]: unknown;
-}
-
-export interface FinanceLedgerRecord {
-  id: number;
-  ledger_id?: number;
-  account_type?: string;
-  event_type?: string;
-  event_type_label?: string;
-  event_category?: string;
-  direction?: string;
-  amount?: number | string;
-  change_amount?: number | string;
-  balance_after?: number | string;
-  occurred_at?: string;
-  created_at?: string;
-  remark?: string;
-  source_type?: string;
-  source_id?: number | null;
-  origin_type?: string;
-  origin_id?: number | null;
-  operator?: string;
-  business_scene?: string;
-  business_scene_label?: string;
-  invoice?: FinanceLedgerInvoice | null;
-  payment?: FinanceLedgerPayment | null;
-  user?: FinanceLedgerUser | null;
-  display?: FinanceLedgerDisplayMeta | null;
-  [key: string]: unknown;
-}
-
 export interface ContentCategoryRecord {
   id: number;
   name?: string;
@@ -1023,158 +988,10 @@ export interface ContentUnreadCountPayload {
   [key: string]: unknown;
 }
 
-export interface FinanceLedgerSummary {
-  cash_balance?: number | string;
-  total_out?: number | string;
-  total_count?: number;
-  total_in?: number | string;
-  recharge_in?: number | string;
-  invoice_payment_out?: number | string;
-  refund_in?: number | string;
-  manual_adjust_out?: number | string;
-  unpaid_count?: number;
-  unpaid_amount?: number | string;
-  total_invoices?: number;
-  recent_30d_recharge?: number | string;
-  recent_30d_refund?: number | string;
-  [key: string]: unknown;
-}
-
-export interface InvoiceProduct {
-  id?: number;
-  display_name?: string;
-  group_name?: string;
-  type_label?: string;
-  [key: string]: unknown;
-}
-
-export interface InvoiceSummaryInfo {
-  headline?: string;
-  subheadline?: string;
-  remark?: string;
-  [key: string]: unknown;
-}
-
-export interface InvoicePaymentMethod {
-  // 0 元账单也只给 balance：后端不再下发 free 占位选项（余额支付是唯一收口方式）。
-  key?: 'balance' | 'alipay' | string;
-  option_key?: string;
-  // name = 插件名（仅管理端展示），label = 渠道名（兼容别名）；用户端展示名只能取 channel_name。
-  name?: string;
-  label?: string;
-  plugin_name?: string;
-  channel_name?: string;
-  payment_type?: string;
-  [key: string]: unknown;
-}
-
-export interface InvoicePaymentSecurity {
-  can_pay?: boolean;
-  session_token?: string;
-  expires_at?: string;
-  [key: string]: unknown;
-}
-
-export interface PaymentSummary {
-  gateway?: string;
-  gateway_key?: string;
-  gateway_label?: string;
-  /** 支付渠道名（支付宝 / 微信支付 …）：用户端展示用；插件名不在用户端下发。 */
-  channel_name?: string;
-  status?: number | string;
-  payment_no?: string;
-  trade_no?: string;
-  amount?: number | string;
-  [key: string]: unknown;
-}
-
-export interface InvoiceRecord {
-  id: number;
-  invoice_no?: string;
-  status?: number | string;
-  /** 库内真实状态（0 待支付/1 已支付/4 已取消/5 已退款）；status 是派生展示态（含 2 部分已付） */
-  raw_status?: number | string;
-  type?: string;
-  type_label?: string;
-  amount?: number | string;
-  paid_amount?: number | string;
-  payable_amount?: number | string;
-  discount?: number | string;
-  due_date?: string;
-  created_at?: string;
-  updated_at?: string;
-  paid_at?: string;
-  /** 结束时间：已支付=支付完成时间；已取消=账单过期日期；已退款=退款时间；待支付为空 */
-  finished_at?: string | null;
-  billing_cycle?: string;
-  combined_display_name?: string;
-  product_display_name?: string;
-  product_spec_display?: string;
-  product_full_path?: string;
-  member_discount_amount?: number | string;
-  member_discount_snapshot?: Record<string, unknown> | null;
-  payment_no?: string;
-  coupon_code?: string;
-  coupon_name?: string;
-  payment_summary?: PaymentSummary | null;
-  product?: InvoiceProduct | null;
-  service?: ServiceInstance | null;
-  service_id?: number;
-  product_id?: number;
-  order?: InvoiceOrderInfo | null;
-  payments?: PaymentRecord[];
-  pay_methods?: InvoicePaymentMethod[];
-  payment_security?: InvoicePaymentSecurity | null;
-  /** 列表接口下发的只读标记：支付窗口已关闭（与详情页 payment_security.can_pay 同一判据） */
-  payment_window_expired?: boolean;
-  summary?: InvoiceSummaryInfo | null;
-  config_snapshot?: Record<string, unknown> | null;
-  config_pricing_snapshot?: Record<string, unknown> | null;
-  [key: string]: unknown;
-}
-
-export interface InvoiceOrderInfo {
-  id?: number;
-  order_no?: string;
-  type?: string;
-  type_label?: string;
-  status?: number | string;
-  /** 订单的计费周期键（monthly / quarterly / semiannually / annually …），账单缺省时用它回落 */
-  billing_cycle?: string;
-  [key: string]: unknown;
-}
-
-export interface InvoiceBalancePaymentResult {
-  invoice?: InvoiceRecord | null;
-  [key: string]: unknown;
-}
-
+// 未迁移的 checkout 只读取创建结果的标识，不复用旧账单详情模型。
 export interface InvoiceCreatePayload {
   id?: number;
-  invoice?: InvoiceRecord | null;
-  [key: string]: unknown;
-}
-
-export interface InvoiceAlipayPaymentPayload {
-  qr_code?: string;
-  payment_no?: string;
-  poll_token?: string;
-  balance_amount?: number | string;
-  amount?: number | string;
-  gateway?: string;
-  gateway_key?: string;
-  gateway_label?: string;
-  payment_type?: string;
-  payment_type_label?: string;
-  invoice?: InvoiceRecord | null;
-  [key: string]: unknown;
-}
-
-export interface InvoiceAlipayStatusPayload {
-  paid?: boolean;
-  message?: string;
-  invoice?: InvoiceRecord | null;
-  [key: string]: unknown;
+  invoice?: { id: number } | null;
 }
 
 export interface PaymentRecord {

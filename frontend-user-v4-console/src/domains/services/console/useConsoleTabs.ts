@@ -1,13 +1,12 @@
 import { DialogPlugin } from 'tdesign-vue-next/es/dialog/plugin';
 import { MessagePlugin } from 'tdesign-vue-next/es/message/plugin';
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 
-import financeApi from '@/api/domains/finance';
+import { listServiceLedger } from '@/api/domains/serviceLedger';
 import servicesApi from '@/api/domains/services';
+import type { ServiceLedgerEntry } from '@/domains/finance/serviceLedger';
 import type {
   ConsoleSelectOption,
-  FinanceLedgerRecord,
-  FinanceLedgerSummary,
   MonitorChartRecord,
   MonitorRangePayload,
   NatForwardingRecord,
@@ -18,6 +17,28 @@ import type {
 import { getErrorMessage } from '@/utils/error';
 
 type MonitorRangePreset = '3h' | '24h' | '7d' | '30d';
+
+/** 汇总来自服务端全服务口径；未加载/加载失败时必须为 null，不能谎报 ¥0.00。 */
+interface FinanceSummaryState {
+  incomeCents: number | null;
+  expenseCents: number | null;
+  refundCents: number | null;
+}
+
+/** `total` 同样可空：「加载失败」与「确实 0 条」必须可区分。 */
+interface FinanceState {
+  loading: boolean;
+  list: ServiceLedgerEntry[];
+  total: number | null;
+  page: number;
+  page_size: number;
+  summary: FinanceSummaryState;
+  error: string;
+}
+
+function emptyFinanceSummary(): FinanceSummaryState {
+  return { incomeCents: null, expenseCents: null, refundCents: null };
+}
 
 function createEmptyLogsState() {
   return {
@@ -37,28 +58,26 @@ function createEmptyLogsState() {
   };
 }
 
-function createEmptyFinanceState() {
+function createEmptyFinanceState(): FinanceState {
   return {
     loading: false,
-    list: [] as FinanceLedgerRecord[],
+    list: [] as ServiceLedgerEntry[],
     total: 0,
     page: 1,
     page_size: 10,
-    summary: {
-      total_in: '0.00',
-      total_out: '0.00',
-      refund_in: '0.00',
-      total_count: 0,
-    } as FinanceLedgerSummary,
+    summary: emptyFinanceSummary(),
+    error: '',
   };
 }
 
 export interface UseConsoleTabsOptions {
   serviceId: { value: number };
+  /** 路由参数原文：服务流水路径按原样拼接，不做 Number() 转换。 */
+  serviceIdText: { value: string };
 }
 
 export function useConsoleTabs(options: UseConsoleTabsOptions) {
-  const { serviceId } = options;
+  const { serviceId, serviceIdText } = options;
 
   const monitorState = reactive({
     loading: false,
@@ -84,7 +103,7 @@ export function useConsoleTabs(options: UseConsoleTabsOptions) {
   const natForm = reactive({ name: '', ext_port: '', int_port: '', protocol: '' });
 
   const logsState = reactive(createEmptyLogsState());
-  const financeState = reactive(createEmptyFinanceState());
+  const financeState = reactive<FinanceState>(createEmptyFinanceState());
   const loadedTabs = reactive({ monitor: false, security: false, nat: false, logs: false, finance: false });
 
   // 竞态防护：快速切换监控范围/翻页时，慢的旧响应不得覆盖新数据（对齐 useRecords.ts 的 requestSeq 模式）
@@ -282,33 +301,46 @@ export function useConsoleTabs(options: UseConsoleTabsOptions) {
 
   async function loadFinanceLogs() {
     const requestSeq = ++financeRequestSeq;
+    // 切服务后旧请求可能才回包：请求发出时的服务 ID 必须与当前一致，否则直接丢弃。
+    const requestedServiceId = serviceIdText.value;
     financeState.loading = true;
+    financeState.error = '';
     try {
-      const params: Record<string, unknown> = {
-        page: financeState.page,
-        page_size: financeState.page_size,
-        tab: 'invoices',
-        service_id: serviceId.value,
+      const result = await listServiceLedger(requestedServiceId, financeState.page, financeState.page_size);
+      if (requestSeq !== financeRequestSeq || requestedServiceId !== serviceIdText.value) return false;
+      financeState.list = result.items;
+      financeState.total = result.total;
+      financeState.summary = {
+        incomeCents: result.summary.incomeCents,
+        expenseCents: result.summary.expenseCents,
+        refundCents: result.summary.refundCents,
       };
-      const [listRes, summaryRes] = await Promise.all([
-        financeApi.financeLedger(params),
-        financeApi.financeLedgerSummary({ tab: 'invoices', service_id: serviceId.value }),
-      ]);
-      if (requestSeq !== financeRequestSeq) return false;
-      const listPayload: PagedList<FinanceLedgerRecord> = listRes.data || { list: [], total: 0 };
-      const summaryPayload = summaryRes.data || {};
-      financeState.list = Array.isArray(listPayload.list) ? listPayload.list : [];
-      financeState.total = Number(listPayload.total || 0);
-      financeState.summary = { ...financeState.summary, ...summaryPayload };
       return true;
     } catch (error: unknown) {
-      if (requestSeq !== financeRequestSeq) return false;
-      MessagePlugin.error(getErrorMessage(error, '加载财务日志失败'));
+      if (requestSeq !== financeRequestSeq || requestedServiceId !== serviceIdText.value) return false;
+      // 失败必须清空旧数据与旧汇总：留着上一个服务/上一页的数字比空列表更误导。
+      // 错误只走标签页内的提示条（与监控/安全组同口径），不再叠一条 toast。
+      financeState.list = [];
+      // 条数置 null 而不是 0：失败时「共 0 条」会被读成「这个服务没有资金往来」。
+      financeState.total = null;
+      financeState.summary = emptyFinanceSummary();
+      financeState.error = getErrorMessage(error, '加载财务日志失败');
       return false;
     } finally {
       if (requestSeq === financeRequestSeq) financeState.loading = false;
     }
   }
+
+  // 切换服务：丢弃在途请求、清空旧服务的流水与汇总，避免旧数据在新实例下短暂可见。
+  watch(serviceIdText, () => {
+    financeRequestSeq++;
+    financeState.loading = false;
+    financeState.list = [];
+    financeState.total = 0;
+    financeState.page = 1;
+    financeState.summary = emptyFinanceSummary();
+    financeState.error = '';
+  });
 
   return {
     monitorState,

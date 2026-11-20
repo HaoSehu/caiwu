@@ -1,0 +1,8 @@
+caseId,paidInvoice,debitInvoice,earlyAllocationInvoice,lateAllocationInvoice,earlyUsedCents,lateUsedCents,earlyLeftCents,lateLeftCents,earlyCredit,lateCredit,availableCents,expectedBalanceDiffUsers,expectedFindings
+clean_a,INV_A,INV_A,INV_A,INV_A,4000,4000,0,2000,IN_EARLY,IN_LATE,2000,0,none
+clean_b,INV_B,INV_B,INV_B,INV_B,4000,4000,0,2000,IN_EARLY,IN_LATE,2000,0,none
+split_wrong_invoice,INV_A,INV_A,INV_A,INV_B,4000,4000,0,2000,IN_EARLY,IN_LATE,2000,0,allocation_source;invoice_allocation
+whole_wrong_invoice,INV_A,INV_B,INV_B,INV_B,4000,4000,0,2000,IN_EARLY,IN_LATE,2000,0,invoice_allocation;invoice_debit
+swapped_credits,INV_A,INV_A,INV_A,INV_A,4000,4000,0,2000,IN_LATE,IN_EARLY,2000,0,lot_credit
+non_fifo,INV_A,INV_A,INV_A,INV_A,3000,5000,1000,1000,IN_EARLY,IN_LATE,2000,0,fifo
+cash_control,INV_A,INV_A,INV_A,INV_A,4000,4000,0,2000,IN_EARLY,IN_LATE,2100,1,cash

@@ -12,10 +12,6 @@ import {
   retrySafeRequest,
 } from "./core.ts";
 import { toUserMessage } from "./userMessage.ts";
-import {
-  extractValidationErrors,
-  extractValidationErrorMap,
-} from "./validationErrors.ts";
 
 export const DEFAULT_TIMEOUT = 18000;
 export const SAFE_TIMEOUT = 16000;
@@ -44,8 +40,8 @@ export interface RuntimeHandledError extends Error {
   __handled?: boolean;
   response?: unknown;
   config?: unknown;
-  /** 后端业务码（信封中的 code；HTTP 422 时为 42200），调用方可据此分支处理 */
-  code?: number;
+  /** Go Problem Details 的业务码，HTTP 状态码保留在 response 上。 */
+  code?: string;
   /** 字段级校验错误，保留「字段名 -> 错误列表」，供表单定位到具体输入项 */
   validationErrors?: Record<string, string[]>;
 }
@@ -62,11 +58,6 @@ export interface CreateHttpClientOptions {
   baseURL: string;
   /** 错误提示回调，由各端注入自己的 UI 实现（含去重） */
   showError: (message: string) => void;
-  /**
-   * 业务成功时是否直接返回信封中的 data。
-   * 默认 false，返回完整信封 { code, message, data }；管理端历史实现按解包后使用，置 true 保持兼容。
-   */
-  unwrapEnvelope?: boolean;
   /**
    * 传输层错误是否保留原始错误文案。
    * 默认 false：抛出的 Error.message 使用面向用户的统一中文文案（网络异常/请求超时等）。
@@ -150,6 +141,12 @@ export function createHttpClient(
   client.interceptors.request.use(
     async (config) => {
       const runtimeConfig = config as ClientRuntimeRequestConfig;
+      const path = String(config.url || "");
+      if (!/^\/(?:client|site|admin)\//.test(path) || config.baseURL !== options.baseURL || /(?:^|\/)\.\.(?:\/|$)|\\/.test(path)) {
+        throw Object.assign(new Error("该功能尚未接入 Go API"), {
+          code: "API_UNAVAILABLE", config,
+        });
+      }
       const method = String(runtimeConfig.method || "get").toLowerCase();
       const safeRequest = isSafeRequest(method);
       const writeRequest = isWriteRequest(method);
@@ -191,45 +188,13 @@ export function createHttpClient(
   );
 
   client.interceptors.response.use(
-    (response) => {
-      const res = response.data;
-      const runtimeConfig = response.config as ClientRuntimeRequestConfig;
-
-      if (res.code !== 0) {
-        const msg = toUserMessage(res.message, "请求失败");
-        const captchaRequired = Boolean(res.data?.captcha_required);
-
-        const isUnauthorizedCode = res.code === 40100;
-        if (isUnauthorizedCode) {
-          options.onUnauthorized?.(msg, runtimeConfig.__requestToken);
-        }
-
-        const shownByInterceptor =
-          !isUnauthorizedCode && !captchaRequired && !runtimeConfig?.silentError;
-        if (shownByInterceptor) {
-          options.showError(msg);
-        }
-
-        const err = new Error(msg) as RuntimeHandledError;
-        // __handled 表示提示已经由拦截器或验证码流程接管，调用方据此避免重复弹窗。
-        err.__handled = shownByInterceptor || captchaRequired;
-        err.response = { ...response, data: res };
-        err.config = response.config;
-        err.code = Number(res.code);
-        const validationErrorMap = extractValidationErrorMap(res);
-        if (Object.keys(validationErrorMap).length > 0) {
-          err.validationErrors = validationErrorMap;
-        }
-        return Promise.reject(err);
-      }
-
-      if (options.unwrapEnvelope) {
-        return res.data;
-      }
-
-      return res;
-    },
+    (response) => response,
     async (error) => {
+      if (error?.code === "API_UNAVAILABLE") {
+        error.__handled = !error.config?.silentError && !error.config?.silent;
+        if (error.__handled) options.showError(error.message);
+        return Promise.reject(error);
+      }
       if (
         axios.isCancel(error) ||
         error?.code === "ERR_CANCELED" ||
@@ -246,7 +211,9 @@ export function createHttpClient(
         }
       }
 
-      let msg = toUserMessage(error.response?.data?.message, "网络异常");
+      const problem = error.response?.data;
+      const status = error.response?.status;
+      let msg = toUserMessage(problem?.detail || problem?.title, status ? `请求失败（HTTP ${status}）` : "网络异常");
 
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
         msg = "网络连接已断开，请检查后重试";
@@ -259,21 +226,12 @@ export function createHttpClient(
         msg = "请求超时，请检查网络后重试";
       }
 
-      const validationErrorMap =
-        error.response?.status === 422
-          ? extractValidationErrorMap(error.response?.data)
-          : {};
-      if (error.response?.status === 422) {
-        const errors = extractValidationErrors(error.response?.data);
-        const trustedErrors = errors
-          .map((item) => toUserMessage(item, ""))
-          .filter(Boolean);
-        if (trustedErrors.length > 0) {
-          msg = trustedErrors.join(", ");
-        } else {
-          // 业务异常（BusinessException）也走 422，message 里有真实原因，优先展示
-          const serverMsg = toUserMessage(error.response?.data?.message, "");
-          msg = serverMsg || "参数填写有误，请检查后重试";
+      const validationErrorMap: Record<string, string[]> = Object.create(null);
+      if (status === 422 && Array.isArray(problem?.errors)) {
+        for (const item of problem.errors) {
+          if (typeof item?.field === "string" && typeof item.message === "string") {
+            (validationErrorMap[item.field] ??= []).push(item.message);
+          }
         }
       }
 
@@ -292,7 +250,8 @@ export function createHttpClient(
         // 401 会把原始 axios 错误直接抛给调用方，这里必须把后端中文文案写回 error.message，
         // 否则调用方拿到的就是 "Request failed with status code 401" 这类英文原文。
         error.message = msg;
-        options.onUnauthorized?.(msg, requestToken);
+        if (requestToken) options.onUnauthorized?.(msg, requestToken);
+        error.code = problem?.code;
         return Promise.reject(error);
       }
 
@@ -314,12 +273,8 @@ export function createHttpClient(
       err.__handled = shownByInterceptor;
       err.response = error.response;
       err.config = error.config;
-      if (error.response?.status === 422) {
-        err.code = 42200;
-        if (Object.keys(validationErrorMap).length > 0) {
-          err.validationErrors = validationErrorMap;
-        }
-      }
+      err.code = problem?.code;
+      if (Object.keys(validationErrorMap).length) err.validationErrors = validationErrorMap;
       return Promise.reject(err);
     },
   );

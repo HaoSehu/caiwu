@@ -51,7 +51,7 @@
 
 | 端         | 技术                                                                                      |
 | ---------- | ----------------------------------------------------------------------------------------- |
-| 后端       | PHP 8.2+、Laravel 12、Sanctum Token 鉴权、MySQL 8、Redis（缓存与分布式锁）                |
+| 后端与 API | Go（`backend/`），MySQL 8；`internal/finance` 负责资金记账。Laravel 12 是迁移前的基线。 |
 | 管理后台   | Vue 3 + TypeScript + Arco Design Vue（Arco Pro 形态）+ Vite（`frontend-admin-v4`，开发端口 5174） |
 | 官网门户   | Vue 3 + TDesign Vue Next + Vite（`frontend-user-v3-www`，开发端口 5175）                  |
 | 用户控制台 | Vue 3 + TypeScript + TDesign Vue Next + Vite（`frontend-user-v4-console`，开发端口 5173） |
@@ -59,6 +59,8 @@
 | 共享包     | `shared`（跨端会话、HTTP、状态、组件与状态枚举）                                          |
 
 ## 🏗️ 架构总览
+
+下图记录迁移前的 Laravel 架构，不是 Go 服务的路由清单。新后端的实际挂载见 [routes.go](backend/cmd/api/routes.go)。
 
 ```mermaid
 graph TB
@@ -133,7 +135,9 @@ graph TB
 
 ```text
 caiwu/
-├── backend/                  # Laravel 12 后端
+├── backend/           # Go 后端与 HTTP API 的开发入口
+├── backend_go/               # 仅用于只读现金核验
+├── backend/                  # 历史 Laravel 12 基线及前端构建脚本
 │   ├── app/                  # 控制器 / 服务 / 模型 / 命令 / 中间件
 │   ├── config/               # 配置（含可选集成占位）
 │   ├── database/
@@ -165,7 +169,11 @@ caiwu/
 
 > 本地联调统一使用 `127.0.0.1`，不要混用 `localhost`。
 
-### 1. 后端
+### 1. Go 后端
+
+从仓库根目录运行 `npm run build:api`、`npm run test:api`；本地数据库和服务配置见 [Go 后端说明](backend/README.md)，配置好再运行 `npm run dev:api`。三端 Vite 用 `GO_API_ORIGIN` 代理 `/api/v1`，默认目标为 `http://127.0.0.1:8080`。生产环境需要为 `/api/v1` 配置同源反向代理。这里的开发设置不代表生产已经切流，也不代表所有客户端已迁完。
+
+#### 历史 PHP 快速开始（仅用于复核旧系统）
 
 ```bash
 cd backend
@@ -209,7 +217,7 @@ npm install
 # 分别启动三端：官网 5175 / 控制台 5173 / 管理端 5174
 npm run dev:user-v3-www
 npm run dev:user-v4-console
-npm run dev:admin-v3
+npm run dev:admin-v4
 ```
 
 ### 3. Android App
@@ -234,7 +242,7 @@ Android 模拟器访问宿主机需用 `10.0.2.2`；真机调试请改为宿主�
 npm run build:frontends
 
 # 单独构建某一端
-npm run build:admin-v3
+npm run build:admin-v4
 npm run build:user-v3-www
 npm run build:user-v4-console
 ```
@@ -242,6 +250,11 @@ npm run build:user-v4-console
 `app_flutter` 不在上述脚本内，需单独执行 `cd app_flutter && flutter build apk`。
 
 ### 测试与静态检查
+
+新后端与 API 统一在 `backend/` 开发；以下两个 Go 模块职责不同：
+
+- [backend/](backend/README.md)：从 Git 历史恢复的 Go 后端。财务写账、MySQL 迁移和 HTTP 服务在这里继续开发。
+- [backend_go/](backend_go/README.md)：只读现金快照核验器，用于比对 PHP 财务基线，不提供 HTTP 接口，也不写账。
 
 ```bash
 # 后端：静态分析与代码格式

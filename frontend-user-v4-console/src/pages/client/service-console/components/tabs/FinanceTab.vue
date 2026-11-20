@@ -4,11 +4,17 @@
       <template #actions>
         <t-button :loading="financeState.loading" @click="loadFinanceLogs">刷新</t-button>
       </template>
+
+      <t-alert v-if="financeState.error" theme="warning" class="console-inline-alert">{{
+        financeState.error
+      }}</t-alert>
+
+      <!-- 汇总来自服务端：整个服务口径（不是本页合计），未加载/失败时显示 -- 而不是 ¥0.00 -->
       <div class="log-summary finance-summary">
-        <span>共 {{ financeState.summary.total_count || financeState.total || 0 }} 条</span>
-        <span>收入 ¥{{ formatMoney(financeState.summary.total_in || 0) }}</span>
-        <span>支出 ¥{{ formatMoney(financeState.summary.total_out || 0) }}</span>
-        <span>退款 ¥{{ formatMoney(financeState.summary.refund_in || 0) }}</span>
+        <span>共 {{ financeState.total ?? '--' }} 条</span>
+        <span>收入 {{ formatBalanceText(financeState.summary.incomeCents) }}</span>
+        <span>支出 {{ formatBalanceText(financeState.summary.expenseCents) }}</span>
+        <span>退款 {{ formatBalanceText(financeState.summary.refundCents) }}</span>
       </div>
       <div class="console-table-scroll" :data-mobile-view="isMobile ? 'scroll' : undefined">
         <t-table
@@ -19,34 +25,26 @@
           :pagination="null"
           size="small"
         >
+          <template #createdAt="{ row }">{{ formatDateTime(row.createdAt) }}</template>
+          <!-- 账单类型列沿用「标签 + 次级单号」两段式；后端新事件类型没有中文名时退化成原始类型 -->
           <template #event_type="{ row }">
             <div class="finance-type-cell">
               <t-tag size="small" :theme="resolveFinanceTagTheme(row)" variant="light">
                 {{ resolveFinanceBusinessLabel(row) }}
               </t-tag>
-              <span>{{ resolveFinanceEventLabel(row.event_type) || row.display?.badge || '--' }}</span>
+              <span>{{ row.entryNo }}</span>
             </div>
           </template>
           <template #amount="{ row }">
             <span
               class="finance-amount"
-              :class="{
-                'is-income': Number(row.change_amount || 0) > 0,
-                'is-outcome': Number(row.change_amount || 0) < 0,
-              }"
+              :class="{ 'is-income': row.changeCents > 0, 'is-outcome': row.changeCents < 0 }"
             >
-              {{ Number(row.change_amount || 0) > 0 ? '+' : '' }}{{ formatMoneyText(row.change_amount || 0) }}
+              {{ amountText(row.changeCents) }}
             </span>
           </template>
-          <template #summary="{ row }">
-            <div class="finance-summary-cell">
-              <strong>{{ resolveFinanceBusinessLabel(row) }}</strong>
-              <span>{{ row.remark || row.display?.subtitle || '--' }}</span>
-            </div>
-          </template>
-          <template #invoice_no="{ row }">
-            {{ row.invoice?.invoice_no || '--' }}
-          </template>
+          <template #summary="{ row }">{{ row.remark || '--' }}</template>
+          <template #invoice_no="{ row }">{{ row.invoiceNo || '--' }}</template>
           <template #empty>
             <t-empty :description="financeState.total > 0 ? '未找到匹配结果' : '暂无财务日志'" />
           </template>
@@ -68,16 +66,20 @@
 </template>
 <script setup lang="ts">
 import { useDeviceLayout } from '@/composables/useDeviceLayout';
-import { formatMoneyText } from '@/utils/format';
+import { formatBalanceText } from '@/domains/finance/balance';
+import { formatServiceLedgerAmount } from '@/domains/finance/serviceLedger';
+import { formatDateTime } from '@/utils/format';
 
 import {
   financeColumns,
   resolveFinanceBusinessLabel,
-  resolveFinanceEventLabel,
   resolveFinanceTagTheme,
 } from '../../composables/useConsoleTables';
 import { useServiceConsoleContext } from '../context';
 
 const { isMobile } = useDeviceLayout();
-const { financeState, formatMoney, loadFinanceLogs, handleFinancePageSizeChange } = useServiceConsoleContext();
+const { financeState, loadFinanceLogs, handleFinancePageSizeChange } = useServiceConsoleContext();
+
+/** 入账带 +、出账带 -，负号在 ¥ 之前（docs/DESIGN.md §6）。 */
+const amountText = formatServiceLedgerAmount;
 </script>

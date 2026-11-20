@@ -1,23 +1,23 @@
 name: CI (reconstruction)
 
-# 为什么这个 workflow 在仓库根而不是 reconstruction/.github/：
+# 为什么这个 workflow 在仓库根而不是 backend/.github/：
 #   GitHub Actions **只**读取仓库根的 .github/workflows/。放在子目录里的
 #   workflow 永远不会被执行（OPS-CI-ROOT 的实测结论：根目录只有
 #   backend/docs/frontend 三个 workflow，且没有任何一条引用 reconstruction）。
 #
-# Go module 在 reconstruction/，因此每个 job 都用 defaults.run.working-directory
+# Go module 在 backend/，因此每个 job 都用 defaults.run.working-directory
 # 切过去（不在根目录跑 go build —— 根目录没有 go.mod）。
 
 on:
   push:
     branches: [main, develop]
     paths:
-      - 'reconstruction/**'
+      - 'backend/**'
       - '.github/workflows/reconstruction-ci.yml'
   pull_request:
     branches: [main, develop]
     paths:
-      - 'reconstruction/**'
+      - 'backend/**'
       - '.github/workflows/reconstruction-ci.yml'
   workflow_dispatch:
 
@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: reconstruction
+        working-directory: backend
     steps:
       - uses: actions/checkout@v4
 
@@ -44,7 +44,7 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
-          cache-dependency-path: reconstruction/go.sum
+          cache-dependency-path: backend/go.sum
 
       - name: Download deps
         run: go mod download
@@ -71,7 +71,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: coverage
-          path: reconstruction/coverage.out
+          path: backend/coverage.out
           retention-days: 7
 
   lint:
@@ -79,19 +79,19 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: reconstruction
+        working-directory: backend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
-          cache-dependency-path: reconstruction/go.sum
+          cache-dependency-path: backend/go.sum
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v6
         with:
           version: ${{ env.GOLANGCI_VERSION }}
-          working-directory: reconstruction
+          working-directory: backend
           args: --timeout=5m
 
   generate-check:
@@ -99,14 +99,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: reconstruction
+        working-directory: backend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
-          cache-dependency-path: reconstruction/go.sum
+          cache-dependency-path: backend/go.sum
 
       # 与本地 `make generate-check` 同口径：api + db 两套生成物都要断言。
       # 只跑 generate-api 会让 sqlc 生成物漂移在 CI 侧完全失守（F-8）。
@@ -125,14 +125,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: reconstruction
+        working-directory: backend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
-          cache-dependency-path: reconstruction/go.sum
+          cache-dependency-path: backend/go.sum
 
       - name: govulncheck
         run: |
@@ -151,5 +151,5 @@ jobs:
             --build-arg VERSION="${{ github.sha }}" \
             --build-arg COMMIT="${{ github.sha }}" \
             --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            -t caiwu/reconstruction:ci \
-            reconstruction
+            -t caiwu/backend:ci \
+            backend

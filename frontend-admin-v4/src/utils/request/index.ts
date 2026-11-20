@@ -35,9 +35,7 @@ const httpClient = createHttpClient({
   // 拦截器保持静默，避免与页面提示重复弹窗。
   showError: () => {},
   onUnauthorized: () => redirectToLoginOnAuthFailure(),
-  resolveToken: () => getAdminToken(),
-  // 历史实现按解包后的业务数据使用，保持返回 data 而非完整信封。
-  unwrapEnvelope: true,
+  resolveToken: (config) => config.url === '/admin/auth/login' ? null : getAdminToken(),
   // 管理端页面兜底文案依赖「原始错误文案不是中文」这条判断：
   // 传输层错误保留 axios 原始文案（如 Network Error），errorMessage() 才会回退到页面场景文案
   // （如「导出数据库备份失败」）；否则会被统一中文提示覆盖成「网络异常」。
@@ -102,9 +100,7 @@ function send<T>(method: 'get' | 'post' | 'put' | 'patch' | 'delete', config: Ad
     safeRetryCount: normalized.safeRetryCount ?? DEFAULT_SAFE_RETRY_COUNT,
   };
 
-  // shared 客户端已按 unwrapEnvelope 解包，运行时返回的就是业务数据；
-  // axios 的泛型推导无法表达这一点，这里在入口处收敛为一个断言。
-  return httpClient.request<unknown, T>(payload) as Promise<T>;
+  return httpClient.request<T>(payload).then((response) => response.data);
 }
 
 export const request = {

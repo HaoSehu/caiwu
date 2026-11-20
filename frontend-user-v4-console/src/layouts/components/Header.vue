@@ -211,14 +211,7 @@ const userInitials = computed(() => {
   const name = accountName.value.trim();
   return name.slice(0, 1) || siteBranding.brandInitials || '创';
 });
-const formattedBalance = computed(() => {
-  const value = user.userInfo.cash_balance;
-  const amount = Number(value);
-  if (!Number.isFinite(amount)) {
-    return '--';
-  }
-  return `¥${amount.toFixed(2)}`;
-});
+const formattedBalance = computed(() => user.balanceText);
 
 const layoutCls = computed(() => [`${prefix}-header-layout`]);
 

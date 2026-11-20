@@ -373,7 +373,7 @@ export default [
       {
         path: 'invoices/:id/pay',
         name: 'ClientInvoicePay',
-        component: () => import('@/pages/client/invoice-detail/index.vue'),
+        component: () => import('@/pages/client/invoices/detail.vue'),
         meta: {
           title: title('账单支付'),
           requireAuth: true,
@@ -385,7 +385,7 @@ export default [
       {
         path: 'invoices/:id',
         name: 'ClientInvoiceDetail',
-        component: () => import('@/pages/client/invoice-detail-view/index.vue'),
+        component: () => import('@/pages/client/invoices/detail.vue'),
         meta: { title: title('账单详情'), requireAuth: true, hidden: true, activeMenu: '/client/invoices' },
       },
       {

@@ -46,6 +46,11 @@ export function useConsoleDetail(_options?: UseConsoleDetailOptions) {
     const id = Number(route.params.id);
     return Number.isFinite(id) && id > 0 ? id : 0;
   });
+  // 需要把 ID 拼进 URL 的接口（如服务流水）用路由原文：Number() 会静默丢大整数精度。
+  const serviceIdText = computed(() => {
+    const raw = route.params.id;
+    return typeof raw === 'string' ? raw : '';
+  });
 
   // 破坏性重构：标签由后端 visible_screens 决定，前端不再按模板常量推断。
   // 后端明确说「无控制台」（console_available=false）时必须 fail-closed：
@@ -176,6 +181,7 @@ export function useConsoleDetail(_options?: UseConsoleDetailOptions) {
     activeTab,
     operationStatus,
     serviceId,
+    serviceIdText,
     availableTabs,
     canManageConsole,
     canSyncStatus,

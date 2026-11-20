@@ -68,7 +68,7 @@ jobs:
         run: node ./scripts/check-no-legacy-ui.mjs --dist
 
   # 三端 e2e（Playwright + Chromium）：管理端 → 官网 → 控制台，串行执行，全部阻断。
-  # - 必须串行：三端 e2e 固定占用 127.0.0.1:4173（backend/scripts/e2e_runner.mjs 里 PORT = 4173，
+  # - 必须串行：三端 e2e 固定占用 127.0.0.1:4173（old_backend/scripts/e2e_runner.mjs 里 PORT = 4173，
   #   vite preview 带 --strictPort），同一时间只能跑一端，并发会互抢端口直接失败。
   #   故用 `needs` 串成单链而非 matrix：matrix + max-parallel 只能限并发数，job 之间的启动顺序
   #   仍不保证严格排队，端口竞争窗口依然存在；单个 job 内顺序 step 则会让不同端的失败互相掩盖、
@@ -77,7 +77,7 @@ jobs:
   #   在对应工作目录跑 npm run test:e2e。
   # - 阻断机制：三端都不再设 job 级 `continue-on-error`，e2e 失败即本次 Frontend 工作流失败。
   #   本地实测三端均无后端可跑通（2026-10-27）：
-  #   · 管理端 37 passed（page.route() 全 mock，见 frontend-admin-v3/e2e/fixtures.ts）
+  #   · 管理端 37 passed（page.route() 全 mock，见 frontend-admin-v4/e2e/fixtures.ts）
   #   · 控制台 35 passed（page.route() 全 mock，见 frontend-user-v4-console/e2e/fixtures.ts）
   #   · 官网 32 passed（下面的命令行用 --grep-invert @needs-backend 排除依赖真实接口的用例；
   #     全量 38 条，其中 6 条 @needs-backend 需要真实后端，口径变化时同步更新本行。
@@ -111,7 +111,7 @@ jobs:
 
       - name: 运行管理端 e2e
         # 该脚本内部：vite build --mode e2e → vite preview(4173) → playwright test → 清理进程。
-        working-directory: frontend-admin-v3
+        working-directory: frontend-admin-v4
         run: npm run test:e2e
 
   www-e2e:

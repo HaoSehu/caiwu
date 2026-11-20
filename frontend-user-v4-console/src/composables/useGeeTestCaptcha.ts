@@ -350,6 +350,7 @@ export function useGeeTestCaptcha(options: Record<string, unknown> = {}) {
   };
 
   onMounted(() => {
+    if (options.lazy) return;
     initCaptcha().catch(() => {
       initialized.value = true;
     });

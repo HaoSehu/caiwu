@@ -32,14 +32,14 @@
              永远指不到控件，点标签不聚焦、读屏也不会把标签念给输入框。改成用 label 元素
              把控件包起来靠隐式关联，标签自身降级为 span。 -->
         <label class="client-auth-field">
-          <span class="client-auth-label is-required">手机号 / 邮箱<span class="sr-only">（必填）</span></span>
+          <span class="client-auth-label is-required">账号<span class="sr-only">（必填）</span></span>
           <t-input
             id="login-account"
             v-model="form.account"
             size="large"
             clearable
             autocomplete="username"
-            placeholder="请输入手机号或邮箱"
+            placeholder="请输入登录账号"
             @enter="submitForm"
           >
             <template #prefix-icon><user-icon /></template>
@@ -77,8 +77,8 @@
         block
         size="large"
         theme="primary"
-        :loading="loading || captchaLoading"
-        :disabled="loading || captchaLoading"
+        :loading="loading"
+        :disabled="loading"
         @click="submitForm"
         >登录</t-button
       >
@@ -172,13 +172,6 @@ interface LoginForm {
 interface RuntimeLoginError {
   __handled?: boolean;
   message?: string;
-  response?: {
-    data?: {
-      data?: {
-        captcha_required?: boolean;
-      };
-    };
-  };
 }
 
 function asRuntimeLoginError(error: unknown): RuntimeLoginError {
@@ -201,7 +194,7 @@ const userStore = useUserStore();
 const formRef = ref<FormInstanceFunctions<LoginForm>>();
 const loading = ref(false);
 const showPassword = ref(false);
-const { enabled, loading: captchaLoading, runWithCaptcha } = useGeeTestCaptcha();
+const { loading: captchaLoading, runWithCaptcha } = useGeeTestCaptcha({ lazy: true });
 
 const form = reactive<LoginForm>({
   account: '',
@@ -243,32 +236,12 @@ const registerLink = computed(() => ({
 const heroTitle = '进入控制台，\n继续处理服务与账单';
 
 const rules: Record<keyof LoginForm, FormRule[]> = {
-  account: [
-    {
-      validator: (value: string) => ({
-        result: Boolean(detectAccountType(value)),
-        message: '请输入正确的手机号或邮箱',
-        type: 'error',
-      }),
-      trigger: 'blur',
-    },
-  ],
+  account: [{ required: true, message: '请输入登录账号', type: 'error', trigger: 'blur' }],
   password: [{ required: true, message: '请输入登录密码', type: 'error', trigger: 'blur' }],
 };
 
-const isCaptchaRequiredError = (error: unknown) =>
-  Boolean(asRuntimeLoginError(error).response?.data?.data?.captcha_required);
-
-async function performLogin(captcha: unknown = null) {
-  await userStore.clientLogin({
-    account: normalizeAccountValue(form.account),
-    password: form.password,
-    ...(captcha ? { captcha } : {}),
-  });
-}
-
 async function submitForm() {
-  if (loading.value || captchaLoading.value) return;
+  if (loading.value) return;
   if (!validateForm()) {
     return;
   }
@@ -276,7 +249,7 @@ async function submitForm() {
 }
 
 async function handleLogin(ctx: SubmitContext) {
-  if (loading.value || captchaLoading.value) return;
+  if (loading.value) return;
   if (ctx.validateResult !== true || !validateForm()) return;
   await runLogin();
 }
@@ -297,8 +270,8 @@ function setFormErrors(errors: Partial<Record<keyof LoginForm, string>>) {
 
 function validateForm() {
   const errors: Partial<Record<keyof LoginForm, string>> = {};
-  if (!detectAccountType(form.account)) {
-    errors.account = '请输入正确的手机号或邮箱';
+  if (!form.account.trim()) {
+    errors.account = '请输入登录账号';
   }
   if (!form.password) {
     errors.password = '请输入登录密码';
@@ -316,45 +289,14 @@ function validateForm() {
 
 async function runLogin() {
   if (loading.value) return;
-  // 登录提交期间屏蔽并发 401 弹跳，避免成功跳转被旧请求失效竞态打断
-  holdLoginRedirect();
   loading.value = true;
   try {
-    if (enabled.value) {
-      await runWithCaptcha(
-        async (captcha: unknown) => {
-          await performLogin(captcha);
-        },
-        { required: true },
-      );
-    } else {
-      await performLogin();
-    }
-    MessagePlugin.success('登录成功');
+    const profileReady = await userStore.clientLogin({ account: form.account.trim(), password: form.password });
+    if (profileReady) MessagePlugin.success('登录成功');
+    else MessagePlugin.warning('已登录，账户资料暂时无法读取');
     await router.push(redirectPath.value);
   } catch (error: unknown) {
-    clearLoginRedirectHold();
     const runtimeError = asRuntimeLoginError(error);
-    if (!enabled.value && isCaptchaRequiredError(runtimeError)) {
-      try {
-        await runWithCaptcha(
-          async (captcha: unknown) => {
-            await performLogin(captcha);
-          },
-          { required: true },
-        );
-        MessagePlugin.success('登录成功');
-        await router.push(redirectPath.value);
-        return;
-      } catch (captchaError: unknown) {
-        const runtimeCaptchaError = asRuntimeLoginError(captchaError);
-        if (!runtimeCaptchaError.__handled) {
-          MessagePlugin.error(toUserMessage(runtimeCaptchaError.message, '登录失败'));
-        }
-        return;
-      }
-    }
-
     if (!runtimeError.__handled) {
       MessagePlugin.error(toUserMessage(runtimeError.message, '登录失败'));
     }

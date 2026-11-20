@@ -6,6 +6,7 @@ import { ArcoResolver } from 'unplugin-vue-components/resolvers';
 import Components from 'unplugin-vue-components/vite';
 import { defineConfig, loadEnv } from 'vite';
 import svgLoader from 'vite-svg-loader';
+import { goApi } from '../shared/vite/goApi.mjs';
 
 const CWD = process.cwd();
 
@@ -16,6 +17,7 @@ export default defineConfig(({ mode }) => {
   return {
     base: assetBase,
     plugins: [
+      goApi(env),
       vue(),
       vueJsx(),
       // Arco 组件按需解析并自动带样式。
@@ -52,12 +54,6 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       // 开发期同源代理：浏览器只跟 dev server 打交道，跨域限制与后端 CORS 白名单都绕开了。
       // 生产由 Nginx 反代同域，无需改后端配置。
-      proxy: {
-        '/api': {
-          target: env.VITE_API_PROXY_TARGET || 'http://127.0.0.1:8000',
-          changeOrigin: true,
-        },
-      },
     },
     // preview 供 e2e 使用：必须监听 127.0.0.1（默认只听 [::1]），
     // 否则 playwright 的 baseURL http://127.0.0.1:4173 会 ERR_CONNECTION_REFUSED。

@@ -13,6 +13,7 @@ import request from '@/utils/request';
 
 export type QueryParams = Record<string, unknown> | undefined;
 export type RequestConfig = (AxiosRequestConfig & { silentError?: boolean }) | undefined;
+export const SILENT_ERROR_CONFIG: RequestConfig = { silentError: true };
 
 const LONG_RUNNING_REQUEST_TIMEOUT = 45000;
 export const LONG_RUNNING_REQUEST_CONFIG: RequestConfig = { timeout: LONG_RUNNING_REQUEST_TIMEOUT };

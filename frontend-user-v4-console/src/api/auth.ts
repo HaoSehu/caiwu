@@ -1,18 +1,19 @@
 import type { AxiosRequestConfig } from 'axios';
 
+import { SILENT_ERROR_CONFIG } from '@/api/http';
 import type {
   ApiEnvelope,
   ClientAlipayAccount,
   ClientAuthSessionPayload,
+  ClientMePayload,
   ClientNotificationPreferences,
-  ClientUserInfo,
+  ClientTokenPayload,
   ClientVerificationPayload,
 } from '@/types/client';
 import request from '@/utils/request';
 
 type RequestConfig = AxiosRequestConfig & { silentError?: boolean; authBearer?: boolean };
 
-const SILENT_ERROR_CONFIG: RequestConfig = { silentError: true };
 // 已登录态下发验证码（校验已绑定号码 / 绑定新号码）：公开发码路由需显式携带凭证，
 // 后端据此把验证码归属到当前账号；缺凭证会落到 guest 归属，提交时按用户 ID 校验必然失败。
 export const AUTH_BOUND_CODE_CONFIG: RequestConfig = { authBearer: true };
@@ -44,14 +45,15 @@ export interface SendAccountCodePayload {
 }
 
 export const clientAuthApi = {
-  login: (data: Record<string, unknown>) => postEnvelope<ClientAuthSessionPayload>('/v2/client/login', data),
+  login: ({ account, password }: { account: string; password: string }) =>
+    request.post<ClientTokenPayload>('/client/auth/login', { account, password }, SILENT_ERROR_CONFIG),
   loginByCode: (data: Record<string, unknown>) =>
     postEnvelope<ClientAuthSessionPayload>('/v2/client/auth/login-by-code', data),
   register: (data: Record<string, unknown>) => postEnvelope<ClientAuthSessionPayload>('/v2/client/register', data),
   exchangeLoginAsCode: (data: Record<string, unknown>) =>
     postEnvelope<ClientAuthSessionPayload>('/v2/client/auth/login-as/exchange', data),
   captchaConfig: () => request.get('/v2/client/auth/captcha-config'),
-  info: () => getEnvelope<ClientUserInfo>('/v2/client/auth/info'),
+  info: () => request.get<ClientMePayload>('/client/auth/me', SILENT_ERROR_CONFIG),
   updateProfile: (data: Record<string, unknown>) => request.put('/v2/client/auth/profile', data),
   changePassword: (data: Record<string, unknown>) => request.put('/v2/client/password', data),
   updatePhone: (data: Record<string, unknown>) => request.put('/v2/client/auth/phone', data),
@@ -82,5 +84,5 @@ export const clientAuthApi = {
   verifyBoundEmailCode: (data: Record<string, unknown>) =>
     request.post('/v2/client/auth/email/verify-bound-code', data),
   resetPassword: (data: Record<string, unknown>) => request.post('/v2/client/auth/reset-password', data),
-  logout: () => request.post('/v2/client/auth/logout'),
+  logout: () => request.post('/client/auth/logout'),
 };

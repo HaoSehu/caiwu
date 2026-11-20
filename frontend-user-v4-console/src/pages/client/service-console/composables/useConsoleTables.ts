@@ -1,7 +1,7 @@
 import { ACCOUNT_TRANSACTION_EVENT_MAP, getStatusLabel } from '@caiwu/shared/statusConfig';
 import type { PrimaryTableCol } from 'tdesign-vue-next';
 
-import type { FinanceLedgerRecord } from '@/types/client';
+import type { ServiceLedgerEntry } from '@/domains/finance/serviceLedger';
 
 export const securityColumns: PrimaryTableCol[] = [
   { colKey: 'direction_label', title: '方向' },
@@ -31,48 +31,18 @@ export const logColumns: PrimaryTableCol[] = [
 ];
 
 export const financeColumns: PrimaryTableCol[] = [
-  { colKey: 'occurred_at', title: '发生时间', minWidth: '10rem' },
+  { colKey: 'createdAt', title: '发生时间', minWidth: '10rem' },
   { colKey: 'event_type', title: '账单类型', minWidth: '8rem' },
   { colKey: 'amount', title: '金额', minWidth: '7rem', align: 'right' },
   { colKey: 'summary', title: '说明', minWidth: '16rem' },
   { colKey: 'invoice_no', title: '关联账单', minWidth: '10rem' },
 ];
 
-export function resolveFinanceTagTheme(row: FinanceLedgerRecord) {
-  const sceneKey = resolveFinanceBusinessKey(row);
-  if (sceneKey.includes('refund') || String(row?.event_type || '').includes('refund')) return 'danger';
-  if (sceneKey === 'auto_renew') return 'success';
-  if (sceneKey === 'manual_renew') return 'warning';
-  if (sceneKey === 'purchase') return 'primary';
-
-  const badgeType = String(row?.display?.badge_type || '').trim();
-  if (badgeType === 'success') return 'success';
-  if (badgeType === 'danger') return 'danger';
-  const amount = Number(row?.change_amount || 0);
-  if (amount > 0) return 'success';
-  if (amount < 0) return 'danger';
+/** 入账绿、出账红；金额为 0 的行按普通文本（服务流水不应出现 0，但别把它染成绿色）。 */
+export function resolveFinanceTagTheme(entry: ServiceLedgerEntry) {
+  if (entry.changeCents > 0) return 'success';
+  if (entry.changeCents < 0) return 'danger';
   return 'default';
-}
-
-export function resolveFinanceBusinessLabel(row: FinanceLedgerRecord) {
-  const sceneKey = resolveFinanceBusinessKey(row);
-  if (sceneKey.includes('refund') || String(row?.event_type || '').includes('refund')) return '已退款';
-  if (sceneKey === 'auto_renew') return '自动续费';
-  if (sceneKey === 'manual_renew') return '手动续费';
-  if (sceneKey === 'purchase') return '产品购买';
-
-  const label = String(
-    row?.business_scene_label ||
-      row?.invoice?.business_scene_label ||
-      row?.display?.business_scene_label ||
-      row?.invoice?.type_label ||
-      resolveFinanceEventLabel(row?.event_type) ||
-      '--',
-  );
-  if (label.includes('退款')) return '已退款';
-  if (label === '购买') return '产品购买';
-
-  return label;
 }
 
 export function resolveFinanceEventLabel(eventType: unknown) {
@@ -80,6 +50,13 @@ export function resolveFinanceEventLabel(eventType: unknown) {
   return normalized ? getStatusLabel(ACCOUNT_TRANSACTION_EVENT_MAP, normalized) : '';
 }
 
-function resolveFinanceBusinessKey(row: FinanceLedgerRecord) {
-  return String(row?.business_scene || row?.invoice?.business_scene || '').trim();
+/**
+ * 标签文案：优先用事件类型的中文名；后端新增了本地映射表还没有的事件时退化成原始类型，
+ * 不能显示成「未知」——那会把一条正常流水说成脏数据。
+ */
+export function resolveFinanceBusinessLabel(entry: ServiceLedgerEntry) {
+  const eventType = String(entry.eventType || '').trim();
+  if (!eventType) return '--';
+  const label = resolveFinanceEventLabel(eventType);
+  return label === '未知' ? eventType : label;
 }

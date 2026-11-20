@@ -4,6 +4,21 @@ import { envelope, expect, mockAuthenticatedSession, test } from './fixtures';
 
 // 服务控制台用例：标签懒加载、监控范围切换竞态、安全组失败重试。
 // 接口全部 mock，不依赖本地后端。CLOUD_TABS 无 nat，懒加载用「操作日志 / 财务日志」验证。
+//
+// ⚠️ 当前状态（2026-11-21）：**本文件全部用例会失败**，原因不是用例写错，而是
+// 控制台外壳仍然只依赖 `/api/v2/*`（详情 / runtime / connection / monitor /
+// operation-logs / security-groups），而共享 HTTP 客户端对 `/v2/...` 有硬拦截：
+//
+//   shared/runtime/http/client.ts: `if (!/^\/(?:client|site|admin)\//.test(path)) throw "该功能尚未接入 Go API"`
+//
+// 请求在客户端就被拒绝、根本不会离开浏览器，所以控制台入口页取不到详情，
+// 会立刻 `router.replace({ name: 'ClientServices' })` 退回列表页。
+// 这不是可以靠补 mock 绕过的：mock 拦的是网络层，而拒绝发生在其之前。
+//
+// 要让本文件恢复，需要先把服务控制台外壳（详情、运行态、连接、监控、操作日志、
+// 安全组）接到 Go 路由上；在此之前，`npm run test:e2e:go` **不包含本文件**。
+// 唯一已经切到 Go 的是财务标签的数据源（`/api/v1/client/finance/services/{id}/ledger`），
+// 但它挂在同一个不可达的外壳里，浏览器层无法单独验证。
 
 const SERVICE_DETAIL = {
   id: 1,
@@ -104,15 +119,17 @@ test('服务控制台：标签懒加载——首屏不发监控/日志/财务请
       }),
     );
   });
-  await page.route('**/api/v2/client/ledger*', (route) => {
+  await page.route('**/api/v1/client/finance/services/1/ledger*', (route) => {
     counters.ledger += 1;
-    return route.fulfill(
-      jsonOk({
-        list: [],
-        total: 0,
-        summary: { total_in: '0.00', total_out: '0.00', refund_in: '0.00', total_count: 0 },
-      }),
-    );
+    // Go 平铺契约：一次请求同时给出列表、分页元数据与全服务汇总（无 PHP 信封）
+    return route.fulfill({
+      json: {
+        data: [],
+        meta: { page: 1, page_size: 10, total: 0, total_pages: 0 },
+        summary: { income_cents: 0, expense_cents: 0, refund_cents: 0 },
+        links: {},
+      },
+    });
   });
 
   const sidebar = await openConsole(page);
@@ -130,9 +147,9 @@ test('服务控制台：标签懒加载——首屏不发监控/日志/财务请
   await expect.poll(() => counters.logs, { timeout: 10_000 }).toBe(1);
   await expect(page.getByText('E2E 开机操作')).toBeVisible();
 
-  // 切到「财务日志」才发请求（列表 + 汇总两次）
+  // 切到「财务日志」才发一次请求（服务流水自带全服务汇总，不再单独拉汇总）
   await sidebar.filter({ hasText: '财务日志' }).click();
-  await expect.poll(() => counters.ledger, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+  await expect.poll(() => counters.ledger, { timeout: 10_000 }).toBe(1);
   await expect(page.getByText('共 0 条')).toBeVisible();
   // 日志已成功加载过（loadedTabs 置位），切走后不应重复拉取
   expect(counters.logs).toBe(1);

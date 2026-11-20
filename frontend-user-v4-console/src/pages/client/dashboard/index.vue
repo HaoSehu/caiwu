@@ -167,7 +167,7 @@
                 <div class="chart-card__actions">
                   <span class="card-meta">{{ currentYearLabel }}</span>
                   <span class="chart-summary">
-                    合计 <strong>¥{{ formatMoney(currentYearConsumptionTotal) }}</strong>
+                    合计 <strong>{{ formatBalanceText(invoiceYear?.totalCents ?? null) }}</strong>
                   </span>
                 </div>
               </template>
@@ -187,7 +187,7 @@
                       theme="primary"
                       variant="outline"
                       size="small"
-                      @click="() => loadConsumptionCharts('invoices', true)"
+                      @click="() => loadConsumptionCharts('invoices')"
                     >
                       重试
                     </t-button>
@@ -205,11 +205,11 @@
                       class="bar-chart__slot"
                       tabindex="0"
                       role="img"
-                      :aria-label="`${bar.label}：${bar.amountLabel ? `¥${bar.amountLabel}` : '无消费'}`"
+                      :aria-label="`${bar.label}：${bar.amountLabel || '无消费'}`"
                     >
                       <div class="bar-chart__col" :style="{ height: bar.height }">
                         <span v-if="bar.amountLabel" class="bar-chart__value" :class="{ 'is-peak': bar.isPeak }">
-                          ¥{{ bar.amountLabel }}
+                          {{ bar.amountLabel }}
                         </span>
                         <span class="bar-chart__bar"></span>
                       </div>
@@ -229,7 +229,7 @@
               <template #actions>
                 <div class="chart-card__actions">
                   <span class="chart-summary">
-                    合计 <strong>¥{{ formatMoney(last7DaysConsumptionTotal) }}</strong>
+                    合计 <strong>{{ formatBalanceText(last7DaysCents) }}</strong>
                   </span>
                   <t-button theme="primary" variant="text" @click="router.push('/client/payments')">消费明细</t-button>
                 </div>
@@ -245,7 +245,7 @@
                       theme="primary"
                       variant="outline"
                       size="small"
-                      @click="() => loadConsumptionCharts('balance', true)"
+                      @click="() => loadConsumptionCharts('balance')"
                     >
                       重试
                     </t-button>
@@ -263,7 +263,7 @@
                       class="bar-chart__slot"
                       tabindex="0"
                       role="img"
-                      :aria-label="`${bar.label} · 消费 ¥${formatMoney(bar.amount)}`"
+                      :aria-label="bar.tooltip"
                     >
                       <span class="bar-chart__bar" :style="{ height: bar.height }"></span>
                       <!-- D-04：窄屏每柱标签只有约 2.6rem 可用宽度，「10/29」需要 2rem，7 个并排必然互相压字；
@@ -367,15 +367,15 @@
                 :key="item.key"
                 class="todo-row"
                 :to="item.path"
-                :aria-label="item.count > 0 ? `${item.label}：${item.count} 项，需要处理` : `${item.label}：0 项`"
+                :aria-label="`${item.label}：${item.count === null ? '数据暂不可用' : `${item.count} 项`}`"
               >
                 <span class="todo-row__left">
                   <span class="todo-row__icon" :class="item.tone"><component :is="item.icon" /></span>
                   <span>{{ item.label }}</span>
                 </span>
-                <span class="todo-row__count" :class="{ 'is-alert': item.count > 0 }">
-                  <error-circle-icon v-if="item.count > 0" class="todo-row__alert-icon" aria-hidden="true" />
-                  {{ item.count }}
+                <span class="todo-row__count" :class="{ 'is-alert': item.count !== null && item.count > 0 }">
+                  <error-circle-icon v-if="item.count !== null && item.count > 0" class="todo-row__alert-icon" aria-hidden="true" />
+                  {{ item.count ?? '--' }}
                 </span>
               </router-link>
             </div>
@@ -470,14 +470,16 @@ import type {
   ClientUserInfo,
   ContentArticleRecord,
   CouponSummary,
-  FinanceLedgerSummary,
   ServiceOverviewGroup,
   ServiceOverviewPayload,
 } from '@/types/client';
 import { getErrorMessage } from '@/utils/error';
-import { formatDateTime, formatMoney, formatMoneyText } from '@/utils/format';
+import { formatDateTime } from '@/utils/format';
 
-import { resolvePagedList, toDateText, toNumber, useDashboardSecondary } from './composables/useDashboardSecondary';
+import { formatBalanceText } from '@/domains/finance/balance';
+import { listCashLedger } from '@/api/domains/ledger';
+import { loadCashActivity } from '@/domains/finance/ledger';
+import { resolvePagedList, useDashboardSecondary } from './composables/useDashboardSecondary';
 
 interface ProductCard {
   key: string;
@@ -501,8 +503,8 @@ const { isMobile } = useDeviceLayout();
 const {
   balanceLogsLoadFailed,
   invoicesLoadFailed,
-  balanceLogsDaily,
-  paidInvoices,
+  dailySpending,
+  invoiceYear,
   balanceLogsLoaded,
   invoicesLoaded,
   recentHelpArticles,
@@ -522,9 +524,7 @@ const messagesReady = ref(false);
 const todosReady = ref(false);
 // 分区级失败标记：单笔请求失败时用「加载失败」占位，避免骨架屏无限转圈或把失败伪装成 0 数据
 const sectionFailed = reactive({ summary: false, products: false, messages: false, todos: false });
-// D-01：账户概览四张卡的数据源不是同一个接口（前三张来自 financeLedgerSummary，优惠券卡来自 couponsSummary），
-// 用一个共享的 summaryReady 判定就绪，等于让一个接口的失败被另一个接口的成功掩盖。
-// 这里按「财政组 / 优惠券组」各记一份就绪与失败，卡片再按自己归属的组取值。
+// 余额、现金流水和优惠券分别加载；一组的成功不能遮住另一组的失败。
 const financeGroupReady = ref(false);
 const financeGroupFailed = ref(false);
 const couponsGroupReady = ref(false);
@@ -534,15 +534,7 @@ const recentNotices = ref<ContentArticleRecord[]>([]);
 // D-11：待处理工单数一律由后端聚合给出。此前是拉 5 条工单再本地 filter(status !== 3)，
 // 用户只要开着 6 张工单，这个数字就永远停在 5 —— 它不是「待处理 5 张」，是「我最多只看了眼 5 张」。
 const openTicketTotal = ref(0);
-const financeSummary = ref<FinanceLedgerSummary>({
-  cash_balance: '0.00',
-  total_out: '0.00',
-  recharge_in: '0.00',
-  invoice_payment_out: '0.00',
-  unpaid_count: 0,
-  unpaid_amount: '0.00',
-  total_invoices: 0,
-});
+const monthActivity = ref<Awaited<ReturnType<typeof loadCashActivity>> | null>(null);
 const couponSummary = ref<CouponSummary>({
   total: 0,
   available: 0,
@@ -558,16 +550,6 @@ const serviceOverview = ref<ServiceOverviewPayload>({
 
 function isHandledError(error: unknown): error is { __handled: boolean } {
   return typeof error === 'object' && error !== null && '__handled' in error && Boolean(error.__handled);
-}
-
-function currentMonthRange() {
-  const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth(), 1);
-  const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-  return {
-    start_date: toDateText(start),
-    end_date: toDateText(end),
-  };
 }
 
 // D-12：产品格图标只按后端下发的稳定标识解析，不再拿产品标题做中文 includes 匹配
@@ -630,17 +612,17 @@ const summaryCards = computed(() => [
   {
     key: 'balance',
     label: '账户余额',
-    value: formatMoneyText(financeSummary.value.cash_balance),
+    value: userStore.balanceText,
     note: `ID: ${userIdText.value}`,
     icon: WalletFilledIcon,
     tone: 'is-brand',
-    ready: financeGroupReady.value,
-    failed: financeGroupFailed.value,
+    ready: userStore.availableCents !== null,
+    failed: userStore.balanceUnavailable,
   },
   {
     key: 'recharge',
     label: '本月充值',
-    value: formatMoneyText(financeSummary.value.recharge_in),
+    value: formatBalanceText(monthActivity.value?.rechargeCents ?? null),
     note: '财务入账汇总',
     icon: MoneyFilledIcon,
     tone: 'is-success',
@@ -650,8 +632,8 @@ const summaryCards = computed(() => [
   {
     key: 'payment',
     label: '本月消费',
-    value: formatMoneyText(financeSummary.value.invoice_payment_out),
-    note: '本月账单支出',
+    value: formatBalanceText(monthActivity.value?.invoicePaymentCents ?? null),
+    note: '本月账单余额支出',
     icon: ChartBarFilledIcon,
     tone: 'is-warning',
     warning: true,
@@ -733,87 +715,38 @@ const productCards = computed<ProductCard[]>(() => {
   return [];
 });
 
-const dailyExpenseData = computed(() => {
-  const days: { date: string; amount: number }[] = [];
-  const now = new Date();
-  for (let i = 6; i >= 0; i -= 1) {
-    const date = new Date(now);
-    date.setDate(date.getDate() - i);
-    days.push({ date: toDateText(date), amount: 0 });
-  }
-
-  for (const entry of balanceLogsDaily.value) {
-    const change = toNumber(entry.change_amount);
-    if (change >= 0) continue;
-    const dateStr = String(entry.created_at || '').slice(0, 10);
-    const matched = days.find((item) => item.date === dateStr);
-    if (matched) {
-      matched.amount = Math.round((matched.amount + Math.abs(change)) * 100) / 100;
-    }
-  }
-
-  return days;
-});
-
 // D-04：原先每根柱都带 showLabel: true，7 个「10/29」式标签在窄屏上必然互相压字。
 // 现在标签的疏密交给 CSS 断点决定（见 .bar-chart__label--wide-only），数据层不再输出 showLabel，
 // 免得又出现「数据层说显示、样式层说不显示」的两套真源。
 const dailyBars = computed(() => {
-  const amounts = dailyExpenseData.value.map((item) => item.amount);
-  const max = Math.max(...amounts, 1);
-  return dailyExpenseData.value.map((item) => ({
+  const days = dailySpending.value ?? [];
+  const max = Math.max(1, ...days.map((item) => item.cents));
+  return days.map((item) => ({
     ...item,
-    height: item.amount > 0 ? `${Math.max(8, Math.round((item.amount / max) * 100))}%` : '0%',
+    height: item.cents > 0 ? `${Math.max(8, Math.round((item.cents / max) * 100))}%` : '0%',
     label: `${Number(item.date.slice(5, 7))}/${Number(item.date.slice(8, 10))}`,
-    tooltip: `${item.date.slice(5).replace('-', '/')} · 消费 ¥${formatMoney(item.amount)}`,
+    tooltip: `${item.date.slice(5).replace('-', '/')} · 消费 ${formatBalanceText(item.cents)}`,
   }));
 });
 
-const dailyBarsHasData = computed(() => dailyExpenseData.value.some((item) => item.amount > 0));
+const dailyBarsHasData = computed(() => dailyBars.value.some((item) => item.cents > 0));
 
-const last7DaysConsumptionTotal = computed(
-  () => Math.round(dailyExpenseData.value.reduce((sum, item) => sum + item.amount, 0) * 100) / 100,
-);
-
-const monthlyConsumptionData = computed(() => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const months: { key: string; label: string; month: number; amount: number; count: number }[] = [];
-  for (let m = 0; m < 12; m += 1) {
-    const key = `${year}-${String(m + 1).padStart(2, '0')}`;
-    months.push({ key, label: `${String(m + 1).padStart(2, '0')}月`, month: m + 1, amount: 0, count: 0 });
-  }
-
-  for (const invoice of paidInvoices.value) {
-    const date = String(invoice.paid_at || invoice.created_at || '');
-    if (!date.startsWith(`${year}-`)) continue;
-    const monthKey = date.slice(0, 7); // YYYY-MM
-    const target = months.find((item) => item.key === monthKey);
-    if (!target) continue;
-    const amount = toNumber(invoice.paid_amount || invoice.amount);
-    target.amount = Math.round((target.amount + amount) * 100) / 100;
-    target.count += 1;
-  }
-  return months;
-});
+const last7DaysCents = computed(() => dailySpending.value?.reduce((sum, item) => sum + item.cents, 0) ?? null);
 
 const monthlyBars = computed(() => {
-  const amounts = monthlyConsumptionData.value.map((item) => item.amount);
-  const max = Math.max(...amounts, 1);
-  return monthlyConsumptionData.value.map((item) => ({
-    ...item,
-    height: item.amount > 0 ? `${Math.max(8, Math.round((item.amount / max) * 100))}%` : '0%',
-    amountLabel: item.amount > 0 ? formatMoney(item.amount) : '',
-    // 峰值柱常显金额，其余悬停显示：触屏拿不到 hover，否则整张图读不出数
-    isPeak: item.amount > 0 && item.amount === Math.max(...amounts),
-    tooltip: `${item.label} · 消费 ¥${formatMoney(item.amount)} · ${item.count} 笔账单`,
+  const months = invoiceYear.value?.months ?? [];
+  const max = Math.max(1, ...months.map((month) => month.cents));
+  return months.map(({ cents, count }, index) => ({
+    key: index,
+    label: `${index + 1}月`,
+    height: cents > 0 ? `${Math.max(8, Math.round((cents / max) * 100))}%` : '0%',
+    amountLabel: cents > 0 ? formatBalanceText(cents) : '',
+    isPeak: cents === max,
+    tooltip: `${index + 1}月 · 消费 ${formatBalanceText(cents)} · ${count} 笔账单`,
   }));
 });
 
-const monthlyBarsHasData = computed(() => monthlyConsumptionData.value.some((item) => item.amount > 0));
-const currentYearConsumptionTotal = computed(
-  () => Math.round(monthlyConsumptionData.value.reduce((sum, item) => sum + item.amount, 0) * 100) / 100,
-);
+const monthlyBarsHasData = computed(() => (invoiceYear.value?.totalCents ?? 0) > 0);
 
 const expiringServiceCount = computed(() =>
   serviceOverview.value.list.reduce((sum, item) => sum + Number(item.expiring_count || 0), 0),
@@ -825,7 +758,7 @@ const todoItems = computed(() => [
   {
     key: 'invoice',
     label: '待支付账单',
-    count: Number(financeSummary.value.unpaid_count || 0),
+    count: invoiceYear.value?.unpaidCount ?? null,
     path: '/client/invoices',
     icon: FileFilledIcon,
     tone: 'is-brand',
@@ -895,10 +828,10 @@ async function loadDashboard() {
   resetSectionReady();
 
   try {
-    // 守卫已完成水合时直接复用，避免同一会话重复请求 /v2/client/auth/info（首屏串行阻塞点之一）。
+    // 余额独立取自财务接口，不依赖月度流水汇总。
     // 这里允许失败：账户信息只喂首屏问候语与头像首字，所有消费点都有 '--' / '客' 兜底，
     // 真把整页拖进错误态反而会遮住下面能正常渲染的余额与服务数据（C-22 已确认的取舍）。
-    await userStore.ensureUserInfo().catch(() => {});
+    await (userStore.profileHydrated ? userStore.refreshBalance() : userStore.ensureUserInfo()).catch(() => {});
     profileReady.value = true;
 
     // 站名同理：缺失时回退默认品牌名，属装饰信息，失败不阻断首屏（C-22）。
@@ -909,21 +842,21 @@ async function loadDashboard() {
       void siteBranding.fetchSiteConfig();
     }
 
-    const monthRange = currentMonthRange();
+    const now = new Date();
     // 首屏核心数据：余额、服务概览、待办项、公告（优先加载）
     const [noticesRes, ticketsRes, financeRes, couponsRes, serviceOverviewRes] = await Promise.allSettled([
       contentApi.notices({ page: 1, page_size: 5 }),
       // status='ongoing' 是后端聚合口径（未关闭三态），page_size=1 只是把响应压到最小：
       // 这一路要的只有 total，列表内容从不渲染。
       supportApi.tickets({ page: 1, page_size: 1, status: 'ongoing' }),
-      financeApi.financeLedgerSummary(monthRange),
+      loadCashActivity(new Date(now.getFullYear(), now.getMonth(), 1), now, listCashLedger),
       financeApi.couponsSummary(),
       servicesApi.groupedOverview(),
     ]);
 
     // 首屏全部失败时让 DataState 失败态可达（否则页面静默渲染全 0 数据）
     const results = [noticesRes, ticketsRes, financeRes, couponsRes, serviceOverviewRes];
-    if (results.every((result) => result.status === 'rejected')) {
+    if (userStore.availableCents === null && results.every((result) => result.status === 'rejected')) {
       const firstError = (results.find((result) => result.status === 'rejected') as PromiseRejectedResult).reason;
       throw firstError instanceof Error ? firstError : new Error('控制台数据加载失败');
     }
@@ -942,12 +875,7 @@ async function loadDashboard() {
     }
     todosReady.value = ticketsRes.status === 'fulfilled';
     sectionFailed.todos = ticketsRes.status === 'rejected';
-    if (financeRes.status === 'fulfilled') {
-      financeSummary.value = {
-        ...financeSummary.value,
-        ...(financeRes.value.data || {}),
-      };
-    }
+    monthActivity.value = financeRes.status === 'fulfilled' ? financeRes.value : null;
     if (couponsRes.status === 'fulfilled') {
       couponSummary.value = {
         ...couponSummary.value,
@@ -959,7 +887,7 @@ async function loadDashboard() {
     couponsGroupReady.value = couponsRes.status === 'fulfilled';
     couponsGroupFailed.value = couponsRes.status === 'rejected';
     // 告警只在「有卡真的拿不到数」时出，不再是「两组都失败」——一组失败同样会让卡显示不出来。
-    sectionFailed.summary = financeGroupFailed.value || couponsGroupFailed.value;
+    sectionFailed.summary = userStore.balanceUnavailable || financeGroupFailed.value || couponsGroupFailed.value;
     if (serviceOverviewRes.status === 'fulfilled') {
       serviceOverview.value = serviceOverviewRes.value.data || {
         total: 0,

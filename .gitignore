@@ -1,18 +1,24 @@
-# Laravel
-backend/.env
-backend/.env.local
-backend/.env.production
-backend/vendor/
-backend/taskkill
-backend/node_modules/
-backend/storage/*.key
-backend/storage/logs/
-backend/storage/framework/cache/
-backend/storage/framework/sessions/
-backend/storage/framework/views/
+# Laravel（目录重命名后：backend/ = Go 后端，old_backend/ = Laravel 旧端）
+# 以下规则必须指向 old_backend/：重命名后若仍写 backend/，.env 与 vendor 会重新暴露
+old_backend/.env
+old_backend/.env.local
+old_backend/.env.production
+old_backend/vendor/
+old_backend/taskkill
+old_backend/node_modules/
+old_backend/storage/*.key
+old_backend/storage/
+old_backend/storage/framework/cache/
+old_backend/storage/framework/sessions/
+old_backend/storage/framework/views/
 # 运行时升级锁：db:upgrade 的 flock 文件，属进程状态，不入库
-backend/storage/framework/upgrade.lock
-backend/phpunit.xml
+old_backend/storage/framework/upgrade.lock
+old_backend/phpunit.xml
+old_backend/.phpunit.cache/
+old_backend/public/uploads/
+old_backend/public/.user.ini
+old_backend/bootstrap/cache/
+old_backend/.mcp.json
 
 # Frontend dependencies and generated output
 frontend-admin-v3/node_modules/
@@ -284,3 +290,8 @@ reconstruction/frontend/*/.vite/
 /reconstruction/.tmp/
 /reconstruction/.tmpmig/
 /reconstruction/notification
+
+# Laravel Boost 本地配置
+old_backend/boost.json
+# 运行时上传的岁像
+old_backend/public/media/
