@@ -30,8 +30,17 @@ type Querier interface {
 	// 返回受影响行数：1=成功；0=已被他人关闭或状态已变，调用方按「幂等成功」处理即可
 	// （重复闭单不是错误），但不要继续覆盖 close_reason。
 	CloseTicket(ctx context.Context, arg CloseTicketParams) (sql.Result, error)
+	CountAPIKeysByUser(ctx context.Context, userID uint64) (int64, error)
 	// ListArticlesForAdmin 的配对数。WHERE 必须与列表**逐字一致**。
 	CountArticlesForAdmin(ctx context.Context, arg CountArticlesForAdminParams) (int64, error)
+	// 为什么需要：`ListAttemptsByService` 用 LIMIT/OFFSET 分页，
+	// 分页元数据（total）必须由独立 COUNT 给出；SQL_CALC_FOUND_ROWS 已废弃。
+	//
+	// 调用方要注意：
+	//   · service_id 可空（旧 FK 为 SET NULL），等值匹配天然不返回 NULL 行；
+	//   · 与 ListAttemptsByService 使用**同一** WHERE 条件，否则会出现
+	//     「最后一页之后仍显示有数据」。
+	CountAttemptsByService(ctx context.Context, serviceID sql.NullInt64) (int64, error)
 	// ListDeliveries 的配对数；过滤条件必须与 ListDeliveries 逐字一致。
 	CountDeliveries(ctx context.Context, arg CountDeliveriesParams) (int64, error)
 	CountInvoicesByUser(ctx context.Context, userID uint64) (int64, error)
@@ -508,6 +517,11 @@ type Querier interface {
 	// service_id / assignee_id 可为 NULL（非服务相关工单、尚未指派）。
 	// 返回 sql.Result：调用方用 LastInsertId() 拿新工单 ID 后再落首条回复/写事件。
 	InsertTicket(ctx context.Context, arg InsertTicketParams) (sql.Result, error)
+	// 为什么需要：会员控制台列出自己的 API 密钥（分页）。
+	// 调用方要注意：
+	//   · **不选 secret_ciphertext**：列表页只需名称与提示位，密文一律不出库；
+	//   · 排序带 id DESC 兜底，避免同毫秒创建的多条密钥分页跳行。
+	ListAPIKeysByUser(ctx context.Context, arg ListAPIKeysByUserParams) ([]ListAPIKeysByUserRow, error)
 	// 批量读账户（列表页避免 N+1）。不做分页：调用方传入的 user_id 集有限。
 	ListAccountsByUserIDs(ctx context.Context, userIds []uint64) ([]FinanceAccount, error)
 	// 管理端登录审计列表（分页）。

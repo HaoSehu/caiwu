@@ -12,6 +12,17 @@ import (
 	"time"
 )
 
+const countAPIKeysByUser = `-- name: CountAPIKeysByUser :one
+SELECT COUNT(*) FROM identity_api_keys WHERE user_id = ?
+`
+
+func (q *Queries) CountAPIKeysByUser(ctx context.Context, userID uint64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countAPIKeysByUser, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countUsers = `-- name: CountUsers :one
 SELECT COUNT(*)
 FROM identity_users
@@ -537,6 +548,82 @@ func (q *Queries) InsertAdminLoginLog(ctx context.Context, arg InsertAdminLoginL
 		arg.LoggedAt,
 	)
 	return err
+}
+
+const listAPIKeysByUser = `-- name: ListAPIKeysByUser :many
+SELECT id, user_id, name, api_id, secret_hint, scopes, allowed_ips,
+       rate_limit_per_minute, expires_at, last_used_at, last_used_ip,
+       disabled_at, created_at, updated_at
+FROM identity_api_keys
+WHERE user_id = ?
+ORDER BY created_at DESC, id DESC
+LIMIT ? OFFSET ?
+`
+
+type ListAPIKeysByUserParams struct {
+	UserID uint64 `db:"user_id" json:"user_id"`
+	Limit  int32  `db:"limit" json:"limit"`
+	Offset int32  `db:"offset" json:"offset"`
+}
+
+type ListAPIKeysByUserRow struct {
+	ID                 uint64          `db:"id" json:"id"`
+	UserID             uint64          `db:"user_id" json:"user_id"`
+	Name               string          `db:"name" json:"name"`
+	ApiID              string          `db:"api_id" json:"api_id"`
+	SecretHint         string          `db:"secret_hint" json:"secret_hint"`
+	Scopes             json.RawMessage `db:"scopes" json:"scopes"`
+	AllowedIps         sql.NullString  `db:"allowed_ips" json:"allowed_ips"`
+	RateLimitPerMinute uint16          `db:"rate_limit_per_minute" json:"rate_limit_per_minute"`
+	ExpiresAt          sql.NullTime    `db:"expires_at" json:"expires_at"`
+	LastUsedAt         sql.NullTime    `db:"last_used_at" json:"last_used_at"`
+	LastUsedIp         sql.NullString  `db:"last_used_ip" json:"last_used_ip"`
+	DisabledAt         sql.NullTime    `db:"disabled_at" json:"disabled_at"`
+	CreatedAt          sql.NullTime    `db:"created_at" json:"created_at"`
+	UpdatedAt          sql.NullTime    `db:"updated_at" json:"updated_at"`
+}
+
+// 为什么需要：会员控制台列出自己的 API 密钥（分页）。
+// 调用方要注意：
+//
+//	· **不选 secret_ciphertext**：列表页只需名称与提示位，密文一律不出库；
+//	· 排序带 id DESC 兜底，避免同毫秒创建的多条密钥分页跳行。
+func (q *Queries) ListAPIKeysByUser(ctx context.Context, arg ListAPIKeysByUserParams) ([]ListAPIKeysByUserRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAPIKeysByUser, arg.UserID, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAPIKeysByUserRow{}
+	for rows.Next() {
+		var i ListAPIKeysByUserRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Name,
+			&i.ApiID,
+			&i.SecretHint,
+			&i.Scopes,
+			&i.AllowedIps,
+			&i.RateLimitPerMinute,
+			&i.ExpiresAt,
+			&i.LastUsedAt,
+			&i.LastUsedIp,
+			&i.DisabledAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAdminLoginLogs = `-- name: ListAdminLoginLogs :many

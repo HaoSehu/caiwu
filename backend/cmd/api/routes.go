@@ -183,6 +183,8 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/site/product_groups", authPublic, "catalog", true, ""},
 	{http.MethodGet, "/client/services", authClient, "catalog", true, ""},
 	{http.MethodGet, "/client/services/{id}", authClient, "catalog", true, ""},
+	{http.MethodGet, "/client/services/{id}/power_state", authClient, "catalog", true, ""},
+	{http.MethodGet, "/client/services/{id}/operation_logs", authClient, "catalog", true, ""},
 	{http.MethodGet, "/admin/catalog/products", authAdmin, "catalog", true, ""},
 
 	// ── finance ─────────────────────────────────────────────────────────
@@ -209,6 +211,9 @@ var apiRoutes = []apiRoute{
 	// 会员端
 	{http.MethodPost, "/client/auth/logout", authClient, "identity", true, ""},
 	{http.MethodGet, "/client/auth/me", authClient, "identity", true, ""},
+	{http.MethodGet, "/client/api_keys", authClient, "identity", true, ""},
+	{http.MethodPost, "/client/api_keys/{id}/disable", authClient, "identity", true, ""},
+	{http.MethodPost, "/client/api_keys/{id}/enable", authClient, "identity", true, ""},
 	{http.MethodPatch, "/client/auth/me", authClient, "identity", true, ""},
 	{http.MethodPost, "/client/auth/me/password", authClient, "identity", true, ""},
 	{http.MethodPut, "/client/auth/me/password", authClient, "identity", true, ""},
@@ -542,12 +547,22 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager) (*apiHandlers, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 运行态桥接：catalog 读 provisioning 的 runtime snapshot（跨域经 adapter）。
+	provRepo, err := adapter.NewProvisioningRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	runtimeBridge, err := adapter.NewServiceRuntimeBridge(provRepo)
+	if err != nil {
+		return nil, err
+	}
 	h.catalog, err = catalog.NewHandler(catalog.Deps{
 		Products:      products,
 		Groups:        groups,
 		Services:      services,
 		AdminProducts: adminProducts,
 		ClaimsFrom:    claimsFromContext,
+		Runtime:       runtimeBridge,
 	})
 	if err != nil {
 		return nil, err
@@ -649,6 +664,10 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager) (*apiHandlers, error) {
 	if err != nil {
 		return nil, err
 	}
+	apiKeyRepo, err := adapter.NewIdentityAPIKeyRepo(db)
+	if err != nil {
+		return nil, err
+	}
 	h.identity, err = identity.NewHandler(identity.HandlerDeps{
 		Users:                 users,
 		Admins:                admins,
@@ -661,6 +680,7 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager) (*apiHandlers, error) {
 		ClaimsFrom:            claimsFromContext,
 		Issuer:                authMgr,
 		Revoker:               authMgr,
+		APIKeys:               apiKeyRepo,
 	})
 	if err != nil {
 		return nil, err

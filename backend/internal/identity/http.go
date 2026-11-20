@@ -217,6 +217,11 @@ type HandlerDeps struct {
 	Issuer TokenIssuer
 	// Revoker 吊销当前令牌（登出）。
 	Revoker TokenRevoker
+	// APIKeys 读/切换会员 API 密钥。
+	//
+	// **可为 nil**：密钥能力是新增的，未接线时相关路由不挂载（404 而非 500）。
+	// 这与其它必填依赖不同——缺它不影响登录、资料、认证等核心路径。
+	APIKeys APIKeyRepository
 }
 
 // Handler 是 identity 域的 HTTP 处理器。
@@ -236,6 +241,8 @@ type Handler struct {
 	claimsFrom            func(ctx context.Context) (*authz.Claims, bool)
 	issuer                TokenIssuer
 	revoker               TokenRevoker
+	// apiKeys 读/切换 API 密钥；nil 表示未接线，此时不挂载密钥路由（见 apikey.go）。
+	apiKeys APIKeyRepository
 }
 
 // NewHandler 构造 Handler；任一依赖为 nil 即拒绝（fail-closed）。
@@ -267,6 +274,7 @@ func NewHandler(deps HandlerDeps) (*Handler, error) {
 		return nil, errors.New("identity: HandlerDeps.Revoker 不能为 nil（否则登出静默不生效）")
 	}
 	return &Handler{
+		apiKeys:               deps.APIKeys,
 		users:                 deps.Users,
 		admins:                deps.Admins,
 		directory:             deps.Directory,
@@ -300,6 +308,8 @@ func (h *Handler) MountClient(r chi.Router) {
 	// 客户端按任一份文档实现都能用；待契约收敛后删除其一。
 	r.Post("/client/auth/me/password", h.handleClientChangePassword)
 	r.Put("/client/auth/me/password", h.handleClientChangePassword)
+	// API 密钥：repo 未接线时不挂载（见 apikey.go 的 mountAPIKeyRoutes 注释）。
+	h.mountAPIKeyRoutes(r)
 }
 
 // MountAdmin 注册管理端路由（装配层负责套 `requireAuth(manager, authz.TypAdmin)`）。

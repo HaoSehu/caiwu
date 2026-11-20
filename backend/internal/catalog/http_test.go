@@ -174,6 +174,7 @@ type fixtureRepos struct {
 	groups   GroupRepository
 	services ServiceRepository
 	admin    AdminProductLister
+	runtime  ServiceRuntimeReader
 }
 
 // fixtureOption 允许单个用例替换仓储而不必重建装配逻辑。
@@ -193,6 +194,33 @@ func withServiceRepo(r ServiceRepository) fixtureOption {
 
 func withAdmin(l AdminProductLister) fixtureOption {
 	return func(f *fixtureRepos) { f.admin = l }
+}
+
+func withRuntime(r ServiceRuntimeReader) fixtureOption {
+	return func(f *fixtureRepos) { f.runtime = r }
+}
+
+// stubRuntime 是 ServiceRuntimeReader 的替身：可按服务返回快照或错误。
+type stubRuntime struct {
+	byService map[uint64]*ServiceRuntime
+	err       error
+	ops       []ServiceOperation
+	opsTotal  int64
+	opsErr    error
+}
+
+func (s *stubRuntime) ReadRuntime(_ context.Context, id uint64) (*ServiceRuntime, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.byService[id], nil
+}
+
+func (s *stubRuntime) ListOperations(_ context.Context, _ uint64, _, _ int32) ([]ServiceOperation, int64, error) {
+	if s.opsErr != nil {
+		return nil, 0, s.opsErr
+	}
+	return s.ops, s.opsTotal, nil
 }
 
 // httpFixture 是「真实域服务 + 内存仓储 + 生产挂载方式」的完整装配。
@@ -242,6 +270,7 @@ func newHTTPFixture(
 		Services:      services,
 		AdminProducts: repos.admin,
 		ClaimsFrom:    claimsFrom,
+		Runtime:       repos.runtime,
 	})
 	if err != nil {
 		t.Fatalf("构造 Handler 失败: %v", err)
@@ -1271,5 +1300,177 @@ func TestClientGetServiceRepoError(t *testing.T) {
 	rec := f.do("/client/services/9", clientClaims("7"))
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("仓储故障应 500，实际 %d（body=%s）", rec.Code, rec.Body.String())
+	}
+}
+
+// ── 电源状态（/client/services/{id}/power_state）──────────────────────────
+
+// TestClientPowerStateMapsUpstreamKey 上游状态键映射到契约枚举。
+func TestClientPowerStateMapsUpstreamKey(t *testing.T) {
+	cases := []struct{ upstream, want string }{
+		{"running", "running"},
+		{"Running", "running"},
+		{"ACTIVE", "running"},
+		{"stopped", "stopped"},
+		{"suspended", "stopped"},
+		{"starting", "starting"},
+		{"stopping", "stopping"},
+		{"rebooting", "rebooting"},
+		{"some_unknown_upstream_state", "unknown"},
+	}
+	for _, c := range cases {
+		svc := testService(9, 7, ServiceActive, nil)
+		key := c.upstream
+		f := newAuthFixture(t,
+			withServiceRepo(&memServices{items: indexServices(svc)}),
+			withRuntime(&stubRuntime{byService: map[uint64]*ServiceRuntime{
+				9: {StatusKey: &key},
+			}}))
+
+		rec := f.do("/client/services/9/power_state", clientClaims("7"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: 期望 200，实际 %d（body=%s）", c.upstream, rec.Code, rec.Body.String())
+		}
+		body := decodeJSON[struct {
+			State string `json:"state"`
+		}](t, rec)
+		if body.State != c.want {
+			t.Fatalf("上游 %q 应映射为 %q，实际 %q", c.upstream, c.want, body.State)
+		}
+	}
+}
+
+// TestClientPowerStateNoSnapshotIsUnknown 无快照返回 unknown，**不是 404**。
+//
+// 新开通服务在首次同步前本来就没有快照；报 404 会让用户以为服务丢了。
+func TestClientPowerStateNoSnapshotIsUnknown(t *testing.T) {
+	svc := testService(9, 7, ServiceActive, nil)
+	f := newAuthFixture(t,
+		withServiceRepo(&memServices{items: indexServices(svc)}),
+		withRuntime(&stubRuntime{byService: map[uint64]*ServiceRuntime{}}))
+
+	rec := f.do("/client/services/9/power_state", clientClaims("7"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("无快照应 200，实际 %d（body=%s）", rec.Code, rec.Body.String())
+	}
+	body := decodeJSON[struct {
+		State string `json:"state"`
+	}](t, rec)
+	if body.State != "unknown" {
+		t.Fatalf("无快照时 state 应为 unknown，实际 %q", body.State)
+	}
+}
+
+// TestClientPowerStateOtherUserIs404 他人的服务一律 404，且**不触发**跨域读取。
+func TestClientPowerStateOtherUserIs404(t *testing.T) {
+	other := testService(9, 8, ServiceActive, nil)
+	reader := &countingRuntime{}
+	f := newAuthFixture(t,
+		withServiceRepo(&memServices{items: indexServices(other)}),
+		withRuntime(reader))
+
+	rec := f.do("/client/services/9/power_state", clientClaims("7"))
+	requireProblem(t, rec, http.StatusNotFound, errs.CodePLTNotFound, "他人的服务必须 404")
+	if reader.calls != 0 {
+		t.Fatalf("归属校验失败时不得读取运行态，实际调用了 %d 次", reader.calls)
+	}
+}
+
+// countingRuntime 记录 ReadRuntime 的调用次数，用于验证「先校验归属再读运行态」。
+type countingRuntime struct{ calls int }
+
+func (c *countingRuntime) ReadRuntime(context.Context, uint64) (*ServiceRuntime, error) {
+	c.calls++
+	return nil, nil
+}
+
+func (c *countingRuntime) ListOperations(context.Context, uint64, int32, int32) ([]ServiceOperation, int64, error) {
+	c.calls++
+	return nil, 0, nil
+}
+
+// TestClientPowerStateRuntimeErrorIs500 运行态读取故障归一为 500。
+func TestClientPowerStateRuntimeErrorIs500(t *testing.T) {
+	svc := testService(9, 7, ServiceActive, nil)
+	f := newAuthFixture(t,
+		withServiceRepo(&memServices{items: indexServices(svc)}),
+		withRuntime(&stubRuntime{err: errors.New("snapshot db down")}))
+
+	rec := f.do("/client/services/9/power_state", clientClaims("7"))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("运行态故障应 500，实际 %d（body=%s）", rec.Code, rec.Body.String())
+	}
+}
+
+// ── 操作日志（/client/services/{id}/operation_logs）─────────────────────────
+
+// TestClientOperationLogsMapsStatus 证据链三态映射到契约枚举。
+func TestClientOperationLogsMapsStatus(t *testing.T) {
+	cases := []struct{ recorded, want string }{
+		{"success", "succeeded"},
+		{"failed", "failed"},
+		{"recorded", "pending"},
+		{"some_legacy_value", "pending"}, // 历史未知值一律 pending，不猜
+	}
+	for _, c := range cases {
+		svc := testService(9, 7, ServiceActive, nil)
+		f := newAuthFixture(t,
+			withServiceRepo(&memServices{items: indexServices(svc)}),
+			withRuntime(&stubRuntime{
+				ops:      []ServiceOperation{{ID: 1, Action: "renew", Status: c.want, Actor: "client"}},
+				opsTotal: 1,
+			}))
+
+		rec := f.do("/client/services/9/operation_logs", clientClaims("7"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: 期望 200，实际 %d", c.recorded, rec.Code)
+		}
+		body := decodePage[serviceOperationDTO](t, rec)
+		if len(body.Data.List) != 1 || body.Data.List[0].Status != c.want {
+			t.Fatalf("%s 应映射为 %q，实际 %+v", c.recorded, c.want, body.Data.List)
+		}
+	}
+}
+
+// TestClientOperationLogsOtherUserIs404 他人的服务 404，且不触发跨域读取。
+func TestClientOperationLogsOtherUserIs404(t *testing.T) {
+	other := testService(9, 8, ServiceActive, nil)
+	reader := &countingRuntime{}
+	f := newAuthFixture(t,
+		withServiceRepo(&memServices{items: indexServices(other)}),
+		withRuntime(reader))
+
+	rec := f.do("/client/services/9/operation_logs", clientClaims("7"))
+	requireProblem(t, rec, http.StatusNotFound, errs.CodePLTNotFound, "他人的服务必须 404")
+	if reader.calls != 0 {
+		t.Fatalf("归属校验失败时不得读取日志，实际调用 %d 次", reader.calls)
+	}
+}
+
+// TestClientOperationLogsNoRuntimeIsEmptyPage 未接线时返回空页，不是 500。
+func TestClientOperationLogsNoRuntimeIsEmptyPage(t *testing.T) {
+	svc := testService(9, 7, ServiceActive, nil)
+	f := newAuthFixture(t, withServiceRepo(&memServices{items: indexServices(svc)}))
+
+	rec := f.do("/client/services/9/operation_logs", clientClaims("7"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("未接线应 200 空页，实际 %d（body=%s）", rec.Code, rec.Body.String())
+	}
+	body := decodePage[serviceOperationDTO](t, rec)
+	if len(body.Data.List) != 0 || body.Data.Total != 0 {
+		t.Fatalf("应为空页，实际 %+v", body.Data)
+	}
+}
+
+// TestClientOperationLogsRuntimeErrorIs500 跨域读取故障归一为 500。
+func TestClientOperationLogsRuntimeErrorIs500(t *testing.T) {
+	svc := testService(9, 7, ServiceActive, nil)
+	f := newAuthFixture(t,
+		withServiceRepo(&memServices{items: indexServices(svc)}),
+		withRuntime(&stubRuntime{opsErr: errors.New("attempts db down")}))
+
+	rec := f.do("/client/services/9/operation_logs", clientClaims("7"))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("读取故障应 500，实际 %d（body=%s）", rec.Code, rec.Body.String())
 	}
 }

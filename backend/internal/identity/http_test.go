@@ -170,6 +170,7 @@ type httpFixture struct {
 	verifDir   *stubVerificationDirectory
 	userDetail *stubUserDetails
 	verifSvc   *VerificationService
+	apiKeys    *memAPIKeys
 	issuer     *stubIssuer
 	revoker    *stubRevoker
 	handler    *Handler
@@ -238,6 +239,7 @@ func newHTTPFixture(t *testing.T, hash string) *httpFixture {
 		VerificationDirectory: f.verifDir,
 		UserDetails:           f.userDetail,
 		Verifications:         f.verifSvc,
+		APIKeys:               f.apiKeys,
 		ClaimsFrom: func(context.Context) (*authz.Claims, bool) {
 			if f.claims == nil {
 				return nil, false

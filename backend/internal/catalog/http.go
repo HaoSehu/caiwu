@@ -29,6 +29,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -75,6 +76,11 @@ type Deps struct {
 	Services      *ServiceService
 	AdminProducts AdminProductLister
 	ClaimsFrom    func(ctx context.Context) (*authz.Claims, bool)
+	// Runtime 读上游运行态（provisioning 域实现）。
+	//
+	// **可为 nil**：未接线时 power_state 端点降级为 unknown，而不是 500。
+	// 这是本包唯一的可选依赖——运行态是锦上添花，缺它不该让整个商品/服务域失效。
+	Runtime ServiceRuntimeReader
 }
 
 // Handler 是 catalog 域的 HTTP handler。
@@ -85,6 +91,7 @@ type Handler struct {
 	groups        *GroupService
 	services      *ServiceService
 	adminProducts AdminProductLister
+	runtime       ServiceRuntimeReader
 	claimsFrom    func(ctx context.Context) (*authz.Claims, bool)
 }
 
@@ -110,6 +117,7 @@ func NewHandler(deps Deps) (*Handler, error) {
 		groups:        deps.Groups,
 		services:      deps.Services,
 		adminProducts: deps.AdminProducts,
+		runtime:       deps.Runtime,
 		claimsFrom:    deps.ClaimsFrom,
 	}, nil
 }
@@ -127,6 +135,8 @@ func (h *Handler) MountSite(r chi.Router) {
 func (h *Handler) MountClient(r chi.Router) {
 	r.Get("/client/services", h.handleClientListServices)
 	r.Get("/client/services/{id}", h.handleClientGetService)
+	r.Get("/client/services/{id}/power_state", h.handleClientGetServicePowerState)
+	r.Get("/client/services/{id}/operation_logs", h.handleClientListServiceOperationLogs)
 }
 
 // MountAdmin 注册管理端路由（装配层负责套 requireAuth(admin)）。
@@ -253,30 +263,226 @@ func (h *Handler) handleClientListServices(w http.ResponseWriter, r *http.Reques
 // 若把归属判断下推到 SQL，管理端与会员端就得各写一份查询。
 // 不属于当前用户时返回**404 而非 403**——403 会泄露「这个 ID 存在但不是你的」。
 func (h *Handler) handleClientGetService(w http.ResponseWriter, r *http.Request) {
-	userID, ok := h.clientUserID(w, r)
+	svc, ok := h.loadOwnService(w, r)
+	if !ok {
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newServiceDetailResponse(svc))
+}
+
+// ── 跨域只读：运行态（provisioning 域提供实现）─────────────────────────
+
+// ServiceRuntimeReader 是「读某个服务的上游运行态快照」的能力。
+//
+// 由消费方（catalog）定义、provisioning 域的适配器实现——域隔离规则禁止
+// catalog import provisioning，反之亦然。装配层（cmd/adapter）同时看到两边。
+//
+// 返回 `nil, nil` 表示「该服务从未同步过运行态」：这是正常状态（新开通的服务
+// 在第一次同步前就是如此），调用方必须渲染成 unknown 而不是 404。
+type ServiceRuntimeReader interface {
+	// ReadRuntime 返回服务的最新运行态快照；无快照时返回 (nil, nil)。
+	ReadRuntime(ctx context.Context, serviceID uint64) (*ServiceRuntime, error)
+	// ListOperations 按服务分页列出履约尝试（时间倒序）；total 供分页元数据。
+	ListOperations(ctx context.Context, serviceID uint64, limit, offset int32) ([]ServiceOperation, int64, error)
+}
+
+// ServiceOperation 是控制台「操作日志」的一条记录。
+//
+// 来源是 provisioning 域的履约尝试证据链（append-only）：
+// **不是**「最后一条尝试决定服务状态」，只是「这个服务上执行过哪些动作」。
+type ServiceOperation struct {
+	// ID 是尝试行主键。
+	ID uint64
+	// Action 触发动作（provision/renew/upgrade/traffic_package/…），非闭集。
+	Action string
+	// Status 是映射到契约枚举后的结果：success→succeeded、failed→failed、
+	// recorded→pending（上游结果未知）。
+	Status string
+	// Message 是错误摘要或状态原文；可能为 nil。
+	Message *string
+	// Actor 谁触发的；依据 operator 字段，缺省 system。
+	Actor string
+	// StartedAt 尝试发生时间；nil 表示旧库本来就是 NULL。
+	StartedAt *time.Time
+	// CreatedAt 落库时间（恒有）。
+	CreatedAt time.Time
+}
+
+// ServiceRuntime 是运行态快照中对客户端可见的子集。
+//
+// **不是**上游快照的完整投影：snapshot_json 可能含排障用的附加字段，
+// 一律不下发；只保留状态键与同步时间。
+type ServiceRuntime struct {
+	// StatusKey 上游状态键（running/suspended/…）。**非枚举**：上游可自定义，
+	// 本层原样透传，由前端按已知值映射、未知值显示原文。
+	StatusKey *string
+	// StatusText 上游状态原文摘要，仅展示。
+	StatusText *string
+	// SyncedAt 最近同步时间；nil = 从未同步。
+	SyncedAt *time.Time
+}
+
+// handleClientGetServicePowerState 返回服务的电源状态。
+//
+// 数据源是 provisioning 域的运行态快照（本域不持有）。三条规则：
+//  1. 先校验归属，再读运行态——否则会为他人服务触发一次跨域读取；
+//  2. 无快照时返回 `unknown` + 服务自身 updated_at，**不是 404**：
+//     新开通服务在首次同步前就是没快照，报 404 会让用户以为服务丢了；
+//  3. 上游 status_key 非枚举，未知值一律原样透传，不猜。
+func (h *Handler) handleClientGetServicePowerState(w http.ResponseWriter, r *http.Request) {
+	svc, ok := h.loadOwnService(w, r)
 	if !ok {
 		return
 	}
 
+	state := "unknown"
+	updatedAt := formatTime(svc.UpdatedAt)
+
+	if h.runtime != nil {
+		rt, err := h.runtime.ReadRuntime(r.Context(), svc.ID)
+		if err != nil {
+			// 运行态读取失败不拖垮整个详情页：降级为 unknown + 记录。
+			// 但归属校验已经通过，这里出错是上游/仓储故障，按 500 暴露给调用方。
+			errs.WriteProblem(w, r,
+				errs.Newf(errs.CodePLTInternal, "读取运行态失败: %v", err))
+			return
+		}
+		if rt != nil {
+			if k := mapPowerState(rt.StatusKey); k != "" {
+				state = k
+			}
+			if rt.SyncedAt != nil {
+				updatedAt = formatTime(rt.SyncedAt)
+			}
+		}
+	}
+
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		State     string  `json:"state"`
+		UpdatedAt *string `json:"updated_at"`
+	}{State: state, UpdatedAt: updatedAt})
+}
+
+// mapPowerState 把上游状态键映射到契约里的枚举；无法识别时返回 "unknown"。
+//
+// 上游键大小写与命名都不统一（running/Running/RUNNING、suspended/stopped），
+// 这里统一小写后比对；未列出的值降级为 unknown 而不是透传原文——
+// 契约里 state 是**闭集**，透传原文会让前端拿到枚举外的值。
+func mapPowerState(key *string) string {
+	if key == nil {
+		return "unknown"
+	}
+	switch strings.ToLower(strings.TrimSpace(*key)) {
+	case "running", "active", "on":
+		return "running"
+	case "stopped", "suspended", "off", "shutdown":
+		return "stopped"
+	case "starting", "booting":
+		return "starting"
+	case "stopping":
+		return "stopping"
+	case "rebooting", "restarting":
+		return "rebooting"
+	default:
+		return "unknown"
+	}
+}
+
+// loadOwnService 读取路径里的服务并校验归属。
+//
+// 成功返回 (服务, true)；失败时已写好响应，调用方直接 return。
+// 不属于当前用户时返回 404（不是 403）——403 会泄露「这个 ID 存在但不是你的」。
+func (h *Handler) loadOwnService(w http.ResponseWriter, r *http.Request) (*Service, bool) {
+	userID, ok := h.clientUserID(w, r)
+	if !ok {
+		return nil, false
+	}
 	idText := chi.URLParam(r, "id")
 	id, err := strconv.ParseUint(idText, 10, 64)
 	if err != nil || id == 0 {
 		errs.WriteProblem(w, r, errs.Newf(errs.CodePLTValidationFailed, "服务 ID 非法: %q", idText))
-		return
+		return nil, false
 	}
-
 	svc, err := h.services.Get(r.Context(), id)
 	if err != nil {
 		errs.WriteProblem(w, r, classifyServiceError(err))
-		return
+		return nil, false
 	}
 	if svc.UserID != userID {
-		// 与「不存在」同响应：不暴露他人服务的存在性。
 		errs.WriteProblem(w, r, errs.New(errs.CodePLTNotFound, "服务不存在"))
+		return nil, false
+	}
+	return svc, true
+}
+
+// handleClientListServiceOperationLogs 分页列出某个服务的履约操作日志。
+//
+// 数据源是 provisioning 域的尝试证据链。归属校验必须先做——否则会为他人
+// 服务触发跨域查询并泄露「这个服务上执行过哪些动作」。
+func (h *Handler) handleClientListServiceOperationLogs(w http.ResponseWriter, r *http.Request) {
+	svc, ok := h.loadOwnService(w, r)
+	if !ok {
 		return
 	}
 
-	httpx.WriteJSON(w, http.StatusOK, newServiceDetailResponse(svc))
+	preq, err := httpx.ParsePage(r, httpx.DefaultPageSize, nil)
+	if err != nil {
+		errs.WriteProblem(w, r, err)
+		return
+	}
+
+	// 未接线时返回空页而不是 500：控制台的其它部分仍应可用。
+	if h.runtime == nil {
+		httpx.WriteJSON(w, http.StatusOK, httpx.NewPage(preq, 0, []serviceOperationDTO{}, r))
+		return
+	}
+
+	items, total, err := h.runtime.ListOperations(r.Context(), svc.ID,
+		clampToInt32(preq.PageSize), clampToInt32((preq.Page-1)*preq.PageSize))
+	if err != nil {
+		errs.WriteProblem(w, r,
+			errs.Newf(errs.CodePLTInternal, "读取操作日志失败: %v", err))
+		return
+	}
+
+	out := make([]serviceOperationDTO, 0, len(items))
+	for i := range items {
+		out = append(out, newServiceOperationDTO(&items[i]))
+	}
+	httpx.WriteJSON(w, http.StatusOK, httpx.NewPage(preq, safeInt(total), out, r))
+}
+
+// serviceOperationDTO 是操作日志的对外表示。
+type serviceOperationDTO struct {
+	ID         string  `json:"id"`
+	Action     string  `json:"action"`
+	Status     string  `json:"status"`
+	Actor      string  `json:"actor"`
+	Message    *string `json:"message"`
+	StartedAt  *string `json:"started_at"`
+	FinishedAt *string `json:"finished_at"`
+	CreatedAt  *string `json:"created_at"`
+}
+
+func newServiceOperationDTO(op *ServiceOperation) serviceOperationDTO {
+	var created *string
+	if !op.CreatedAt.IsZero() {
+		s := op.CreatedAt.UTC().Format(time.RFC3339)
+		created = &s
+	}
+	return serviceOperationDTO{
+		ID:        formatID(op.ID),
+		Action:    op.Action,
+		Status:    op.Status,
+		Actor:     op.Actor,
+		Message:   op.Message,
+		StartedAt: formatTime(op.StartedAt),
+		// 契约里有 finished_at 但证据链不记录单独的完成时间：
+		// 一次尝试是原子的，started_at 即其发生时刻。留 null 而不是
+		// 用 created_at 冒充——那会让「耗时」看起来存在却恒为 0。
+		FinishedAt: nil,
+		CreatedAt:  created,
+	}
 }
 
 // ── /admin ──

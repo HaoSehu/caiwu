@@ -1472,7 +1472,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientGetServicePowerState
-      x-implemented: false
+      x-implemented: true
       summary: 电源状态
       tags: [services]
       responses:
@@ -1752,7 +1752,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientListServiceOperationLogs
-      x-implemented: false
+      x-implemented: true
       summary: 操作日志
       tags: [services]
       parameters:
@@ -3712,7 +3712,7 @@ paths:
   /api/v1/client/api_keys:
     get:
       operationId: clientListApiKeys
-      x-implemented: false
+      x-implemented: true
       summary: 开放 API 密钥列表
       tags: [api-keys]
       parameters:
@@ -3826,7 +3826,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientDisableApiKey
-      x-implemented: false
+      x-implemented: true
       summary: 禁用密钥
       description: 禁用立即生效；同 key 的请求在下一次调用即被拒。
       tags: [api-keys]
@@ -3841,7 +3841,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientEnableApiKey
-      x-implemented: false
+      x-implemented: true
       summary: 启用密钥
       tags: [api-keys]
       responses:

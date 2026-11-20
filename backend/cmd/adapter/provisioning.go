@@ -230,6 +230,41 @@ func (r *ProvisioningRepo) MarkAttemptStatus(ctx context.Context, u *AttemptStat
 // 调用方用 `errors.Is(err, sql.ErrNoRows)` 判断「尚未同步过」。
 //
 // 返回的 SecretEncrypted 是 cw1 信封**密文**，禁止写日志/拼接/直接下发。
+// CountAttemptsByService 返回某服务的履约尝试总数（供分页元数据）。
+//
+// 与 ListAttemptsByService 使用同一 WHERE 条件；跨域 ID 超过 int64 上限时
+// 按「不可能存在」返回 0，与列表的截断口径保持一致。
+func (r *ProvisioningRepo) CountAttemptsByService(ctx context.Context, serviceID uint64) (int64, error) {
+	if serviceID > math.MaxInt64 {
+		return 0, nil
+	}
+	q, err := r.queries(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return q.CountAttemptsByService(ctx, sql.NullInt64{Int64: int64(serviceID), Valid: true})
+}
+
+// GetRuntimeSnapshot 读某服务的最新运行态快照。
+//
+// **无行时返回 (nil, nil)**，不是错误：新开通服务在第一次同步前本来就没有快照，
+// 这是正常状态。调用方据此渲染 unknown，而不是报 404 或 500。
+func (r *ProvisioningRepo) GetRuntimeSnapshot(ctx context.Context, serviceID uint64) (*provisioning.RuntimeSnapshot, error) {
+	q, err := r.queries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	row, err := q.GetRuntimeSnapshotByService(ctx, serviceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("adapter: 查询运行态快照失败: %w", err)
+	}
+	return provRuntimeSnapshotFromRow(&row), nil
+}
+
+// GetConnectionSnapshot 读某服务的连接快照。
 func (r *ProvisioningRepo) GetConnectionSnapshot(ctx context.Context, serviceID uint64, connectionType string) (*provisioning.ConnectionSnapshot, error) {
 	q, err := r.queries(ctx)
 	if err != nil {
@@ -340,6 +375,32 @@ func provAttemptFromListRow(row *dbgen.ListAttemptsByServiceRow) *provisioning.P
 }
 
 // provConnectionSnapshotFromRow 转换连接快照行。
+func provRuntimeSnapshotFromRow(row *dbgen.ProvisioningServiceRuntimeSnapshot) *provisioning.RuntimeSnapshot {
+	return &provisioning.RuntimeSnapshot{
+		ID:                       row.ID,
+		ServiceID:                row.ServiceID,
+		ServiceUpstreamBindingID: provNullToUint64Ptr(row.ServiceUpstreamBindingID),
+		PluginID:                 provNullToUint64Ptr(row.PluginID),
+		ProviderKey:              provNullToStringPtr(row.ProviderKey),
+		StatusKey:                provNullToStringPtr(row.StatusKey),
+		StatusText:               provNullToStringPtr(row.StatusText),
+		ResourceJSON:             jsonOrEmptyRaw(row.ResourceJson),
+		MetricsJSON:              jsonOrEmptyRaw(row.MetricsJson),
+		SnapshotJSON:             jsonOrEmptyRaw(row.SnapshotJson),
+		SyncedAt:                 provNullToTimePtr(row.SyncedAt),
+		CreatedAt:                provNullToTimePtr(row.CreatedAt),
+		UpdatedAt:                provNullToTimePtr(row.UpdatedAt),
+	}
+}
+
+// jsonOrEmptyRaw 把可空 JSON 列转成 RawMessage；NULL 保持 nil（不是 "null" 字面量）。
+func jsonOrEmptyRaw(v *json.RawMessage) json.RawMessage {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
 func provConnectionSnapshotFromRow(row *dbgen.ProvisioningServiceConnectionSnapshot) *provisioning.ConnectionSnapshot {
 	return &provisioning.ConnectionSnapshot{
 		ID:                       row.ID,

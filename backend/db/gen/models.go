@@ -1057,6 +1057,37 @@ type IdentityAdminUserRole struct {
 	RoleID      uint64 `db:"role_id" json:"role_id"`
 }
 
+// 会员 API 密钥：对外公开 ID 与密文分离，支持签名校验、作用域授权、限速与过期
+type IdentityApiKey struct {
+	ID uint64 `db:"id" json:"id"`
+	// 会员 ID（identity_users.id，跨域只存 ID 不建 FK）
+	UserID uint64 `db:"user_id" json:"user_id"`
+	// 密钥名称，用户自定义的可读标识
+	Name string `db:"name" json:"name"`
+	// 对外公开的 API ID（AKID + 16 位 base62）
+	ApiID string `db:"api_id" json:"api_id"`
+	// API Key 密文的加密密文（签名校验用，禁止哈希替代）
+	SecretCiphertext string `db:"secret_ciphertext" json:"secret_ciphertext"`
+	// API Key 末 4 位，用于控制台列表提示
+	SecretHint string `db:"secret_hint" json:"secret_hint"`
+	// 授权范围枚举数组，如 ["service:read","network:write"]
+	Scopes json.RawMessage `db:"scopes" json:"scopes"`
+	// IP 白名单，换行或逗号分隔；空表示不限制
+	AllowedIps sql.NullString `db:"allowed_ips" json:"allowed_ips"`
+	// 每把密钥每分钟请求上限（软限速，不替代全局限流）
+	RateLimitPerMinute uint16 `db:"rate_limit_per_minute" json:"rate_limit_per_minute"`
+	// 过期时间，NULL 表示永不过期
+	ExpiresAt sql.NullTime `db:"expires_at" json:"expires_at"`
+	// 最后一次验签成功的时间
+	LastUsedAt sql.NullTime `db:"last_used_at" json:"last_used_at"`
+	// 最后一次验签成功时使用的客户端 IP
+	LastUsedIp sql.NullString `db:"last_used_ip" json:"last_used_ip"`
+	// 禁用时间，NULL 表示未禁用
+	DisabledAt sql.NullTime `db:"disabled_at" json:"disabled_at"`
+	CreatedAt  sql.NullTime `db:"created_at" json:"created_at"`
+	UpdatedAt  sql.NullTime `db:"updated_at" json:"updated_at"`
+}
+
 // 会员等级：名称、启用状态与备注
 type IdentityMemberLevel struct {
 	ID   uint64 `db:"id" json:"id"`

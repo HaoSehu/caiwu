@@ -11,6 +11,25 @@ import (
 	"encoding/json"
 )
 
+const countAttemptsByService = `-- name: CountAttemptsByService :one
+SELECT COUNT(*) FROM provisioning_service_provision_attempts WHERE service_id = ?
+`
+
+// 为什么需要：`ListAttemptsByService` 用 LIMIT/OFFSET 分页，
+// 分页元数据（total）必须由独立 COUNT 给出；SQL_CALC_FOUND_ROWS 已废弃。
+//
+// 调用方要注意：
+//
+//	· service_id 可空（旧 FK 为 SET NULL），等值匹配天然不返回 NULL 行；
+//	· 与 ListAttemptsByService 使用**同一** WHERE 条件，否则会出现
+//	  「最后一页之后仍显示有数据」。
+func (q *Queries) CountAttemptsByService(ctx context.Context, serviceID sql.NullInt64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countAttemptsByService, serviceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getAttemptByID = `-- name: GetAttemptByID :one
 SELECT id,
        service_id,
