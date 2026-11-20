@@ -18,11 +18,11 @@
 | # | 批次 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | 1 | finance-ops-http | `REVIEW` | 滞留支付 + 新客户日报已实现；见 [执行卡](tasks/finance-ops-http.receipt.md)；`manual_adjustments` `BLOCKED` |
-| 2 | billing-mixpay-http | `TODO` | 混付已实现但缺 Gateway 适配器与 `pending_restores` 落库接线；`adminListStuckPayments` 已可用 |
+| 2 | billing-mixpay-http | `BLOCKED` | 混付 HTTP 已实现；本次补齐 `MixGatewayBridge` 与 `FinancePendingRestoreStore`。但 `PaymentService` 还需 `PaymentGatewayQuerier`（网关状态查询），Go 侧无实现 → 无法构造真实混付链路 |
 | 3 | billing-callback-verifier | `TODO` | 回调验签器目前是显式拒绝桩，需真实网关公钥 |
 | 4 | catalog-service-console | `TODO` | 剩余 19 个 `client/services/*` 端点，需上游插件客户端 |
 | 5 | sms-domain | `TODO` | 47 个端点，需从零建 `internal/sms` 域 |
-| 6 | open-api | `TODO` | 23 个 `/open/*` 端点，需 API 密钥鉴权中间件 |
+| 6 | open-api | `DOING` | 鉴权基础（HMAC 签名/规范串/时间窗）已实现并有 13 条测试；中间件与 23 个端点待做 |
 | 7 | client-auth-remaining | `TODO` | 11 个（验证码、改绑、重置密码） |
 | 8 | admin-identity-remaining | `TODO` | 9 个 |
 | 9 | frontend-cutover | `TODO` | 前端清理旧 `/v2` 调用 |
@@ -43,4 +43,5 @@
 | `POST /admin/finance/stuck_payments/{id}/replay` | 需 `MixPaymentService.ReplayPending` 注入到 finance handler（跨域） |
 | `GET /client/services/{id}/metrics` | 需时序表或上游 metrics API |
 | `GET /client/services/{id}/connection` | 需上游插件客户端 |
+| `POST /client/billing/invoices/{id}/payments` 真实链路 | 需 `Precreator`（网关预下单）与 `PaymentGatewayQuerier`（状态查询）实现 |
 | `POST /client/webhooks/payments/{gateway}` 真实验签 | 需网关公钥与签名算法 |
