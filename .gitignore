@@ -260,16 +260,19 @@ backend/storage/app/installer/
 /.recon-ui.txt
 /任务文档.md
 
-# ── reconstruction 例外（P2 起）──
+# ── Go 后端例外（原 reconstruction，2026-11-21 重命名为 backend）──
 # 上面的 *.sql 是为防止误提交生产 dump（含 PII）。但 golang-migrate 迁移文件
 # 必须入库（CI 断言生成物无 diff、双审需看 diff），故对迁移目录开精确例外。
-!/reconstruction/db/migrations/*.sql
+#
+# **目录重命名后必须同步改这里**：规则写成 /reconstruction/ 时，backend/ 下
+# 所有迁移与 sqlc 查询会被 *.sql 静默忽略，工作树看起来「干净」而文件从未入库。
+!/backend/db/migrations/*.sql
 # sqlc 查询文件（db/queries/**）也必须入库：它们是生成 db/gen 的输入，
 # 不入库则 `make generate-check` 在干净克隆上无法重生成。
-!/reconstruction/db/queries/**/*.sql
+!/backend/db/queries/**/*.sql
 # 但快照/dump 仍然禁止
-/reconstruction/**/*dump*.sql
-/reconstruction/**/*schema*.sql
+/backend/**/*dump*.sql
+/backend/**/*schema*.sql
 
 # ── reconstruction 前端（P4）──
 reconstruction/frontend/*/node_modules/
