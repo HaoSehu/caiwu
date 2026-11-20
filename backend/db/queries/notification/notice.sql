@@ -28,8 +28,10 @@
 --      「未读 + 最近 7 天已读」（InboxService::list），本实现返回全部。
 --      7 天窗口是旧实现的隐藏规则，spec 未声明；按 spec 简化为「过滤条件只有 unread_only」。
 --   2. 旧 `GET /notices/{id}` 会在读取时自动标记已读并自增 view_count。
---      本实现把两者分开：已读走显式 PUT read_state，GET 不再产生写副作用
---      （Notice schema 也没有 view_count 字段）。
+--      本实现**保留「读取即已读」**（现有公告详情页不会自己调 read_state，
+--      去掉会让角标不清除），但**不自增 view_count**（content 域计数器，
+--      Notice schema 也不暴露它）。GetClientNotice 是读侧，已读写入由
+--      适配器在同一请求内幂等完成（保留首次阅读时间）。
 --
 -- 公共谓词在适配器里以常量拼接（`cmd/adapter/notification_notice.go`），
 -- 列表与配对数**必须共用同一份 WHERE**，否则分页会出现「最后一页之后还有数据」。

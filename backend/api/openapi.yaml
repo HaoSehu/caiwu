@@ -524,7 +524,7 @@ paths:
   /api/v1/admin/finance/reconciliation_diffs:
     get:
       operationId: adminListReconciliationDiffs
-      x-implemented: false
+      x-implemented: true
       summary: 对账差异列表
       description: |
         旧系统 `finance_reconciliation_diffs` 表只有写入方、无查询方（P0 红队 B-2）。
@@ -558,7 +558,7 @@ paths:
   /api/v1/admin/finance/ack_pending_operations:
     get:
       operationId: adminListAckPendingOperations
-      x-implemented: false
+      x-implemented: true
       summary: 待人工核对的幂等操作
       description: |
         资金已提交但终态未确认的操作（`ack_pending`）。旧系统零解除路径、
@@ -595,7 +595,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/IdempotencyKeyRequired'
       operationId: adminResolveAckPending
-      x-implemented: false
+      x-implemented: true
       summary: 核销一条 ack_pending 记录
       description: |
         **高风险操作**：需二次确认 + 双人复核 + 完整审计。
@@ -2489,7 +2489,7 @@ paths:
   /api/v1/client/notices:
     get:
       operationId: clientListNotices
-      x-implemented: false
+      x-implemented: true
       summary: 公告列表
       tags: [content]
       parameters:
@@ -2521,7 +2521,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientGetNotice
-      x-implemented: false
+      x-implemented: true
       summary: 公告详情
       tags: [content]
       responses:
@@ -2539,7 +2539,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     put:
       operationId: clientUpdateNoticeReadState
-      x-implemented: false
+      x-implemented: true
       summary: 标记公告已读
       tags: [content]
       responses:
@@ -2549,7 +2549,7 @@ paths:
   /api/v1/client/notices/read_all:
     post:
       operationId: clientMarkAllNoticesRead
-      x-implemented: false
+      x-implemented: true
       summary: 全部公告已读
       tags: [content]
       responses:
@@ -2559,7 +2559,7 @@ paths:
   /api/v1/client/notifications:
     get:
       operationId: clientListNotifications
-      x-implemented: false
+      x-implemented: true
       summary: 站内通知
       tags: [notifications]
       parameters:
@@ -2614,7 +2614,7 @@ paths:
   /api/v1/client/notifications/unread_count:
     get:
       operationId: clientGetNotificationsUnreadCount
-      x-implemented: false
+      x-implemented: true
       summary: 未读数
       tags: [notifications]
       responses:
@@ -2653,7 +2653,7 @@ paths:
   /api/v1/client/help_articles:
     get:
       operationId: clientListHelpArticles
-      x-implemented: false
+      x-implemented: true
       summary: 帮助文章
       tags: [content]
       parameters:
@@ -4070,7 +4070,7 @@ paths:
   /api/v1/admin/billing/orders:
     get:
       operationId: adminListOrders
-      x-implemented: false
+      x-implemented: true
       summary: 订单列表
       tags: [orders]
       parameters:
@@ -4127,7 +4127,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: adminGetOrder
-      x-implemented: false
+      x-implemented: true
       summary: 订单详情
       tags: [orders]
       responses:
@@ -4145,7 +4145,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminCreateOrderRefund
-      x-implemented: false
+      x-implemented: true
       summary: 订单退款
       description: |
         **退款须回收权益**：退款成功后必须同时吊销由该订单授予的资源包 / 流量包 /
@@ -4184,7 +4184,7 @@ paths:
   /api/v1/admin/billing/invoices:
     get:
       operationId: adminListInvoices
-      x-implemented: false
+      x-implemented: true
       summary: 账单列表
       tags: [invoices]
       parameters:
@@ -4250,7 +4250,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: adminGetInvoice
-      x-implemented: false
+      x-implemented: true
       summary: 账单详情
       tags: [invoices]
       responses:
@@ -4268,7 +4268,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminCreateInvoiceRefund
-      x-implemented: false
+      x-implemented: true
       summary: 账单退款
       description: |
         **退款须回收权益（否则可套利）**：短信资源包与流量包走 `upgrade` 类账单，
@@ -4481,7 +4481,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminResolveReconciliationDiff
-      x-implemented: false
+      x-implemented: true
       summary: 处理对账差异
       description: 处理结论必须留依据，写审计；已处理的差异不可再次处理。
       tags: [finance-ops]
@@ -4559,7 +4559,7 @@ paths:
   /api/v1/admin/finance/reports/product_income:
     get:
       operationId: adminGetProductIncomeReport
-      x-implemented: false
+      x-implemented: true
       summary: 商品收入报表
       tags: [finance-ops]
       parameters:
@@ -10239,7 +10239,7 @@ paths:
           type: string
     post:
       operationId: adminManualReversal
-      x-implemented: false
+      x-implemented: true
       summary: 账单手工冲正（生成红字账单）
       description: |
         能力 C-BIL-030。**资金相关**，需要 `Idempotency-Key` 与二次复核。

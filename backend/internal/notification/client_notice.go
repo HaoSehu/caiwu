@@ -48,11 +48,13 @@ package notification
 //     旧 InboxService::list 在 unread_only=false 时只返回未读与 7 天内已读；
 //     这是旧前端的下拉面板优化，spec 的过滤参数只有 unread_only。按 spec 实现为
 //     全部返回，并由分页控制窗口。
-//  2. `GET /client/notices/{id}` **不再隐式标记已读**，也不自增 view_count。
-//     旧 ContentController::noticeDetail 在读取时写 notice_reads 并 increment；
-//     GET 产生写副作用违反 HTTP 语义，且 spec 把已读单独定义成
-//     `PUT .../read_state`（Notice schema 也没有 view_count 字段）。
-//     已读改由前端显式调用 read_state（旧前端本来就会调 markNoticeRead）。
+//  2. `GET /client/notices/{id}` **保留旧实现的「读取即已读」语义，但不自增
+//     view_count**。旧 ContentController::noticeDetail 在读取时写 notice_reads
+//     并 increment(view_count)；现有前端只在「铃铛下拉」里显式调 read_state，
+//     公告详情页进入时不会自己调——若 GET 不标已读，用户点进正文后角标不会
+//     清除，是可见的功能回归。因此读路径与旧实现一致地幂等标记已读（保留首次
+//     时间），spec 的 `PUT .../read_state` 仍保留给前端主动标记的场景。
+//     view_count 不搬：它属于 content 域计数器，Notice schema 也不暴露它。
 //  3. `kind` 固定输出 `notice`：`content_articles` 只有 content_type（notice/help），
 //     没有 announcement / maintenance 的持久化区分；spec 的三值枚举里只有
 //     notice 可被真实推导，编造其余值等于向客户端撒谎。
@@ -80,8 +82,8 @@ package notification
 //  4. 把 spec 中对应七个 operation 的 `x-implemented` 改为 true，
 //     否则 `cmd/spectest` 会判出双向漂移。
 //
-//  5. 本文件新增的导出符号（Notice / Notification / HelpArticle / NoticeQuery /
-//     NotificationQuery / HelpArticleQuery / UnreadCounts / ClientInbox /
+//  5. 本文件新增的导出符号（Notice / InboxMessage / HelpArticle / NoticeQuery /
+//     InboxQuery / HelpArticleQuery / UnreadCounts / ClientInbox /
 //     NoticeHandler）按 api.go 的约定应登记进该文件的导出清单；api.go 不在
 //     本批允许修改的文件内，留待协调者统一整理。
 //
@@ -185,11 +187,15 @@ func (n *Notice) PublishedAt() time.Time {
 	return n.CreatedAt
 }
 
-// Notification 是一条站内信（`identity_user_notifications` 的只读投影）。
+// InboxMessage 是一条站内信（`identity_user_notifications` 的只读投影）。
+//
+// 命名为 InboxMessage 而不是 Notification：后者在包内会形成
+// `notification.Notification` 的结巴（revive stutter），且「收件箱消息」
+// 准确描述了它的来源（客户端消息中心），与投递链路的 Delivery 区分开。
 //
 // Scene 来自旧表的 `type` 列（order_paid / service_renew_reminder …），
 // 与通知模板的 scene 编码同一套词表（spec 的 Notification.scene 即此含义）。
-type Notification struct {
+type InboxMessage struct {
 	ID        uint64
 	Scene     string
 	Title     string
@@ -200,7 +206,7 @@ type Notification struct {
 }
 
 // IsRead 报告站内信是否已读。
-func (n *Notification) IsRead() bool { return n != nil && n.ReadAt != nil }
+func (n *InboxMessage) IsRead() bool { return n != nil && n.ReadAt != nil }
 
 // HelpArticle 是帮助文章列表项（`content_articles` content_type='help' 的只读投影）。
 //
@@ -241,8 +247,8 @@ type NoticeQuery struct {
 	Offset     int
 }
 
-// NotificationQuery 是站内信列表的查询条件（UserID 同样只来自 claims）。
-type NotificationQuery struct {
+// InboxQuery 是站内信列表的查询条件（UserID 同样只来自 claims）。
+type InboxQuery struct {
 	UserID     uint64
 	UnreadOnly bool
 	Limit      int
@@ -276,7 +282,7 @@ type ClientInbox interface {
 	GetNotice(ctx context.Context, userID, noticeID uint64) (*Notice, error)
 	MarkNoticeRead(ctx context.Context, userID, noticeID uint64) error
 	MarkAllNoticesRead(ctx context.Context, userID uint64) error
-	ListNotifications(ctx context.Context, q *NotificationQuery) ([]Notification, int64, error)
+	ListNotifications(ctx context.Context, q *InboxQuery) ([]InboxMessage, int64, error)
 	CountUnread(ctx context.Context, userID uint64) (UnreadCounts, error)
 	ListHelpArticles(ctx context.Context, q *HelpArticleQuery) ([]HelpArticle, int64, error)
 }
@@ -345,13 +351,8 @@ func (h *NoticeHandler) Routes() chi.Router {
 // handleListNotices 处理 GET /client/notices。
 func (h *NoticeHandler) handleListNotices(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	userID, err := h.clientUserID(ctx)
-	if err != nil {
-		h.writeError(w, r, err)
-		return
-	}
-	if err := rejectClientUserIDParam(r); err != nil {
-		h.writeError(w, r, err)
+	userID, ok := h.requireClient(w, r)
+	if !ok {
 		return
 	}
 	unreadOnly, err := parseUnreadOnly(r)
@@ -387,13 +388,8 @@ func (h *NoticeHandler) handleListNotices(w http.ResponseWriter, r *http.Request
 // handleGetNotice 处理 GET /client/notices/{id}。
 func (h *NoticeHandler) handleGetNotice(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	userID, err := h.clientUserID(ctx)
-	if err != nil {
-		h.writeError(w, r, err)
-		return
-	}
-	if err := rejectClientUserIDParam(r); err != nil {
-		h.writeError(w, r, err)
+	userID, ok := h.requireClient(w, r)
+	if !ok {
 		return
 	}
 	id, err := positiveUint64(chi.URLParam(r, pathParamID), pathParamID)
@@ -423,13 +419,8 @@ func (h *NoticeHandler) handleGetNotice(w http.ResponseWriter, r *http.Request) 
 // 调用方无从判断公告是否存在，403 会泄露「它存在但你不行」。
 func (h *NoticeHandler) handleMarkNoticeRead(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	userID, err := h.clientUserID(ctx)
-	if err != nil {
-		h.writeError(w, r, err)
-		return
-	}
-	if err := rejectClientUserIDParam(r); err != nil {
-		h.writeError(w, r, err)
+	userID, ok := h.requireClient(w, r)
+	if !ok {
 		return
 	}
 	id, err := positiveUint64(chi.URLParam(r, pathParamID), pathParamID)
@@ -447,13 +438,8 @@ func (h *NoticeHandler) handleMarkNoticeRead(w http.ResponseWriter, r *http.Requ
 // handleMarkAllNoticesRead 处理 POST /client/notices/read_all。
 func (h *NoticeHandler) handleMarkAllNoticesRead(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	userID, err := h.clientUserID(ctx)
-	if err != nil {
-		h.writeError(w, r, err)
-		return
-	}
-	if err := rejectClientUserIDParam(r); err != nil {
-		h.writeError(w, r, err)
+	userID, ok := h.requireClient(w, r)
+	if !ok {
 		return
 	}
 	if err := h.inbox.MarkAllNoticesRead(ctx, userID); err != nil {
@@ -466,13 +452,8 @@ func (h *NoticeHandler) handleMarkAllNoticesRead(w http.ResponseWriter, r *http.
 // handleListNotifications 处理 GET /client/notifications。
 func (h *NoticeHandler) handleListNotifications(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	userID, err := h.clientUserID(ctx)
-	if err != nil {
-		h.writeError(w, r, err)
-		return
-	}
-	if err := rejectClientUserIDParam(r); err != nil {
-		h.writeError(w, r, err)
+	userID, ok := h.requireClient(w, r)
+	if !ok {
 		return
 	}
 	unreadOnly, err := parseUnreadOnly(r)
@@ -487,7 +468,7 @@ func (h *NoticeHandler) handleListNotifications(w http.ResponseWriter, r *http.R
 	}
 	page = clampPage(page)
 
-	items, total, err := h.inbox.ListNotifications(ctx, &NotificationQuery{
+	items, total, err := h.inbox.ListNotifications(ctx, &InboxQuery{
 		UserID:     userID,
 		UnreadOnly: unreadOnly,
 		Limit:      page.Limit(),
@@ -508,13 +489,8 @@ func (h *NoticeHandler) handleListNotifications(w http.ResponseWriter, r *http.R
 // handleUnreadCount 处理 GET /client/notifications/unread_count。
 func (h *NoticeHandler) handleUnreadCount(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	userID, err := h.clientUserID(ctx)
-	if err != nil {
-		h.writeError(w, r, err)
-		return
-	}
-	if err := rejectClientUserIDParam(r); err != nil {
-		h.writeError(w, r, err)
+	userID, ok := h.requireClient(w, r)
+	if !ok {
 		return
 	}
 
@@ -535,14 +511,9 @@ func (h *NoticeHandler) handleUnreadCount(w http.ResponseWriter, r *http.Request
 // handleListHelpArticles 处理 GET /client/help_articles。
 func (h *NoticeHandler) handleListHelpArticles(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if _, err := h.clientUserID(ctx); err != nil {
-		// 帮助文章本身是公开内容，但客户端契约要求登录态（spec 的 401 分支）；
-		// 这里只做身份校验，不把 user_id 传给仓储——帮助文章不分用户。
-		h.writeError(w, r, err)
-		return
-	}
-	if err := rejectClientUserIDParam(r); err != nil {
-		h.writeError(w, r, err)
+	// 帮助文章本身是公开内容，但客户端契约要求登录态（spec 的 401 分支）；
+	// 这里只做身份校验，不把 user_id 传给仓储——帮助文章不分用户。
+	if _, ok := h.requireClient(w, r); !ok {
 		return
 	}
 
@@ -589,6 +560,26 @@ func (h *NoticeHandler) handleListHelpArticles(w http.ResponseWriter, r *http.Re
 }
 
 // ── 身份 ────────────────────────────────────────────────────────────────
+
+// requireClient 是 client 端点共用的身份前置：校验令牌端 → 解析 subject →
+// 拒绝 `user_id` 查询参数。
+//
+// 失败时已经写好 problem 响应并返回 ok=false，调用方直接 return。
+// 抽出来是为了让「解析失败一律 403、绝不回退 0」与「client 端不收 user_id」
+// 两条口径只有一份实现——每个端点各写一遍时，任何一处漏掉都会成为越权入口。
+func (h *NoticeHandler) requireClient(w http.ResponseWriter, r *http.Request) (uint64, bool) {
+	ctx := r.Context()
+	userID, err := h.clientUserID(ctx)
+	if err != nil {
+		h.writeError(w, r, err)
+		return 0, false
+	}
+	if qerr := rejectClientUserIDParam(r); qerr != nil {
+		h.writeError(w, r, qerr)
+		return 0, false
+	}
+	return userID, true
+}
 
 // claims 读取中间件写入的 claims；缺失即 401（不是 500、也不是匿名放行）。
 func (h *NoticeHandler) claims(ctx context.Context) (*authz.Claims, error) {
@@ -736,7 +727,7 @@ type notificationDTO struct {
 }
 
 // newNotificationDTO 映射站内信。
-func newNotificationDTO(n *Notification) notificationDTO {
+func newNotificationDTO(n *InboxMessage) notificationDTO {
 	return notificationDTO{
 		ID:        formatID(n.ID),
 		Scene:     n.Scene,

@@ -201,6 +201,19 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/client/billing/invoices/{id}", authClient, "billing", true, ""},
 	{http.MethodPost, "/client/billing/invoices/{id}/pay/balance", authClient, "billing", true, ""},
 	{http.MethodGet, "/admin/billing/invoices/requiring_refund", authAdmin, "billing", true, ""},
+	{http.MethodGet, "/admin/billing/orders", authAdmin, "billing", true, ""},
+	{http.MethodGet, "/admin/billing/orders/{id}", authAdmin, "billing", true, ""},
+	{http.MethodPost, "/admin/billing/orders/{id}/refunds", authAdmin, "billing", true, ""},
+	{http.MethodGet, "/admin/billing/invoices", authAdmin, "billing", true, ""},
+	{http.MethodGet, "/admin/billing/invoices/{id}", authAdmin, "billing", true, ""},
+	{http.MethodPost, "/admin/billing/invoices/{id}/refunds", authAdmin, "billing", true, ""},
+	{http.MethodPost, "/admin/billing/invoices/{id}/manual_reversal", authAdmin, "billing", true, ""},
+	{http.MethodGet, "/admin/finance/reconciliation_diffs", authAdmin, "finance", true, ""},
+	{http.MethodPost, "/admin/finance/reconciliation_diffs/{id}/resolve", authAdmin, "finance", true, ""},
+	{http.MethodGet, "/admin/finance/ack_pending_operations", authAdmin, "finance", true, ""},
+	{http.MethodPost, "/admin/finance/ack_pending_operations/{id}/resolve", authAdmin, "finance", true, ""},
+	{http.MethodGet, "/admin/finance/reports/product_income", authAdmin, "finance", true, ""},
+
 	{http.MethodPost, "/admin/billing/invoices/{id}/refund_claim", authAdmin, "billing", true, ""},
 	{http.MethodPost, "/admin/billing/invoices/{id}/refund", authAdmin, "billing", true, ""},
 	{http.MethodPost, "/admin/billing/invoices/{id}/offset", authAdmin, "billing", true, ""},
@@ -251,6 +264,14 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/admin/notification/deliveries", authAdmin, "notification", true, ""},
 	{http.MethodPost, "/admin/notification/deliveries/{id}/retry", authAdmin, "notification", true, ""},
 	{http.MethodGet, "/client/notifications/notice_reads", authClient, "notification", true, ""},
+	{http.MethodGet, "/client/notices", authClient, "notification", true, ""},
+	{http.MethodGet, "/client/notices/{id}", authClient, "notification", true, ""},
+	{http.MethodPut, "/client/notices/{id}/read_state", authClient, "notification", true, ""},
+	{http.MethodPost, "/client/notices/read_all", authClient, "notification", true, ""},
+	{http.MethodGet, "/client/notifications", authClient, "notification", true, ""},
+	{http.MethodGet, "/client/notifications/unread_count", authClient, "notification", true, ""},
+	{http.MethodGet, "/client/help_articles", authClient, "content", true, ""},
+
 
 	// ── ticket ──────────────────────────────────────────────────────────
 	// 写用例（Create / Reply / Close / Assign / Transition）走 Repository，
@@ -373,6 +394,9 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		if handlers.verification != nil {
 			handlers.verification.MountClient(r)
 		}
+		if handlers.notice != nil {
+			handlers.notice.MountClientNotice(r)
+		}
 		registerLeftovers(r, authClient, covered)
 	})
 
@@ -390,6 +414,12 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		handlers.serviceconsole.MountAdmin(r)
 		handlers.upstream.MountAdmin(r)
 		handlers.billing.MountAdmin(r)
+		if handlers.billingAdmin != nil {
+			handlers.billingAdmin.MountAdminExtra(r)
+		}
+		if handlers.financeAdmin != nil {
+			handlers.financeAdmin.MountAdmin(r)
+		}
 		registerLeftovers(r, authAdmin, covered)
 	})
 
@@ -990,6 +1020,100 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager) (*apiHandlers, error) {
 		return nil, err
 	}
 
+	// ── 客户端消息中心（公告/站内信/帮助文章）─────────────────────────
+	noticeRepo, err := adapter.NewNotificationNoticeRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	h.notice, err = notification.NewNoticeHandler(notification.NoticeHandlerDeps{
+		Inbox: noticeRepo, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── 管理端计费补全 ────────────────────────────────────────────────
+	billingAdminRepo, err := adapter.NewBillingAdminExtraRepo(db, billingTxRunner)
+	if err != nil {
+		return nil, err
+	}
+	billingAdminInvRepo, err := adapter.NewBillingAdminInvoiceExtraRepo(db, billingTxRunner)
+	if err != nil {
+		return nil, err
+	}
+	userBriefs, err := adapter.NewIdentityUserBriefRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	adminOrders, err := billing.NewAdminOrderQueryService(billingAdminRepo, userBriefs)
+	if err != nil {
+		return nil, err
+	}
+	adminInvoices, err := billing.NewAdminInvoiceQueryService(billingAdminInvRepo, userBriefs)
+	if err != nil {
+		return nil, err
+	}
+	// 退款/冲抵用**已有的服务**（InvoiceService 满足 InvoiceLookup，
+	// OrderService 满足 OrderLookup）；新 admin repo 只负责管理端列表查询。
+	adminRefunds, err := billing.NewAdminRefundService(
+		billingInvoiceSvc, billingOrderSvc, billingRefundSvc, billingAuditor)
+	if err != nil {
+		return nil, err
+	}
+	adminReversals, err := billing.NewAdminReversalService(
+		billingInvoiceSvc, billingAdminInvRepo, billingAuditor)
+	if err != nil {
+		return nil, err
+	}
+	adminClearance, err := billing.NewAdminRefundRequirementService(
+		billingInvoiceSvc, billingAdminInvRepo, billingAuditor)
+	if err != nil {
+		return nil, err
+	}
+	h.billingAdmin, err = billing.NewAdminExtraHandler(billing.AdminExtraDeps{
+		Orders: adminOrders, Invoices: adminInvoices, Refunds: adminRefunds,
+		Reversals: adminReversals, Clearance: adminClearance,
+		ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── 管理端财务补全 ────────────────────────────────────────────────
+	financeAdminRepo, err := adapter.NewFinanceAdminExtraRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	diffSvc, err := finance.NewDiffAdminService(financeAdminRepo)
+	if err != nil {
+		return nil, err
+	}
+	ackSvc, err := finance.NewAckAdminService(financeAdminRepo)
+	if err != nil {
+		return nil, err
+	}
+	reportSvc, err := finance.NewReportService(financeAdminRepo)
+	if err != nil {
+		return nil, err
+	}
+	// 差异处理复用既有的 ReconciliationService（FinanceDiffRepo 实现 DiffRepository）；
+	// 不要在 admin_extra 里再写一套「改差异状态」的 SQL。
+	financeDiffRepo, err := adapter.NewFinanceDiffRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	reconciliationSvc, err := finance.NewReconciliationService(financeDiffRepo, nil)
+	if err != nil {
+		return nil, err
+	}
+	h.financeAdmin, err = finance.NewAdminExtraHandler(finance.AdminExtraDeps{
+		Diffs: diffSvc, DiffResolve: reconciliationSvc, Acks: ackSvc,
+		Reports: reportSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	return h, nil
 }
 
@@ -1023,7 +1147,16 @@ func probeCovered(h *apiHandlers) map[string]bool {
 	if h.verification != nil {
 		h.verification.MountClient(probe)
 	}
+	if h.notice != nil {
+		h.notice.MountClientNotice(probe)
+	}
 	h.billing.MountAdmin(probe)
+	if h.billingAdmin != nil {
+		h.billingAdmin.MountAdminExtra(probe)
+	}
+	if h.financeAdmin != nil {
+		h.financeAdmin.MountAdmin(probe)
+	}
 
 	covered := make(map[string]bool, len(apiRoutes))
 	if err := chi.Walk(probe, func(method, route string, _ http.Handler,

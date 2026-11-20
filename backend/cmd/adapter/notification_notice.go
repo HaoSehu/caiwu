@@ -142,7 +142,7 @@ func (r *NotificationNoticeRepo) ListNotices(
 	countSQL := `SELECT COUNT(*) FROM content_articles a` +
 		` LEFT JOIN notification_notice_reads r ON r.article_id = a.id AND r.user_id = ?` +
 		` WHERE` + where
-	if err := conn.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
+	if err = conn.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("adapter: 统计用户 %d 的公告失败: %w", q.UserID, err)
 	}
 
@@ -192,10 +192,25 @@ LIMIT ? OFFSET ?`
 	return out, total, nil
 }
 
-// GetNotice 读取单条公告（含正文）。
+// GetNotice 读取单条公告（含正文），并**幂等标记已读**。
 //
 // 不可见（不存在 / 未发布 / 已软删 / 未到发布时间）一律返回
 // `notification.ErrNoticeNotFound`：对外同形，避免枚举草稿。
+//
+// # 为什么 GET 会写已读
+//
+// 与旧实现等价（旧 ContentController::noticeDetail 在读取后调
+// NoticeReadService::markRead）：现有前端只在「铃铛下拉」里显式调
+// `read_state`，公告详情页进入时**不会**自己调。若这里不标已读，
+// 用户从公告列表点进正文后角标不会清除——这是一次可见的功能回归。
+//
+// 这不是「GET 有副作用所以不可缓存」的反例：该端点按用户鉴权、
+// 结果包含 per-user 的已读状态，本就不可共享缓存；标记已读是幂等事实，
+// 重复读取不改变结果（read_at 保留首次时间）。
+//
+// **刻意不自增 view_count**（旧实现会）：view_count 属于 content 域的计数器，
+// 且 Notice schema 不暴露该字段，客户端观察不到差异；把它搬进 notification
+// 的读路径会让两个域共同写同一列。
 func (r *NotificationNoticeRepo) GetNotice(
 	ctx context.Context, userID, noticeID uint64,
 ) (*notification.Notice, error) {
@@ -243,6 +258,15 @@ WHERE a.id = ? AND` + noticeVisibleWhere
 	n.RequireRereadAt = nullTimePtr(requireRereadAt)
 	n.PublishAt = nullTimePtr(publishAt)
 	n.ReadAt = nullTimePtr(readAt)
+
+	// 已读行不存在时才需要写：读到的 read_at 为 NULL 说明此前未读。
+	// 先判后写省掉一次无意义的 INSERT（详情页是高频路径）。
+	// 写失败不阻断读取：已读标记失败只影响角标，不应让用户看不到公告。
+	if n.ReadAt == nil {
+		if err := r.insertNoticeRead(ctx, conn, userID, noticeID); err != nil {
+			return nil, err
+		}
+	}
 	return &n, nil
 }
 
@@ -277,11 +301,26 @@ func (r *NotificationNoticeRepo) MarkNoticeRead(
 	if err != nil {
 		return fmt.Errorf("adapter: 校验公告 %d 可见性失败: %w", noticeID, err)
 	}
+	return r.insertNoticeRead(ctx, conn, userID, noticeID)
+}
 
-	const insert = `INSERT INTO notification_notice_reads (user_id, article_id, read_at)
+// noticeReadInsert 是公告已读的唯一写入语句。
+//
+// `ON DUPLICATE KEY UPDATE read_at = read_at` 是**刻意的 no-op**：已读行
+// 已存在时保持首次阅读时间，覆盖它会抹掉审计事实（客户端的「首次阅读时间」）。
+// 强制复读的刷新走 MarkAllNoticesRead 的第二步（TouchRereadNotices），
+// 那是唯一允许改写 read_at 的路径。
+const noticeReadInsert = `INSERT INTO notification_notice_reads (user_id, article_id, read_at)
 VALUES (?, ?, CURRENT_TIMESTAMP(3))
 ON DUPLICATE KEY UPDATE read_at = notification_notice_reads.read_at`
-	if _, err := conn.ExecContext(ctx, insert, userID, noticeID); err != nil {
+
+// insertNoticeRead 写一行公告已读（幂等）。
+//
+// 调用方已完成可见性判定；本函数只负责写入与错误包装。
+func (r *NotificationNoticeRepo) insertNoticeRead(
+	ctx context.Context, conn sqlExecer, userID, noticeID uint64,
+) error {
+	if _, err := conn.ExecContext(ctx, noticeReadInsert, userID, noticeID); err != nil {
 		return fmt.Errorf("adapter: 标记公告 %d 已读失败: %w", noticeID, err)
 	}
 	return nil
@@ -336,8 +375,8 @@ WHERE r.user_id = ?
 
 // ListNotifications 分页列出当前用户的站内信（可只看未读）。
 func (r *NotificationNoticeRepo) ListNotifications(
-	ctx context.Context, q *notification.NotificationQuery,
-) ([]notification.Notification, int64, error) {
+	ctx context.Context, q *notification.InboxQuery,
+) ([]notification.InboxMessage, int64, error) {
 	if q == nil {
 		return nil, 0, errors.New("adapter: 站内信列表查询条件不能为 nil")
 	}
@@ -361,7 +400,7 @@ func (r *NotificationNoticeRepo) ListNotifications(
 
 	var total int64
 	countSQL := `SELECT COUNT(*) FROM identity_user_notifications WHERE user_id = ?` + where
-	if err := conn.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
+	if err = conn.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("adapter: 统计用户 %d 的站内信失败: %w", q.UserID, err)
 	}
 
@@ -376,10 +415,10 @@ LIMIT ? OFFSET ?`
 	}
 	defer func() { _ = rows.Close() }()
 
-	out := make([]notification.Notification, 0, limit)
+	out := make([]notification.InboxMessage, 0, limit)
 	for rows.Next() {
 		var (
-			n       notification.Notification
+			n       notification.InboxMessage
 			content sql.NullString
 			link    sql.NullString
 			readAt  sql.NullTime
@@ -475,7 +514,7 @@ func (r *NotificationNoticeRepo) ListHelpArticles(
 
 	var total int64
 	countSQL := `SELECT COUNT(*) FROM content_articles a WHERE` + helpVisibleWhere + where
-	if err := conn.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
+	if err = conn.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("adapter: 统计帮助文章失败: %w", err)
 	}
 
@@ -546,9 +585,9 @@ func (r *NotificationNoticeRepo) conn(ctx context.Context) (sqlExecer, error) {
 //
 // 返回值里的 user_id 占位符在前（LEFT JOIN 的 ON 条件），与调用方传入的
 // args 一一对应。返回的 where 以换行 + 空格开头，拼接处保持 `WHERE` + 片段。
-func noticeListWhere(userID uint64, unreadOnly bool) (string, []any) {
-	where := noticeVisibleWhere
-	args := []any{userID}
+func noticeListWhere(userID uint64, unreadOnly bool) (where string, args []any) {
+	where = noticeVisibleWhere
+	args = []any{userID}
 	if unreadOnly {
 		where += "\n  AND" + noticeUnreadWhere
 	}

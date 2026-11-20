@@ -93,7 +93,7 @@ func TestNoticeRepoRejectsZeroUserID(t *testing.T) {
 		{"MarkNoticeRead", func() error { return repo.MarkNoticeRead(ctx, 0, 12) }},
 		{"MarkAllNoticesRead", func() error { return repo.MarkAllNoticesRead(ctx, 0) }},
 		{"ListNotifications", func() error {
-			_, _, err := repo.ListNotifications(ctx, &notification.NotificationQuery{UserID: 0, Limit: 10})
+			_, _, err := repo.ListNotifications(ctx, &notification.InboxQuery{UserID: 0, Limit: 10})
 			return err
 		}},
 		{"CountUnread", func() error { _, err := repo.CountUnread(ctx, 0); return err }},
@@ -121,7 +121,7 @@ func TestNoticeRepoRejectsNilQuery(t *testing.T) {
 		t.Error("nil NoticeQuery 应报错")
 	}
 	if _, _, err := repo.ListNotifications(ctx, nil); err == nil {
-		t.Error("nil NotificationQuery 应报错")
+		t.Error("nil InboxQuery 应报错")
 	}
 	if _, _, err := repo.ListHelpArticles(ctx, nil); err == nil {
 		t.Error("nil HelpArticleQuery 应报错")
@@ -155,7 +155,7 @@ func TestNoticeRepoRejectsBadPagination(t *testing.T) {
 	if _, _, err := repo.ListNotices(ctx, &notification.NoticeQuery{UserID: 42, Limit: 0}); err == nil {
 		t.Error("limit = 0 应报错")
 	}
-	if _, _, err := repo.ListNotifications(ctx, &notification.NotificationQuery{UserID: 42, Offset: -1}); err == nil {
+	if _, _, err := repo.ListNotifications(ctx, &notification.InboxQuery{UserID: 42, Offset: -1}); err == nil {
 		t.Error("负 offset 应报错")
 	}
 	if _, _, err := repo.ListHelpArticles(ctx, &notification.HelpArticleQuery{Limit: 10, Offset: -5}); err == nil {
@@ -315,6 +315,65 @@ func TestSQLGetNotice(t *testing.T) {
 	if n.ReadAt == nil {
 		t.Error("已读行存在时 ReadAt 必须非 nil")
 	}
+	// 已读行已存在（read_at 非 NULL）时**不得**再写：详情页是高频路径，
+	// 每次打开都执行一次无意义的 INSERT 会放大写压力。
+	// 不给 ExpectExec → 一旦写库，sqlmock 以 unexpected call 失败。
+	mustMet(t, mock)
+}
+
+// TestSQLGetNoticeMarksReadWhenUnread 验证未读公告在读取时被幂等标记已读。
+//
+// 旧实现（ContentController::noticeDetail）读取公告后即写 notice_reads；
+// 现有前端公告详情页不会自己调 read_state，去掉这一步会让角标不清除。
+// 写入必须走**保留首次时间**的 ON DUPLICATE 分支（不覆盖 read_at）。
+func TestSQLGetNoticeMarksReadWhenUnread(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo := newNoticeRepoMust(t, db)
+
+	mock.ExpectQuery(`SELECT a.id, a.title, a.summary, a.excerpt, a.content, a.is_pinned`).
+		WithArgs(uint64(42), uint64(12)).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"id", "title", "summary", "excerpt", "content", "is_pinned",
+			"require_reread_at", "publish_at", "created_at", "read_at",
+		}).AddRow(uint64(12), "新功能", nil, nil, "<p>正文</p>", uint8(0),
+			nil, testTime, testTime, nil))
+
+	mock.ExpectExec(`ON DUPLICATE KEY UPDATE read_at = notification_notice_reads.read_at`).
+		WithArgs(uint64(42), uint64(12)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	n, err := repo.GetNotice(context.Background(), 42, 12)
+	if err != nil {
+		t.Fatalf("GetNotice: %v", err)
+	}
+	if n.ReadAt != nil {
+		t.Error("本次读取前未读时，返回的 ReadAt 必须为 nil（已读发生在返回之后）")
+	}
+	mustMet(t, mock)
+}
+
+// TestSQLGetNoticeReadWriteFailureSurfaces 验证已读写入失败不会被静默吞掉。
+//
+// 吞掉错误会让「标记失败」与「标记成功」在调用方看来完全一致，
+// 角标永远清不掉的故障将无从排查。
+func TestSQLGetNoticeReadWriteFailureSurfaces(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo := newNoticeRepoMust(t, db)
+
+	mock.ExpectQuery(`SELECT a.id, a.title, a.summary, a.excerpt, a.content, a.is_pinned`).
+		WithArgs(uint64(42), uint64(12)).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"id", "title", "summary", "excerpt", "content", "is_pinned",
+			"require_reread_at", "publish_at", "created_at", "read_at",
+		}).AddRow(uint64(12), "新功能", nil, nil, "<p>正文</p>", uint8(0),
+			nil, testTime, testTime, nil))
+	mock.ExpectExec(`INSERT INTO notification_notice_reads`).
+		WithArgs(uint64(42), uint64(12)).
+		WillReturnError(errors.New("lock wait timeout"))
+
+	if _, err := repo.GetNotice(context.Background(), 42, 12); err == nil {
+		t.Fatal("已读写入失败必须返回错误")
+	}
 	mustMet(t, mock)
 }
 
@@ -447,7 +506,7 @@ func TestSQLListNotifications(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows(notificationColumns).
 			AddRow(uint64(501), "order_paid", "订单已支付", "订单 A1 已支付", "/client/orders/1", nil, testTime))
 
-	items, total, err := repo.ListNotifications(context.Background(), &notification.NotificationQuery{
+	items, total, err := repo.ListNotifications(context.Background(), &notification.InboxQuery{
 		UserID: 42, UnreadOnly: true, Limit: 15,
 	})
 	if err != nil {
@@ -481,7 +540,7 @@ func TestSQLListNotificationsAll(t *testing.T) {
 		WithArgs(uint64(42), int32(10), int32(10)).
 		WillReturnRows(sqlmock.NewRows(notificationColumns))
 
-	if _, _, err := repo.ListNotifications(context.Background(), &notification.NotificationQuery{
+	if _, _, err := repo.ListNotifications(context.Background(), &notification.InboxQuery{
 		UserID: 42, UnreadOnly: false, Limit: 10, Offset: 10,
 	}); err != nil {
 		t.Fatalf("ListNotifications: %v", err)

@@ -58,10 +58,10 @@ type stubInbox struct {
 	markAllUID   uint64
 	markAllCalls int
 
-	notifications      []Notification
+	notifications      []InboxMessage
 	notificationsTotal int64
 	notificationsErr   error
-	gotNotificationQ  *NotificationQuery
+	gotNotificationQ  *InboxQuery
 	notificationCalls  int
 
 	counts     UnreadCounts
@@ -100,7 +100,7 @@ func (s *stubInbox) MarkAllNoticesRead(_ context.Context, userID uint64) error {
 	return s.markAllErr
 }
 
-func (s *stubInbox) ListNotifications(_ context.Context, q *NotificationQuery) ([]Notification, int64, error) {
+func (s *stubInbox) ListNotifications(_ context.Context, q *InboxQuery) ([]InboxMessage, int64, error) {
 	s.notificationCalls++
 	s.gotNotificationQ = q
 	return s.notifications, s.notificationsTotal, s.notificationsErr
@@ -523,6 +523,12 @@ func TestGetNoticeSuccess(t *testing.T) {
 	if env.Data.Content == nil || *env.Data.Content != "<p>正文</p>" {
 		t.Errorf("详情必须返回正文，实际 %v", env.Data.Content)
 	}
+	// 详情读取会由适配器幂等标记已读（旧实现语义）；handler 层不重复写，
+	// 因此这里断言**没有**额外的 markRead 调用。
+	if inbox.markReadCalls != 0 {
+		t.Errorf("handler 不应额外调用 MarkNoticeRead（已读由 GetNotice 内的适配器完成），实际 %d 次",
+			inbox.markReadCalls)
+	}
 }
 
 // TestGetNoticeNilIsDefect 验证实现缺陷不会被伪装成「空公告」。
@@ -617,7 +623,7 @@ func TestMarkAllNoticesReadIsNotTreatedAsID(t *testing.T) {
 func TestListNotificationsSuccess(t *testing.T) {
 	h, inbox := newNoticeHandler(t, noticeClientClaims("42"))
 	readAt := noticeClock.Add(-time.Minute)
-	inbox.notifications = []Notification{
+	inbox.notifications = []InboxMessage{
 		{
 			ID: 501, Scene: "order_paid", Title: "订单已支付",
 			Body: "订单 A1 已支付", Link: "/client/orders/1",
