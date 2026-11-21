@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"caiwu/reconstruction/internal/billing"
+	"caiwu/reconstruction/internal/notification"
+	"caiwu/reconstruction/internal/platform/authz"
 )
 
 // TestOpenScopeMapCoversAllOpenRoutes 每条 open 路由都必须有 scope 映射。
@@ -150,15 +152,19 @@ func containsAny(scopes []string, candidates ...string) bool {
 // 真正用 OpenBillingHandler 走一遍装配，确认它能产出预期的键。
 func TestOpenWiredRoutesGetRealHandlers(t *testing.T) {
 	// 构造一个 nil 依赖的 handler 会失败（fail-closed），
-	// 因此这里只验证映射键的格式——用真实的 NewOpenBillingHandler
-	// 需要 InvoiceService，而它的构造只要求非 nil 接口。
-	h, err := buildingOpenBillingHandlerForTest()
+	// 因此这里只验证映射键的格式——用真实的构造器 + 空实现仓储。
+	billingH, err := buildingOpenBillingHandlerForTest()
 	if err != nil {
 		t.Fatalf("构造 OpenBillingHandler 失败: %v", err)
 	}
-	m := openBillingRoutes(h)
+	m := openRealHandlers(&apiHandlers{
+		openBilling: billingH,
+		// marketing 为 nil 时回执不应被登记——但那样 apiRoutes 里那条
+		// wired=true 的 open 路由就无人服务，下面的循环会报出来。
+		marketing: mustMarketingHandlerForTest(t),
+	})
 	if len(m) == 0 {
-		t.Fatal("openBillingRoutes 返回空映射（MountOpen 未注册任何路由？）")
+		t.Fatal("openRealHandlers 返回空映射（没有任何域注册开放路由？）")
 	}
 
 	// 每条 wired=true 的 open 路由都必须能在映射里找到
@@ -175,6 +181,74 @@ func TestOpenWiredRoutesGetRealHandlers(t *testing.T) {
 			t.Errorf("wired=true 的 %s 在 handler 映射里找不到；映射键为 %v", rt.key(), keys)
 		}
 	}
+}
+
+// mustMarketingHandlerForTest 构造一个只满足 fail-closed 检查的
+// MarketingHandler：本测试只验证映射键，不发起请求。
+//
+// **构造失败必须让测试失败**，不能返回 nil 吞掉：那样回执路由会从映射里
+// 消失，而测试会把「构造失败」误判成「这条路由本就不该在映射里」。
+func mustMarketingHandlerForTest(t *testing.T) *notification.MarketingHandler {
+	t.Helper()
+	svc, err := notification.NewMarketingService(&notification.MarketingServiceDeps{
+		Scenes:      noopSceneStore{},
+		Campaigns:   noopCampaignStore{},
+		Ambassadors: noopAmbassadorStore{},
+		Receipts:    noopReceiptStore{},
+		Cipher:      noopSceneCipher{},
+	})
+	if err != nil {
+		t.Fatalf("NewMarketingService: %v", err)
+	}
+	h, err := notification.NewMarketingHandler(notification.MarketingHandlerDeps{
+		Service: svc,
+		ClaimsFrom: func(context.Context) (*authz.Claims, bool) {
+			return nil, false
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewMarketingHandler: %v", err)
+	}
+	return h
+}
+
+// ── marketing 的空实现（只用于本文件的映射键断言）──
+
+type noopSceneStore struct{}
+
+func (noopSceneStore) ListScenes(context.Context, *notification.SceneQuery) ([]notification.MessageScene, int64, error) {
+	return nil, 0, nil
+}
+func (noopSceneStore) CreateScene(context.Context, *notification.MessageSceneCreate) (*notification.MessageScene, error) {
+	return nil, nil
+}
+
+type noopCampaignStore struct{}
+
+func (noopCampaignStore) ListCouponCampaigns(context.Context, *notification.CouponCampaignQuery) ([]notification.CouponCampaign, int64, error) {
+	return nil, 0, nil
+}
+func (noopCampaignStore) CreateCouponCampaign(context.Context, *notification.CouponCampaignCreate) (*notification.CouponCampaign, error) {
+	return nil, nil
+}
+
+type noopAmbassadorStore struct{}
+
+func (noopAmbassadorStore) ListPromotionAmbassadors(context.Context, *notification.AmbassadorQuery) ([]notification.PromotionAmbassador, int64, error) {
+	return nil, 0, nil
+}
+func (noopAmbassadorStore) CreatePromotionAmbassador(context.Context, *notification.AmbassadorCreate) (*notification.PromotionAmbassador, error) {
+	return nil, nil
+}
+
+type noopSceneCipher struct{}
+
+func (noopSceneCipher) Encrypt(plaintext string) (string, error) { return plaintext, nil }
+
+type noopReceiptStore struct{}
+
+func (noopReceiptStore) ApplyReceipt(context.Context, *notification.ReceiptInput) (notification.ReceiptOutcome, error) {
+	return notification.ReceiptIgnored, nil
 }
 
 // buildingOpenBillingHandlerForTest 构造一个只有最小非 nil 依赖的

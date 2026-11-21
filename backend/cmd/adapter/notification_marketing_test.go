@@ -125,7 +125,9 @@ func TestMarketingRepoListScenes(t *testing.T) {
 	repo := newMarketingRepoMust(t, db)
 	configAt := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
 
-	mock.ExpectQuery("SELECT COUNT(*) FROM ( SELECT audience, scene_code FROM notification_message_configurations UNION SELECT audience, scene_code FROM notification_message_scene_templates ) u").
+	// 配置表**没有** `scene_code` 列（只有 `message_type`），这里必须钉住别名：
+	// 少了 `message_type AS` 整条语句会以 1054 Unknown column 失败。
+	mock.ExpectQuery("SELECT COUNT(*) FROM ( SELECT audience, message_type AS scene_code FROM notification_message_configurations UNION SELECT audience, scene_code FROM notification_message_scene_templates ) u").
 		WillReturnRows(sqlmock.NewRows([]string{"c"}).AddRow(int64(2)))
 
 	// 列表必须含 UNION ALL 与 GROUP_CONCAT（前者保留只配了模板的场景，

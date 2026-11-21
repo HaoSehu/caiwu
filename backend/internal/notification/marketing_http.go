@@ -311,6 +311,15 @@ func (h *MarketingHandler) handleAdminCreateAmbassador(w http.ResponseWriter, r 
 //
 // 归属用户来自 HMAC 身份（`apauth.OpenIdentityFrom`），**不读 claims**：
 // 回执端点不套 JWT 中间件，读 claims 会恒 401。
+// HandleMessageReceipt 是对 handleMessageReceipt 的导出包装。
+//
+// 开放 API 分组需要「键 → handler」映射来逐条包 scope 中间件，
+// 因此装配层必须能拿到这个函数值。**不要**改成在域内直接 Mount 到
+// 开放分组：那样拿不到 scope 包装，端点会对全部密钥开放。
+func (h *MarketingHandler) HandleMessageReceipt(w http.ResponseWriter, r *http.Request) {
+	h.handleMessageReceipt(w, r)
+}
+
 func (h *MarketingHandler) handleMessageReceipt(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	deliveryID, err := positiveUint64(chi.URLParam(r, pathParamID), pathParamID)

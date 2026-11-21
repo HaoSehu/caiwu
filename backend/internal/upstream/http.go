@@ -259,6 +259,14 @@ func (h *Handler) handleCreateSupplier(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, perr)
 		return
 	}
+	// **校验必须在进仓储前完成**：SupplierWriter 是适配器的直接实现，
+	// 没有任何领域服务在中间调用 Validate，漏掉这一步会让空名称/空编码
+	// 一路落到 SQL 层，由适配器以普通 error 冒成 500——而它是用户输入错误，
+	// 应当是 422。
+	if verr := supplier.Validate(); verr != nil {
+		h.writeError(w, r, verr)
+		return
+	}
 
 	created, err := h.supplierWriter.Create(ctx, supplier)
 	if err != nil {

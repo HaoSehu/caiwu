@@ -144,7 +144,7 @@ func TestBuildHandlersWithLazyDB(t *testing.T) {
 	// 用空配置会让本用例把「有意的降级」误判成「装配缺口」。
 	h, err := buildHandlers(db, authMgr, testJWTConfig(), authRev, config.CryptoConfig{
 		AppKey: "base64:Y2Fpd3UtdGVzdC1rZXktY2Fpd3UtdGVzdC1rZXktYWI=",
-	}, nil)
+	}, nil, "https://console.example.com")
 	if err != nil {
 		t.Fatalf("buildHandlers: %v", err)
 	}

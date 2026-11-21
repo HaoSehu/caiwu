@@ -2,6 +2,61 @@
 
 ## 2026-11-22
 
+### 全量端点实测：366 条路由逐条打，修复 5 个真实缺陷
+
+用一个脚本按域打遍全部路由（跳过 DELETE 与会自毁会话的登出/改密/刷新），
+用 admin/client 双令牌分别带鉴权。**5xx 从 4 降到 0**。
+
+**先踩到的测试陷阱（不是产品缺陷，但值得记）**：第一轮跑出 118 个 client
+端点 401，全部写着「令牌已在吊销范围」。原因是脚本把
+`POST /client/auth/logout` 也打了——它会写主体水位（`iat < waterline` 的
+凭据一律失效），后续所有同主体令牌当场作废。把这类端点排除后，401 只剩
+预期内的 open（无 HMAC 签名）与 public。**做冒烟测试时，自毁会话的端点必须
+放到最后或跳过**。
+
+修复的 5 个缺陷：
+
+1. **`GET /admin/message_scenes` 500**（`cmd/adapter/notification_marketing.go`）。
+   手写的 `countScenesSQL` 写成 `SELECT audience, scene_code FROM
+   notification_message_configurations`，而配置表**没有** `scene_code` 列
+   （只有 `message_type`），整条语句以 1054 Unknown column 失败。
+   更糟的是 `notification_marketing_test.go` 把这条**错误 SQL** 钉成了期望值
+   （「期望包含」里就是缺别名的版本），所以单测一直绿。测试期望同步改正，
+   并加了注释说明必须保留 `message_type AS`。
+
+2. **`POST /admin/upstream/suppliers` 500**（`internal/upstream/http.go`）。
+   `SupplierWriter` 是适配器的直接实现，中间**没有任何域服务调用
+   `Validate()`**，因此空 name/code 一路落到适配器，被当成普通 error 冒成 500。
+   在 handler 里补上 `supplier.Validate()`，现在是 422 + 字段级 detail。
+
+3. **`POST /client/messages/{id}/receipt` 500**（`cmd/api/routes.go`）。
+   契约写的是 `security: hmacAuth`，注释也写明「不要挂进 requireAuth(client)」，
+   但它实际挂在会员端 JWT 分组里，而 handler 从 `apauth.OpenIdentityFrom`
+   取归属用户——用 JWT 调用必然拿不到身份。已改为 `authOpen`，走开放 API
+   分组并包 `sms:send` scope；新增 `openRealHandlers` 统一登记各域的 open
+   handler，导出 `MarketingHandler.HandleMessageReceipt` 供映射使用。
+
+4. **`POST /admin/identity/users/{id}/login_as` 恒 503**（`cmd/api/routes.go`）。
+   `MountAdminLoginAs` 从来没被调用过（QUEUE 里登记为「代登录签发端未接线」）。
+   按该方法自己的注释补齐三处：admin 分组挂载、`probeCovered` 探测、
+   `apiRoutes` 早已有表项。
+
+5. **代登录 500：`CLIENT_CONSOLE_URL 未配置`**（`cmd/api/routes.go` + `main.go`）。
+   装配硬编码 `NewStaticConsoleURL("")`，而该配置项**根本不存在**。
+   改为复用已有的 `FRONTEND_URL`（`SiteConfig.FrontendURL`，语义就是会员端
+   站点根地址），经 `apiDeps.FrontendURL` → `buildHandlers` 的新参数传入。
+   复验：`201` + 兑换码 + `target_url: https://console.example.com/client/login-as`。
+
+**顺带的收获**：`not_registered_503` 从 2 降到 **0**，`wired` 341。
+
+最终分布（350 条实测，跳过 DELETE/自毁端点）：
+`200:103 / 202:1 / 204:1 / 401:28 / 404:97 / 409:1 / 422:117`，**5xx = 0**。
+401 全部是 open（无 HMAC 签名）与 public；404/422 是测试库无数据与空请求体
+的合法业务响应。
+
+验证：`go vet` → `go build` → `go test -count=1 ./...`（带真 Redis）
+→ `go run ./cmd/spectest`（366 条路由 / 331 个 spec 路径一致），全绿。
+
 ### 生产模拟：真库冒烟发现并修复四处装配/映射缺陷
 
 用 `idc_test`（29 个迁移全量重建：116 表 + 1 视图）启动 API 做端到端冒烟，

@@ -135,6 +135,7 @@ func run() error {
 		ClientIPHeader: cfg.Proxy.ClientIPHeader,
 		JWT:            cfg.JWT,
 		Crypto:         cfg.Crypto,
+		FrontendURL:    cfg.Site.FrontendURL,
 		Revoker:        authRevoker,
 	})
 	if err != nil {

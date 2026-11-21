@@ -166,8 +166,11 @@ LIMIT ? OFFSET ?`
 //
 // 用 UNION（去重）而不是 UNION ALL + COUNT(DISTINCT)：两分支的「场景身份」
 // 就是 (audience, scene_code)，去重的语义与 GROUP BY 完全一致。
+//
+// **配置表没有 `scene_code` 列**（只有 `message_type`），两处必须先起别名
+// 再 UNION——漏掉别名会让整条语句以 1054 Unknown column 失败（实测踩过）。
 const countScenesSQL = `SELECT COUNT(*) FROM (
-  SELECT audience, scene_code FROM notification_message_configurations
+  SELECT audience, message_type AS scene_code FROM notification_message_configurations
   UNION
   SELECT audience, scene_code FROM notification_message_scene_templates
 ) u`

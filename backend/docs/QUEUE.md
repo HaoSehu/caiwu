@@ -73,6 +73,6 @@
 | **`ApiKeyScope` 契约枚举与运行期不一致** | 契约是 `service:write` / `key:manage` / `sms:write`，运行期 `openScopeMap` 实际校验 `service:operate` / `key:read` / `sms:send`。改契约会连带 `internal/gen` 与 `shared/types`（生成物），需单独立项；在此之前创建密钥一律按运行期口径 |
 | **MFA / 代登录限流的多实例正确性** | `internal/identity/mfa_http.go` 用进程内 `ratelimit.Limiter`（Burst=10、每 6 秒补 1）。多实例部署时实际限额放大 N 倍，6 位动态码的枚举预算随之放大。与「开放 API 限流的多实例正确性」同一根因，需 `platform/ratelimit.Store` 的 Redis Lua 实现后一并替换 |
 | **代登录令牌 TTL 与 scope** | 旧库签发 30 分钟专用令牌（`client:read` + `client:service-actions`）；`platform/authz` 只按统一 `AccessTTL`（默认 15 分钟）签发，**不支持 per-issue TTL**。若产品要求 30 分钟，需给 authz 增加 per-issue TTL 能力。scope 两码也需在 authz 的白名单里登记（当前不校验未知 scope） |
-| **代登录签发端未接线** | `identity.LoginAsService.Issue` 已实现并测试，但 `POST /admin/identity/users/{id}/login_as`（`adminCreateLoginAs`）的 handler 归属 identity 域批次，尚未挂载。接线前 `/admin/auth/login_as/exchange` 无法端到端验收 |
+| ~~**代登录签发端未接线**~~ | **已解除（2026-11-22）**：`MountAdminLoginAs` 已在 admin 分组与 `probeCovered` 两处挂载。同时修掉装配里硬编码 `NewStaticConsoleURL("")` 的缺陷——改为复用 `FRONTEND_URL`（`SiteConfig.FrontendURL`）。复验 201 + 兑换码 + 正确 `target_url`。部署时必须配置 `FRONTEND_URL`，否则签发端点会以 500「CLIENT_CONSOLE_URL 未配置」失败 |
 | **MFA 审计为 fail-open** | 审计写失败只记 ERROR 日志，不阻断绑定/解绑/代登录。契约只写「写审计」未规定 fail-closed；若要求强一致（旧库 `writeStrict` 口径），改 `MFAService.audit` / `LoginAsService.audit` 的返回即可 |
 | **`ApiKey.name` 契约 64 vs 列宽 50** | 严格模式下 51..64 字符会以 1406 拒绝（500）。当前按列宽返回 422；需统一契约或加宽列 |

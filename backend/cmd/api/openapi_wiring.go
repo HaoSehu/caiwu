@@ -75,6 +75,10 @@ var openScopeMap = map[string][]string{
 	"GET /open/sms/messages/{message_id}":   {"sms:read"},
 	"GET /open/sms/signatures":              {"sms:read"},
 	"GET /open/sms/packages":                {"sms:read"},
+
+	// 消息投递回执（契约 security: hmacAuth，路径虽在 /client 下但归开放 API）。
+	// 它回写的是「投递任务的状态」，与发短信同属发送链路，故要求 sms:send。
+	"POST /client/messages/{id}/receipt": {"sms:send"},
 }
 
 // buildOpenAPIMiddleware 构造开放 API 鉴权中间件。
@@ -229,7 +233,7 @@ func openAuthUnavailableHandler(domain string) http.Handler {
 func mountOpenRoutes(r chi.Router, mw *apauth.Middleware, covered map[string]bool, h *apiHandlers) error {
 	// 真实 handler 的映射**只构建一次**：在循环里每次都 Walk 一遍是
 	// 无谓的重复（开销虽小，但会让「键是否命中」的判断分散在每轮）。
-	billingHandlers := openBillingRoutes(h.openBilling)
+	openHandlers := openRealHandlers(h)
 
 	for _, rt := range apiRoutes {
 		if rt.auth != authOpen {
@@ -246,7 +250,7 @@ func mountOpenRoutes(r chi.Router, mw *apauth.Middleware, covered map[string]boo
 		if rt.wired {
 			// `wired=true` 意味着「必须由真实 handler 服务」。
 			// 没能命中就是装配缺陷，必须让启动失败。
-			real, ok := billingHandlers[rt.key()]
+			real, ok := openHandlers[rt.key()]
 			if !ok {
 				return fmt.Errorf(
 					"开放 API 路由 %s 标为 wired=true 但没有对应的真实 handler（键失配）",
@@ -258,6 +262,21 @@ func mountOpenRoutes(r chi.Router, mw *apauth.Middleware, covered map[string]boo
 		covered[rt.key()] = true
 	}
 	return nil
+}
+
+// openRealHandlers 汇总各域提供的开放 API handler，键与 apiRoutes 的 key() 一致。
+//
+// 开放路由需要**逐条包不同的 scope 中间件**，域 handler 内部注册时拿不到那个
+// 包装，因此统一在这里做「键 → handler」映射。新增一个 open 端点时，
+// 除了 apiRoutes 与 openScopeMap，还要在这里登记它的 handler。
+func openRealHandlers(h *apiHandlers) map[string]http.Handler {
+	m := openBillingRoutes(h.openBilling)
+	if h.marketing != nil {
+		// 消息投递回执：契约里是 `security: hmacAuth`，属开放 API。
+		m["POST /client/messages/{id}/receipt"] =
+			http.HandlerFunc(h.marketing.HandleMessageReceipt)
+	}
+	return m
 }
 
 // openBillingRoutes 返回账单开放端点的 handler 映射。

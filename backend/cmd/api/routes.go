@@ -437,7 +437,10 @@ var apiRoutes = []apiRoute{
 	{http.MethodPost, "/admin/coupon_campaigns", authAdmin, "billing", true, ""},
 	{http.MethodGet, "/admin/promotion_ambassadors", authAdmin, "marketing", true, ""},
 	{http.MethodPost, "/admin/promotion_ambassadors", authAdmin, "marketing", true, ""},
-	{http.MethodPost, "/client/messages/{id}/receipt", authClient, "notification", true, ""},
+	// 消息投递回执：**HMAC 鉴权**（契约 `security: hmacAuth`），归开放 API。
+	// 曾误挂在会员端 JWT 分组，而 handler 从 `apauth.OpenIdentityFrom` 取归属
+	// 用户——用 JWT 调用必然拿不到身份，以 500 暴露装配矛盾。
+	{http.MethodPost, "/client/messages/{id}/receipt", authOpen, "notification", true, ""},
 	// 内容与站点
 	{http.MethodDelete, "/admin/content/articles/{id}", authAdmin, "content", true, ""},
 	{http.MethodPost, "/admin/content/categories", authAdmin, "content", true, ""},
@@ -688,6 +691,9 @@ type apiDeps struct {
 	// 那样「启动日志里说 APP_KEY 已配置」与「实际用来解密的是另一把」
 	// 会不一致，表现为随机的验签失败。
 	Crypto config.CryptoConfig
+	// FrontendURL 是会员端站点根地址（`FRONTEND_URL`），代登录链接用它拼。
+	// 未配置时签发端点返回 503，而不是生成指向不存在页面的链接。
+	FrontendURL string
 }
 
 // apiHandlers 持有九个域的 handler（billing 在退款链路接通后已可构造）。
@@ -815,7 +821,7 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		return nil
 	}
 
-	handlers, err := buildHandlers(deps.DB, authMgr, deps.JWT, deps.Revoker, deps.Crypto, deps.Redis)
+	handlers, err := buildHandlers(deps.DB, authMgr, deps.JWT, deps.Revoker, deps.Crypto, deps.Redis, deps.FrontendURL)
 	if err != nil {
 		return fmt.Errorf("域 handler 装配失败: %w", err)
 	}
@@ -894,9 +900,7 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		if handlers.recharge != nil {
 			handlers.recharge.MountClientRecharges(r)
 		}
-		if handlers.marketing != nil {
-			handlers.marketing.MountReceipt(r)
-		}
+		// MountReceipt 不在这里：它要 HMAC 身份，归开放 API 分组（见下）。
 		if handlers.contentHelp != nil {
 			handlers.contentHelp.MountClient(r)
 		}
@@ -1051,6 +1055,9 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		}
 		if handlers.mfa != nil {
 			handlers.mfa.MountAdmin(r)
+			// 代登录签发端单独挂：它与 MountAdmin 分开是为了让两批改动
+			// 能各自「先加路由表、再挂载」，中间没有起不来的窗口。
+			handlers.mfa.MountAdminLoginAs(r)
 		}
 		if handlers.contentExtra != nil {
 			handlers.contentExtra.MountAdminExtra(r)
@@ -1261,7 +1268,11 @@ func claimsFromContext(ctx context.Context) (*authz.Claims, bool) {
 // 也要用它（加密新密钥），因此提升成 buildHandlers 的显式参数，
 // 而不是让两处各自去读环境变量——两处读取之间 env 可能被改，
 // 那会造出「加密用 A 键、解密用 B 键」的密钥，表现得像随机验签失败。
-func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, revokerStore authz.Revoker, cryptoCfg config.CryptoConfig, redisClient *redis.Client) (*apiHandlers, error) {
+// frontendURL 是会员端站点根地址（`FRONTEND_URL`），用于代登录链接。
+//
+// 单独作参数而不是整个 *config.Config：本函数只需要这一个站点值，
+// 传整个 Config 会让「哪些配置真正影响 handler 装配」变得不可见。
+func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, revokerStore authz.Revoker, cryptoCfg config.CryptoConfig, redisClient *redis.Client, frontendURL string) (*apiHandlers, error) {
 	h := &apiHandlers{}
 	// cipher 被多处复用：MFA 的 TOTP 密钥、settings 的密钥字段、
 	// 插件凭据解密。APP_KEY 缺失时这三处各自降级（不挂载/503），
@@ -2344,7 +2355,12 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 			if mfaSvcErr != nil {
 				return nil, mfaSvcErr
 			}
-			consoleURL, cuErr := adapter.NewStaticConsoleURL("")
+			// 代登录链接必须指向真实的会员端页面。此前这里硬编码传 ""
+			// 且没有读配置，导致签发端点一调就 500（`CLIENT_CONSOLE_URL 未配置`）
+			// ——配置项本身也从不存在。复用 `FRONTEND_URL`（SiteConfig.FrontendURL，
+			// 语义就是「会员端站点根地址」），未配置时该端点返回明确的 503，
+			// 而不是拼出一个指向不存在页面的链接。
+			consoleURL, cuErr := adapter.NewStaticConsoleURL(frontendURL)
 			if cuErr != nil {
 				return nil, cuErr
 			}
@@ -3313,6 +3329,7 @@ func probeCovered(h *apiHandlers) map[string]bool {
 	if h.mfa != nil {
 		h.mfa.MountPublic(probe)
 		h.mfa.MountAdmin(probe)
+		h.mfa.MountAdminLoginAs(probe)
 	}
 
 	covered := make(map[string]bool, len(apiRoutes))
