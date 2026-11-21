@@ -7213,6 +7213,27 @@ export interface components {
             /** Format: date-time */
             updated_at?: string | null;
         };
+        /**
+         * @description 修改支付宝收款账号。
+         *
+         *     **必须同时提交口令或短信验证码**：这是资金打款目标，一旦被改，
+         *     后续退款会打到别人账上。旧系统要求 password + code 双因子；
+         *     新契约至少要求其一（`code` 必填，`current_password` 可选叠加）。
+         *
+         *     `real_name_masked` / `verified` / `updated_at` 会被接受但**忽略**——
+         *     客户端可能把 GET 响应原样回传，把 `real_name_masked` 写回姓名列
+         *     等于用 `张*` 覆盖真实姓名。
+         */
+        AlipayAccountUpdate: {
+            account: string;
+            /** @description 短信/邮件验证码（`purpose=bind_alipay`） */
+            code: string;
+            /** @description 当前登录口令（可选，与 code 叠加时更强） */
+            current_password?: string;
+            real_name_masked?: string;
+            verified?: boolean;
+            updated_at?: string | null;
+        };
         CaptchaConfig: {
             enabled: boolean;
             /** @enum {string} */
@@ -7792,8 +7813,17 @@ export interface components {
         SmsAccount: {
             user_id: string;
             payg_enabled: boolean;
-            /** @enum {string} */
-            billing_status?: "active" | "suspended" | "observation";
+            /**
+             * @description 计费状态（领域真源：`sms_accounts.billing_status`）。
+             *
+             *     `ok` 正常 / `insufficient` 余额不足（按量计费已停）。
+             *
+             *     **不设 `observation`（观察期）**：观察期是「新租户的发信阈值观察」，
+             *     与计费状态是两个维度，由 `SmsAntiAbuseSettings` 表达。
+             *     把两者塞进同一个枚举会让「观察期但余额充足」这种正常状态无法表示。
+             * @enum {string}
+             */
+            billing_status?: "ok" | "insufficient";
             /** Format: date-time */
             observation_ends_at?: string | null;
             /** @description 资源包剩余 + 按量可用额度 */
@@ -9007,6 +9037,24 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /**
+         * @description 服务暂不可用（`PLT_SERVICE_UNAVAILABLE`）。
+         *
+         *     **开放 API 特有语义**：鉴权链路已完整校验通过（签名、时间戳、
+         *     nonce、限流、scope 全部通过），但该端点的业务投影尚未落地。
+         *     这不是「你的请求有问题」，也不会因为重试而恢复——
+         *     请关注发布说明，业务上线后同一请求会返回 200。
+         *
+         *     集成商应把它与 5xx 一般性故障区分开：**不要指数退避重试**。
+         */
+        ServiceUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
     };
     parameters: {
         Page: number;
@@ -9818,7 +9866,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AlipayAccount"];
+                    "application/json": components["schemas"]["AlipayAccountUpdate"];
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -17112,13 +17160,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 已受理 */
+            /** @description 已受理（异步任务；用返回的 task id 轮询进度） */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IntegrationPlugin"];
+                    "application/json": components["schemas"]["BackgroundTask"];
                 };
             };
             409: components["responses"]["Conflict"];
@@ -17142,7 +17190,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PluginScan"];
+                    "application/json": components["schemas"]["BackgroundTask"];
                 };
             };
             409: components["responses"]["Conflict"];
@@ -18333,7 +18381,9 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openGetService: {
@@ -18356,7 +18406,11 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceInstance"];
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openGetPowerStatus: {
@@ -18382,6 +18436,10 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openPowerAction: {
@@ -18412,7 +18470,11 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openResetPassword: {
@@ -18440,6 +18502,10 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openGetReinstallOptions: {
@@ -18467,6 +18533,10 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openReinstall: {
@@ -18497,6 +18567,10 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openListSecurityGroups: {
@@ -18523,6 +18597,10 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openCreateSecurityGroup: {
@@ -18551,6 +18629,10 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openListSecurityRules: {
@@ -18576,6 +18658,10 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openCreateSecurityRule: {
@@ -18610,6 +18696,10 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openDeleteSecurityRule: {
@@ -18632,6 +18722,10 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openApplySecurityGroup: {
@@ -18653,6 +18747,10 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openListNatForwardings: {
@@ -18677,6 +18775,10 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openCreateNatForwarding: {
@@ -18709,6 +18811,10 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openDeleteNatForwarding: {
@@ -18730,6 +18836,10 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openListInvoices: {
@@ -18755,6 +18865,10 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openGetInvoice: {
@@ -18777,6 +18891,10 @@ export interface operations {
                     "application/json": components["schemas"]["Invoice"];
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openListOrders: {
@@ -18804,6 +18922,10 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openGetOrder: {
@@ -18828,6 +18950,10 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openListLedgerEntries: {
@@ -18855,6 +18981,10 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openListCallLogs: {
@@ -18882,6 +19012,10 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openListSmsMessages: {
@@ -18909,6 +19043,10 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openSendSms: {
@@ -18939,6 +19077,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             /** @description 额度不足 / 签名未审核 / 无可用通道 */
             409: {
                 headers: {
@@ -18948,6 +19088,8 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openGetSmsMessage: {
@@ -18972,6 +19114,10 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openListSmsSignatures: {
@@ -18994,6 +19140,10 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     openListSmsPackages: {
@@ -19016,6 +19166,10 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     adminLogin: {

@@ -48,6 +48,11 @@ type AdminLoginResult struct {
 	Roles []AdminRole
 	// Scopes 是把全部角色的权限码并集去重后的结果，可直接用于签发令牌
 	Scopes []string
+	// MFARequired 表示口令已通过、但该账号启用了双因素：此时**不签发令牌**，
+	// 只返回一次性挑战凭证（ChallengeToken），调用方必须走第二步。
+	MFARequired bool
+	// ChallengeToken 是第二步的一次性凭证；仅在 MFARequired 时非空。
+	ChallengeToken string
 }
 
 // HasPermission 报告结果是否含指定权限码（跨全部角色取并集）。
@@ -69,6 +74,27 @@ type AdminService struct {
 	passwords *PasswordVerifier
 	revoker   SessionRevoker
 	clock     func() time.Time
+	// mfa 是双因素登录能力；nil 表示未装配（见 WithAdminMFA 与 Login 的注释）。
+	mfa AdminMFA
+	// challenges 是一次性挑战凭证的存储；仅当 mfa 非 nil 时使用。
+	challenges MFALoginChallengeStore
+	// mfaWiringErr 记录 WithAdminMFA 的装配缺陷，由构造器统一上抛。
+	//
+	// Option 的签名是 `func(*AdminService)`，无法直接返回错误；把缺陷带在
+	// 结构体上再在构造器末尾检查，是既有 WithAdminClock(nil) 的同一做法。
+	mfaWiringErr error
+}
+
+// AdminMFA 是 AdminService 需要的双因素能力（*MFAService 满足）。
+//
+// 抽成最小接口而不是直接依赖 *MFAService：Login 只需要「这个管理员开没开双因素」，
+// 第二步只需要「校验动态码」。让 AdminService 依赖整个 MFAService 会把
+// 绑定/解绑的依赖（加密器、草稿存储）也拖进登录主路径的构造条件。
+type AdminMFA interface {
+	// Enabled 报告管理员是否启用双因素（读三列）。
+	Enabled(ctx context.Context, adminID uint64) (bool, error)
+	// VerifyForLogin 校验动态码（动态码不中时回退恢复码，命中即消耗）。
+	VerifyForLogin(ctx context.Context, adminID uint64, code string) (bool, error)
 }
 
 // AdminOption 是 AdminService 的可选配置。
@@ -77,6 +103,31 @@ type AdminOption func(*AdminService)
 // WithAdminClock 替换时钟（只应在测试中使用）。
 func WithAdminClock(now func() time.Time) AdminOption {
 	return func(s *AdminService) { s.clock = now }
+}
+
+// WithAdminMFA 装配双因素登录能力（challenges 是一次性挑战凭证的存储）。
+//
+// 两者必须**同时**给出：只给 mfa 不给挑战存储时，第二步无处落地，
+// 已启用双因数的管理员会永久无法登录。任一为 nil 时本 Option 直接拒绝
+// 构造（返回错误）而不是静默忽略。
+func WithAdminMFA(m AdminMFA, challenges MFALoginChallengeStore) AdminOption {
+	return func(s *AdminService) {
+		s.mfa = m
+		s.challenges = challenges
+		s.mfaWiringErr = mfaWiringError(m, challenges)
+	}
+}
+
+// mfaWiringError 报告 WithAdminMFA 的参数是否成对给出。
+func mfaWiringError(m AdminMFA, challenges MFALoginChallengeStore) error {
+	if m == nil && challenges == nil {
+		return nil
+	}
+	if m == nil || challenges == nil {
+		return errs.New(errs.CodePLTInternal,
+			"identity: 双因素登录的 mfa 与挑战存储必须同时装配（缺一会让已启用账号无法登录）")
+	}
+	return nil
 }
 
 // NewAdminService 构造管理员服务。
@@ -103,6 +154,9 @@ func NewAdminService(repo AdminRepository, passwords *PasswordVerifier, revoker 
 	}
 	if s.clock == nil {
 		return nil, errs.New(errs.CodePLTInternal, "identity: AdminService 时钟不能为 nil")
+	}
+	if s.mfaWiringErr != nil {
+		return nil, s.mfaWiringErr
 	}
 	return s, nil
 }
@@ -141,6 +195,11 @@ func (s *AdminService) Login(ctx context.Context, username string, plaintext []b
 		}
 		return nil, fmt.Errorf("identity: 查询管理员失败: %w", err)
 	}
+	// 结构校验必须在鉴权判定**之前**：MFAEnabled 与 MFAEnabledAt 自相矛盾的行
+	// 会让「开没开双因素」有两种答案，而那正是「跳过第二步」的入口。
+	if err := adminRowConsistent(admin); err != nil {
+		return nil, err
+	}
 
 	verdict, verifyErr := s.passwords.Verify(admin.PasswordHash, plaintext)
 	if !verdict.OK {
@@ -162,6 +221,147 @@ func (s *AdminService) Login(ctx context.Context, username string, plaintext []b
 		return nil, errs.New(errs.CodeIDNAccountDisabled, "")
 	}
 
+	// ── 双因素第一步 ──
+	//
+	// **已启用而 MFA 未装配时必须拒绝登录**，不能静默跳过：跳过等于给所有
+	// 启用了双因数的管理员开一条「不用动态码就能进」的后门，而这正是
+	// 双因素唯一要防的事。装配缺陷应当在部署时就暴露（503 语义），而不是
+	// 变成一条只有攻击者会利用的旁路。
+	//
+	// 已启用时**不写登录成功审计、不签令牌**：只发一次性挑战凭证。
+	// 否则「密码正确」就等于「拿到会话」，双因素退化成一个空提示。
+	if admin.MFAEnabled {
+		if s.mfa == nil || s.challenges == nil {
+			return nil, errs.New(errs.CodePLTInternal,
+				"identity: 管理员已启用双因素，但双因素登录未装配（拒绝降级为单因子）").
+				WithCause(ErrMFAUnwired)
+		}
+		token, err := s.issueMFAChallenge(ctx, admin, env)
+		if err != nil {
+			return nil, err
+		}
+		return &AdminLoginResult{
+			Admin: admin, MFARequired: true, ChallengeToken: token,
+		}, nil
+	}
+
+	return s.completeLogin(ctx, admin, env, now)
+}
+
+// CompleteMFA 是登录第二步：消费挑战、校验动态码，成功走与 Login **同一条**收尾路径。
+//
+// 三条约束（都是旧库踩过的）：
+//  1. **挑战取即删**：`TakeChallenge` 原子取删，输错一次也必须重新走密码登录——
+//     不留下可被反复爆破的中间态。
+//  2. **UA 摘要必须一致**：挑战只在签发它的浏览器里有效。IP 刻意不校验
+//     （Admin/Client 可能经不同代理链，见 MFALoginChallenge 的注释）。
+//  3. **账号状态复查**：挑战有效期内管理员可能被禁用，此处必须重判。
+//
+// 失败一律记 `mfa_invalid` 审计并返回同形 401：区分「挑战过期 / 码错 / 环境不符」
+// 会让攻击者拿到一个「猜对了哪一步」的探测信号。
+func (s *AdminService) CompleteMFA(ctx context.Context, challengeToken, code string,
+	env LoginEnv) (*AdminLoginResult, error) {
+	if s == nil || s.repo == nil || s.passwords == nil {
+		return nil, errs.New(errs.CodePLTInternal,
+			"identity: AdminService 未初始化（必须用 NewAdminService 构造）")
+	}
+	if s.mfa == nil || s.challenges == nil {
+		return nil, errs.New(errs.CodePLTInternal,
+			"identity: 双因素登录未装配（拒绝降级为单因子）").WithCause(ErrMFAUnwired)
+	}
+	challengeToken = strings.TrimSpace(challengeToken)
+	if challengeToken == "" || len(challengeToken) > maxMFAChallengeTokenLen {
+		return nil, errs.New(errs.CodePLTValidationFailed, "登录已失效，请重新登录").
+			WithCause(ErrMFAChallengeInvalid)
+	}
+	if err := env.Validate(); err != nil {
+		return nil, err
+	}
+	now := s.clock()
+
+	ch, err := s.challenges.TakeChallenge(ctx, challengeToken)
+	if err != nil {
+		return nil, fmt.Errorf("identity: 读取 MFA 挑战失败: %w", err)
+	}
+	if ch == nil {
+		// 不存在 / 已过期 / 已被消费：三者同形。
+		return nil, errs.New(errs.CodeIDNUnauthenticated, "").WithCause(ErrMFAChallengeInvalid)
+	}
+
+	admin, err := s.repo.Get(ctx, ch.AdminID)
+	if err != nil {
+		if errors.Is(err, ErrAdminNotFound) {
+			// 账号在挑战有效期内被删除：写一条「未知账号」审计后按同形失败。
+			if logErr := s.appendLog(ctx, nil, "", "", "", LoginFailed,
+				FailureMFAInvalid, env, now); logErr != nil {
+				return nil, logErr
+			}
+			return nil, errs.New(errs.CodeIDNUnauthenticated, "").WithCause(ErrMFAChallengeInvalid)
+		}
+		return nil, fmt.Errorf("identity: 查询管理员失败: %w", err)
+	}
+	if err := adminRowConsistent(admin); err != nil {
+		return nil, err
+	}
+	if admin.Status != AdminEnabled {
+		if logErr := s.appendLog(ctx, &admin.ID, admin.Username, admin.Nickname, "",
+			LoginFailed, FailureAccountDisabled, env, now); logErr != nil {
+			return nil, logErr
+		}
+		return nil, errs.New(errs.CodeIDNAccountDisabled, "")
+	}
+
+	if !uaDigestMatches(ch.UADigest, loginUADigest(env.Browser)) {
+		if logErr := s.appendLog(ctx, &admin.ID, admin.Username, admin.Nickname, "",
+			LoginFailed, FailureMFAInvalid, env, now); logErr != nil {
+			return nil, logErr
+		}
+		return nil, errs.New(errs.CodeIDNUnauthenticated, "").WithCause(ErrMFAChallengeInvalid)
+	}
+
+	ok, verr := s.mfa.VerifyForLogin(ctx, admin.ID, code)
+	if verr != nil {
+		return nil, fmt.Errorf("identity: 校验双因素验证码失败: %w", verr)
+	}
+	if !ok {
+		// 挑战已被消费，输错一次必须重新走密码登录（刻意的：不留下爆破窗口）。
+		if logErr := s.appendLog(ctx, &admin.ID, admin.Username, admin.Nickname, "",
+			LoginFailed, FailureMFAInvalid, env, now); logErr != nil {
+			return nil, logErr
+		}
+		return nil, errs.New(errs.CodeIDNUnauthenticated, "").WithCause(ErrMFACodeInvalid)
+	}
+
+	return s.completeLogin(ctx, admin, env, now)
+}
+
+// issueMFAChallenge 签发一次性挑战凭证。
+//
+// 缓存里只存 UA 摘要与管理员 ID，**不存任何可直接使用的凭据**：明文只在
+// 这一次响应里出现，服务端不保留副本。
+func (s *AdminService) issueMFAChallenge(ctx context.Context, admin *AdminUser, env LoginEnv) (string, error) {
+	token, err := newOpaqueToken()
+	if err != nil {
+		return "", err
+	}
+	ch := &MFALoginChallenge{
+		AdminID:  admin.ID,
+		UADigest: loginUADigest(env.Browser),
+		IssuedAt: s.clock().UTC(),
+	}
+	if err := s.challenges.PutChallenge(ctx, token, ch); err != nil {
+		return "", fmt.Errorf("identity: 保存 MFA 挑战失败: %w", err)
+	}
+	return token, nil
+}
+
+// completeLogin 是登录成功后的**唯一**收尾路径。
+//
+// Login（未启用双因素）与 CompleteMFA（双因素通过）共用，保证两条路径的成功
+// 口径完全一致：一条记审计一条不记、一条写最近登录一条不写，是旧系统最典型的
+// 「双因素看起来生效了，但审计里查不到」缺陷。
+func (s *AdminService) completeLogin(ctx context.Context, admin *AdminUser,
+	env LoginEnv, now time.Time) (*AdminLoginResult, error) {
 	roles, err := s.repo.RolesByAdmin(ctx, admin.ID)
 	if err != nil {
 		return nil, fmt.Errorf("identity: 读取管理员角色失败: %w", err)
@@ -189,7 +389,7 @@ func (s *AdminService) Login(ctx context.Context, username string, plaintext []b
 	if len(roles) > 0 {
 		roleName = roles[0].DisplayName()
 	}
-	if logErr := s.appendLog(ctx, &admin.ID, username, admin.Nickname, roleName,
+	if logErr := s.appendLog(ctx, &admin.ID, admin.Username, admin.Nickname, roleName,
 		LoginSuccess, FailureNone, env, now); logErr != nil {
 		return nil, logErr
 	}
@@ -199,6 +399,22 @@ func (s *AdminService) Login(ctx context.Context, username string, plaintext []b
 	ignoreErr(s.repo.RecordLogin(ctx, admin.ID, env.ClientIP, now))
 
 	return &AdminLoginResult{Admin: admin, Roles: roles, Scopes: scopes}, nil
+}
+
+// adminRowConsistent 校验管理员行的 MFA 三列一致性。
+//
+// 只校验**派生关系**（MFAEnabled ⇔ MFAEnabledAt 非空），不校验 MFAEnabled 的
+// 其余不变量：密钥密文与恢复码只在 MFA 用例里按需读取，登录主路径不该因为
+// 「恢复码数组格式不对」而拒绝登录（那只影响能否用恢复码自救，不影响动态码）。
+func adminRowConsistent(a *AdminUser) error {
+	if a == nil {
+		return errs.New(errs.CodePLTInternal, "identity: 管理员行为 nil（数据完整性缺陷）")
+	}
+	if a.MFAEnabled != (a.MFAEnabledAt != nil) {
+		return errs.Newf(errs.CodePLTInternal,
+			"identity: 管理员 %d 的 MFA 状态自相矛盾（数据完整性缺陷）", a.ID)
+	}
+	return nil
 }
 
 // appendLog 校验并追加一条审计行。

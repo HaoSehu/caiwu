@@ -324,11 +324,41 @@ func (p *Product) Validate() error {
 	if err := validateProductID(p.ID); err != nil {
 		return err
 	}
+	return p.validateFields()
+}
+
+// validateFields 校验商品字段不变量，**不含主键**。
+//
+// 拆出来是为了让写路径的「新建商品」复用同一套规则：新建时主键尚未生成
+// （0 不是合法键），但其余不变量与更新完全一致。若两处各写一份，
+// 「某个字段只在更新时被校验」这类漂移几乎必然出现。
+//
+// 长度上限对应迁移 000011 的列宽（name VARCHAR(190)、product_type VARCHAR(30)、
+// console_template VARCHAR(32)、purchase_template_key VARCHAR(64)）。读路径不经
+// 这里（库里的行已经被列宽约束过），写路径必须校验，否则超长会成为 500。
+func (p *Product) validateFields() error {
 	if p.Name == "" {
 		return errs.New(errs.CodePLTValidationFailed, "商品 name 不能为空")
 	}
+	if len(p.Name) > maxProductNameLen {
+		return errs.Newf(errs.CodePLTValidationFailed,
+			"商品 name 超过 %d 字符（列宽 VARCHAR(%d)）", maxProductNameLen, maxProductNameLen)
+	}
 	if p.ProductTypeCode == "" {
 		return errs.New(errs.CodePLTValidationFailed, "商品 product_type 不能为空")
+	}
+	if len(p.ProductTypeCode) > maxProductTypeLen {
+		return errs.Newf(errs.CodePLTValidationFailed,
+			"商品 product_type 超过 %d 字符（列宽 VARCHAR(%d)）", maxProductTypeLen, maxProductTypeLen)
+	}
+	if len(p.ConsoleTemplate) > maxConsoleTemplateLen {
+		return errs.Newf(errs.CodePLTValidationFailed,
+			"商品 console_template 超过 %d 字符（列宽 VARCHAR(%d)）", maxConsoleTemplateLen, maxConsoleTemplateLen)
+	}
+	if p.PurchaseTemplateKey != nil && len(*p.PurchaseTemplateKey) > maxPurchaseTemplateKeyLen {
+		return errs.Newf(errs.CodePLTValidationFailed,
+			"商品 purchase_template_key 超过 %d 字符（列宽 VARCHAR(%d)）",
+			maxPurchaseTemplateKeyLen, maxPurchaseTemplateKeyLen)
 	}
 	if p.GroupID != nil {
 		if err := validateGroupID(*p.GroupID); err != nil {
@@ -354,6 +384,21 @@ func (p *Product) Validate() error {
 	}
 	return nil
 }
+
+// 写路径的列宽上限，逐条对应迁移 000011_catalog.up.sql 的 `catalog_products` 定义。
+//
+// 为什么不靠 MySQL 的严格模式兜底：超长在非严格模式下会被**静默截断**
+// （运营填了 200 字的商品名，落库变成 190 字且无人知晓）；严格模式下则是
+// 1406 错误 → 500。两种都不对，写前显式拒绝才是唯一能给出字段级提示的做法。
+const (
+	maxProductNameLen         = 190 // name VARCHAR(190)
+	maxProductTypeLen         = 30  // product_type VARCHAR(30)
+	maxConsoleTemplateLen     = 32  // console_template VARCHAR(32)
+	maxPurchaseTemplateKeyLen = 64  // purchase_template_key VARCHAR(64)
+	maxProductDisplayNameLen  = 190 // custom_display_name VARCHAR(190)
+	maxProductRemarkLen       = 255 // remark VARCHAR(255)
+	maxProductServiceTypeLen  = 50  // service_type_code VARCHAR(50)
+)
 
 // ProductType 是产品类型注册表的对外视图。
 //

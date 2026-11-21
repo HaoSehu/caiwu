@@ -95,6 +95,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/redis/go-redis/v9"
 
+	dbgen "caiwu/reconstruction/db/gen"
 	"caiwu/reconstruction/cmd/adapter"
 	"caiwu/reconstruction/internal/billing"
 	"caiwu/reconstruction/internal/catalog"
@@ -102,9 +103,28 @@ import (
 	"caiwu/reconstruction/internal/finance"
 	"caiwu/reconstruction/internal/identity"
 	"caiwu/reconstruction/internal/notification"
+	"caiwu/reconstruction/internal/plugin"
 	"caiwu/reconstruction/internal/platform/authz"
+	"caiwu/reconstruction/internal/platform/archive"
+	"caiwu/reconstruction/internal/platform/logcleanup"
+	"caiwu/reconstruction/internal/platform/logquery"
+	"caiwu/reconstruction/internal/platform/dashboard"
+	"caiwu/reconstruction/internal/platform/menuprofiles"
+	"caiwu/reconstruction/internal/platform/background"
+	"caiwu/reconstruction/internal/platform/config"
+	platformdb "caiwu/reconstruction/internal/platform/database"
+	platformalerts "caiwu/reconstruction/internal/platform/alerts"
+	platformperm "caiwu/reconstruction/internal/platform/permissions"
+	"caiwu/reconstruction/internal/platform/plugincall"
+	platformschedule "caiwu/reconstruction/internal/platform/schedule"
+	platformqueue "caiwu/reconstruction/internal/platform/schedulequeue"
+	platformsettings "caiwu/reconstruction/internal/platform/settings"
 	"caiwu/reconstruction/internal/platform/errs"
+	"caiwu/reconstruction/internal/platform/ratelimit"
+	"caiwu/reconstruction/internal/referral"
 	"caiwu/reconstruction/internal/serviceconsole"
+	svcs "caiwu/reconstruction/internal/services"
+	"caiwu/reconstruction/internal/sms"
 	"caiwu/reconstruction/internal/ticket"
 	"caiwu/reconstruction/internal/upstream"
 )
@@ -128,6 +148,12 @@ const (
 	authClient = authz.TypClient
 	authAdmin  = authz.TypAdmin
 	authPublic = ""
+	// authOpen 是**开放 API**（第三方集成商）：HMAC 签名鉴权，不是 JWT。
+	//
+	// 刻意不复用 authClient：两者主体不同（会话用户 vs 密钥归属用户）、
+	// 令牌形态不同（Bearer vs 签名头）、失败语义也不同（401 重新登录 vs
+	// 401 校准签名）。混用会让鉴权边界测试无法区分「端挂错」与「签名头缺失」。
+	authOpen = "open"
 )
 
 // apiPrefix 是业务路由的挂载前缀。
@@ -203,6 +229,29 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/admin/content/categories", authAdmin, "content", true, ""},
 	{http.MethodGet, "/admin/content/articles/{id}", authAdmin, "content", true, ""},
 	{http.MethodGet, "/admin/media_files", authAdmin, "content", true, ""},
+	// 管理端商品 CRUD / 属性 Schema / 控制台模板
+	{http.MethodPost, "/admin/catalog/products", authAdmin, "catalog", true, ""},
+	{http.MethodPatch, "/admin/catalog/products/{id}", authAdmin, "catalog", true, ""},
+	{http.MethodDelete, "/admin/catalog/products/{id}", authAdmin, "catalog", true, ""},
+	{http.MethodPost, "/admin/catalog/products/{id}/restore", authAdmin, "catalog", true, ""},
+	{http.MethodGet, "/admin/catalog/attribute_schemas", authAdmin, "catalog", true, ""},
+	{http.MethodPost, "/admin/catalog/attribute_schemas", authAdmin, "catalog", true, ""},
+	{http.MethodGet, "/admin/catalog/console_templates", authAdmin, "catalog", true, ""},
+	{http.MethodPost, "/admin/catalog/console_templates", authAdmin, "catalog", true, ""},
+	// 管理端员工管理（6 条，含超管保护）
+	{http.MethodGet, "/admin/staff", authAdmin, "identity", true, ""},
+	{http.MethodPost, "/admin/staff", authAdmin, "identity", true, ""},
+	{http.MethodPatch, "/admin/staff/{id}", authAdmin, "identity", true, ""},
+	{http.MethodDelete, "/admin/staff/{id}", authAdmin, "identity", true, ""},
+	{http.MethodPut, "/admin/staff/{id}/status", authAdmin, "identity", true, ""},
+	{http.MethodPost, "/admin/staff/{id}/password_resets", authAdmin, "identity", true, ""},
+	// 管理端双因素 + 代登录兑换
+	{http.MethodPost, "/admin/auth/login/mfa", authPublic, "identity", true, ""},
+	{http.MethodPost, "/admin/auth/login_as/exchange", authPublic, "identity", true, ""},
+	{http.MethodPost, "/admin/auth/mfa/setup", authAdmin, "identity", true, ""},
+	{http.MethodPost, "/admin/auth/mfa/enable", authAdmin, "identity", true, ""},
+	{http.MethodPost, "/admin/auth/mfa/disable", authAdmin, "identity", true, ""},
+
 
 
 	// ── finance ─────────────────────────────────────────────────────────
@@ -212,6 +261,12 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/admin/finance/ledger", authAdmin, "finance", true, ""},
 	{http.MethodGet, "/admin/finance/stuck_payments", authAdmin, "finance", true, ""},
 	{http.MethodGet, "/admin/finance/reports/new_customer_daily", authAdmin, "finance", true, ""},
+
+	// ── referral（只读；overview 与 POST withdrawals 待补 referral_accounts 表）──
+	{http.MethodGet, "/client/referral/rewards", authClient, "referral", true, ""},
+	{http.MethodGet, "/client/referral/ledger_entries", authClient, "referral", true, ""},
+	{http.MethodGet, "/client/referral/withdrawals", authClient, "referral", true, ""},
+	{http.MethodGet, "/admin/referral/overview", authAdmin, "referral", true, ""},
 
 	// ── billing（退款链路已接线；权益回收是报错桩，见文件头）──────────────
 	{http.MethodGet, "/client/billing/orders", authClient, "billing", true, ""},
@@ -254,6 +309,13 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/client/api_keys", authClient, "identity", true, ""},
 	{http.MethodPost, "/client/api_keys/{id}/disable", authClient, "identity", true, ""},
 	{http.MethodPost, "/client/api_keys/{id}/enable", authClient, "identity", true, ""},
+	// 密钥写路径。依赖 `HandlerDeps.APIKeyAdmin`（仓储 + 加密器）：
+	// 缺 APP_KEY 时 Handler 不挂这四条（chi 404），而不是 500——
+	// 与读路径的降级粒度不同，见 apikey.go 文件头。
+	{http.MethodPost, "/client/api_keys", authClient, "identity", true, ""},
+	{http.MethodPatch, "/client/api_keys/{id}", authClient, "identity", true, ""},
+	{http.MethodDelete, "/client/api_keys/{id}", authClient, "identity", true, ""},
+	{http.MethodGet, "/client/api_keys/{id}/call_logs", authClient, "identity", true, ""},
 	{http.MethodPatch, "/client/auth/me", authClient, "identity", true, ""},
 	{http.MethodPost, "/client/auth/me/password", authClient, "identity", true, ""},
 	{http.MethodPut, "/client/auth/me/password", authClient, "identity", true, ""},
@@ -292,6 +354,23 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/client/help_articles", authClient, "content", true, ""},
 
 
+	// ── identity：认证剩余端点 ────────────────────────────────────────
+	// 公开端 7 条（刷新、验证码登录、注册、重置密码、发码 x2、验证码配置）
+	{http.MethodPost, "/client/auth/token/refresh", authPublic, "identity", true, ""},
+	{http.MethodPost, "/client/auth/login/code", authPublic, "identity", true, ""},
+	{http.MethodPost, "/client/auth/register", authPublic, "identity", true, ""},
+	{http.MethodPost, "/client/auth/password/reset", authPublic, "identity", true, ""},
+	{http.MethodPost, "/client/auth/codes/sms", authPublic, "identity", true, ""},
+	{http.MethodPost, "/client/auth/codes/email", authPublic, "identity", true, ""},
+	{http.MethodGet, "/client/auth/captcha/config", authPublic, "identity", true, ""},
+	// 会员端 6 条
+	{http.MethodPatch, "/client/auth/me/phone", authClient, "identity", true, ""},
+	{http.MethodPatch, "/client/auth/me/email", authClient, "identity", true, ""},
+	{http.MethodGet, "/client/auth/me/notification_preferences", authClient, "identity", true, ""},
+	{http.MethodPatch, "/client/auth/me/notification_preferences", authClient, "identity", true, ""},
+	{http.MethodGet, "/client/auth/me/alipay_account", authClient, "identity", true, ""},
+	{http.MethodPatch, "/client/auth/me/alipay_account", authClient, "identity", true, ""},
+
 	// ── ticket ──────────────────────────────────────────────────────────
 	// 写用例（Create / Reply / Close / Assign / Transition）走 Repository，
 	// 读用例（详情 / 两端列表 / 会话流）走 Reader → adapter.TicketRepo 的 sqlc 查询，
@@ -317,6 +396,268 @@ var apiRoutes = []apiRoute{
 	{http.MethodPost, "/admin/upstream/suppliers/{id}/status", authAdmin, "upstream", true, ""},
 	{http.MethodGet, "/admin/upstream/suppliers/{id}/bindings", authAdmin, "upstream", true, ""},
 	{http.MethodPost, "/admin/upstream/bindings", authAdmin, "upstream", true, ""},
+
+	// ── sms（本批只有资源包三个只读端点；其余等 handler 落地）────────────
+	// 这三个不依赖上游短信网关：数据全在本库（sms_resource_packs /
+	// sms_pack_transactions / sms_package_skus）。
+	{http.MethodGet, "/client/sms/packages", authClient, "sms", true, ""},
+	{http.MethodGet, "/client/sms/packages/catalog", authClient, "sms", true, ""},
+	{http.MethodGet, "/client/sms/packages/{id}/transactions", authClient, "sms", true, ""},
+	// 账户与签名：数据全在本库，不依赖上游网关。
+	// 平台运维：归档 4 + 日志查询 2 + 仪表盘 1 + 菜单模板 1
+	{http.MethodGet, "/admin/log_archives", authAdmin, "platform", true, ""},
+	{http.MethodPost, "/admin/log_archives/{batch}/restore_requests", authAdmin, "platform", true, ""},
+	{http.MethodPost, "/admin/log_archives/{batch}/restore_check", authAdmin, "platform", true, ""},
+	{http.MethodGet, "/admin/log_archives/{batch}/sample", authAdmin, "platform", true, ""},
+	{http.MethodGet, "/admin/logs/{channel}", authAdmin, "platform", true, ""},
+	{http.MethodGet, "/admin/log_summaries/{channel}", authAdmin, "platform", true, ""},
+	{http.MethodGet, "/admin/dashboard/summary", authAdmin, "platform", true, ""},
+	// 集成插件（7 条）
+	{http.MethodGet, "/admin/integration_plugins", authAdmin, "plugin", true, ""},
+	{http.MethodGet, "/admin/integration_plugins/{id}/config", authAdmin, "plugin", true, ""},
+	{http.MethodPut, "/admin/integration_plugins/{id}/config", authAdmin, "plugin", true, ""},
+	{http.MethodPut, "/admin/integration_plugins/{id}/status", authAdmin, "plugin", true, ""},
+	{http.MethodGet, "/admin/integration_plugins/{id}/runtime_logs", authAdmin, "plugin", true, ""},
+	{http.MethodPost, "/admin/integration_plugins/{id}/upgrade", authAdmin, "plugin", true, ""},
+	{http.MethodPost, "/admin/integration_plugins/{id}/scans", authAdmin, "plugin", true, ""},
+	// upstream 补全（3 条）
+	{http.MethodPatch, "/admin/upstream/suppliers/{id}", authAdmin, "upstream", true, ""},
+	{http.MethodGet, "/admin/upstream/suppliers/{id}/balance", authAdmin, "upstream", true, ""},
+	{http.MethodGet, "/admin/upstream/suppliers/{id}/products", authAdmin, "upstream", true, ""},
+	// 实名审核（3 条）
+	{http.MethodGet, "/admin/verifications", authAdmin, "identity", true, ""},
+	{http.MethodGet, "/admin/verifications/{user_id}", authAdmin, "identity", true, ""},
+	{http.MethodPost, "/admin/verifications/{user_id}/unbindings", authAdmin, "identity", true, ""},
+	// 会员等级由 identityExt 挂载，这两条已在前面加过；此处补批量刷新
+	{http.MethodPost, "/admin/identity/users/{id}/services/refresh_statuses", authAdmin, "identity", true, ""},
+	// 营销与场景（admin 6 + client 1）
+	{http.MethodGet, "/admin/message_scenes", authAdmin, "notification", true, ""},
+	{http.MethodPost, "/admin/message_scenes", authAdmin, "notification", true, ""},
+	{http.MethodGet, "/admin/coupon_campaigns", authAdmin, "billing", true, ""},
+	{http.MethodPost, "/admin/coupon_campaigns", authAdmin, "billing", true, ""},
+	{http.MethodGet, "/admin/promotion_ambassadors", authAdmin, "marketing", true, ""},
+	{http.MethodPost, "/admin/promotion_ambassadors", authAdmin, "marketing", true, ""},
+	{http.MethodPost, "/client/messages/{id}/receipt", authClient, "notification", true, ""},
+	// 内容与站点
+	{http.MethodDelete, "/admin/content/articles/{id}", authAdmin, "content", true, ""},
+	{http.MethodPost, "/admin/content/categories", authAdmin, "content", true, ""},
+	{http.MethodGet, "/admin/site/hero", authAdmin, "content", true, ""},
+	{http.MethodPut, "/admin/site/hero", authAdmin, "content", true, ""},
+	{http.MethodGet, "/site/config", authPublic, "content", true, ""},
+	{http.MethodGet, "/site/home", authPublic, "content", true, ""},
+	{http.MethodGet, "/site/seo/landing_pages/{slug}", authPublic, "content", true, ""},
+	{http.MethodGet, "/site/purchase_context", authPublic, "content", true, ""},
+	{http.MethodGet, "/client/help_articles/{id}", authClient, "content", true, ""},
+	// 媒体
+	{http.MethodGet, "/admin/media/storage_drivers", authAdmin, "content", true, ""},
+	{http.MethodPost, "/admin/media/migrations", authAdmin, "content", true, ""},
+	// 客户端账单与支付
+	{http.MethodPost, "/client/billing/invoices", authClient, "billing", true, ""},
+	{http.MethodPost, "/client/billing/invoices/{id}/payments", authClient, "billing", true, ""},
+	{http.MethodPost, "/client/billing/invoices/{id}/cancel", authClient, "billing", true, ""},
+	{http.MethodGet, "/client/billing/invoices/{id}/payments/{payment_id}", authClient, "billing", true, ""},
+	{http.MethodGet, "/client/payments", authClient, "billing", true, ""},
+	{http.MethodGet, "/client/payments/{id}", authClient, "billing", true, ""},
+	// catalog 写：分组 3 + 发布包 3 + 审批 2 + 产品类型 1 + 会员等级 2
+	{http.MethodPost, "/admin/product_groups", authAdmin, "catalog", true, ""},
+	{http.MethodPatch, "/admin/product_groups/{id}", authAdmin, "catalog", true, ""},
+	{http.MethodDelete, "/admin/product_groups/{id}", authAdmin, "catalog", true, ""},
+	{http.MethodPost, "/admin/product_releases", authAdmin, "catalog", true, ""},
+	{http.MethodPost, "/admin/product_releases/{id}/publish", authAdmin, "catalog", true, ""},
+	{http.MethodPost, "/admin/product_releases/{id}/rollback", authAdmin, "catalog", true, ""},
+	{http.MethodPost, "/admin/product_approvals/{id}/approve", authAdmin, "catalog", true, ""},
+	{http.MethodPost, "/admin/product_approvals/{id}/reject", authAdmin, "catalog", true, ""},
+	{http.MethodPost, "/admin/product_types", authAdmin, "catalog", true, ""},
+	{http.MethodGet, "/admin/member_levels", authAdmin, "identity", true, ""},
+	{http.MethodPost, "/admin/member_levels", authAdmin, "identity", true, ""},
+	// 平台运维五域：告警 3 + 设置 3 + 定时 3 + 队列 2 + 权限 1
+	{http.MethodGet, "/admin/alerts", authAdmin, "platform", true, ""},
+	{http.MethodPost, "/admin/alerts/{id}/acknowledge", authAdmin, "platform", true, ""},
+	{http.MethodPost, "/admin/alerts/{id}/resolve", authAdmin, "platform", true, ""},
+	{http.MethodGet, "/admin/settings", authAdmin, "platform", true, ""},
+	{http.MethodPut, "/admin/settings", authAdmin, "platform", true, ""},
+	{http.MethodPut, "/admin/settings/{group}/secrets/{key}", authAdmin, "platform", true, ""},
+	{http.MethodGet, "/admin/schedules", authAdmin, "platform", true, ""},
+	{http.MethodPost, "/admin/schedules/{id}/trigger", authAdmin, "platform", true, ""},
+	{http.MethodGet, "/admin/schedules/{id}/runs", authAdmin, "platform", true, ""},
+	{http.MethodGet, "/admin/schedule_queue_jobs", authAdmin, "platform", true, ""},
+	{http.MethodPost, "/admin/schedule_queue_jobs/{id}/retry", authAdmin, "platform", true, ""},
+	{http.MethodGet, "/admin/permissions", authAdmin, "platform", true, ""},
+	// 身份域管理端运维 + 手工补录
+	{http.MethodPatch, "/admin/identity/users/{id}/status", authAdmin, "identity", true, ""},
+	{http.MethodGet, "/admin/identity/users/{id}/finance_account", authAdmin, "identity", true, ""},
+	{http.MethodPost, "/admin/identity/users/{id}/services/{service_id}/transfers", authAdmin, "identity", true, ""},
+	{http.MethodGet, "/admin/identity/users/{id}/services/{service_id}/tracking_records", authAdmin, "identity", true, ""},
+	{http.MethodPost, "/admin/identity/users/{id}/services/{service_id}/tracking_records", authAdmin, "identity", true, ""},
+	{http.MethodGet, "/admin/identity/users/{id}/services/{service_id}/operation_logs", authAdmin, "identity", true, ""},
+	{http.MethodPost, "/admin/identity/users/{id}/login_as", authAdmin, "identity", true, ""},
+	{http.MethodPost, "/admin/identity/users/{id}/manual_orders", authAdmin, "identity", true, ""},
+	{http.MethodPost, "/admin/identity/users/{id}/manual_invoices", authAdmin, "identity", true, ""},
+	// 充值（client 2 + admin 1）
+	{http.MethodGet, "/client/recharges/channels", authClient, "billing", true, ""},
+	{http.MethodGet, "/client/recharges/{payment_no}", authClient, "billing", true, ""},
+	{http.MethodGet, "/admin/recharges", authAdmin, "billing", true, ""},
+	// CPU 型号（4 条）
+	{http.MethodGet, "/admin/cpu_models", authAdmin, "catalog", true, ""},
+	{http.MethodPost, "/admin/cpu_models", authAdmin, "catalog", true, ""},
+	{http.MethodPatch, "/admin/cpu_models/{id}", authAdmin, "catalog", true, ""},
+	{http.MethodDelete, "/admin/cpu_models/{id}", authAdmin, "catalog", true, ""},
+	// 管理端数据库运维（7 条）
+	{http.MethodGet, "/admin/database/status", authAdmin, "database", true, ""},
+	{http.MethodPost, "/admin/database/optimizations", authAdmin, "database", true, ""},
+	{http.MethodGet, "/admin/database/backups", authAdmin, "database", true, ""},
+	{http.MethodPost, "/admin/database/backups", authAdmin, "database", true, ""},
+	{http.MethodPost, "/admin/database/backups/{id}/verify", authAdmin, "database", true, ""},
+	{http.MethodPost, "/admin/database/backups/{id}/restore_drill", authAdmin, "database", true, ""},
+	{http.MethodGet, "/admin/database/backups/{id}/download", authAdmin, "database", true, ""},
+	// 工单补全（client 1 + admin 4）
+	//
+	// **`POST /client/tickets/attachments` 刻意不在本表**：上传需要
+	// `AttachmentUploader`（对象存储），而本仓库没有实现（理由见
+	// `cmd/adapter/ticket_extra.go` 文件头：不写「丢临时目录、重启即丢」
+	// 的假实现）。`ExtraHandler.MountClientExtra` 在 uploader 为 nil 时
+	// 不注册它，因此这条路径会落回 `/client/tickets/{id}` 的解析。
+	// 放在表里会让 spectest 要求 spec 标 `x-implemented: true`——
+	// 那就是注释里点名的「假绿」：路由存在、检查全绿、能力并不存在。
+	{http.MethodGet, "/client/tickets/{id}/replies", authClient, "ticket", true, ""},
+	{http.MethodGet, "/admin/tickets/summary", authAdmin, "ticket", true, ""},
+	{http.MethodGet, "/admin/tickets/{id}", authAdmin, "ticket", true, ""},
+	{http.MethodPost, "/admin/tickets/{id}/replies", authAdmin, "ticket", true, ""},
+	{http.MethodPost, "/admin/tickets/{id}/close", authAdmin, "ticket", true, ""},
+	// 管理端角色（5 条）
+	{http.MethodGet, "/admin/roles", authAdmin, "identity", true, ""},
+	{http.MethodPost, "/admin/roles", authAdmin, "identity", true, ""},
+	{http.MethodPatch, "/admin/roles/{id}", authAdmin, "identity", true, ""},
+	{http.MethodDelete, "/admin/roles/{id}", authAdmin, "identity", true, ""},
+	{http.MethodPost, "/admin/roles/{id}/copies", authAdmin, "identity", true, ""},
+	// 优惠券（client 3 + admin 4）
+	{http.MethodGet, "/client/coupons", authClient, "billing", true, ""},
+	{http.MethodGet, "/client/coupons/public", authClient, "billing", true, ""},
+	{http.MethodPost, "/client/coupons/{id}/claim", authClient, "billing", true, ""},
+	{http.MethodGet, "/admin/coupons", authAdmin, "billing", true, ""},
+	{http.MethodPost, "/admin/coupons", authAdmin, "billing", true, ""},
+	{http.MethodPatch, "/admin/coupons/{id}", authAdmin, "billing", true, ""},
+	{http.MethodPut, "/admin/coupons/{id}/status", authAdmin, "billing", true, ""},
+	// services 插件类端点（13 条）
+	{http.MethodPost, "/client/services/{id}/power_actions", authClient, "services", true, ""},
+	{http.MethodPost, "/client/services/{id}/password_resets", authClient, "services", true, ""},
+	{http.MethodGet, "/client/services/{id}/reinstall_options", authClient, "services", true, ""},
+	{http.MethodPost, "/client/services/{id}/reinstallations", authClient, "services", true, ""},
+	{http.MethodGet, "/client/services/{id}/vnc_ticket", authClient, "services", true, ""},
+	{http.MethodGet, "/client/services/{id}/nat_rules", authClient, "services", true, ""},
+	{http.MethodPost, "/client/services/{id}/nat_rules", authClient, "services", true, ""},
+	{http.MethodDelete, "/client/services/{id}/nat_rules/{rule_id}", authClient, "services", true, ""},
+	{http.MethodGet, "/client/services/{id}/security_groups", authClient, "services", true, ""},
+	{http.MethodPost, "/client/services/{id}/security_groups", authClient, "services", true, ""},
+	{http.MethodPost, "/client/services/{id}/security_groups/{gid}/apply", authClient, "services", true, ""},
+	{http.MethodGet, "/client/services/{id}/security_groups/{gid}/rules", authClient, "services", true, ""},
+	{http.MethodPost, "/client/services/{id}/security_groups/{gid}/rules", authClient, "services", true, ""},
+	{http.MethodGet, "/client/services/{id}/traffic_packages", authClient, "services", true, ""},
+	{http.MethodPost, "/client/services/{id}/traffic_packages", authClient, "services", true, ""},
+	{http.MethodPost, "/client/services/{id}/traffic_packages/quotes", authClient, "services", true, ""},
+	{http.MethodGet, "/client/services/{id}/upgrades", authClient, "services", true, ""},
+	{http.MethodPost, "/client/services/{id}/upgrades", authClient, "services", true, ""},
+	// services 域（client 7 + admin 1）
+	{http.MethodPatch, "/client/services/{id}", authClient, "services", true, ""},
+	{http.MethodPatch, "/client/services/{id}/auto_renew", authClient, "services", true, ""},
+	{http.MethodGet, "/client/services/{id}/connection", authClient, "services", true, ""},
+	{http.MethodGet, "/client/services/{id}/metrics", authClient, "services", true, ""},
+	{http.MethodGet, "/client/services/{id}/module_status", authClient, "services", true, ""},
+	{http.MethodGet, "/client/services/{id}/renewals", authClient, "services", true, ""},
+	{http.MethodPost, "/client/services/{id}/renewals", authClient, "services", true, ""},
+	{http.MethodPost, "/admin/services/custom_hostnames/batch", authAdmin, "services", true, ""},
+	{http.MethodGet, "/client/sms/account", authClient, "sms", true, ""},
+	{http.MethodGet, "/client/sms/access_info", authClient, "sms", true, ""},
+	{http.MethodGet, "/client/sms/signatures", authClient, "sms", true, ""},
+	{http.MethodGet, "/client/sms/signatures/{id}", authClient, "sms", true, ""},
+	{http.MethodGet, "/admin/sms/signatures", authAdmin, "sms", true, ""},
+	// 模板与消息：同样只读、不依赖上游网关。
+	{http.MethodGet, "/client/sms/templates", authClient, "sms", true, ""},
+	{http.MethodGet, "/client/sms/templates/platform", authClient, "sms", true, ""},
+	{http.MethodGet, "/client/sms/templates/{id}", authClient, "sms", true, ""},
+	{http.MethodGet, "/client/sms/messages", authClient, "sms", true, ""},
+	{http.MethodGet, "/client/sms/messages/aggregates", authClient, "sms", true, ""},
+	{http.MethodGet, "/client/sms/messages/{id}", authClient, "sms", true, ""},
+	{http.MethodGet, "/client/sms/messages/{id}/recipients", authClient, "sms", true, ""},
+	// sms 写路径：签名 5 + 模板 4 + 设置 4
+	{http.MethodPost, "/client/sms/signatures", authClient, "sms", true, ""},
+	{http.MethodPatch, "/client/sms/signatures/{id}", authClient, "sms", true, ""},
+	{http.MethodDelete, "/client/sms/signatures/{id}", authClient, "sms", true, ""},
+	{http.MethodPost, "/client/sms/signatures/{id}/submit", authClient, "sms", true, ""},
+	{http.MethodPost, "/client/sms/signatures/{id}/offline", authClient, "sms", true, ""},
+	{http.MethodPost, "/client/sms/templates", authClient, "sms", true, ""},
+	{http.MethodPatch, "/client/sms/templates/{id}", authClient, "sms", true, ""},
+	{http.MethodDelete, "/client/sms/templates/{id}", authClient, "sms", true, ""},
+	{http.MethodPost, "/client/sms/templates/{id}/submit", authClient, "sms", true, ""},
+	{http.MethodGet, "/client/sms/settings/anti_abuse", authClient, "sms", true, ""},
+	{http.MethodPatch, "/client/sms/settings/anti_abuse", authClient, "sms", true, ""},
+	{http.MethodGet, "/client/sms/settings/smart_check", authClient, "sms", true, ""},
+	{http.MethodPatch, "/client/sms/settings/smart_check", authClient, "sms", true, ""},
+	// sms 事件列表 2
+	{http.MethodGet, "/client/sms/settings/anti_abuse/events", authClient, "sms", true, ""},
+	{http.MethodGet, "/client/sms/settings/smart_check/events", authClient, "sms", true, ""},
+	// sms 管理端只读 10
+	{http.MethodGet, "/admin/sms/accounts", authAdmin, "sms", true, ""},
+	{http.MethodGet, "/admin/sms/accounts/{user_id}", authAdmin, "sms", true, ""},
+	{http.MethodGet, "/admin/sms/templates", authAdmin, "sms", true, ""},
+	{http.MethodGet, "/admin/sms/monitor/overview", authAdmin, "sms", true, ""},
+	{http.MethodGet, "/admin/sms/monitor/events", authAdmin, "sms", true, ""},
+	{http.MethodGet, "/admin/sms/channels", authAdmin, "sms", true, ""},
+	{http.MethodGet, "/admin/sms/channels/{id}", authAdmin, "sms", true, ""},
+	{http.MethodGet, "/admin/sms/channel_routes", authAdmin, "sms", true, ""},
+	{http.MethodPost, "/admin/sms/channel_routes/resolve_preview", authAdmin, "sms", true, ""},
+	{http.MethodGet, "/admin/sms/pricing", authAdmin, "sms", true, ""},
+	// sms 管理端写 14
+	{http.MethodPost, "/admin/sms/signatures/{id}/approve", authAdmin, "sms", true, ""},
+	{http.MethodPost, "/admin/sms/signatures/{id}/reject", authAdmin, "sms", true, ""},
+	{http.MethodPost, "/admin/sms/signatures/{id}/offline", authAdmin, "sms", true, ""},
+	{http.MethodPost, "/admin/sms/templates/{id}/approve", authAdmin, "sms", true, ""},
+	{http.MethodPost, "/admin/sms/templates/{id}/reject", authAdmin, "sms", true, ""},
+	{http.MethodPost, "/admin/sms/channels", authAdmin, "sms", true, ""},
+	{http.MethodPatch, "/admin/sms/channels/{id}", authAdmin, "sms", true, ""},
+	{http.MethodDelete, "/admin/sms/channels/{id}", authAdmin, "sms", true, ""},
+	{http.MethodPost, "/admin/sms/channel_routes", authAdmin, "sms", true, ""},
+	{http.MethodPatch, "/admin/sms/channel_routes/{id}", authAdmin, "sms", true, ""},
+	{http.MethodDelete, "/admin/sms/channel_routes/{id}", authAdmin, "sms", true, ""},
+	{http.MethodPost, "/admin/sms/accounts/{user_id}/package_grants", authAdmin, "sms", true, ""},
+	{http.MethodPatch, "/admin/sms/accounts/{user_id}", authAdmin, "sms", true, ""},
+	{http.MethodPut, "/admin/sms/pricing", authAdmin, "sms", true, ""},
+
+	// ── open（HMAC 鉴权；本批只装鉴权骨架，业务 handler 未挂）────────────
+	// 27 条全部 wired=false：鉴权中间件已可用，但"密钥有效 → 读哪个域的数据"
+	// 这层映射尚未实现。缺的不是鉴权，是各域的只读投影（services/invoices/
+	// orders/ledger/sms）。
+	//
+	// **它们不会是 401**：中间件先验签，验签通过后才交给 503 网关。
+	// 这样集成商能区分「我的签名不对」与「这个端点还没做」——
+	// 这正是鉴权中间件先于业务落地的意义。
+	{http.MethodGet, "/open/services", authOpen, "catalog", false, "开放 API 业务投影未实现"},
+	{http.MethodGet, "/open/services/{id}", authOpen, "catalog", false, "开放 API 业务投影未实现"},
+	{http.MethodGet, "/open/services/{id}/power_status", authOpen, "catalog", false, "开放 API 业务投影未实现"},
+	{http.MethodPost, "/open/services/{id}/power_actions", authOpen, "catalog", false, "开放 API 业务投影未实现"},
+	{http.MethodPost, "/open/services/{id}/password_resets", authOpen, "catalog", false, "开放 API 业务投影未实现"},
+	{http.MethodGet, "/open/services/{id}/reinstallations/options", authOpen, "catalog", false, "开放 API 业务投影未实现"},
+	{http.MethodPost, "/open/services/{id}/reinstallations", authOpen, "catalog", false, "开放 API 业务投影未实现"},
+	{http.MethodGet, "/open/services/{id}/security_groups", authOpen, "catalog", false, "开放 API 安全组投影未实现"},
+	{http.MethodPost, "/open/services/{id}/security_groups", authOpen, "catalog", false, "开放 API 安全组投影未实现"},
+	{http.MethodGet, "/open/services/{id}/security_groups/{group_id}/rules", authOpen, "catalog", false, "开放 API 安全组投影未实现"},
+	{http.MethodPost, "/open/services/{id}/security_groups/{group_id}/rules", authOpen, "catalog", false, "开放 API 安全组投影未实现"},
+	{http.MethodDelete, "/open/services/{id}/security_groups/{group_id}/rules/{rule_id}", authOpen, "catalog", false, "开放 API 安全组投影未实现"},
+	{http.MethodPost, "/open/services/{id}/security_groups/{group_id}/apply", authOpen, "catalog", false, "开放 API 安全组投影未实现"},
+	{http.MethodGet, "/open/services/{id}/nat_forwardings", authOpen, "catalog", false, "开放 API NAT 投影未实现"},
+	{http.MethodPost, "/open/services/{id}/nat_forwardings", authOpen, "catalog", false, "开放 API NAT 投影未实现"},
+	{http.MethodDelete, "/open/services/{id}/nat_forwardings/{forwarding_id}", authOpen, "catalog", false, "开放 API NAT 投影未实现"},
+	{http.MethodGet, "/open/invoices", authOpen, "billing", true, ""},
+	{http.MethodGet, "/open/invoices/{id}", authOpen, "billing", true, ""},
+	{http.MethodGet, "/open/orders", authOpen, "billing", false, "开放 API 订单投影未实现"},
+	{http.MethodGet, "/open/orders/{id}", authOpen, "billing", false, "开放 API 订单投影未实现"},
+	{http.MethodGet, "/open/ledger_entries", authOpen, "finance", false, "开放 API 流水投影未实现"},
+	{http.MethodGet, "/open/call_logs", authOpen, "identity", false, "开放 API 调用日志投影未实现"},
+	{http.MethodGet, "/open/sms/messages", authOpen, "sms", false, "开放 API 短信投影未实现"},
+	{http.MethodPost, "/open/sms/messages", authOpen, "sms", false, "开放 API 短信投影未实现"},
+	{http.MethodGet, "/open/sms/messages/{message_id}", authOpen, "sms", false, "开放 API 短信投影未实现"},
+	{http.MethodGet, "/open/sms/signatures", authOpen, "sms", false, "开放 API 短信投影未实现"},
+	{http.MethodGet, "/open/sms/packages", authOpen, "sms", false, "开放 API 短信投影未实现"},
 }
 
 // apiDeps 是装配层的运行期依赖。
@@ -333,6 +674,20 @@ type apiDeps struct {
 	TrustedProxies []*net.IPNet
 	// ClientIPHeader 是 nginx 写入真实客户端 IP 的头（默认 X-Real-IP）。
 	ClientIPHeader string
+	// Revoker 是**与 authz.Manager 同一个实例**的吊销存储。
+	// 刷新令牌服务要用它，且必须与 Manager 共用——两套互不相通的存储会让
+	// 「登录时吊销的 jti」与「刷新时查询的 jti」对不上。
+	Revoker authz.Revoker
+	// JWT 是签发/校验配置。身份认证的刷新令牌与验证码挑战摘要都用它，
+	// 与 `newAuthManager` 读的是同一份（由 run() 统一注入，避免两处读环境变量）。
+	JWT config.JWTConfig
+	// Crypto 是历史数据解密配置（开放 API 的密钥密文需要它）。
+	//
+	// **由 run() 从已加载的 Config 传入，而不是在装配层重新读环境变量**：
+	// 两次读取之间环境变量可能被改动（容器注入、热重载），
+	// 那样「启动日志里说 APP_KEY 已配置」与「实际用来解密的是另一把」
+	// 会不一致，表现为随机的验签失败。
+	Crypto config.CryptoConfig
 }
 
 // apiHandlers 持有九个域的 handler（billing 在退款链路接通后已可构造）。
@@ -358,6 +713,83 @@ type apiHandlers struct {
 	financeAdmin  *finance.AdminExtraHandler
 	catalogExtra  *catalog.AdminExtraHandler
 	contentExtra  *content.AdminExtraHandler
+	// smsPackages 只有资源包三个只读端点（不依赖上游网关）。
+	// 其余 sms 端点等 `internal/sms` 的其它 handler 落地后再加。
+	smsPackages *sms.PackageHandler
+	// smsCore 是 sms 域账户与签名（5 个只读端点，同样不依赖上游网关）。
+	smsCore *sms.Handler
+	// smsRead 是 sms 域模板与消息（7 个只读端点）。
+	smsRead *sms.ReadHandler
+	// authExtra 是会员认证剩余端点（验证码登录/注册/重置/换绑/刷新/偏好/支付宝）。
+	authExtra *identity.AuthExtraHandler
+	// catalogWrite 是管理端商品/属性 Schema/控制台模板的写端点（8 条）。
+	catalogWrite *catalog.AdminWriteHandler
+	// smsWrite 是 sms 域写路径（签名/模板/渠道/路由/发放/设置，27 条）。
+	smsWrite *sms.WriteHandler
+	// smsEvents 是 sms 域防刷/智能检测事件列表（2 条）。
+	smsEvents *sms.ClientEventHandler
+	// smsAdminRead 是 sms 域管理端只读（10 条）。
+	smsAdminRead *sms.AdminReadHandler
+	// services 域（服务改名/自动续费/连接/监控/模块状态/续费）
+	services *svcs.Handler
+	// services 的插件类端点（电源/密码/重装/VNC/NAT/安全组/流量包/升级）
+	servicesPower     *svcs.PowerHandler
+	servicesReinstall *svcs.ReinstallHandler
+	servicesVncNat    *svcs.VncNatHandler
+	servicesSecGroup  *svcs.SecurityGroupHandler
+	servicesBilling   *svcs.BillingHandler
+	// coupons 是优惠券（会员 3 + 管理端 4）。
+	coupons *billing.CouponHandler
+	// database 是管理端数据库运维（状态/优化/备份 7 条）。
+	database *platformdb.Handler
+	// 平台运维域：告警 / 设置 / 定时任务 / 队列作业 / 权限目录
+	alerts        *platformalerts.Handler
+	settings      *platformsettings.Handler
+	schedule      *platformschedule.Handler
+	scheduleQueue *platformqueue.Handler
+	permissions   *platformperm.Handler
+	// serviceOps 是身份域的管理端运维（用户状态、代登录签发）。
+	serviceOps *identity.ServiceOpsHandler
+	// manualEntry 是手工补录（订单/账单，写能力未接时显式拒绝）。
+	manualEntry *identity.ManualEntryHandler
+	// recharge 是充值（会员 2 + 管理端 1）。
+	recharge *billing.RechargeHandler
+	// cpuModels 是 CPU 型号目录（4 条）。
+	cpuModels *catalog.AdminCpuModelHandler
+	// 批次 7/8 新增：catalog 写 / 通知营销 / 内容站点 / 媒体 / 帮助
+	catalogGroupWrite  *catalog.AdminGroupWriteHandler
+	catalogReleaseWrite *catalog.ReleaseWriteHandler
+	catalogApproval    *catalog.ProductApprovalHandler
+	catalogProductType *catalog.AdminProductTypeHandler
+	identityExt        *identity.AdminExtensionHandler
+	upstreamExtra      *upstream.ExtraHandler
+	plugin             *plugin.Handler
+	platformArchive    *archive.Handler
+	platformLogQuery   *logquery.Handler
+	platformLogClean   *logcleanup.Handler
+	platformDashboard  *dashboard.Handler
+	menuProfiles       *menuprofiles.Handler
+	marketing          *notification.MarketingHandler
+	contentAdminWrite  *content.AdminWriteHandler
+	contentSite        *content.SiteHandler
+	contentHelp        *content.ClientHelpHandler
+	mediaOps           *content.MediaOpsHandler
+	// 批次 8：客户端支付
+	billingClient *billing.ClientExtraHandler
+	billingPay    *billing.PayHandler
+	paymentList   *billing.ClientPaymentsHandler
+	// adminStaff 是管理端员工管理（6 条，含超管保护与最后超管校验）。
+	adminStaff *identity.AdminStaffHandler
+	// mfa 是管理端双因素认证（绑定/启用/停用/第二步/代登录兑换）。
+	mfa *identity.MFAHandler
+	// referral 是推荐域只读端点（3 个 client 列表 + 1 个 admin 概览）。
+	//
+	// 本批**不含** `clientGetReferralOverview`（缺 `referral_accounts` 表，
+	// 见 internal/referral/service.go 文件头）与 `clientCreateReferralWithdrawal`
+	// （资金写路径，同表依赖）。它们仍标 `x-implemented: false`。
+	referral *referral.Handler
+	// openBilling 是开放 API 的账单投影（open/*，HMAC 鉴权）。
+	openBilling *billing.OpenBillingHandler
 }
 
 // mountAPIRoutes 按路由表挂载，并按类别套鉴权中间件（API-DESIGN.md §1.7）。
@@ -375,10 +807,15 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		mountAllNotWired(api, authPublic)
 		mountAllNotWiredAuthed(api, authMgr, authClient)
 		mountAllNotWiredAuthed(api, authMgr, authAdmin)
+		// open 端也要挂上：没有 DB 就没有密钥查询，但**鉴权语义仍应保留**——
+		// 无签名头必须是 401（而不是 404「端点不存在」）。
+		// 用 `mountOpenAuthUnavailable` 而非 `mountAllNotWiredAuthed`：
+		// 后者套 JWT 中间件，而 open 端用 HMAC，套错会让测试误以为两者可互换。
+		mountOpenAuthUnavailable(api)
 		return nil
 	}
 
-	handlers, err := buildHandlers(deps.DB, authMgr)
+	handlers, err := buildHandlers(deps.DB, authMgr, deps.JWT, deps.Revoker, deps.Crypto, deps.Redis)
 	if err != nil {
 		return fmt.Errorf("域 handler 装配失败: %w", err)
 	}
@@ -402,6 +839,15 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		if handlers.contentExtra != nil {
 			handlers.contentExtra.MountSiteExtra(r)
 		}
+		if handlers.authExtra != nil {
+			handlers.authExtra.MountPublicExtra(r)
+		}
+		if handlers.mfa != nil {
+			handlers.mfa.MountPublic(r)
+		}
+		if handlers.contentSite != nil {
+			handlers.contentSite.MountSite(r)
+		}
 		registerLeftovers(r, authPublic, covered)
 	})
 
@@ -423,6 +869,72 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		}
 		if handlers.notice != nil {
 			handlers.notice.MountClientNotice(r)
+		}
+		if handlers.smsPackages != nil {
+			handlers.smsPackages.MountClient(r)
+		}
+		if handlers.smsCore != nil {
+			handlers.smsCore.MountClient(r)
+		}
+		if handlers.smsRead != nil {
+			handlers.smsRead.MountClient(r)
+		}
+		if handlers.smsWrite != nil {
+			handlers.smsWrite.MountClient(r)
+		}
+		if handlers.services != nil {
+			handlers.services.MountClient(r)
+		}
+		if handlers.coupons != nil {
+			handlers.coupons.MountClient(r)
+		}
+		if handlers.ticketExtra != nil {
+			handlers.ticketExtra.MountClientExtra(r)
+		}
+		if handlers.recharge != nil {
+			handlers.recharge.MountClientRecharges(r)
+		}
+		if handlers.marketing != nil {
+			handlers.marketing.MountReceipt(r)
+		}
+		if handlers.contentHelp != nil {
+			handlers.contentHelp.MountClient(r)
+		}
+		if handlers.billingClient != nil {
+			handlers.billingClient.MountClientExtra(r)
+		}
+		if handlers.paymentList != nil {
+			handlers.paymentList.MountClientPaymentRecords(r)
+		}
+		if handlers.billingPay != nil {
+			handlers.billingPay.MountClientPayment(r)
+		}
+		if handlers.servicesPower != nil {
+			handlers.servicesPower.MountClientPower(r)
+		}
+		if handlers.servicesReinstall != nil {
+			handlers.servicesReinstall.MountClientReinstall(r)
+		}
+		if handlers.servicesVncNat != nil {
+			handlers.servicesVncNat.MountClientVncNat(r)
+		}
+		if handlers.servicesSecGroup != nil {
+			handlers.servicesSecGroup.MountClientSecurityGroup(r)
+		}
+		if handlers.servicesBilling != nil {
+			handlers.servicesBilling.MountClientBilling(r)
+		}
+		if handlers.smsEvents != nil {
+			handlers.smsEvents.MountClient(r)
+		}
+		if handlers.authExtra != nil {
+			handlers.authExtra.MountClientExtra(r)
+		}
+		if handlers.referral != nil {
+			handlers.referral.MountClient(r)
+		}
+		if handlers.referral != nil {
+			handlers.referral.MountClient(r)
 		}
 		registerLeftovers(r, authClient, covered)
 	})
@@ -450,11 +962,151 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		if handlers.catalogExtra != nil {
 			handlers.catalogExtra.MountAdminExtra(r)
 		}
+		if handlers.catalogWrite != nil {
+			handlers.catalogWrite.MountAdminWrite(r)
+		}
+		if handlers.services != nil {
+			handlers.services.MountAdmin(r)
+		}
+		if handlers.coupons != nil {
+			handlers.coupons.MountAdmin(r)
+		}
+		if handlers.ticketExtra != nil {
+			handlers.ticketExtra.MountAdminExtra(r)
+		}
+		if handlers.database != nil {
+			handlers.database.MountAdmin(r)
+		}
+		if handlers.alerts != nil {
+			handlers.alerts.MountAdmin(r)
+		}
+		if handlers.settings != nil {
+			handlers.settings.MountAdmin(r)
+		}
+		if handlers.schedule != nil {
+			handlers.schedule.MountAdmin(r)
+		}
+		if handlers.scheduleQueue != nil {
+			handlers.scheduleQueue.MountAdmin(r)
+		}
+		if handlers.permissions != nil {
+			handlers.permissions.MountAdmin(r)
+		}
+		if handlers.serviceOps != nil {
+			handlers.serviceOps.MountAdminExtra(r)
+		}
+		if handlers.manualEntry != nil {
+			handlers.manualEntry.MountAdminExtra(r)
+		}
+		if handlers.recharge != nil {
+			handlers.recharge.MountAdminRecharges(r)
+		}
+		if handlers.cpuModels != nil {
+			handlers.cpuModels.MountAdminCpuModel(r)
+		}
+		if handlers.catalogGroupWrite != nil {
+			handlers.catalogGroupWrite.MountAdminGroupWrite(r)
+		}
+		if handlers.catalogReleaseWrite != nil {
+			handlers.catalogReleaseWrite.MountAdminProductReleases(r)
+		}
+		if handlers.catalogApproval != nil {
+			handlers.catalogApproval.MountAdminProductApprovals(r)
+		}
+		if handlers.catalogProductType != nil {
+			handlers.catalogProductType.MountAdminProductType(r)
+		}
+		if handlers.identityExt != nil {
+			handlers.identityExt.MountAdmin(r)
+		}
+		if handlers.upstreamExtra != nil {
+			handlers.upstreamExtra.MountAdminExtra(r)
+		}
+		if handlers.plugin != nil {
+			handlers.plugin.MountAdmin(r)
+		}
+		if handlers.platformArchive != nil {
+			handlers.platformArchive.MountAdmin(r)
+		}
+		if handlers.platformLogQuery != nil {
+			handlers.platformLogQuery.MountAdmin(r)
+		}
+		if handlers.platformDashboard != nil {
+			handlers.platformDashboard.MountAdmin(r)
+		}
+		if handlers.marketing != nil {
+			handlers.marketing.MountAdminMarketing(r)
+		}
+		if handlers.contentAdminWrite != nil {
+			handlers.contentAdminWrite.MountAdminWrite(r)
+		}
+		if handlers.contentSite != nil {
+			handlers.contentSite.MountAdmin(r)
+		}
+		if handlers.mediaOps != nil {
+			handlers.mediaOps.MountAdmin(r)
+		}
+		if handlers.adminStaff != nil {
+			handlers.adminStaff.MountAdmin(r)
+		}
+		if handlers.mfa != nil {
+			handlers.mfa.MountAdmin(r)
+		}
 		if handlers.contentExtra != nil {
 			handlers.contentExtra.MountAdminExtra(r)
 		}
+		if handlers.smsCore != nil {
+			handlers.smsCore.MountAdmin(r)
+		}
+		if handlers.smsWrite != nil {
+			handlers.smsWrite.MountAdmin(r)
+		}
+		if handlers.smsAdminRead != nil {
+			handlers.smsAdminRead.MountAdmin(r)
+		}
+		if handlers.referral != nil {
+			handlers.referral.MountAdmin(r)
+		}
 		registerLeftovers(r, authAdmin, covered)
 	})
+
+	// 开放 API（第三方集成商）：HMAC 签名鉴权，**不是 JWT**。
+	//
+	// 三个前置条件任一不满足都不挂真实中间件，而是把 27 条路由挂成 503：
+	//   - 没配 APP_KEY：解不开密钥密文，所有签名都会"验证失败"——
+	//     与其让集成商去查自己的签名算法，不如明确告知服务未就绪；
+	//   - 没连 Redis：nonce 去重无处可存，重放保护会静默失效；
+	//   - authMgr 为 nil（测试路径）：没有 DB 自然也没有密钥。
+	//
+	// 此时仍挂 `gate`，因此响应是 503 而不是 404——路由"存在但未就绪"
+	// 与"根本没有这个端点"对集成商的含义完全不同。
+	// openWiringErr 在分组回调外声明：`api.Group` 的回调签名是
+	// `func(chi.Router)`，无法返回值，只能把装配错误带出来再统一上抛。
+	var openWiringErr error
+	api.Group(func(r chi.Router) {
+		openMW, mwErr := buildOpenAPIMiddleware(deps, authMgr)
+		if mwErr != nil {
+			slog.Warn("开放 API 鉴权不可用：相关路由以 503 提供服务",
+				slog.String("reason", mwErr.Error()))
+			r.Use(gate)
+			mountAllNotWired(r, authOpen)
+			return
+		}
+		// scope 逐路由不同（service:read / network:write / billing:read /
+		// sms:read / sms:send），因此每个端点单独包一层 `Require(scope...)`。
+		// 统一套一组 scope 会让「只读密钥」意外获得写权限。
+		r.Use(gate)
+		if mErr := mountOpenRoutes(r, openMW, covered, handlers); mErr != nil {
+			// 键失配 / 缺 scope 是装配缺陷：上抛让 run() 拒绝启动，
+			// 而不是带病上线（红队 M-3）。**不用 panic**——
+			// run() 已把 mountAPIRoutes 的错误转成清晰的启动失败日志，
+			// panic 会带栈崩溃且跳过优雅关闭（红队 O-5）。
+			openWiringErr = mErr
+		}
+	})
+	if openWiringErr != nil {
+		return openWiringErr
+	}
 
 	verifyRouteTable(api)
 
@@ -603,8 +1255,59 @@ func claimsFromContext(ctx context.Context) (*authz.Claims, bool) {
 //
 // 每个构造器都是 fail-closed 的：依赖为 nil 会直接报错，因此这里每一步都检查
 // 并带上装配上下文；返回的错误会让 `run()` 拒绝启动。
-func buildHandlers(db *sql.DB, authMgr *authz.Manager) (*apiHandlers, error) {
+// cryptoCfg 是历史数据加密配置（开放 API 密钥密文）。
+//
+// 从前一直由 `buildOpenAPIMiddleware` 单独从 deps 里取；写路径（创建密钥）
+// 也要用它（加密新密钥），因此提升成 buildHandlers 的显式参数，
+// 而不是让两处各自去读环境变量——两处读取之间 env 可能被改，
+// 那会造出「加密用 A 键、解密用 B 键」的密钥，表现得像随机验签失败。
+func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, revokerStore authz.Revoker, cryptoCfg config.CryptoConfig, redisClient *redis.Client) (*apiHandlers, error) {
 	h := &apiHandlers{}
+	// cipher 被多处复用：MFA 的 TOTP 密钥、settings 的密钥字段、
+	// 插件凭据解密。APP_KEY 缺失时这三处各自降级（不挂载/503），
+	// 而不是让整个 API 起不来。
+	cipher, cipherErr := adapter.NewLaravelCryptCipher(cryptoCfg.AppKey)
+	if cipherErr != nil {
+		slog.Warn("APP_KEY 未配置或格式非法：MFA/settings/插件凭据相关端点不可用",
+			slog.String("reason", cipherErr.Error()))
+		cipher = nil
+	}
+
+	// ── 限流与动作闸门：有 Redis 用分布式，否则退回进程内 ────────────────
+	//
+	// **必须显式选择并记录**：进程内实现在多实例部署下会让限额/互斥
+	// 放大 N 倍，而这个缺陷不会报错——只是「偶尔能连点两次电源」。
+	// 启动日志里写明用的是哪种，运维才可能发现。
+	var rateChecker ratelimit.AllowChecker
+	var actionGuard svcs.ActionGuard
+	if redisClient != nil {
+		rlStore, rlErr := adapter.NewRedisRateLimitStore(redisClient)
+		if rlErr != nil {
+			return nil, rlErr
+		}
+		dist, dErr := ratelimit.NewDistributed(rlStore, nil)
+		if dErr != nil {
+			return nil, dErr
+		}
+		dc, dErr := ratelimit.NewDistributedChecker(dist)
+		if dErr != nil {
+			return nil, dErr
+		}
+		rateChecker = dc
+
+		rg, gErr := adapter.NewRedisActionGuard(redisClient)
+		if gErr != nil {
+			return nil, gErr
+		}
+		actionGuard = rg
+		slog.Info("限流与动作闸门：使用 Redis（多实例正确）")
+	} else {
+		rateChecker = ratelimit.NewMemoryChecker(nil)
+		actionGuard = svcs.NewMemoryActionGuard(time.Now)
+		slog.Warn("限流与动作闸门：使用进程内实现（单实例有效，多实例会放大 N 倍）")
+	}
+
+
 	var err error
 
 	// ── catalog ──
@@ -775,6 +1478,41 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager) (*apiHandlers, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 角色写路径（admin/roles 五条）。仓库已就绪，构造即接线；
+	// 构造失败是装配缺陷（仓储 nil 被 fail-closed 拒绝），必须上抛而不是降级。
+	roleRepo, err := adapter.NewIdentityRoleRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	roleSvc, err := identity.NewRoleService(roleRepo)
+	if err != nil {
+		return nil, err
+	}
+	// API 密钥写路径可选装配：**缺 APP_KEY 时只关掉写路由，不关读路由**。
+	//
+	// 创建密钥必须能加密（明文落库会让开放 API 验签全线失败），因此没有
+	// APP_KEY 时 `apiKeyAdmin` 为 nil，Handler 不挂 POST/PATCH/DELETE/call_logs；
+	// 而 list / disable / enable 不碰密文，照常可用。
+	// 这与「开放 API 整组 503」是不同粒度的降级，理由见 apikey.go 文件头。
+	var apiKeyAdmin identity.APIKeyAdmin
+	if cryptoCfg.AppKey != "" {
+		apiKeyCipher, cerr := adapter.NewLaravelCryptCipher(cryptoCfg.AppKey)
+		if cerr != nil {
+			return nil, fmt.Errorf("构造 API 密钥加密器失败: %w", cerr)
+		}
+		apiKeyAdminRepo, rerr := adapter.NewIdentityAPIKeyAdminRepo(db)
+		if rerr != nil {
+			return nil, rerr
+		}
+		apiKeyAdmin, err = identity.NewAPIKeyService(identity.APIKeyServiceDeps{
+			Repo:   apiKeyAdminRepo,
+			Cipher: apiKeyCipher,
+			IsDup:  adapter.IdentityAPIKeyIsDuplicate,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
 	h.identity, err = identity.NewHandler(identity.HandlerDeps{
 		Users:                 users,
 		Admins:                admins,
@@ -788,6 +1526,55 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager) (*apiHandlers, error) {
 		Issuer:                authMgr,
 		Revoker:               authMgr,
 		APIKeys:               apiKeyRepo,
+		APIKeyAdmin:           apiKeyAdmin,
+		Roles:                 roleSvc,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── identity：认证剩余端点（验证码登录/注册/重置/换绑/刷新令牌/偏好/支付宝）──
+	//
+	// 依赖链比账户/签名那组复杂：验证码校验、刷新令牌轮换、会话吊销
+	// 三者都依赖 JWT 配置，而它只在 run() 里加载过一次——由 `jwtCfg` 传入，
+	// 不在这里重新读环境变量（两处读取之间 env 可能被改，会导致
+	// 「签发的令牌用另一把密钥签的」这类难查问题）。
+	codeSecrets, err := identity.NewCodeSecrets(jwtCfg.Secret)
+	if err != nil {
+		return nil, err
+	}
+	authExtraRepo, err := adapter.NewIdentityAuthExtraRepo(db, codeSecrets)
+	if err != nil {
+		return nil, err
+	}
+	refreshRevoker, err := adapter.NewRefreshRevocationAdapter(revokerStore)
+	if err != nil {
+		return nil, err
+	}
+	clientAuth, err := identity.NewClientAuthServiceWith(
+		authExtraRepo, userRepo, authExtraRepo, passwords, revoker)
+	if err != nil {
+		return nil, err
+	}
+	refreshCodec, err := identity.NewHMACRefreshTokenCodec(
+		jwtCfg.Secret, jwtCfg.Issuer, jwtCfg.RefreshTTL, time.Now)
+	if err != nil {
+		return nil, err
+	}
+	refreshSvc, err := identity.NewRefreshTokenService(
+		refreshCodec, refreshRevoker, refreshRevoker, userRepo)
+	if err != nil {
+		return nil, err
+	}
+	h.authExtra, err = identity.NewAuthExtraHandler(identity.AuthExtraDeps{
+		Base:          h.identity,
+		Auth:          clientAuth,
+		Refresh:       refreshSvc,
+		RefreshTokens: refreshCodec,
+		Prefs:         authExtraRepo,
+		Alipay:        authExtraRepo,
+		// CodeSender 为 nil：发码端点显式返回「未接入」（不伪造 202）。
+		// Captcha 为 nil：返回 enabled:false, provider:none（契约合法值）。
 	})
 	if err != nil {
 		return nil, err
@@ -1179,6 +1966,41 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager) (*apiHandlers, error) {
 	if err != nil {
 		return nil, err
 	}
+	// ── 管理端 catalog 写（商品 CRUD / 属性 Schema / 控制台模板）──────────
+	catalogWriteRepo, err := adapter.NewCatalogWriteRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	catalogAttrRepo, err := adapter.NewCatalogAttributeRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	catalogTplRepo, err := adapter.NewCatalogTemplateRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	catalogProdSvc, err := catalog.NewProductWriteService(catalogWriteRepo)
+	if err != nil {
+		return nil, err
+	}
+	catalogSchemaSvc, err := catalog.NewAttributeSchemaService(catalogAttrRepo)
+	if err != nil {
+		return nil, err
+	}
+	catalogTplSvc, err := catalog.NewExperienceTemplateService(catalogTplRepo)
+	if err != nil {
+		return nil, err
+	}
+	h.catalogWrite, err = catalog.NewAdminWriteHandler(catalog.AdminWriteDeps{
+		Products:   catalogProdSvc,
+		Schemas:    catalogSchemaSvc,
+		Templates:  catalogTplSvc,
+		ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	contentExtraRepo, err := adapter.NewContentAdminExtraRepo(db)
 	if err != nil {
 		return nil, err
@@ -1191,9 +2013,1107 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager) (*apiHandlers, error) {
 		return nil, err
 	}
 
+	// ── sms 资源包（只读；不依赖上游短信网关）──────────────────────────
+	smsPackRepo, err := adapter.NewSmsPackageRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	smsPackSvc, err := sms.NewPackageService(smsPackRepo, nil)
+	if err != nil {
+		return nil, err
+	}
+	h.smsPackages, err = sms.NewPackageHandler(sms.PackageDeps{
+		Packs: smsPackSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── sms 账户与签名（5 个只读端点）──────────────────────────────────
+	smsAccRepo, err := adapter.NewSmsAccountRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	smsBalRepo, err := adapter.NewSmsBalanceRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	smsSigRepo, err := adapter.NewSmsSignatureRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	smsUserRepo, err := adapter.NewSmsUserBriefRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	smsAccSvc, err := sms.NewAccountService(smsAccRepo, smsBalRepo, nil)
+	if err != nil {
+		return nil, err
+	}
+	smsSigSvc, err := sms.NewSignatureService(smsSigRepo, smsUserRepo)
+	if err != nil {
+		return nil, err
+	}
+	h.smsCore, err = sms.NewHandler(sms.Deps{
+		Accounts:   smsAccSvc,
+		Signatures: smsSigSvc,
+		// AccessInfoConfig 空值即用包内默认（开放 API 根地址与文档 URL）。
+		AccessInfo: sms.NewAccessInfoService(sms.AccessInfoConfig{}),
+		ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── sms 模板与消息（7 个只读端点）────────────────────────────────
+	// 与账户/签名**共用同一个只读仓储**（`SMSReadRepo`）：
+	// 拆成两个仓储会重复实现「按租户过滤 + 列裁剪」这套安全逻辑。
+	smsReadRepo, err := adapter.NewSMSReadRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	smsTemplateSvc, err := sms.NewTemplateReadService(smsReadRepo)
+	if err != nil {
+		return nil, err
+	}
+	smsMessageSvc, err := sms.NewMessageReadService(smsReadRepo)
+	if err != nil {
+		return nil, err
+	}
+	h.smsRead, err = sms.NewReadHandler(sms.ReadDeps{
+		Templates:  smsTemplateSvc,
+		Messages:   smsMessageSvc,
+		ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── referral 域只读（3 个 client 列表 + 1 个 admin 概览）─────────────
+	//
+	// 本批**不含** overview（client）与 POST withdrawals：两者都依赖
+	// `referral_accounts`（推荐账户余额真源），该表在 db/migrations 全目录
+	// 零命中（000021_referral.up.sql:38-42 已记录缺口）。
+	// 因此那两条 spec 仍为 `x-implemented: false`，运行期 404。
+	referralRepo, err := adapter.NewReferralReadRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	referralSvc, err := referral.NewService(referral.ServiceDeps{
+		Rewards:     referralRepo,
+		Ledger:      referralRepo,
+		Withdrawals: referralRepo,
+		Admin:       referralRepo,
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.referral, err = referral.NewHandler(referral.Deps{
+		Service:    referralSvc,
+		ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── services 域（26 个端点）─────────────────────────────────────────
+	//
+	// 依赖链最深的一组：续费下单需要 billing 的订单/账单/事务/幂等四个适配器，
+	// 运行态（连接/监控/模块）需要 provisioning 仓储。
+	//
+	// **MemberDiscounter 有意传 nil**：会员等级 × 营销组的归属链在 Go 侧
+	// 没有读取实现（`marketing_product_groups` 无 sqlc 查询），强行实现只能
+	// 靠猜哪张表是「营销组」。域层已按「无会员折扣」处理（member_discount 恒 0），
+	// 补齐后只需换这一处注入，域层无需改动。
+	svcRepo, err := adapter.NewServicesRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	provisioningRepo, err := adapter.NewProvisioningRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	svcRuntime, err := adapter.NewServicesRuntimeRepo(provisioningRepo)
+	if err != nil {
+		return nil, err
+	}
+	svcPricing, err := adapter.NewServicesPricingRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	svcUpdate, err := svcs.NewUpdateUseCase(svcRepo, svcRepo, time.Now)
+	if err != nil {
+		return nil, err
+	}
+	svcAutoRenew, err := svcs.NewAutoRenewUseCase(svcRepo, svcRepo, time.Now)
+	if err != nil {
+		return nil, err
+	}
+	svcConn, err := svcs.NewConnectionUseCase(svcRepo, svcRuntime)
+	if err != nil {
+		return nil, err
+	}
+	svcMetrics, err := svcs.NewMetricsUseCase(svcRepo, svcRuntime, time.Now)
+	if err != nil {
+		return nil, err
+	}
+	svcModule, err := svcs.NewModuleStatusUseCase(svcRepo, svcRuntime)
+	if err != nil {
+		return nil, err
+	}
+	svcAudit, err := adapter.NewServicesAuditRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	svcHostnames, err := svcs.NewHostnameBatchUseCase(svcRepo, svcRepo, time.Now, svcAudit)
+	if err != nil {
+		return nil, err
+	}
+	// 续费下单：复用 billing 的订单/账单/事务/幂等
+	finOpRepo, err := adapter.NewFinanceOperationRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	finOpSvc, err := finance.NewOperationService(finOpRepo)
+	if err != nil {
+		return nil, err
+	}
+	createIdem, err := adapter.NewBillingCreateIdempotency(finOpSvc)
+	if err != nil {
+		return nil, err
+	}
+	svcPlacer, err := adapter.NewServicesOrderPlacer(
+		billingOrders, billingInvoices, billingTxRunner, createIdem, time.Now)
+	if err != nil {
+		return nil, err
+	}
+	svcCoupon, err := adapter.NewServicesCouponBridge(db)
+	if err != nil {
+		return nil, err
+	}
+	svcFirstOrder, err := adapter.NewServicesFirstOrderChecker(dbgen.New(db))
+	if err != nil {
+		return nil, err
+	}
+	svcRenewal, err := svcs.NewRenewalUseCase(&svcs.RenewalDeps{
+		Services: svcRepo,
+		Pricing:  svcPricing,
+		Coupons:  svcCoupon,
+		Discounts: svcCoupon,
+		First:    svcFirstOrder,
+		Placer:   svcPlacer,
+		Clock:    time.Now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.services, err = svcs.NewHandler(svcs.Deps{
+		Update:        svcUpdate,
+		AutoRenew:     svcAutoRenew,
+		Connection:    svcConn,
+		Metrics:       svcMetrics,
+		ModuleStatus:  svcModule,
+		Renewal:       svcRenewal,
+		HostnameBatch: svcHostnames,
+		ClaimsFrom:    claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── sms 写路径（签名/模板/渠道/路由/发放/设置）──────────────────────
+	//
+	// 一个 SmsWriteRepo 实现了 6 个写仓储接口（签名/模板/渠道/发放/账户/定价），
+	// 它们共享同一组表与事务语义，拆成 6 个适配器只会重复实现「按租户过滤」。
+	smsWriteRepo, err := adapter.NewSmsWriteRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	smsWriteSvc, err := sms.NewWriteService(sms.WriteDeps{
+		Signatures: smsWriteRepo,
+		Templates:  smsWriteRepo,
+		Channels:   smsWriteRepo,
+		Grants:     smsWriteRepo,
+		Accounts:   smsWriteRepo,
+		Pricing:    smsWriteRepo,
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.smsWrite, err = sms.NewWriteHandler(sms.WriteHandlerDeps{
+		Service:    smsWriteSvc,
+		ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	smsEventRepo, err := adapter.NewSmsClientEventRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	smsEventSvc, err := sms.NewClientEventService(smsEventRepo)
+	if err != nil {
+		return nil, err
+	}
+	h.smsEvents, err = sms.NewClientEventHandler(sms.ClientEventHandlerDeps{
+		Service:    smsEventSvc,
+		ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── sms 管理端只读（10 条：账户/模板/监控/渠道/路由/定价）──────────────
+	smsAdminReadRepo, err := adapter.NewSmsAdminReadRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	smsAdminReadSvc, err := sms.NewAdminReadService(sms.AdminReadDeps{
+		Accounts:  smsAdminReadRepo,
+		Users:     smsUserRepo,
+		Templates: smsAdminReadRepo,
+		Monitor:   smsAdminReadRepo,
+		Channels:  smsAdminReadRepo,
+		Routes:    smsAdminReadRepo,
+		Pricing:   smsAdminReadRepo,
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.smsAdminRead, err = sms.NewAdminReadHandler(sms.AdminReadHandlerDeps{
+		Service:    smsAdminReadSvc,
+		ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── 管理端员工管理（6 条）──────────────────────────────────────────
+	staffRepo, err := adapter.NewIdentityAdminStaffRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	staffSvc, err := identity.NewAdminStaffService(staffRepo, passwords, revoker)
+	if err != nil {
+		return nil, err
+	}
+	h.adminStaff, err = identity.NewAdminStaffHandler(identity.AdminStaffHandlerDeps{
+		Staff:      staffSvc,
+		ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── 管理端双因素认证 + 代登录 ───────────────────────────────────────
+	//
+	// 依赖分两类：
+	//   - DB（IdentityMFARepo）：TOTP 密钥三列、代登录审计
+	//   - Redis（IdentityMFAStore）：绑定草稿（TTL 600s）、登录挑战（5min）、
+	//     代登录兑换码（TTL 120s）——这三者都是**短寿命一次性状态**，
+	//     放 DB 会让每张表都带上大量过期行，放 Redis 更合适
+	//
+	// TOTP 密钥必须加密落库（`MFAEncryptor`），复用与 API 密钥同一个
+	// `LaravelCryptCipher`——两者都是「用 APP_KEY 加密的短字符串」。
+	if cipher == nil {
+		slog.Warn("MFA 不可用：APP_KEY 未配置或格式非法")
+	} else {
+		mfaRepo, mfaErr := adapter.NewIdentityMFARepo(db)
+		if mfaErr != nil {
+			return nil, mfaErr
+		}
+		var mfaStore *adapter.IdentityMFAStore
+		if redisClient != nil {
+			mfaStore, mfaErr = adapter.NewIdentityMFAStore(redisClient)
+			if mfaErr != nil {
+				return nil, mfaErr
+			}
+		} else {
+			slog.Warn("MFA 不可用：未连接 Redis（绑定草稿与登录挑战无处存放）")
+		}
+		if mfaStore != nil {
+			mfaSvc, mfaSvcErr := identity.NewMFAService(identity.MFAServiceDeps{
+				Repo:      mfaRepo,
+				Accounts:  adminRepo,
+				Cipher:    cipher,
+				Passwords: passwords,
+				Setup:     mfaStore,
+				Issuer:    "caiwu",
+			})
+			if mfaSvcErr != nil {
+				return nil, mfaSvcErr
+			}
+			consoleURL, cuErr := adapter.NewStaticConsoleURL("")
+			if cuErr != nil {
+				return nil, cuErr
+			}
+			loginAsSvc, laErr := identity.NewLoginAsService(identity.LoginAsServiceDeps{
+				Codes:   mfaStore,
+				Users:   userRepo,
+				Console: consoleURL,
+				Auditor: mfaRepo,
+			})
+			if laErr != nil {
+				return nil, laErr
+			}
+			h.mfa, err = identity.NewMFAHandler(identity.MFAHandlerDeps{
+				Base:         h.identity,
+				MFA:          mfaSvc,
+				LoginAs:      loginAsSvc,
+				LoginAsIssue: loginAsSvc,
+				Limiter:      rateChecker,
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// ── 平台能力：后台任务 → 数据库运维 ─────────────────────────────────
+	//
+	// 后台任务是**基础设施**：数据库备份、插件扫描/升级、日志清理都复用它。
+	// 一个 Service 实例被多个域共享（共享的是连接池与时钟，不是状态）。
+	bgRepo, err := adapter.NewBackgroundTaskRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	bgSvc, err := background.NewService(bgRepo, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	// ── services 插件类端点（电源/重装/VNC/NAT/安全组/流量包/升级）──────
+	//
+	// 这一组全部依赖 plugincall.Client：数据与副作用都在第三方插件侧。
+	// **凭据从 platform_secrets 读**（与 API 密钥同一个 Laravel 信封）。
+	upstreamTargetRepo, err := adapter.NewServicesUpstreamTargetRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	opRecorder, err := adapter.NewServicesOperationRecorder(db)
+	if err != nil {
+		return nil, err
+	}
+	var pluginClient *plugincall.Client
+	if cipher != nil {
+		secretRepo, sErr := adapter.NewPluginSecretRepo(db, cipher)
+		if sErr != nil {
+			return nil, sErr
+		}
+		pluginClient, sErr = plugincall.NewClient(plugincall.Options{Secrets: secretRepo})
+		if sErr != nil {
+			return nil, sErr
+		}
+	} else {
+		slog.Warn("services 插件端点将返回 503：APP_KEY 未配置（插件凭据无法解密）")
+	}
+
+	powerUC, err := svcs.NewPowerUseCase(&svcs.PowerDeps{
+		Services: svcRepo, Targets: upstreamTargetRepo, Recorder: opRecorder,
+		Client: pluginClient, Guard: actionGuard, Clock: time.Now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	passwordUC, err := svcs.NewPasswordResetUseCase(&svcs.PasswordResetDeps{
+		Services: svcRepo, Targets: upstreamTargetRepo, Recorder: opRecorder,
+		Client: pluginClient, Clock: time.Now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.servicesPower, err = svcs.NewPowerHandler(svcs.PowerHandlerDeps{
+		Power: powerUC, PasswordReset: passwordUC, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	reinstallOptsUC, err := svcs.NewReinstallOptionsUseCase(&svcs.ReinstallOptionsDeps{
+		Services: svcRepo, Targets: upstreamTargetRepo, Client: pluginClient, Clock: time.Now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	reinstallUC, err := svcs.NewReinstallUseCase(&svcs.ReinstallDeps{
+		Services: svcRepo, Targets: upstreamTargetRepo, Recorder: opRecorder,
+		Client: pluginClient, Guard: actionGuard, Clock: time.Now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.servicesReinstall, err = svcs.NewReinstallHandler(svcs.ReinstallHandlerDeps{
+		Options: reinstallOptsUC, Reinstall: reinstallUC, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	vncUC, err := svcs.NewVncTicketUseCase(&svcs.VncTicketDeps{
+		Services: svcRepo, Targets: upstreamTargetRepo, Client: pluginClient, Clock: time.Now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	natUC, err := svcs.NewNatRuleUseCase(&svcs.NatRuleDeps{
+		Services: svcRepo, Targets: upstreamTargetRepo, Client: pluginClient, Clock: time.Now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.servicesVncNat, err = svcs.NewVncNatHandler(svcs.VncNatHandlerDeps{
+		VncTicket: vncUC, NatRules: natUC, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	sgUC, err := svcs.NewSecurityGroupUseCase(&svcs.SecurityGroupDeps{
+		Services: svcRepo, Targets: upstreamTargetRepo, Recorder: opRecorder,
+		Client: pluginClient, Clock: time.Now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.servicesSecGroup, err = svcs.NewSecurityGroupHandler(svcs.SecurityGroupHandlerDeps{
+		SecurityGroups: sgUC, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	trafficCatalog, err := adapter.NewTrafficPackageSettingsRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	trafficUC, err := svcs.NewTrafficUseCase(&svcs.TrafficDeps{
+		Services: svcRepo, Targets: upstreamTargetRepo, Client: pluginClient,
+		Catalog: trafficCatalog,
+		// 券与首单资格与续费共用同一套桥接（servers 域的下单逻辑必须一致）
+		Coupons:   svcCoupon,
+		Discounts: svcCoupon,
+		First:     svcFirstOrder,
+		Placer:    svcPlacer,
+		Clock:     time.Now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	upgradeSpecs, err := adapter.NewServicesUpgradeSpecRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	upgradeUC, err := svcs.NewUpgradeUseCase(&svcs.UpgradeDeps{
+		Services: svcRepo, Targets: upstreamTargetRepo, UpgradeSpecs: upgradeSpecs,
+		Pricing: svcPricing, Client: pluginClient,
+		Coupons: svcCoupon, Discounts: svcCoupon, First: svcFirstOrder,
+		Placer: svcPlacer, Clock: time.Now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.servicesBilling, err = svcs.NewBillingHandler(svcs.BillingHandlerDeps{
+		Traffic: trafficUC, Upgrade: upgradeUC, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	dbRepo, err := adapter.NewDatabaseRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	dbSvc, err := platformdb.NewService(platformdb.ServiceDeps{
+		Repository: dbRepo,
+		Tasks:      bgSvc,
+		Verifier:   adapter.DatabaseFileVerifier{},
+		// Signer 未接线：下载端点会明确拒绝（而不是返回一个假 URL）。
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.database, err = platformdb.NewHandler(platformdb.Deps{
+		Service:    dbSvc,
+		ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── 平台运维五域（告警 / 设置 / 定时 / 队列 / 权限）───────────────
+	alertsRepo, err := adapter.NewAlertsRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	alertsSvc, err := platformalerts.NewService(platformalerts.ServiceDeps{Repository: alertsRepo})
+	if err != nil {
+		return nil, err
+	}
+	h.alerts, err = platformalerts.NewHandler(platformalerts.Deps{
+		Service: alertsSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	settingsRepo, err := adapter.NewSettingsRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	// 设置里的密钥字段用与 API 密钥/MFA 同一个加密器；APP_KEY 缺失时
+	// settings 端点不挂载（缺 APP_KEY 只影响涉及密钥的端点）。
+	var settingsHandler *platformsettings.Handler
+	if cipher != nil {
+		settingsSvc, serr := platformsettings.NewService(platformsettings.ServiceDeps{
+			Repo:   settingsRepo,
+			Cipher: cipher,
+		})
+		if serr != nil {
+			return nil, serr
+		}
+		settingsHandler, serr = platformsettings.NewHandler(platformsettings.Deps{
+			Service: settingsSvc, ClaimsFrom: claimsFromContext,
+		})
+		if serr != nil {
+			return nil, serr
+		}
+		h.settings = settingsHandler
+	} else {
+		slog.Warn("settings 端点不挂载：APP_KEY 未配置（密钥字段无法加密）")
+	}
+
+	scheduleRepo, err := adapter.NewScheduleRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	scheduleSvc, err := platformschedule.NewService(platformschedule.ServiceDeps{
+		Repository: scheduleRepo,
+		Location:   time.UTC,
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.schedule, err = platformschedule.NewHandler(platformschedule.Deps{
+		Service: scheduleSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	queueRepo, err := adapter.NewScheduleQueueRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	queueSvc, err := platformqueue.NewService(platformqueue.ServiceDeps{Repository: queueRepo})
+	if err != nil {
+		return nil, err
+	}
+	h.scheduleQueue, err = platformqueue.NewHandler(platformqueue.Deps{
+		Service: queueSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// 权限目录是静态常量，无需 Service。
+	h.permissions, err = platformperm.NewHandler(platformperm.Deps{
+		ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── 身份域管理端运维 + 手工补录 ────────────────────────────────────
+	serviceOpsRepo, err := adapter.NewIdentityServiceOpsRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	h.serviceOps, err = identity.NewServiceOpsHandler(identity.ServiceOpsDeps{
+		// Base 提供 claims 解析与错误映射（含用户状态迁移）。
+		Base:       h.identity,
+		Operations: serviceOpsRepo,
+		Finance:    serviceOpsRepo,
+		Tracking:   serviceOpsRepo,
+		Transfers:  serviceOpsRepo,
+		Auditor:    serviceOpsRepo,
+	})
+	if err != nil {
+		return nil, err
+	}
+	manualEntrySvc, err := identity.NewManualEntryService(identity.ManualEntryServiceDeps{
+		Users: userRepo,
+		// Writer 暂为 nil：补录的写路径需 billing 下单能力，
+		// 而 identity 不得 import billing。未注入时端点显式拒绝（不伪造 201）。
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.manualEntry, err = identity.NewManualEntryHandler(identity.ManualEntryHandlerDeps{
+		Base:  h.identity,
+		Entry: manualEntrySvc,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── 充值 ────────────────────────────────────────────────────────────
+	rechargeRepo, err := adapter.NewBillingRechargeRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	rechargeUsers, err := adapter.NewIdentityUserBriefRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	adminRechargeSvc, err := billing.NewAdminRechargeQueryService(rechargeRepo, rechargeUsers)
+	if err != nil {
+		return nil, err
+	}
+	clientRechargeSvc, err := billing.NewClientRechargeService(rechargeRepo)
+	if err != nil {
+		return nil, err
+	}
+	// 可用渠道：读插件注册表（domain='payment' 且启用的插件，要求存在
+	// 启用的 payment 绑定）。仓储早已实现，此前只是没传进 RechargeDeps，
+	// 导致 `/client/recharges/channels` 落成 503——不是能力缺失，是漏接线。
+	rechargeChannels, err := adapter.NewPluginRechargeChannelRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	rechargeChannelSvc, err := billing.NewRechargeChannelService(rechargeChannels)
+	if err != nil {
+		return nil, err
+	}
+	h.recharge, err = billing.NewRechargeHandler(billing.RechargeDeps{
+		Base:     h.billing,
+		Admin:    adminRechargeSvc,
+		Client:   clientRechargeSvc,
+		Channels: rechargeChannelSvc,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── CPU 型号目录 ────────────────────────────────────────────────────
+	cpuRepo, err := adapter.NewCatalogCpuModelRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	cpuSvc, err := catalog.NewCpuModelService(cpuRepo)
+	if err != nil {
+		return nil, err
+	}
+	h.cpuModels, err = catalog.NewAdminCpuModelHandler(catalog.AdminCpuModelDeps{
+		Models: cpuSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── 批次 7：catalog 写 / 会员等级 / 营销 / 内容站点 / 媒体 ────────────
+	groupWriteRepo, err := adapter.NewCatalogGroupWriteRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	groupWriteSvc, err := catalog.NewGroupWriteService(groupWriteRepo)
+	if err != nil {
+		return nil, err
+	}
+	h.catalogGroupWrite, err = catalog.NewAdminGroupWriteHandler(catalog.AdminGroupWriteDeps{
+		Groups: groupWriteSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	releaseWriteRepo, err := adapter.NewCatalogReleaseWriteRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	releaseWriteSvc, err := catalog.NewReleaseWriteService(releaseWriteRepo)
+	if err != nil {
+		return nil, err
+	}
+	h.catalogReleaseWrite, err = catalog.NewReleaseWriteHandler(catalog.ReleaseWriteDeps{
+		Releases: releaseWriteSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	approvalRepo, err := adapter.NewCatalogProductApprovalRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	approvalSvc, err := catalog.NewProductApprovalService(approvalRepo)
+	if err != nil {
+		return nil, err
+	}
+	h.catalogApproval, err = catalog.NewProductApprovalHandler(catalog.ProductApprovalDeps{
+		Approvals: approvalSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	productTypeRepo, err := adapter.NewCatalogProductTypeWriteRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	productTypeSvc, err := catalog.NewProductTypeWriteService(productTypeRepo)
+	if err != nil {
+		return nil, err
+	}
+	h.catalogProductType, err = catalog.NewAdminProductTypeHandler(catalog.AdminProductTypeDeps{
+		Types: productTypeSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// 身份域管理端扩展：会员等级 + 实名审核 + 批量刷新状态，一个入口挂载。
+	//
+	// 用组合入口而不是三次独立装配：三者的 claims 解析、错误映射、
+	// 审计写入是同一套口径，拆开会让「错误码格式」出现细微差异。
+	memberLevelRepo, err := adapter.NewIdentityMemberLevelAdminRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	refreshRepo, err := adapter.NewIdentityServiceStatusRefreshRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	verifSessionRepo, err := adapter.NewIdentityVerificationSessionRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	verifAdminRepo, err := adapter.NewIdentityVerificationAdminRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	h.identityExt, err = identity.NewAdminExtensionHandler(identity.AdminExtensionDeps{
+		Base:               h.identity,
+		MemberLevels:       memberLevelRepo,
+		RefreshStore:       refreshRepo,
+		VerificationSessions: verifSessionRepo,
+		VerificationUsers:  userRepo,
+		VerificationAdmin:  verifAdminRepo,
+		Auditor:            serviceOpsRepo,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── 平台运维：归档 / 日志查询 / 清理 / 仪表盘 / 菜单模板 ─────────────
+	archiveRepo, err := adapter.NewArchiveRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	archiveSvc, err := archive.NewService(archiveRepo, adapter.NewArchiveArtifact(), nil)
+	if err != nil {
+		return nil, err
+	}
+	h.platformArchive, err = archive.NewHandler(archive.Deps{
+		Service: archiveSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// 日志查询无数据源（旧库也没有日志归档表）——handler 内部对
+	// 「查日志内容」返回明确的未接入，不需要额外依赖。
+	h.platformLogQuery, err = logquery.NewHandler(logquery.Deps{
+		ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	dashboardRepo, err := adapter.NewDashboardRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	dashboardSvc, err := dashboard.NewService(dashboard.ServiceDeps{
+		Repository: dashboardRepo,
+		// 时区必须显式给：缺省会让「今日」按 UTC 切，与财务口径差 8 小时且不报错。
+		Location: time.FixedZone("CST", 8*3600),
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.platformDashboard, err = dashboard.NewHandler(dashboard.Deps{
+		Service: dashboardSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	menuProfilesRepo, err := adapter.NewMenuProfilesRepo(menus)
+	if err != nil {
+		return nil, err
+	}
+	menuSvc, err := menuprofiles.NewService(menuprofiles.ServiceDeps{Repository: menuProfilesRepo})
+	if err != nil {
+		return nil, err
+	}
+	h.menuProfiles, err = menuprofiles.NewHandler(menuprofiles.Deps{
+		Service: menuSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── 集成插件（清单/配置/状态/升级/扫描/运行时日志）──────────────────
+	pluginRepo, err := adapter.NewPluginRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	pluginSvc, err := plugin.NewService(pluginRepo, pluginRepo, plugin.WithTasks(bgSvc))
+	if err != nil {
+		return nil, err
+	}
+	h.plugin, err = plugin.NewHandler(plugin.Deps{
+		Service: pluginSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── 营销与场景（场景 / 发券活动 / 推广大使 / 渠道回执）──────────────
+	//
+	// **依赖 cipher**：场景配置里有加密字段（见 MarketingServiceDeps 注释）。
+	// APP_KEY 缺失时不挂载这组端点——与 settings 同一处理。
+	if cipher != nil {
+		marketingRepo, mErr := adapter.NewNotificationMarketingRepo(db)
+		if mErr != nil {
+			return nil, mErr
+		}
+		marketingSvc, mErr := notification.NewMarketingService(&notification.MarketingServiceDeps{
+			Scenes:    marketingRepo,
+			Campaigns: marketingRepo,
+			Ambassadors: marketingRepo,
+			Receipts:  marketingRepo,
+			Cipher:    cipher,
+		})
+		if mErr != nil {
+			return nil, mErr
+		}
+		h.marketing, err = notification.NewMarketingHandler(notification.MarketingHandlerDeps{
+			Service: marketingSvc, ClaimsFrom: claimsFromContext,
+		})
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		slog.Warn("营销端点不挂载：APP_KEY 未配置（场景配置需加密存储）")
+	}
+
+	// ── 内容：管理端写 / 站点 / 帮助 / 媒体 ─────────────────────────────
+	siteRepo, err := adapter.NewContentSiteRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	contentWriteRepo, err := adapter.NewContentWriteRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	h.contentAdminWrite, err = content.NewAdminWriteHandler(content.AdminWriteDeps{
+		Articles: articles, Deleter: contentWriteRepo, Creators: contentWriteRepo,
+		ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.contentHelp, err = content.NewClientHelpHandler(content.ClientHelpDeps{
+		Articles: articles, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.contentSite, err = content.NewSiteHandler(content.SiteDeps{
+		Articles:   articles,
+		Settings:   siteRepo,
+		Catalog:    siteRepo,
+		ClaimsFrom: claimsFromContext,
+		Limiter:    rateChecker,
+	})
+	if err != nil {
+		return nil, err
+	}
+	mediaRepo, err := adapter.NewMediaOpsRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	mediaStorageSvc, err := content.NewMediaStorageService(mediaRepo)
+	if err != nil {
+		return nil, err
+	}
+	mediaMigrSvc, err := content.NewMediaMigrationService(bgSvc)
+	if err != nil {
+		return nil, err
+	}
+	h.mediaOps, err = content.NewMediaOpsHandler(content.MediaOpsDeps{
+		Storage: mediaStorageSvc, Migrations: mediaMigrSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// upstream 补全（PATCH 供应商 + 余额/产品，后两者在上游客户端未接入时显式 502）
+	supplierUpdateSvc, err := upstream.NewSupplierUpdateService(suppliers, supplierRepo)
+	if err != nil {
+		return nil, err
+	}
+	// Remote 传 UnavailableRemoteReader：Go 侧尚无上游客户端，
+	// 余额/产品查询会返回 502 并说明原因，不伪造数据。
+	supplierRemoteSvc, err := upstream.NewSupplierRemoteService(
+		suppliers, bindings, upstream.UnavailableRemoteReader{Reason: "上游插件客户端未接入"})
+	if err != nil {
+		return nil, err
+	}
+	h.upstreamExtra, err = upstream.NewExtraHandler(upstream.ExtraDeps{
+		SupplierUpdates: supplierUpdateSvc,
+		Remote:          supplierRemoteSvc,
+		ClaimsFrom:      claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── 客户端账单与支付 ────────────────────────────────────────────────
+	cancelRepo, err := adapter.NewBillingInvoiceCancelRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	orderCancelRepo, err := adapter.NewBillingOrderCancelRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	// 账单取消：行锁读用 billingInvoices（InvoiceFreshReader），写用 cancelRepo。
+	cancelSvc, err := billing.NewInvoiceCancelService(
+		billingInvoices, cancelRepo, cancelRepo, billingTxRunner, billingAuditor)
+	if err != nil {
+		return nil, err
+	}
+	// 订单取消：行锁读与写都走 orderCancelRepo。
+	orderCancelSvc, err := billing.NewOrderCancelService(
+		orderCancelRepo, orderCancelRepo, cancelRepo, billingTxRunner, billingAuditor)
+	if err != nil {
+		return nil, err
+	}
+	paymentQuerySvc, err := billing.NewInvoicePaymentQueryService(cancelRepo)
+	if err != nil {
+		return nil, err
+	}
+	pricerRepo, err := adapter.NewCatalogPricerRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	couponResolver, err := adapter.NewBillingCouponResolver(db)
+	if err != nil {
+		return nil, err
+	}
+	invoiceItems, err := adapter.NewBillingInvoiceItemRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	invoiceCreateSvc, err := billing.NewInvoiceCreateService(
+		billingOrders, billingInvoices, invoiceItems,
+		pricerRepo, couponResolver, svcFirstOrder, createIdem, billingTxRunner, billingInvoices)
+	if err != nil {
+		return nil, err
+	}
+	h.billingClient, err = billing.NewClientExtraHandler(billing.ClientExtraDeps{
+		Base:          h.billing,
+		InvoiceCancel: cancelSvc,
+		OrderCancel:   orderCancelSvc,
+		PaymentQuery:  paymentQuerySvc,
+		CreateInvoice: invoiceCreateSvc,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// 支付：balance 分支复用 billingPaySvc；mix 分支未接网关时为 nil（返回 409）。
+	h.billingPay, err = billing.NewPayHandler(billing.PayDeps{
+		Base:     h.billing,
+		Balance: billingPaySvc,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	clientPaymentRepo, err := adapter.NewBillingClientPaymentRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	clientPaymentSvc, err := billing.NewClientPaymentQueryService(clientPaymentRepo)
+	if err != nil {
+		return nil, err
+	}
+	h.paymentList, err = billing.NewClientPaymentsHandler(billing.ClientPaymentsDeps{
+		Base: h.billing, Payments: clientPaymentSvc,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── 工单补全（6 条）────────────────────────────────────────────────
+	//
+	// 依赖全部可选：`Summary`/`People`/`Fetcher` 为 nil 时端点仍注册，
+	// 只是返回明确的「尚未实现」——不能让 `/admin/tickets/summary`
+	// 落进 `/admin/tickets/{id}` 被当成 ID 解析。
+	ticketExtraRepo, err := adapter.NewTicketExtraRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	h.ticketExtra, err = ticket.NewExtraHandler(ticket.ExtraDeps{
+		Base:    h.ticket,
+		Replies: ticketExtraRepo,
+		Fetcher: ticketExtraRepo,
+		People:  ticketExtraRepo,
+		Summary: ticketExtraRepo,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── 优惠券（会员领取 + 管理端 CRUD）────────────────────────────────
+	//
+	// `Auditor` 传 nil：平台审计 Writer 仍未实现（见 QUEUE）。
+	// 高价值券在无审计通道时**拒绝创建**（服务层 fail-closed），
+	// 这是有意的——大额券没有审计链等于无法追责。
+	couponRepo, err := adapter.NewBillingCouponRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	couponSvc, err := billing.NewCouponService(billing.CouponServiceDeps{
+		Repo:   couponRepo,
+		Claims: couponRepo,
+		Owned:  couponRepo,
+		Tx:     billingTxRunner,
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.coupons, err = billing.NewCouponHandler(billing.CouponDeps{
+		Coupons:    couponSvc,
+		ClaimsFrom: claimsFromContext,
+		Limiter:    rateChecker,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// ── 开放 API 业务投影（目前只有账单）────────────────────────────────
+	h.openBilling, err = billing.NewOpenBillingHandler(billingInvoiceSvc)
+	if err != nil {
+		return nil, err
+	}
+
 	return h, nil
 }
-
 // probeCovered 在一个一次性 router 上注册全部 handler，收集「handler 实际覆盖的
 // 方法 + 路径」。
 //
@@ -1238,9 +3158,161 @@ func probeCovered(h *apiHandlers) map[string]bool {
 		h.catalogExtra.MountAdminExtra(probe)
 		h.catalogExtra.MountSiteExtra(probe)
 	}
+	if h.catalogWrite != nil {
+		h.catalogWrite.MountAdminWrite(probe)
+	}
 	if h.contentExtra != nil {
 		h.contentExtra.MountAdminExtra(probe)
 		h.contentExtra.MountSiteExtra(probe)
+	}
+	if h.smsPackages != nil {
+		h.smsPackages.MountClient(probe)
+	}
+	if h.smsCore != nil {
+		h.smsCore.MountClient(probe)
+		h.smsCore.MountAdmin(probe)
+	}
+	if h.smsRead != nil {
+		h.smsRead.MountClient(probe)
+	}
+	if h.smsWrite != nil {
+		h.smsWrite.MountClient(probe)
+		h.smsWrite.MountAdmin(probe)
+	}
+	if h.services != nil {
+		h.services.MountClient(probe)
+		h.services.MountAdmin(probe)
+	}
+	if h.coupons != nil {
+		h.coupons.MountClient(probe)
+		h.coupons.MountAdmin(probe)
+	}
+	if h.ticketExtra != nil {
+		h.ticketExtra.MountClientExtra(probe)
+		h.ticketExtra.MountAdminExtra(probe)
+	}
+	if h.database != nil {
+		h.database.MountAdmin(probe)
+	}
+	if h.alerts != nil {
+		h.alerts.MountAdmin(probe)
+	}
+	if h.settings != nil {
+		h.settings.MountAdmin(probe)
+	}
+	if h.schedule != nil {
+		h.schedule.MountAdmin(probe)
+	}
+	if h.scheduleQueue != nil {
+		h.scheduleQueue.MountAdmin(probe)
+	}
+	if h.permissions != nil {
+		h.permissions.MountAdmin(probe)
+	}
+	if h.serviceOps != nil {
+		h.serviceOps.MountAdminExtra(probe)
+	}
+	if h.manualEntry != nil {
+		h.manualEntry.MountAdminExtra(probe)
+	}
+	if h.recharge != nil {
+		h.recharge.MountClientRecharges(probe)
+		h.recharge.MountAdminRecharges(probe)
+	}
+	if h.cpuModels != nil {
+		h.cpuModels.MountAdminCpuModel(probe)
+	}
+	if h.catalogGroupWrite != nil {
+		h.catalogGroupWrite.MountAdminGroupWrite(probe)
+	}
+	if h.catalogReleaseWrite != nil {
+		h.catalogReleaseWrite.MountAdminProductReleases(probe)
+	}
+	if h.catalogApproval != nil {
+		h.catalogApproval.MountAdminProductApprovals(probe)
+	}
+	if h.catalogProductType != nil {
+		h.catalogProductType.MountAdminProductType(probe)
+	}
+	if h.identityExt != nil {
+		h.identityExt.MountAdmin(probe)
+	}
+	if h.upstreamExtra != nil {
+		h.upstreamExtra.MountAdminExtra(probe)
+	}
+	if h.plugin != nil {
+		h.plugin.MountAdmin(probe)
+	}
+	if h.platformArchive != nil {
+		h.platformArchive.MountAdmin(probe)
+	}
+	if h.platformLogQuery != nil {
+		h.platformLogQuery.MountAdmin(probe)
+	}
+	if h.platformDashboard != nil {
+		h.platformDashboard.MountAdmin(probe)
+	}
+	if h.marketing != nil {
+		h.marketing.MountAdminMarketing(probe)
+		h.marketing.MountReceipt(probe)
+	}
+	if h.contentAdminWrite != nil {
+		h.contentAdminWrite.MountAdminWrite(probe)
+	}
+	if h.contentSite != nil {
+		h.contentSite.MountSite(probe)
+		h.contentSite.MountAdmin(probe)
+	}
+	if h.contentHelp != nil {
+		h.contentHelp.MountClient(probe)
+	}
+	if h.mediaOps != nil {
+		h.mediaOps.MountAdmin(probe)
+	}
+	if h.billingClient != nil {
+		h.billingClient.MountClientExtra(probe)
+	}
+	if h.paymentList != nil {
+		h.paymentList.MountClientPaymentRecords(probe)
+	}
+	if h.billingPay != nil {
+		h.billingPay.MountClientPayment(probe)
+	}
+	if h.servicesPower != nil {
+		h.servicesPower.MountClientPower(probe)
+	}
+	if h.servicesReinstall != nil {
+		h.servicesReinstall.MountClientReinstall(probe)
+	}
+	if h.servicesVncNat != nil {
+		h.servicesVncNat.MountClientVncNat(probe)
+	}
+	if h.servicesSecGroup != nil {
+		h.servicesSecGroup.MountClientSecurityGroup(probe)
+	}
+	if h.servicesBilling != nil {
+		h.servicesBilling.MountClientBilling(probe)
+	}
+	if h.smsEvents != nil {
+		h.smsEvents.MountClient(probe)
+	}
+	if h.smsAdminRead != nil {
+		h.smsAdminRead.MountAdmin(probe)
+	}
+	if h.authExtra != nil {
+		h.authExtra.MountPublicExtra(probe)
+		h.authExtra.MountClientExtra(probe)
+	}
+	if h.referral != nil {
+		h.referral.MountClient(probe)
+		h.referral.MountAdmin(probe)
+	}
+	if h.adminStaff != nil {
+		h.adminStaff.MountAdmin(probe)
+	}
+	if h.mfa != nil {
+		h.mfa.MountPublic(probe)
+		h.mfa.MountAdmin(probe)
 	}
 
 	covered := make(map[string]bool, len(apiRoutes))

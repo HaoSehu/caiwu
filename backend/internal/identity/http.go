@@ -42,6 +42,7 @@ package identity
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"math"
 	"net"
 	"net/http"
@@ -120,8 +121,18 @@ type TokenIssuer interface {
 //
 // 登出只吊销**当前**令牌（其它设备不受影响）；改密/禁用走服务层的
 // SessionRevoker（主体级水位），两者语义不同，不要混用。
+// TokenRevoker 是「让凭据立即失效」的能力。
+//
+// 方法分离的理由（红队「严重-1」）：
+//   - `Revoke` 只按 jti 拉黑**一个** access token——精确，但管不到刷新令牌；
+//   - `RevokeAllForSubject` 写**主体水位**，`iat < waterline` 的凭据一律失效，
+//     能覆盖该用户已签发的全部 access 与 refresh token。
+//
+// 登出必须两者都做：只做前者时，被偷的刷新令牌在登出后仍能续期到它的
+// 自然到期日（7 天），登出形同虚设。
 type TokenRevoker interface {
 	Revoke(ctx context.Context, c *authz.Claims) error
+	RevokeAllForSubject(ctx context.Context, principal, subject string) error
 }
 
 // UserListQuery 是管理端会员列表的查询条件。
@@ -222,6 +233,18 @@ type HandlerDeps struct {
 	// **可为 nil**：密钥能力是新增的，未接线时相关路由不挂载（404 而非 500）。
 	// 这与其它必填依赖不同——缺它不影响登录、资料、认证等核心路径。
 	APIKeys APIKeyRepository
+	// APIKeyAdmin 是会员 API 密钥的写路径（创建/更新/删除/调用记录）。
+	//
+	// **可为 nil**，理由同 APIKeys：它比读路径多一项加密器依赖，
+	// 未接线时只是那四条写路由不挂载。
+	APIKeyAdmin APIKeyAdmin
+	// Clock 为 nil 时用 time.Now（DTO 的派生字段 enabled 依赖它）。
+	Clock func() time.Time
+	// Roles 是管理端角色的写路径（列表 / 新建 / 修改 / 删除 / 复制）。
+	//
+	// **可为 nil**：角色管理不在登录、资料、认证等核心路径上，未接线时
+	// 角色路由不挂载（404 而非 500），与 APIKeys 同一处理方式。
+	Roles *RoleService
 }
 
 // Handler 是 identity 域的 HTTP 处理器。
@@ -243,6 +266,15 @@ type Handler struct {
 	revoker               TokenRevoker
 	// apiKeys 读/切换 API 密钥；nil 表示未接线，此时不挂载密钥路由（见 apikey.go）。
 	apiKeys APIKeyRepository
+	// apiKeyAdmin 是密钥写路径（创建/更新/删除/调用记录）。
+	//
+	// **可为 nil**：它比读路径多一项「加密器」依赖。未接线时那四条路由不挂载，
+	// 而 list / disable / enable 仍然可用（两者独立，见 apikey.go 的文件头）。
+	apiKeyAdmin APIKeyAdmin
+	// roles 是角色写路径；nil 表示未接线，此时不挂载角色路由（见 role_http.go）。
+	roles *RoleService
+	// clock 是服务层与 DTO 共用的时钟；nil 时用 time.Now。
+	clock func() time.Time
 }
 
 // NewHandler 构造 Handler；任一依赖为 nil 即拒绝（fail-closed）。
@@ -275,6 +307,9 @@ func NewHandler(deps HandlerDeps) (*Handler, error) {
 	}
 	return &Handler{
 		apiKeys:               deps.APIKeys,
+		apiKeyAdmin:           deps.APIKeyAdmin,
+		roles:                 deps.Roles,
+		clock:                 deps.Clock,
 		users:                 deps.Users,
 		admins:                deps.Admins,
 		directory:             deps.Directory,
@@ -324,6 +359,8 @@ func (h *Handler) MountAdmin(r chi.Router) {
 	r.Get("/admin/identity/verifications", h.handleAdminListVerifications)
 	r.Post("/admin/identity/verifications/{id}/approve", h.handleAdminApproveVerification)
 	r.Post("/admin/identity/verifications/{id}/reject", h.handleAdminRejectVerification)
+	// 角色写路径（见 role_http.go）；未接线时不挂载（404 而非 500）。
+	h.mountRoleRoutes(r)
 }
 
 // Routes 返回包含本域全部路由的子路由器。
@@ -405,6 +442,21 @@ func (h *Handler) handleAdminLogin(w http.ResponseWriter, r *http.Request) {
 		h.writeLoginFailure(w, r, err)
 		return
 	}
+	// 已启用双因素：**不签发令牌**，只回一次性挑战（第二步走 /admin/auth/login/mfa）。
+	// 响应里 admin 只放身份摘要，roles/scopes 在第二步成功后才给出——
+	// 提前下发等于让「密码正确」这一步就拿到了权限清单。
+	if res.MFARequired {
+		httpx.WriteJSON(w, http.StatusOK, adminMFARequiredResponse{
+			MFARequired:    true,
+			ChallengeToken: res.ChallengeToken,
+			Admin: adminIdentityDTO{
+				ID:          idString(res.Admin.ID),
+				Username:    res.Admin.Username,
+				DisplayName: res.Admin.Nickname,
+			},
+		})
+		return
+	}
 	token, err := h.issueToken(res.Admin.ID, authz.TypAdmin, res.Scopes)
 	if err != nil {
 		h.writeError(w, r, err)
@@ -417,17 +469,36 @@ func (h *Handler) handleAdminLogin(w http.ResponseWriter, r *http.Request) {
 
 // handleClientLogout 处理 POST /client/auth/logout。
 //
-// 只吊销当前令牌的 jti（其它设备不受影响）。「退出所有设备」不在此路径，
-// 需要时用改密（服务层会吊销主体级水位）。
+// # 为什么既要按 jti 吊销，又要写主体水位（红队「严重-1」）
+//
+// 只吊销当前 access token 的 jti 时，**刷新令牌完全不受影响**：
+// 它按自己的 jti 与主体水位校验，两者都没变，于是一把被偷的 refresh token
+// 在用户「退出登录」后仍能续期到 7 天后——登出形同虚设。
+//
+// 写主体水位（`iat < waterline` 一律失效）能覆盖该用户**已签发的全部凭据**，
+// 包括刷新令牌。代价是「登出会踢掉其它设备」——但这正是安全的默认方向：
+// 用户主动登出时期望的是「我的凭据不再可用」，而不是「只在这台机器上失效」。
+// 需要「只登出本设备」语义时应显式传参，而不是把默认做成不安全的那个。
 func (h *Handler) handleClientLogout(w http.ResponseWriter, r *http.Request) {
 	c, err := h.clientClaims(r.Context())
 	if err != nil {
 		h.writeError(w, r, err)
 		return
 	}
+	// 先按 jti 吊销当前令牌（精确、立即可见）。
 	if revErr := h.revoker.Revoke(r.Context(), c); revErr != nil {
 		h.writeError(w, r, errs.New(errs.CodePLTInternal, "登出失败，请重试").WithCause(revErr))
 		return
+	}
+	// 再写主体水位，覆盖该用户的刷新令牌与其它设备的 access token。
+	//
+	// 失败只记日志、**不改变响应**：jti 已吊销，当前令牌必然失效；
+	// 水位写失败只意味着「刷新令牌仍可用」，而这属于需要运维介入的
+	// 降级状态——不该让用户看到「登出失败」（他会反复重试并困惑）。
+	if subErr := h.revoker.RevokeAllForSubject(r.Context(), authz.TypClient, c.Subject); subErr != nil {
+		slog.WarnContext(r.Context(), "登出时写主体水位失败：刷新令牌可能仍可用",
+			slog.String("subject", c.Subject),
+			slog.String("error", subErr.Error()))
 	}
 	httpx.NoContent(w)
 }
@@ -894,6 +965,11 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		errors.Is(err, ErrRoleNotFound),
 		errors.Is(err, ErrMemberLevelNotFound):
 		errs.WriteProblem(w, r, errs.New(errs.CodePLTNotFound, "资源不存在").WithCause(err))
+	case errors.Is(err, ErrAPIKeyNotFound):
+		// 密钥的 404 用**自己的文案**：前端要显示「API 密钥不存在」，
+		// 而不是泛化的「资源不存在」。越权与不存在在此处同形（都由这个哨兵
+		// 承载），因此文案不会泄露「这把密钥存在但不属于你」。
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTNotFound, "API 密钥不存在").WithCause(err))
 	default:
 		errs.WriteProblem(w, r, errs.From(err))
 	}
@@ -978,8 +1054,9 @@ func newTokenResponse(t *authz.IssuedToken) tokenResponse {
 
 // adminLoginResponse 是管理员登录成功的载荷。
 //
-// MFARequired 恒为 false：MFA 两步登录（C-IDN-006）不在本批次；字段保留
-// 是为了让客户端现在就能按最终形状解析。
+// MFARequired 在成功路径上恒为 false（字段保留是为了与「要求第二步」的响应
+// 同形，客户端可以只按一个形状解析）。要求第二步时由 mfa_http.go 的
+// adminMFARequiredResponse 返回——那种响应**没有** access_token。
 type adminLoginResponse struct {
 	MFARequired bool             `json:"mfa_required"`
 	AccessToken string           `json:"access_token"`

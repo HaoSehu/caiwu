@@ -8,12 +8,20 @@ package identity
 // 与 `secret_ciphertext`（密文）。**密文永不出库**——列表查询里就不选它，
 // 创建接口也只在响应中返回一次明文，之后无法取回。
 //
-// # 为什么创建端点暂未实现
+// # 读路径与写路径的依赖是分开的
 //
-// 创建需要「生成密钥对 + 加密落库」，依赖 `platform/secrets` 的 cw1 信封
-// 与密钥管理（尚未在 Go 侧实现）。硬做一个明文落库的版本，等于把密文列
-// 降级成摆设——迁移里的 CHECK 约束也就失去意义。因此本文件只实现
-// 读取与状态切换（禁用/启用），创建留 TODO 并返回明确的 501。
+//   - `HandlerDeps.APIKeys`（只读 + 状态切换）支撑 list / disable / enable；
+//   - `HandlerDeps.APIKeyAdmin`（写契约 + 加密器）支撑 create / update /
+//     delete / call_logs。
+//
+// 分成两个可选依赖而不是合并成一个：密钥的读路径早已接线并在用，
+// 写路径依赖「加密能力」这件额外的事。合并会让「加密器没配好」
+// 把已经可用的列表页一起关掉。
+//
+// # 领域规则都在 apikey_service.go
+//
+// 本文件只做「解析请求 → 调服务 → 写响应」：配额、归一化、密钥生成、
+// 越权判定全部在服务层，且那层不 import net/http。
 
 import (
 	"context"
@@ -31,19 +39,19 @@ import (
 
 // APIKey 是一把会员 API 密钥的**只读投影**（不含密文）。
 type APIKey struct {
-	ID        uint64
-	UserID    uint64
-	Name      string
-	ApiID     string
+	ID         uint64
+	UserID     uint64
+	Name       string
+	ApiID      string
 	SecretHint string
-	Scopes    json.RawMessage
+	Scopes     json.RawMessage
 	// AllowedIPs 逗号/换行分隔的 IP 白名单；空串表示不限制。
-	AllowedIPs        string
+	AllowedIPs         string
 	RateLimitPerMinute uint16
-	ExpiresAt         *time.Time
-	LastUsedAt        *time.Time
-	DisabledAt        *time.Time
-	CreatedAt         *time.Time
+	ExpiresAt          *time.Time
+	LastUsedAt         *time.Time
+	DisabledAt         *time.Time
+	CreatedAt          *time.Time
 }
 
 // APIKeyRepository 是密钥的持久化契约（只读 + 状态切换）。
@@ -142,6 +150,16 @@ func (h *Handler) mountAPIKeyRoutes(r chi.Router) {
 	r.Get("/client/api_keys", h.handleListAPIKeys)
 	r.Post("/client/api_keys/{id}/disable", h.handleDisableAPIKey)
 	r.Post("/client/api_keys/{id}/enable", h.handleEnableAPIKey)
+	// 写路径（创建/更新/删除/调用记录）需要**另一组**依赖：仓储是写契约，
+	// 另加密器。两者任一未接线时这四条不挂载——但读路径仍然可用，
+	// 所以不能因为写侧的缺失把整个密钥能力一起关掉。
+	if h.apiKeyAdmin == nil {
+		return
+	}
+	r.Post("/client/api_keys", h.handleCreateAPIKey)
+	r.Patch("/client/api_keys/{id}", h.handleUpdateAPIKey)
+	r.Delete("/client/api_keys/{id}", h.handleDeleteAPIKey)
+	r.Get("/client/api_keys/{id}/call_logs", h.handleListAPIKeyCallLogs)
 }
 
 // handleListAPIKeys 分页列出当前用户的密钥。
@@ -164,7 +182,7 @@ func (h *Handler) handleListAPIKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	now := time.Now().UTC()
+	now := h.now()
 	out := make([]apikeyDTO, 0, len(items))
 	for i := range items {
 		out = append(out, newAPIKeyDTO(&items[i], now))
@@ -210,12 +228,315 @@ func (h *Handler) setAPIKeyDisabled(w http.ResponseWriter, r *http.Request, disa
 	httpx.NoContent(w)
 }
 
-// handleCreateAPIKey 创建密钥（暂未实现）。
+// ── 写路径 ──────────────────────────────────────────────────────────────
+
+// apiKeyBodyLimit 是密钥创建/更新请求体的上限。
 //
-// 返回 501 而不是 500：这是**已知的能力缺口**，不是故障。客户端据此
-// 展示「暂不支持」，而不是按 500 无限重试。实现前提是 platform/secrets
-// 的 cw1 信封与密钥管理落地。
+// 最大合法载荷是 20 条 IP（契约 ip_allowlist maxItems）+ 名称 + scopes，
+// 8 KiB 有三倍冗余；更大的体积只可能是攻击流量。
+const apiKeyBodyLimit = 8 << 10
+
+// createAPIKeyRequest 是创建请求体。
+//
+// # 为什么同时接受 mode 与 scopes
+//
+// 契约（openapi.yaml）要 `name + scopes`，旧控制台与前端只传 `mode`
+// （read / readwrite，由后端展开成具体 scope 集合）。两套口径并存期里
+// **都接受**：前端不传 scopes 时按 mode 展开，集成脚本传 scopes 则原样校验。
+// 这比强行二选一安全——拒绝其中一种会让现有调用方在升级后立刻 422。
+//
+// IpAllowlist 与旧实现的 allowed_ips 也两者都收：契约是数组，
+// 旧前端传的是换行分隔的整段文本（单个字符串元素）。
+type createAPIKeyRequest struct {
+	Name        string   `json:"name"`
+	Mode        string   `json:"mode,omitempty"`
+	Scopes      []string `json:"scopes,omitempty"`
+	IPAllowlist []string `json:"ip_allowlist,omitempty"`
+	AllowedIPs  *string  `json:"allowed_ips,omitempty"`
+	// RateLimitPerMinute 未提供时为 0 → 服务层用默认值。
+	RateLimitPerMinute int    `json:"rate_limit_per_minute,omitempty"`
+	ExpiresAt          string `json:"expires_at,omitempty"`
+}
+
+// updateAPIKeyRequest 是更新请求体（全部字段可选，nil 表示不改）。
+//
+// **三个可清空字段都用双指针表达三态**（不传 / 传 null 清空 / 传值）：
+//   - IpAllowlist：`*[]string`，指向 nil 切片 = 清空；
+//   - AllowedIPs：`*string`，指向空串 = 清空；
+//   - ExpiresAt：`*string`，指向空串 = 永不过期。
+type updateAPIKeyRequest struct {
+	Name               *string   `json:"name,omitempty"`
+	Mode               *string   `json:"mode,omitempty"`
+	Scopes             *[]string `json:"scopes,omitempty"`
+	IPAllowlist        *[]string `json:"ip_allowlist,omitempty"`
+	AllowedIPs         *string   `json:"allowed_ips,omitempty"`
+	RateLimitPerMinute *int      `json:"rate_limit_per_minute,omitempty"`
+	ExpiresAt          *string   `json:"expires_at,omitempty"`
+}
+
+// apiKeyCreatedDTO 是创建响应（列表字段 + 一次性明文）。
+//
+// 字段名同时保留旧实现的 `secret` 与契约的 `api_secret`：前者是前端
+// `ApiKeyCreatedPayload` 与旧控制台实际读取的键，后者是 openapi.yaml 声明的。
+// 两者都给，任何一侧的调用方都能工作；等契约收敛后删掉多余的那个。
+// secret_once / secret_notice 是旧实现明确要求的「仅此一次」提示。
+type apiKeyCreatedDTO struct {
+	apikeyDTO
+	Secret       string `json:"secret"`
+	APISecret    string `json:"api_secret"`
+	SecretOnce   bool   `json:"secret_once"`
+	SecretNotice string `json:"secret_notice"`
+}
+
+// apiKeyCreatedNotice 是「明文仅此一次」的固定文案（与旧实现逐字一致）。
+const apiKeyCreatedNotice = "API Key 仅在此处显示一次，请立即保存；关闭后无法再次查看，丢失只能删除重建。"
+
+// apiCallLogDTO 是调用记录的对外表示。
+//
+// 同时给 `ip_address`（旧实现/前端字段名）与 `ip`（契约字段名）：
+// 与创建响应的双键同理，避免任一侧读不到。
+type apiCallLogDTO struct {
+	ID           string  `json:"id"`
+	Method       string  `json:"method"`
+	Path         string  `json:"path"`
+	Status       int16   `json:"status"`
+	BusinessCode int32   `json:"business_code"`
+	IPAddress    string  `json:"ip_address"`
+	IP           string  `json:"ip"`
+	DurationMs   uint32  `json:"duration_ms"`
+	RequestID    string  `json:"request_id"`
+	CreatedAt    *string `json:"created_at"`
+}
+
+// newAPICallLogDTO 把投影映射为 DTO。
+func newAPICallLogDTO(log *APICallLog) apiCallLogDTO {
+	return apiCallLogDTO{
+		ID:           idString(log.ID),
+		Method:       log.Method,
+		Path:         log.Path,
+		Status:       log.Status,
+		BusinessCode: log.BusinessCode,
+		IPAddress:    log.IPAddress,
+		IP:           log.IPAddress,
+		DurationMs:   log.DurationMs,
+		RequestID:    log.RequestID,
+		CreatedAt:    formatTimePtr(log.CreatedAt),
+	}
+}
+
+// handleCreateAPIKey 处理 POST /client/api_keys。
+//
+// 成功返回 201 + Location；明文只在此响应体里出现一次。
 func (h *Handler) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
-	h.writeError(w, r, errs.New(errs.CodePLTNotFound,
-		"创建 API 密钥尚未实现：需要密钥加密能力（platform/secrets）"))
+	userID, err := h.clientUserID(r.Context())
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	var body createAPIKeyRequest
+	if derr := httpx.DecodeJSON(w, r, &body, apiKeyBodyLimit); derr != nil {
+		h.writeError(w, r, derr)
+		return
+	}
+
+	in, ierr := buildAPIKeyCreateInput(body)
+	if ierr != nil {
+		h.writeError(w, r, ierr)
+		return
+	}
+	created, cerr := h.apiKeyAdmin.Create(r.Context(), userID, in)
+	if cerr != nil {
+		h.writeError(w, r, cerr)
+		return
+	}
+
+	dto := apiKeyCreatedDTO{
+		apikeyDTO:    newAPIKeyDTO(&created.Key, h.now()),
+		Secret:       created.Secret,
+		APISecret:    created.Secret,
+		SecretOnce:   true,
+		SecretNotice: apiKeyCreatedNotice,
+	}
+	httpx.Created(w, "/api/v1/client/api_keys/"+idString(created.Key.ID), dto)
+}
+
+// handleUpdateAPIKey 处理 PATCH /client/api_keys/{id}。
+func (h *Handler) handleUpdateAPIKey(w http.ResponseWriter, r *http.Request) {
+	userID, err := h.clientUserID(r.Context())
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	id, perr := pathID(r)
+	if perr != nil {
+		h.writeError(w, r, perr)
+		return
+	}
+	var body updateAPIKeyRequest
+	if derr := httpx.DecodeJSON(w, r, &body, apiKeyBodyLimit); derr != nil {
+		h.writeError(w, r, derr)
+		return
+	}
+	patch, berr := buildAPIKeyPatch(body)
+	if berr != nil {
+		h.writeError(w, r, berr)
+		return
+	}
+	key, uerr := h.apiKeyAdmin.Update(r.Context(), userID, id, patch)
+	if uerr != nil {
+		h.writeError(w, r, uerr)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newAPIKeyDTO(&key, h.now()))
+}
+
+// handleDeleteAPIKey 处理 DELETE /client/api_keys/{id}。
+func (h *Handler) handleDeleteAPIKey(w http.ResponseWriter, r *http.Request) {
+	userID, err := h.clientUserID(r.Context())
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	id, perr := pathID(r)
+	if perr != nil {
+		h.writeError(w, r, perr)
+		return
+	}
+	if derr := h.apiKeyAdmin.Delete(r.Context(), userID, id); derr != nil {
+		h.writeError(w, r, derr)
+		return
+	}
+	httpx.NoContent(w)
+}
+
+// handleListAPIKeyCallLogs 处理 GET /client/api_keys/{id}/call_logs。
+//
+// **先按归属校验密钥，再分页查日志**：密钥不存在要稳定 404，
+// 而不是返回一页空列表（那会让调用方以为密钥从未被调用）。
+func (h *Handler) handleListAPIKeyCallLogs(w http.ResponseWriter, r *http.Request) {
+	userID, err := h.clientUserID(r.Context())
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	id, perr := pathID(r)
+	if perr != nil {
+		h.writeError(w, r, perr)
+		return
+	}
+	page, pgErr := httpx.ParsePage(r, httpx.DefaultPageSize, nil)
+	if pgErr != nil {
+		h.writeError(w, r, pgErr)
+		return
+	}
+	page = clampPage(page)
+
+	items, total, lerr := h.apiKeyAdmin.ListCallLogs(
+		r.Context(), userID, id, clampToInt32(page.Limit()), clampToInt32(page.Offset()))
+	if lerr != nil {
+		h.writeError(w, r, lerr)
+		return
+	}
+	out := make([]apiCallLogDTO, 0, len(items))
+	for i := range items {
+		out = append(out, newAPICallLogDTO(&items[i]))
+	}
+	httpx.WriteJSON(w, http.StatusOK, httpx.NewPage(page, safeTotal(total), out, r))
+}
+
+// buildAPIKeyCreateInput 把请求体转换成服务层输入。
+//
+// 时间解析在这里完成（HTTP 层负责「字符串 → 值」），服务层只接受已解析的时间。
+func buildAPIKeyCreateInput(body createAPIKeyRequest) (APIKeyCreateInput, error) {
+	in := APIKeyCreateInput{
+		Name:               body.Name,
+		Mode:               APIKeyScopeMode(strings.TrimSpace(body.Mode)),
+		Scopes:             body.Scopes,
+		RateLimitPerMinute: body.RateLimitPerMinute,
+	}
+	// ip_allowlist（数组）与 allowed_ips（整段文本）合并：两者同时出现时
+	// 取并集，而不是让其中一个静默覆盖另一个。
+	ips := append([]string{}, body.IPAllowlist...)
+	if body.AllowedIPs != nil {
+		ips = append(ips, *body.AllowedIPs)
+	}
+	in.AllowIPs = ips
+
+	expiresAt, err := parseAPIKeyExpiresAt(body.ExpiresAt, false)
+	if err != nil {
+		return APIKeyCreateInput{}, err
+	}
+	in.ExpiresAt = expiresAt
+	return in, nil
+}
+
+// buildAPIKeyPatch 把更新请求体转换成增量 patch。
+//
+// 三态语义见 updateAPIKeyRequest 的注释。
+func buildAPIKeyPatch(body updateAPIKeyRequest) (APIKeyPatch, error) {
+	var patch APIKeyPatch
+
+	if body.Name != nil {
+		patch.Name = body.Name
+	}
+	if body.Scopes != nil {
+		v := *body.Scopes
+		patch.Scopes = &v
+	} else if body.Mode != nil {
+		// 只传 mode 时按模板展开（与创建一致的兼容口径）。
+		template, ok := apiKeyScopesByMode[APIKeyScopeMode(strings.TrimSpace(*body.Mode))]
+		if !ok {
+			return APIKeyPatch{}, invalidField("mode", "只支持 read / readwrite")
+		}
+		v := append([]string{}, template...)
+		patch.Scopes = &v
+	}
+	// IP 白名单：显式提交任一形态都视为「要改」；值为空即清空。
+	if body.IPAllowlist != nil || body.AllowedIPs != nil {
+		var ips []string
+		if body.IPAllowlist != nil {
+			ips = append(ips, *body.IPAllowlist...)
+		}
+		if body.AllowedIPs != nil {
+			ips = append(ips, *body.AllowedIPs)
+		}
+		if ips == nil {
+			ips = []string{}
+		}
+		patch.AllowIPs = &ips
+	}
+	if body.RateLimitPerMinute != nil {
+		patch.RateLimitPerMinute = body.RateLimitPerMinute
+	}
+	if body.ExpiresAt != nil {
+		expiresAt, err := parseAPIKeyExpiresAt(*body.ExpiresAt, true)
+		if err != nil {
+			return APIKeyPatch{}, err
+		}
+		patch.ExpiresAt = &expiresAt
+	}
+	return patch, nil
+}
+
+// parseAPIKeyExpiresAt 解析 RFC 3339 时间；空串 → nil（永不过期）。
+//
+// allowNilClear 区分「创建时未提供」（omitempty 后天然是空串）与
+// 「更新时显式清空」——两者都返回 nil，但语义不同由调用方结构体承载，
+// 这里不需要额外分支，保留参数只为让调用点自解释。
+//
+// **只接受 RFC 3339**：旧实现用 `Carbon::parse`，能接受 "2026-01-01"、
+// "tomorrow"、"next monday" 等自由格式。放开到那种程度意味着要复刻一整套
+// 自然语言解析，且解析结果依赖服务器时区；契约里该字段是 date-time。
+func parseAPIKeyExpiresAt(raw string, allowNilClear bool) (*time.Time, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return nil, nil
+	}
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		return nil, invalidField("expires_at", "必须是 RFC 3339 时间（如 2026-12-31T23:59:59Z）")
+	}
+	_ = allowNilClear
+	utc := t.UTC()
+	return &utc, nil
 }

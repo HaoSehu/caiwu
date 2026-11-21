@@ -44,8 +44,8 @@ func TestAdminListUserServices(t *testing.T) {
 		t.Fatalf("查询条件错误：%+v", f.services.got)
 	}
 	var page struct {
-		List []adminUserServiceDTO `json:"list"`
-		Total int                  `json:"total"`
+		List  []adminUserServiceDTO `json:"list"`
+		Total int                   `json:"total"`
 	}
 	decodeData(t, w, &page)
 	if len(page.List) != 1 || page.List[0].ID != "9001" || page.List[0].AmountCents != 5990 {

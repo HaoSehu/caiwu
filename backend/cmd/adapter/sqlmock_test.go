@@ -641,16 +641,16 @@ func TestSQLBillingPaymentInsertArgs(t *testing.T) {
 
 	mock.ExpectExec("INSERT INTO billing_payments (payment_no, user_id, invoice_id, gateway_key, payment_type, amount_cents, currency, status, gateway_trade_no, paid_at) VALUES").
 		WithArgs(
-			sqlmock.AnyArg(),      // payment_no 由适配器生成（不可预测）
-			uint64(508),           // user_id
-			uint64(5),             // invoice_id
-			"alipay",              // gateway_key（空时退回通道）
-			"alipay",              // payment_type（通道快照）
-			int64(10500),          // amount_cents
-			"CNY",                 // currency
-			"succeeded",           // status
-			"GW-TRADE-1",          // gateway_trade_no
-			testTime,              // paid_at
+			sqlmock.AnyArg(), // payment_no 由适配器生成（不可预测）
+			uint64(508),      // user_id
+			uint64(5),        // invoice_id
+			"alipay",         // gateway_key（空时退回通道）
+			"alipay",         // payment_type（通道快照）
+			int64(10500),     // amount_cents
+			"CNY",            // currency
+			"succeeded",      // status
+			"GW-TRADE-1",     // gateway_trade_no
+			testTime,         // paid_at
 		).
 		WillReturnResult(sqlmock.NewResult(12, 1))
 
@@ -669,17 +669,17 @@ func TestSQLBillingPaymentInsertArgs(t *testing.T) {
 	mustMet(t, mock)
 }
 
-// TestSQLBillingPaymentGetScanOrder 支付行 11 列扫描。
+// TestSQLBillingPaymentGetScanOrder 支付行 12 列扫描（含 payment_no）。
 func TestSQLBillingPaymentGetScanOrder(t *testing.T) {
 	db, mock := newMockDB(t)
 	repo := newBillingPaymentRepoMust(t, db)
 
-	mock.ExpectQuery("SELECT id, user_id, invoice_id, gateway_key, payment_type, amount_cents, currency, status, gateway_trade_no, paid_at, created_at FROM billing_payments WHERE id = ?").
+	mock.ExpectQuery("SELECT id, payment_no, user_id, invoice_id, gateway_key, payment_type, amount_cents, currency, status, gateway_trade_no, paid_at, created_at FROM billing_payments WHERE id = ?").
 		WithArgs(uint64(12)).
 		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "user_id", "invoice_id", "gateway_key", "payment_type", "amount_cents",
+			"id", "payment_no", "user_id", "invoice_id", "gateway_key", "payment_type", "amount_cents",
 			"currency", "status", "gateway_trade_no", "paid_at", "created_at",
-		}).AddRow(uint64(12), uint64(508), int64(5), "alipay_f2f", "alipay",
+		}).AddRow(uint64(12), "PY20260101000000ABCDEF01", uint64(508), int64(5), "alipay_f2f", "alipay",
 			int64(10500), "CNY", "cancelled", "GW-1", nil, testTime))
 
 	p, err := repo.GetByID(context.Background(), 12)
@@ -688,6 +688,10 @@ func TestSQLBillingPaymentGetScanOrder(t *testing.T) {
 	}
 	if p == nil || p.InvoiceID != 5 || p.AmountCents != 10500 {
 		t.Fatalf("支付映射错误: %+v", p)
+	}
+	// payment_no 必须读回：查询端点要返回 spec 的必填字段。
+	if p.PaymentNo != "PY20260101000000ABCDEF01" {
+		t.Fatalf("payment_no 未读回，实际 %q", p.PaymentNo)
 	}
 	// cancelled 必须映射回 failed（域模型没有 cancelled）。
 	if p.Status != billing.PaymentFailed {
@@ -726,7 +730,7 @@ func (r *smRefundRepo) Insert(context.Context, *finance.Refund) (uint64, error) 
 func (r *smRefundRepo) InsertAllocation(context.Context, *finance.RefundAllocation) (uint64, error) {
 	return 1, nil
 }
-func (r *smRefundRepo) SumAllocated(context.Context, uint64) (int64, error)       { return 0, nil }
+func (r *smRefundRepo) SumAllocated(context.Context, uint64) (int64, error)          { return 0, nil }
 func (r *smRefundRepo) SumRefundedForInvoice(context.Context, uint64) (int64, error) { return 0, nil }
 
 // smRevoker 是无副作用的权益回收替身（本用例只关心资金与账单 SQL）。

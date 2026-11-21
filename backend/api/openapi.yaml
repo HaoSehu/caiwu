@@ -243,7 +243,7 @@ paths:
   /api/v1/client/auth/token/refresh:
     post:
       operationId: clientRefreshToken
-      x-implemented: false
+      x-implemented: true
       summary: 刷新 access token
       tags: [auth]
       security: []
@@ -418,7 +418,7 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
     post:
       operationId: clientCreateInvoice
-      x-implemented: false
+      x-implemented: true
       summary: 创建账单（下单）
       description: |
         创建后返回账单及其应付金额。资金相关，**必须**携带 `Idempotency-Key`。
@@ -476,7 +476,7 @@ paths:
       - $ref: '#/components/parameters/InvoiceId'
     post:
       operationId: clientPayInvoice
-      x-implemented: false
+      x-implemented: true
       summary: 发起账单支付
       description: |
         统一的支付入口，取代旧系统的 `/pay/balance`、`/pay/mix`、`/pay/alipay` 三条路径。
@@ -676,7 +676,7 @@ paths:
   /api/v1/client/auth/login/code:
     post:
       operationId: clientLoginByCode
-      x-implemented: false
+      x-implemented: true
       summary: 验证码登录
       description: |
         用短信或邮箱验证码登录。验证码一次性消费，错误计数按 `target` 粒度限流。
@@ -718,7 +718,7 @@ paths:
   /api/v1/client/auth/register:
     post:
       operationId: clientRegister
-      x-implemented: false
+      x-implemented: true
       summary: 注册
       description: "注册成功直接签发令牌对；`customer_type` 决定控制台菜单下发键。"
       tags: [auth]
@@ -776,7 +776,7 @@ paths:
   /api/v1/client/auth/password/reset:
     post:
       operationId: clientResetPassword
-      x-implemented: false
+      x-implemented: true
       summary: 重置密码（凭验证码）
       description: 重置成功后**吊销该用户全部会话**，并写安全审计。
       tags: [auth]
@@ -813,7 +813,7 @@ paths:
   /api/v1/client/auth/me/phone:
     patch:
       operationId: clientChangePhone
-      x-implemented: false
+      x-implemented: true
       summary: 换绑手机
       description: 需同时提供新号码收到的验证码与当前密码；成功后写安全审计。
       tags: [auth]
@@ -845,7 +845,7 @@ paths:
   /api/v1/client/auth/me/email:
     patch:
       operationId: clientChangeEmail
-      x-implemented: false
+      x-implemented: true
       summary: 换绑邮箱
       tags: [auth]
       requestBody:
@@ -876,7 +876,7 @@ paths:
   /api/v1/client/auth/me/notification_preferences:
     get:
       operationId: clientGetNotificationPreferences
-      x-implemented: false
+      x-implemented: true
       summary: 通知偏好
       tags: [auth]
       responses:
@@ -890,7 +890,7 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
     patch:
       operationId: clientUpdateNotificationPreferences
-      x-implemented: false
+      x-implemented: true
       summary: 更新通知偏好
       tags: [auth]
       requestBody:
@@ -912,7 +912,7 @@ paths:
   /api/v1/client/auth/me/alipay_account:
     get:
       operationId: clientGetAlipayAccount
-      x-implemented: false
+      x-implemented: true
       summary: 支付宝收款账号
       tags: [auth]
       responses:
@@ -921,12 +921,12 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AlipayAccount'
+                $ref: '#/components/schemas/AlipayAccountUpdate'
         '401':
           $ref: '#/components/responses/Unauthenticated'
     patch:
       operationId: clientUpdateAlipayAccount
-      x-implemented: false
+      x-implemented: true
       summary: 更新支付宝收款账号
       description: 提现打款目标；修改需二次验证并写安全审计。
       tags: [auth]
@@ -949,7 +949,7 @@ paths:
   /api/v1/client/auth/codes/sms:
     post:
       operationId: clientSendSmsCode
-      x-implemented: false
+      x-implemented: true
       summary: 发短信验证码
       description: 按手机号 + 用途限流；验证码一次性有效（默认 5 分钟）。
       tags: [auth]
@@ -981,7 +981,7 @@ paths:
   /api/v1/client/auth/codes/email:
     post:
       operationId: clientSendEmailCode
-      x-implemented: false
+      x-implemented: true
       summary: 发邮件验证码
       tags: [auth]
       security: []
@@ -1012,7 +1012,7 @@ paths:
   /api/v1/client/auth/captcha/config:
     get:
       operationId: clientGetCaptchaConfig
-      x-implemented: false
+      x-implemented: true
       summary: 人机验证配置
       tags: [auth]
       security: []
@@ -1032,7 +1032,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientCancelInvoice
-      x-implemented: false
+      x-implemented: true
       summary: 取消账单
       description: "仅 `unpaid` / `partially_paid` 可取消；已支付账单走退款流程。"
       tags: [invoices]
@@ -1050,7 +1050,7 @@ paths:
       - $ref: '#/components/parameters/PaymentId'
     get:
       operationId: clientGetInvoicePayment
-      x-implemented: false
+      x-implemented: true
       summary: 查询支付状态
       description: 主动查询网关状态，不依赖异步回调（对应能力 C-BIL-015）。
       tags: [payments]
@@ -1138,7 +1138,7 @@ paths:
   /api/v1/client/payments:
     get:
       operationId: clientListPayments
-      x-implemented: false
+      x-implemented: true
       summary: 支付记录
       tags: [payments]
       parameters:
@@ -1165,7 +1165,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientGetPayment
-      x-implemented: false
+      x-implemented: true
       summary: 支付详情
       tags: [payments]
       responses:
@@ -1181,7 +1181,7 @@ paths:
   /api/v1/client/recharges/channels:
     get:
       operationId: clientListRechargeChannels
-      x-implemented: false
+      x-implemented: true
       summary: 可用充值渠道
       tags: [recharges]
       responses:
@@ -1248,7 +1248,7 @@ paths:
           type: string
     get:
       operationId: clientGetRecharge
-      x-implemented: false
+      x-implemented: true
       summary: 充值状态
       tags: [recharges]
       responses:
@@ -1441,7 +1441,7 @@ paths:
           $ref: '#/components/responses/NotFound'
     patch:
       operationId: clientUpdateService
-      x-implemented: false
+      x-implemented: true
       summary: 改名称/备注
       tags: [services]
       requestBody:
@@ -1494,7 +1494,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientCreateServicePowerAction
-      x-implemented: false
+      x-implemented: true
       summary: 开/关/重启
       description: 异步动作；同一服务同时只允许一个电源动作，冲突返回 409。
       tags: [services]
@@ -1526,7 +1526,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientResetServicePassword
-      x-implemented: false
+      x-implemented: true
       summary: 重置密码
       description: 限流；新密码明文只在本次响应中出现一次。
       tags: [services]
@@ -1576,7 +1576,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientListServiceReinstallOptions
-      x-implemented: false
+      x-implemented: true
       summary: 可重装系统
       tags: [services]
       responses:
@@ -1598,7 +1598,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientCreateServiceReinstallation
-      x-implemented: false
+      x-implemented: true
       summary: 执行重装
       description: "破坏性操作；需 `Idempotency-Key` 防重复提交。"
       tags: [services]
@@ -1636,7 +1636,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientGetServiceVncTicket
-      x-implemented: false
+      x-implemented: true
       summary: 取 VNC 一次性票据
       description: |
         票据一次性、短时效；真正的 WebSocket relay 连接参数须用票据到
@@ -1697,7 +1697,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientGetServiceMetrics
-      x-implemented: false
+      x-implemented: true
       summary: 监控图表
       tags: [services]
       parameters:
@@ -1734,7 +1734,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientGetServiceConnection
-      x-implemented: false
+      x-implemented: true
       summary: 连接信息
       tags: [services]
       responses:
@@ -1778,7 +1778,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientGetServiceModuleStatus
-      x-implemented: false
+      x-implemented: true
       summary: 模块状态
       tags: [services]
       responses:
@@ -1800,7 +1800,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientListServiceNatRules
-      x-implemented: false
+      x-implemented: true
       summary: NAT 转发列表
       tags: [services]
       responses:
@@ -1818,7 +1818,7 @@ paths:
                       $ref: '#/components/schemas/NatRule'
     post:
       operationId: clientCreateServiceNatRule
-      x-implemented: false
+      x-implemented: true
       summary: 创建 NAT 规则
       tags: [services]
       requestBody:
@@ -1873,7 +1873,7 @@ paths:
           type: string
     delete:
       operationId: clientDeleteServiceNatRule
-      x-implemented: false
+      x-implemented: true
       summary: 删除 NAT 规则
       tags: [services]
       responses:
@@ -1887,7 +1887,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientListServiceSecurityGroups
-      x-implemented: false
+      x-implemented: true
       summary: 安全组列表
       tags: [services]
       responses:
@@ -1905,7 +1905,7 @@ paths:
                       $ref: '#/components/schemas/SecurityGroup'
     post:
       operationId: clientCreateServiceSecurityGroup
-      x-implemented: false
+      x-implemented: true
       summary: 创建安全组
       tags: [services]
       requestBody:
@@ -1943,7 +1943,7 @@ paths:
       - $ref: '#/components/parameters/GroupId'
     post:
       operationId: clientApplyServiceSecurityGroup
-      x-implemented: false
+      x-implemented: true
       summary: 应用安全组
       description: 把安全组绑定到服务；同一服务只保留一个生效组，旧组规则被替换。
       tags: [services]
@@ -1963,7 +1963,7 @@ paths:
       - $ref: '#/components/parameters/GroupId'
     get:
       operationId: clientListSecurityGroupRules
-      x-implemented: false
+      x-implemented: true
       summary: 安全组规则
       tags: [services]
       responses:
@@ -1981,7 +1981,7 @@ paths:
                       $ref: '#/components/schemas/SecurityGroupRule'
     post:
       operationId: clientCreateSecurityGroupRule
-      x-implemented: false
+      x-implemented: true
       summary: 新增安全组规则
       tags: [services]
       requestBody:
@@ -2010,7 +2010,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientListServiceTrafficPackages
-      x-implemented: false
+      x-implemented: true
       summary: 流量包预览
       description: "返回可购买档位与当前用量；下单走本资源 `POST`。"
       tags: [services]
@@ -2029,7 +2029,7 @@ paths:
                       $ref: '#/components/schemas/TrafficPackageOption'
     post:
       operationId: clientCreateServiceTrafficPackageOrder
-      x-implemented: false
+      x-implemented: true
       summary: 购买流量包
       description: 生成 upgrade 类账单；支付成功后履约。资金类写操作需幂等键。
       tags: [services]
@@ -2069,7 +2069,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientQuoteServiceTrafficPackage
-      x-implemented: false
+      x-implemented: true
       summary: 流量包报价
       tags: [services]
       requestBody:
@@ -2099,7 +2099,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientPreviewServiceRenewal
-      x-implemented: false
+      x-implemented: true
       summary: 续费预览
       description: 返回多计费周期价格（已计会员折扣、续费券）。
       tags: [services]
@@ -2121,7 +2121,7 @@ paths:
                 $ref: '#/components/schemas/RenewalQuote'
     post:
       operationId: clientCreateServiceRenewal
-      x-implemented: false
+      x-implemented: true
       summary: 创建续费订单
       tags: [services]
       parameters:
@@ -2158,7 +2158,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     patch:
       operationId: clientUpdateServiceAutoRenew
-      x-implemented: false
+      x-implemented: true
       summary: 开关自动续费
       description: 开启后系统在到期前按余额充足度自动续费；余额不足不视为失败而是跳过。
       tags: [services]
@@ -2187,7 +2187,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientPreviewServiceUpgrade
-      x-implemented: false
+      x-implemented: true
       summary: 升降配预览
       tags: [services]
       parameters:
@@ -2207,7 +2207,7 @@ paths:
           $ref: '#/components/responses/UnprocessableEntity'
     post:
       operationId: clientCreateServiceUpgrade
-      x-implemented: false
+      x-implemented: true
       summary: 升降配下单
       tags: [services]
       parameters:
@@ -2354,7 +2354,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientListTicketReplies
-      x-implemented: false
+      x-implemented: true
       summary: 回复列表
       tags: [tickets]
       parameters:
@@ -2453,6 +2453,12 @@ paths:
   /api/v1/client/tickets/attachments:
     post:
       operationId: clientUploadTicketAttachment
+      # false：上传端点需要 AttachmentUploader（对象存储），而本仓库没有实现
+      # （刻意不写「丢临时目录、重启即丢」的假实现，见
+      # cmd/adapter/ticket_extra.go 文件头）。ExtraHandler.MountClientExtra
+      # 在 uploader 为 nil 时不注册该路由，请求会落回 `/client/tickets/{id}`
+      # 的路径解析（422「id 必须是正整数」）。标记为 true 会让 spectest 的
+      # 「路由存在 + 标了已实现」全部通过，而实际能力并不存在。
       x-implemented: false
       summary: 上传工单图片
       description: '`multipart/form-data`；单文件 ≤ 5 MB，仅 jpg/png/webp。'
@@ -2688,7 +2694,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientGetHelpArticle
-      x-implemented: false
+      x-implemented: true
       summary: 帮助详情
       tags: [content]
       responses:
@@ -2730,7 +2736,7 @@ paths:
   /api/v1/client/sms/account:
     get:
       operationId: clientGetSmsAccount
-      x-implemented: false
+      x-implemented: true
       summary: 短信账户概览
       description: 含按量开通状态、观察期、剩余条数、当月用量与账期。
       tags: [sms]
@@ -2795,7 +2801,7 @@ paths:
   /api/v1/client/sms/signatures:
     get:
       operationId: clientListSmsSignatures
-      x-implemented: false
+      x-implemented: true
       summary: 签名列表
       tags: [sms]
       parameters:
@@ -2821,7 +2827,7 @@ paths:
                           $ref: '#/components/schemas/SmsSignature'
     post:
       operationId: clientCreateSmsSignature
-      x-implemented: false
+      x-implemented: true
       summary: 提交签名
       tags: [sms]
       requestBody:
@@ -2852,7 +2858,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientGetSmsSignature
-      x-implemented: false
+      x-implemented: true
       summary: 签名详情
       tags: [sms]
       responses:
@@ -2866,7 +2872,7 @@ paths:
           $ref: '#/components/responses/NotFound'
     patch:
       operationId: clientUpdateSmsSignature
-      x-implemented: false
+      x-implemented: true
       summary: 修改签名
       description: |
         改名或改通道会**重置审核态为 `pending_review`**（对应能力 C-SMS-004），
@@ -2891,7 +2897,7 @@ paths:
           $ref: '#/components/responses/UnprocessableEntity'
     delete:
       operationId: clientDeleteSmsSignature
-      x-implemented: false
+      x-implemented: true
       summary: 删除签名
       tags: [sms]
       responses:
@@ -2905,7 +2911,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientSubmitSmsSignature
-      x-implemented: false
+      x-implemented: true
       summary: 提交审核
       tags: [sms]
       responses:
@@ -2945,7 +2951,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientOfflineSmsSignature
-      x-implemented: false
+      x-implemented: true
       summary: 下线签名
       tags: [sms]
       responses:
@@ -2957,7 +2963,7 @@ paths:
   /api/v1/client/sms/templates:
     get:
       operationId: clientListSmsTemplates
-      x-implemented: false
+      x-implemented: true
       summary: 模板列表
       tags: [sms]
       parameters:
@@ -2983,7 +2989,7 @@ paths:
                           $ref: '#/components/schemas/SmsTemplate'
     post:
       operationId: clientCreateSmsTemplate
-      x-implemented: false
+      x-implemented: true
       summary: 提交模板
       tags: [sms]
       requestBody:
@@ -3012,7 +3018,7 @@ paths:
   /api/v1/client/sms/templates/platform:
     get:
       operationId: clientListPlatformSmsTemplates
-      x-implemented: false
+      x-implemented: true
       summary: 平台预置模板
       description: 平台预置模板免审核，可直接用于发送。
       tags: [sms]
@@ -3035,7 +3041,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientGetSmsTemplate
-      x-implemented: false
+      x-implemented: true
       summary: 模板详情
       tags: [sms]
       responses:
@@ -3049,7 +3055,7 @@ paths:
           $ref: '#/components/responses/NotFound'
     patch:
       operationId: clientUpdateSmsTemplate
-      x-implemented: false
+      x-implemented: true
       summary: 修改模板
       description: 内容变更会重置审核态（与签名同构的状态机）。
       tags: [sms]
@@ -3070,7 +3076,7 @@ paths:
           $ref: '#/components/responses/Conflict'
     delete:
       operationId: clientDeleteSmsTemplate
-      x-implemented: false
+      x-implemented: true
       summary: 删除模板
       tags: [sms]
       responses:
@@ -3084,7 +3090,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientSubmitSmsTemplate
-      x-implemented: false
+      x-implemented: true
       summary: 提交模板审核
       tags: [sms]
       responses:
@@ -3122,7 +3128,7 @@ paths:
   /api/v1/client/sms/messages:
     get:
       operationId: clientListSmsMessages
-      x-implemented: false
+      x-implemented: true
       summary: 发送批次
       tags: [sms]
       parameters:
@@ -3163,7 +3169,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientGetSmsMessage
-      x-implemented: false
+      x-implemented: true
       summary: 批次详情
       tags: [sms]
       responses:
@@ -3181,7 +3187,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientListSmsMessageRecipients
-      x-implemented: false
+      x-implemented: true
       summary: 号码级明细
       description: 含每条号码的状态、拦截原因与计费条数（按受理成功条数计费）。
       tags: [sms]
@@ -3206,7 +3212,7 @@ paths:
   /api/v1/client/sms/messages/aggregates:
     get:
       operationId: clientGetSmsMessageAggregates
-      x-implemented: false
+      x-implemented: true
       summary: 聚合指标
       description: 按日 / 模板 / 签名聚合的成功率、拦截数与计费条数。
       tags: [sms]
@@ -3248,7 +3254,7 @@ paths:
   /api/v1/client/sms/packages/catalog:
     get:
       operationId: clientGetSmsPackageCatalog
-      x-implemented: false
+      x-implemented: true
       summary: 资源包货架
       tags: [sms]
       responses:
@@ -3268,7 +3274,7 @@ paths:
   /api/v1/client/sms/packages:
     get:
       operationId: clientListSmsPackages
-      x-implemented: false
+      x-implemented: true
       summary: 我的资源包
       description: 可用性以过期时间为准，不看状态（FEFO 扣减）。
       tags: [sms]
@@ -3337,7 +3343,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientListSmsPackageTransactions
-      x-implemented: false
+      x-implemented: true
       summary: 资源包流水
       description: 流水只增不改，可任意时刻重算剩余条数用于对账。
       tags: [sms]
@@ -3362,7 +3368,7 @@ paths:
   /api/v1/client/sms/settings/anti_abuse:
     get:
       operationId: clientGetSmsAntiAbuseSettings
-      x-implemented: false
+      x-implemented: true
       summary: 防刷设置
       tags: [sms]
       responses:
@@ -3374,7 +3380,7 @@ paths:
                 $ref: '#/components/schemas/SmsAntiAbuseSettings'
     patch:
       operationId: clientUpdateSmsAntiAbuseSettings
-      x-implemented: false
+      x-implemented: true
       summary: 更新防刷设置
       tags: [sms]
       requestBody:
@@ -3396,7 +3402,7 @@ paths:
   /api/v1/client/sms/settings/anti_abuse/events:
     get:
       operationId: clientListSmsAntiAbuseEvents
-      x-implemented: false
+      x-implemented: true
       summary: 防刷命中
       tags: [sms]
       parameters:
@@ -3430,7 +3436,7 @@ paths:
   /api/v1/client/sms/settings/smart_check:
     get:
       operationId: clientGetSmsSmartCheckSettings
-      x-implemented: false
+      x-implemented: true
       summary: 智能检查设置
       description: 智能检查只告警不阻断，且不在发送主链路。
       tags: [sms]
@@ -3443,7 +3449,7 @@ paths:
                 $ref: '#/components/schemas/SmsSmartCheckSettings'
     patch:
       operationId: clientUpdateSmsSmartCheckSettings
-      x-implemented: false
+      x-implemented: true
       summary: 更新智能检查设置
       tags: [sms]
       requestBody:
@@ -3465,7 +3471,7 @@ paths:
   /api/v1/client/sms/settings/smart_check/events:
     get:
       operationId: clientListSmsSmartCheckEvents
-      x-implemented: false
+      x-implemented: true
       summary: 智能检查触发事件
       tags: [sms]
       parameters:
@@ -3489,7 +3495,7 @@ paths:
   /api/v1/client/sms/access_info:
     get:
       operationId: clientGetSmsAccessInfo
-      x-implemented: false
+      x-implemented: true
       summary: 接入信息
       description: 只读；含 API 端点、签名算法版本与 scope 清单，不含密钥明文。
       tags: [sms]
@@ -3507,7 +3513,7 @@ paths:
   /api/v1/client/coupons:
     get:
       operationId: clientListCoupons
-      x-implemented: false
+      x-implemented: true
       summary: 我的优惠券
       tags: [coupons]
       parameters:
@@ -3536,7 +3542,7 @@ paths:
   /api/v1/client/coupons/public:
     get:
       operationId: clientListPublicCoupons
-      x-implemented: false
+      x-implemented: true
       summary: 可领取优惠券
       tags: [coupons]
       responses:
@@ -3558,7 +3564,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientClaimCoupon
-      x-implemented: false
+      x-implemented: true
       summary: 领取优惠券
       tags: [coupons]
       responses:
@@ -3597,7 +3603,7 @@ paths:
   /api/v1/client/referral/rewards:
     get:
       operationId: clientListReferralRewards
-      x-implemented: false
+      x-implemented: true
       summary: 奖励列表
       tags: [referral]
       parameters:
@@ -3621,7 +3627,7 @@ paths:
   /api/v1/client/referral/ledger_entries:
     get:
       operationId: clientListReferralLedgerEntries
-      x-implemented: false
+      x-implemented: true
       summary: 推荐流水
       tags: [referral]
       parameters:
@@ -3645,7 +3651,7 @@ paths:
   /api/v1/client/referral/withdrawals:
     get:
       operationId: clientListReferralWithdrawals
-      x-implemented: false
+      x-implemented: true
       summary: 提现记录
       tags: [referral]
       parameters:
@@ -3734,7 +3740,7 @@ paths:
                           $ref: '#/components/schemas/ApiKey'
     post:
       operationId: clientCreateApiKey
-      x-implemented: false
+      x-implemented: true
       summary: 创建密钥
       description: 明文密钥只在创建响应中出现一次，之后不可再取。
       tags: [api-keys]
@@ -3779,7 +3785,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     patch:
       operationId: clientUpdateApiKey
-      x-implemented: false
+      x-implemented: true
       summary: 修改密钥
       tags: [api-keys]
       requestBody:
@@ -3812,7 +3818,7 @@ paths:
           $ref: '#/components/responses/UnprocessableEntity'
     delete:
       operationId: clientDeleteApiKey
-      x-implemented: false
+      x-implemented: true
       summary: 删除密钥
       tags: [api-keys]
       responses:
@@ -3855,7 +3861,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: clientListApiKeyCallLogs
-      x-implemented: false
+      x-implemented: true
       summary: 调用记录
       description: 保留 90 天，每日清理。
       tags: [api-keys]
@@ -4038,7 +4044,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientMessageReceipt
-      x-implemented: false
+      x-implemented: true
       summary: 消息投递回执
       description: 内部入口，鉴权走 HMAC；用于交易式投递任务的状态回写。
       tags: [notifications]
@@ -4311,7 +4317,7 @@ paths:
   /api/v1/admin/recharges:
     get:
       operationId: adminListRecharges
-      x-implemented: false
+      x-implemented: true
       summary: 充值记录
       description: 含充值渠道分布与状态筛选。
       tags: [recharges]
@@ -4696,7 +4702,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     patch:
       operationId: adminUpdateUserStatus
-      x-implemented: false
+      x-implemented: true
       summary: 禁用/启用用户
       description: |
         **禁用即吊销该用户全部会话**：把该用户全部 access/refresh token 的 `jti`
@@ -4735,7 +4741,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminCreateLoginAs
-      x-implemented: false
+      x-implemented: true
       summary: 以用户身份登录
       description: "返回一次性交换码；用 `POST /admin/auth/login_as/exchange` 换取客户端令牌，全程写审计。"
       tags: [users]
@@ -4764,7 +4770,7 @@ paths:
   /api/v1/admin/auth/login_as/exchange:
     post:
       operationId: adminExchangeLoginAs
-      x-implemented: false
+      x-implemented: true
       summary: 兑换 login-as 令牌
       tags: [users]
       security: []
@@ -4795,7 +4801,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminCreateManualOrder
-      x-implemented: false
+      x-implemented: true
       summary: 手工录单（补单）
       description: 必须留操作人与原因，写审计。
       tags: [orders]
@@ -4848,7 +4854,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminCreateManualInvoice
-      x-implemented: false
+      x-implemented: true
       summary: 手工建账单
       tags: [invoices]
       parameters:
@@ -4892,7 +4898,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: adminGetUserFinanceAccount
-      x-implemented: false
+      x-implemented: true
       summary: 用户财务账户
       description: 可用余额、冻结余额、资金批次剩余合计（须与余额一致）。
       tags: [finance-ops]
@@ -4954,7 +4960,7 @@ paths:
       - $ref: '#/components/parameters/ServiceId'
     post:
       operationId: adminTransferUserService
-      x-implemented: false
+      x-implemented: true
       summary: 转移服务给其他会员
       description: |
         改变服务持有人，涉及资金归属与合同主体。必须留原因、写审计；
@@ -4992,7 +4998,7 @@ paths:
       - $ref: '#/components/parameters/ServiceId'
     get:
       operationId: adminListServiceTrackingRecords
-      x-implemented: false
+      x-implemented: true
       summary: 服务跟踪备注
       tags: [services]
       parameters:
@@ -5014,7 +5020,7 @@ paths:
                           $ref: '#/components/schemas/ServiceTrackingRecord'
     post:
       operationId: adminCreateServiceTrackingRecord
-      x-implemented: false
+      x-implemented: true
       summary: 新增服务跟踪备注
       tags: [services]
       requestBody:
@@ -5052,7 +5058,7 @@ paths:
       - $ref: '#/components/parameters/ServiceId'
     get:
       operationId: adminListServiceOperationLogs
-      x-implemented: false
+      x-implemented: true
       summary: 服务级操作日志
       tags: [services]
       parameters:
@@ -5078,7 +5084,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminRefreshUserServiceStatuses
-      x-implemented: false
+      x-implemented: true
       summary: 批量刷新服务状态
       description: 异步拉取上游状态；返回受理结果与失败服务清单。
       tags: [services]
@@ -5105,7 +5111,7 @@ paths:
   /api/v1/admin/services/custom_hostnames/batch:
     post:
       operationId: adminBatchUpdateServiceHostnames
-      x-implemented: false
+      x-implemented: true
       summary: 批量维护自定义主机名
       tags: [services]
       requestBody:
@@ -5153,7 +5159,7 @@ paths:
   /api/v1/admin/staff:
     get:
       operationId: adminListStaff
-      x-implemented: false
+      x-implemented: true
       summary: 管理员账号列表
       tags: [auth]
       parameters:
@@ -5184,7 +5190,7 @@ paths:
                           $ref: '#/components/schemas/StaffMember'
     post:
       operationId: adminCreateStaff
-      x-implemented: false
+      x-implemented: true
       summary: 新建管理员
       tags: [auth]
       requestBody:
@@ -5237,7 +5243,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     patch:
       operationId: adminUpdateStaff
-      x-implemented: false
+      x-implemented: true
       summary: 修改管理员
       tags: [auth]
       requestBody:
@@ -5268,7 +5274,7 @@ paths:
           $ref: '#/components/responses/UnprocessableEntity'
     delete:
       operationId: adminDeleteStaff
-      x-implemented: false
+      x-implemented: true
       summary: 删除管理员
       tags: [auth]
       responses:
@@ -5282,7 +5288,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     put:
       operationId: adminUpdateStaffStatus
-      x-implemented: false
+      x-implemented: true
       summary: 启停管理员
       description: 禁用后该管理员的全部会话立即失效（403）。
       tags: [auth]
@@ -5308,7 +5314,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminResetStaffPassword
-      x-implemented: false
+      x-implemented: true
       summary: 重置管理员密码
       description: 重置后吊销该管理员全部会话。
       tags: [auth]
@@ -5334,7 +5340,7 @@ paths:
   /api/v1/admin/roles:
     get:
       operationId: adminListRoles
-      x-implemented: false
+      x-implemented: true
       summary: 角色列表
       tags: [auth]
       parameters:
@@ -5356,7 +5362,7 @@ paths:
                           $ref: '#/components/schemas/Role'
     post:
       operationId: adminCreateRole
-      x-implemented: false
+      x-implemented: true
       summary: 新建角色
       tags: [auth]
       requestBody:
@@ -5387,7 +5393,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     patch:
       operationId: adminUpdateRole
-      x-implemented: false
+      x-implemented: true
       summary: 修改角色
       tags: [auth]
       requestBody:
@@ -5407,7 +5413,7 @@ paths:
           $ref: '#/components/responses/UnprocessableEntity'
     delete:
       operationId: adminDeleteRole
-      x-implemented: false
+      x-implemented: true
       summary: 删除角色
       tags: [auth]
       responses:
@@ -5421,7 +5427,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminCopyRole
-      x-implemented: false
+      x-implemented: true
       summary: 复制角色
       tags: [auth]
       requestBody:
@@ -5453,7 +5459,7 @@ paths:
   /api/v1/admin/permissions:
     get:
       operationId: adminListPermissions
-      x-implemented: false
+      x-implemented: true
       summary: 权限目录
       description: 按业务分组返回权限码，标注风险档与是否高危。
       tags: [auth]
@@ -5511,7 +5517,7 @@ paths:
           $ref: '#/components/responses/Forbidden'
     post:
       operationId: adminCreateProduct
-      x-implemented: false
+      x-implemented: true
       summary: 新建商品
       tags: [catalog]
       requestBody:
@@ -5556,7 +5562,7 @@ paths:
           $ref: '#/components/responses/NotFound'
     patch:
       operationId: adminUpdateProduct
-      x-implemented: false
+      x-implemented: true
       summary: 修改商品
       tags: [catalog]
       requestBody:
@@ -5576,7 +5582,7 @@ paths:
           $ref: '#/components/responses/UnprocessableEntity'
     delete:
       operationId: adminDeleteProduct
-      x-implemented: false
+      x-implemented: true
       summary: 删除商品
       description: "软删；可用 `POST /admin/products/{id}/restore` 恢复。"
       tags: [catalog]
@@ -5591,7 +5597,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminRestoreProduct
-      x-implemented: false
+      x-implemented: true
       summary: 恢复商品
       tags: [catalog]
       responses:
@@ -5632,7 +5638,7 @@ paths:
                       $ref: '#/components/schemas/ProductGroupNode'
     post:
       operationId: adminCreateProductGroup
-      x-implemented: false
+      x-implemented: true
       summary: 新建商品分组
       tags: [catalog]
       requestBody:
@@ -5661,7 +5667,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     patch:
       operationId: adminUpdateProductGroup
-      x-implemented: false
+      x-implemented: true
       summary: 修改商品分组
       tags: [catalog]
       requestBody:
@@ -5681,7 +5687,7 @@ paths:
           $ref: '#/components/responses/UnprocessableEntity'
     delete:
       operationId: adminDeleteProductGroup
-      x-implemented: false
+      x-implemented: true
       summary: 删除商品分组
       tags: [catalog]
       responses:
@@ -5711,7 +5717,7 @@ paths:
                       $ref: '#/components/schemas/ProductType'
     post:
       operationId: adminCreateProductType
-      x-implemented: false
+      x-implemented: true
       summary: 新建产品类型
       description: 产品类型即能力契约，决定控制台模板与开通策略。
       tags: [catalog]
@@ -5781,7 +5787,7 @@ paths:
                           $ref: '#/components/schemas/ProductRelease'
     post:
       operationId: adminCreateProductRelease
-      x-implemented: false
+      x-implemented: true
       summary: 创建发布包
       description: 发布包是不可变配置快照，是发布/灰度/回滚的唯一单元。
       tags: [catalog]
@@ -5821,7 +5827,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminPublishProductRelease
-      x-implemented: false
+      x-implemented: true
       summary: 发布
       description: 编辑与发布分权；未审批通过的发布包不可发布。
       tags: [catalog]
@@ -5851,7 +5857,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminRollbackProductRelease
-      x-implemented: false
+      x-implemented: true
       summary: 回滚
       tags: [catalog]
       requestBody:
@@ -5877,7 +5883,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminApproveProductRelease
-      x-implemented: false
+      x-implemented: true
       summary: 审批通过
       description: 决策 append-only；审批人不得为提交人。
       tags: [catalog]
@@ -5903,7 +5909,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminRejectProductRelease
-      x-implemented: false
+      x-implemented: true
       summary: 审批驳回
       tags: [catalog]
       requestBody:
@@ -5927,7 +5933,7 @@ paths:
   /api/v1/admin/catalog/attribute_schemas:
     get:
       operationId: adminListAttributeSchemas
-      x-implemented: false
+      x-implemented: true
       summary: 品类属性 Schema
       tags: [catalog]
       parameters:
@@ -5951,7 +5957,7 @@ paths:
                       $ref: '#/components/schemas/AttributeSchema'
     post:
       operationId: adminCreateAttributeSchema
-      x-implemented: false
+      x-implemented: true
       summary: 新建 Schema 版本
       description: 按产品类型版本化，旧版本不可修改。
       tags: [catalog]
@@ -5979,7 +5985,7 @@ paths:
   /api/v1/admin/catalog/console_templates:
     get:
       operationId: adminListConsoleTemplates
-      x-implemented: false
+      x-implemented: true
       summary: 控制台模板
       tags: [catalog]
       responses:
@@ -5997,7 +6003,7 @@ paths:
                       $ref: '#/components/schemas/ConsoleTemplate'
     post:
       operationId: adminCreateConsoleTemplate
-      x-implemented: false
+      x-implemented: true
       summary: 注册控制台模板
       tags: [catalog]
       requestBody:
@@ -6085,7 +6091,7 @@ paths:
   /api/v1/admin/member_levels:
     get:
       operationId: adminListMemberLevels
-      x-implemented: false
+      x-implemented: true
       summary: 会员等级
       tags: [catalog]
       responses:
@@ -6103,7 +6109,7 @@ paths:
                       $ref: '#/components/schemas/MemberLevel'
     post:
       operationId: adminCreateMemberLevel
-      x-implemented: false
+      x-implemented: true
       summary: 新建会员等级
       description: 折扣以比例制保存（90 表示九折），不使用 float。
       tags: [catalog]
@@ -6260,7 +6266,7 @@ paths:
           $ref: '#/components/responses/NotFound'
     patch:
       operationId: adminUpdateSupplier
-      x-implemented: false
+      x-implemented: true
       summary: 修改供应商
       tags: [catalog]
       requestBody:
@@ -6284,7 +6290,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: adminGetSupplierBalance
-      x-implemented: false
+      x-implemented: true
       summary: 供应商余额
       tags: [catalog]
       responses:
@@ -6306,7 +6312,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: adminListSupplierProducts
-      x-implemented: false
+      x-implemented: true
       summary: 供应商商品
       tags: [catalog]
       parameters:
@@ -6379,7 +6385,7 @@ paths:
   /api/v1/admin/tickets/summary:
     get:
       operationId: adminGetTicketSummary
-      x-implemented: false
+      x-implemented: true
       summary: 工单统计摘要
       tags: [tickets]
       responses:
@@ -6395,7 +6401,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: adminGetTicket
-      x-implemented: false
+      x-implemented: true
       summary: 工单详情
       tags: [tickets]
       responses:
@@ -6438,7 +6444,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminCreateTicketReply
-      x-implemented: false
+      x-implemented: true
       summary: 回复工单
       tags: [tickets]
       requestBody:
@@ -6481,7 +6487,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminCloseTicket
-      x-implemented: false
+      x-implemented: true
       summary: 关闭工单
       tags: [tickets]
       responses:
@@ -6606,7 +6612,7 @@ paths:
           $ref: '#/components/responses/UnprocessableEntity'
     delete:
       operationId: adminDeleteContentArticle
-      x-implemented: false
+      x-implemented: true
       summary: 删除文章
       tags: [content]
       responses:
@@ -6636,7 +6642,7 @@ paths:
                       $ref: '#/components/schemas/ContentCategory'
     post:
       operationId: adminCreateContentCategory
-      x-implemented: false
+      x-implemented: true
       summary: 新建文章分类
       tags: [content]
       requestBody:
@@ -6738,7 +6744,7 @@ paths:
   /api/v1/admin/media/storage_drivers:
     get:
       operationId: adminListMediaStorageDrivers
-      x-implemented: false
+      x-implemented: true
       summary: 存储驱动
       tags: [content]
       responses:
@@ -6760,7 +6766,7 @@ paths:
   /api/v1/admin/media/migrations:
     post:
       operationId: adminCreateMediaMigration
-      x-implemented: false
+      x-implemented: true
       summary: 媒体双向迁移
       description: 异步任务；进度可查询。迁移完成后源端保留直至显式清理。
       tags: [content]
@@ -6792,7 +6798,7 @@ paths:
   /api/v1/admin/site/hero:
     get:
       operationId: adminGetSiteHero
-      x-implemented: false
+      x-implemented: true
       summary: 首页 Hero 配置
       tags: [content]
       responses:
@@ -6804,7 +6810,7 @@ paths:
                 $ref: '#/components/schemas/HomeHero'
     put:
       operationId: adminUpdateSiteHero
-      x-implemented: false
+      x-implemented: true
       summary: 更新首页 Hero
       tags: [content]
       requestBody:
@@ -6869,7 +6875,7 @@ paths:
   /api/v1/admin/message_scenes:
     get:
       operationId: adminListMessageScenes
-      x-implemented: false
+      x-implemented: true
       summary: 消息场景
       description: 敏感配置加密保存，读取仅返回是否已配置与脱敏预览。
       tags: [notifications]
@@ -6892,7 +6898,7 @@ paths:
                           $ref: '#/components/schemas/MessageScene'
     post:
       operationId: adminCreateMessageScene
-      x-implemented: false
+      x-implemented: true
       summary: 新建消息场景
       tags: [notifications]
       requestBody:
@@ -6922,7 +6928,7 @@ paths:
   /api/v1/admin/sms/accounts:
     get:
       operationId: adminListSmsAccounts
-      x-implemented: false
+      x-implemented: true
       summary: 短信租户账户列表
       tags: [sms]
       parameters:
@@ -6963,7 +6969,7 @@ paths:
           type: string
     get:
       operationId: adminGetSmsAccount
-      x-implemented: false
+      x-implemented: true
       summary: 短信账户详情
       tags: [sms]
       responses:
@@ -6977,7 +6983,7 @@ paths:
           $ref: '#/components/responses/NotFound'
     patch:
       operationId: adminUpdateSmsAccount
-      x-implemented: false
+      x-implemented: true
       summary: 调整租户短信账户
       description: 按量开关、计费状态、单价规则与通道选择；调整写审计。
       tags: [sms]
@@ -7019,7 +7025,7 @@ paths:
           type: string
     post:
       operationId: adminGrantSmsPackage
-      x-implemented: false
+      x-implemented: true
       summary: 发放/调整资源包
       description: 写资源包流水与审计，不产生账单。
       tags: [sms]
@@ -7064,7 +7070,7 @@ paths:
   /api/v1/admin/sms/signatures:
     get:
       operationId: adminListSmsSignatures
-      x-implemented: false
+      x-implemented: true
       summary: 签名审核列表
       tags: [sms]
       parameters:
@@ -7100,7 +7106,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminApproveSmsSignature
-      x-implemented: false
+      x-implemented: true
       summary: 通过签名
       tags: [sms]
       requestBody:
@@ -7128,7 +7134,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminRejectSmsSignature
-      x-implemented: false
+      x-implemented: true
       summary: 驳回签名
       tags: [sms]
       requestBody:
@@ -7158,7 +7164,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminOfflineSmsSignature
-      x-implemented: false
+      x-implemented: true
       summary: 强制下线签名
       tags: [sms]
       requestBody:
@@ -7182,7 +7188,7 @@ paths:
   /api/v1/admin/sms/templates:
     get:
       operationId: adminListSmsTemplates
-      x-implemented: false
+      x-implemented: true
       summary: 模板审核列表
       tags: [sms]
       parameters:
@@ -7216,7 +7222,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminApproveSmsTemplate
-      x-implemented: false
+      x-implemented: true
       summary: 通过模板
       tags: [sms]
       requestBody:
@@ -7244,7 +7250,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminRejectSmsTemplate
-      x-implemented: false
+      x-implemented: true
       summary: 驳回模板
       tags: [sms]
       requestBody:
@@ -7272,7 +7278,7 @@ paths:
   /api/v1/admin/sms/monitor/overview:
     get:
       operationId: adminGetSmsMonitorOverview
-      x-implemented: false
+      x-implemented: true
       summary: 短信全局监控
       tags: [sms]
       parameters:
@@ -7299,7 +7305,7 @@ paths:
   /api/v1/admin/sms/monitor/events:
     get:
       operationId: adminListSmsMonitorEvents
-      x-implemented: false
+      x-implemented: true
       summary: 短信异常事件
       tags: [sms]
       parameters:
@@ -7329,7 +7335,7 @@ paths:
   /api/v1/admin/sms/channels:
     get:
       operationId: adminListSmsChannels
-      x-implemented: false
+      x-implemented: true
       summary: 发信通道列表
       description: |
         通道是短信投递的实际出口。解析链为：① 租户显式选择 → ② 租户路由 →
@@ -7363,7 +7369,7 @@ paths:
           $ref: '#/components/responses/Forbidden'
     post:
       operationId: adminCreateSmsChannel
-      x-implemented: false
+      x-implemented: true
       summary: 新建发信通道
       description: |
         **旧系统管理端维护路由已被删除**（`SmsChannelController` 不在工作区），
@@ -7399,7 +7405,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: adminGetSmsChannel
-      x-implemented: false
+      x-implemented: true
       summary: 通道详情
       tags: [sms]
       responses:
@@ -7413,7 +7419,7 @@ paths:
           $ref: '#/components/responses/NotFound'
     patch:
       operationId: adminUpdateSmsChannel
-      x-implemented: false
+      x-implemented: true
       summary: 修改通道
       description: 凭据加密保存；读取仅返回是否已配置与脱敏预览。
       tags: [sms]
@@ -7434,7 +7440,7 @@ paths:
           $ref: '#/components/responses/UnprocessableEntity'
     delete:
       operationId: adminDeleteSmsChannel
-      x-implemented: false
+      x-implemented: true
       summary: 删除通道
       description: 仍被路由引用的通道不可删除（409）。
       tags: [sms]
@@ -7447,7 +7453,7 @@ paths:
   /api/v1/admin/sms/channel_routes:
     get:
       operationId: adminListSmsChannelRoutes
-      x-implemented: false
+      x-implemented: true
       summary: 通道路由列表
       description: |
         路由把「租户 + 签名/模板 + 业务场景」映射到通道，按优先级解析。
@@ -7484,7 +7490,7 @@ paths:
           $ref: '#/components/responses/Forbidden'
     post:
       operationId: adminCreateSmsChannelRoute
-      x-implemented: false
+      x-implemented: true
       summary: 新建通道路由
       description: |
         租户路由优先于全局路由；解析链末段是硬失败，不存在默认通道回落。
@@ -7518,7 +7524,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     patch:
       operationId: adminUpdateSmsChannelRoute
-      x-implemented: false
+      x-implemented: true
       summary: 修改通道路由
       tags: [sms]
       requestBody:
@@ -7538,7 +7544,7 @@ paths:
           $ref: '#/components/responses/UnprocessableEntity'
     delete:
       operationId: adminDeleteSmsChannelRoute
-      x-implemented: false
+      x-implemented: true
       summary: 删除通道路由
       tags: [sms]
       responses:
@@ -7550,7 +7556,7 @@ paths:
   /api/v1/admin/sms/channel_routes/resolve_preview:
     post:
       operationId: adminPreviewSmsChannelResolution
-      x-implemented: false
+      x-implemented: true
       summary: 预览通道解析结果
       description: 给定租户与签名，按 ①→④ 解析链返回最终命中的通道及命中的规则层级，用于上线前自检。
       tags: [sms]
@@ -7583,7 +7589,7 @@ paths:
   /api/v1/admin/sms/pricing:
     get:
       operationId: adminGetSmsPricing
-      x-implemented: false
+      x-implemented: true
       summary: 短信定价规则
       tags: [sms]
       responses:
@@ -7595,7 +7601,7 @@ paths:
                 $ref: '#/components/schemas/SmsPricing'
     put:
       operationId: adminUpdateSmsPricing
-      x-implemented: false
+      x-implemented: true
       summary: 更新短信定价规则
       tags: [sms]
       requestBody:
@@ -7620,7 +7626,7 @@ paths:
   /api/v1/admin/coupons:
     get:
       operationId: adminListCoupons
-      x-implemented: false
+      x-implemented: true
       summary: 优惠券列表
       tags: [marketing]
       parameters:
@@ -7647,7 +7653,7 @@ paths:
                           $ref: '#/components/schemas/Coupon'
     post:
       operationId: adminCreateCoupon
-      x-implemented: false
+      x-implemented: true
       summary: 新建优惠券
       description: 高价值券需额外权限并留审计。
       tags: [marketing]
@@ -7679,7 +7685,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     patch:
       operationId: adminUpdateCoupon
-      x-implemented: false
+      x-implemented: true
       summary: 修改优惠券
       tags: [marketing]
       requestBody:
@@ -7703,7 +7709,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     put:
       operationId: adminUpdateCouponStatus
-      x-implemented: false
+      x-implemented: true
       summary: 启停优惠券
       tags: [marketing]
       requestBody:
@@ -7726,7 +7732,7 @@ paths:
   /api/v1/admin/coupon_campaigns:
     get:
       operationId: adminListCouponCampaigns
-      x-implemented: false
+      x-implemented: true
       summary: 发券活动
       tags: [marketing]
       parameters:
@@ -7748,7 +7754,7 @@ paths:
                           $ref: '#/components/schemas/CouponCampaign'
     post:
       operationId: adminCreateCouponCampaign
-      x-implemented: false
+      x-implemented: true
       summary: 新建发券活动
       description: 按星期与触发时刻周期发放；活动由调度器触发。
       tags: [marketing]
@@ -7776,7 +7782,7 @@ paths:
   /api/v1/admin/referral/overview:
     get:
       operationId: adminGetReferralOverview
-      x-implemented: false
+      x-implemented: true
       summary: 推荐奖励总览
       tags: [referral]
       parameters:
@@ -7933,7 +7939,7 @@ paths:
   /api/v1/admin/promotion_ambassadors:
     get:
       operationId: adminListPromotionAmbassadors
-      x-implemented: false
+      x-implemented: true
       summary: 推广大使列表
       tags: [referral]
       parameters:
@@ -7955,7 +7961,7 @@ paths:
                           $ref: '#/components/schemas/PromotionAmbassador'
     post:
       operationId: adminCreatePromotionAmbassador
-      x-implemented: false
+      x-implemented: true
       summary: 新建推广大使
       tags: [referral]
       requestBody:
@@ -7994,7 +8000,7 @@ paths:
   /api/v1/admin/integration_plugins:
     get:
       operationId: adminListIntegrationPlugins
-      x-implemented: false
+      x-implemented: true
       summary: 插件清单
       description: 含能力声明、安装/启用状态与清单指纹（用于篡改检测）。
       tags: [plugins]
@@ -8019,7 +8025,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: adminGetIntegrationPluginConfig
-      x-implemented: false
+      x-implemented: true
       summary: 插件配置
       description: 敏感字段加密保存，读取仅返回「是否已配置」与脱敏预览。
       tags: [plugins]
@@ -8034,7 +8040,7 @@ paths:
           $ref: '#/components/responses/NotFound'
     put:
       operationId: adminUpdateIntegrationPluginConfig
-      x-implemented: false
+      x-implemented: true
       summary: 更新插件配置
       tags: [plugins]
       requestBody:
@@ -8063,7 +8069,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     put:
       operationId: adminUpdateIntegrationPluginStatus
-      x-implemented: false
+      x-implemented: true
       summary: 启用/禁用插件
       description: 禁用前校验无进行中的绑定任务；变更写审计。
       tags: [plugins]
@@ -8088,7 +8094,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminUpgradeIntegrationPlugin
-      x-implemented: false
+      x-implemented: true
       summary: 升级插件
       description: 升级前后校验清单指纹；不匹配即拒绝并告警。
       tags: [plugins]
@@ -8105,11 +8111,11 @@ paths:
                   maxLength: 32
       responses:
         '202':
-          description: 已受理
+          description: 已受理（异步任务；用返回的 task id 轮询进度）
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/IntegrationPlugin'
+                $ref: '#/components/schemas/BackgroundTask'
         '409':
           $ref: '#/components/responses/Conflict'
 
@@ -8118,7 +8124,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminScanIntegrationPlugin
-      x-implemented: false
+      x-implemented: true
       summary: 扫描插件
       description: 重新计算 sha256 指纹并与记录比对，不一致视为篡改。
       tags: [plugins]
@@ -8128,7 +8134,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PluginScan'
+                $ref: '#/components/schemas/BackgroundTask'
         '409':
           $ref: '#/components/responses/Conflict'
 
@@ -8137,7 +8143,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: adminListPluginRuntimeLogs
-      x-implemented: false
+      x-implemented: true
       summary: 插件运行日志
       tags: [plugins]
       parameters:
@@ -8166,7 +8172,7 @@ paths:
   /api/v1/admin/settings:
     get:
       operationId: adminListSettings
-      x-implemented: false
+      x-implemented: true
       summary: 系统设置
       description: 按分组返回；敏感项脱敏展示。
       tags: [settings]
@@ -8192,7 +8198,7 @@ paths:
           $ref: '#/components/responses/Forbidden'
     put:
       operationId: adminUpdateSettings
-      x-implemented: false
+      x-implemented: true
       summary: 更新系统设置
       description: 按分组批量提交；敏感项单独走 secrets 接口。
       tags: [settings]
@@ -8233,7 +8239,7 @@ paths:
           type: string
     put:
       operationId: adminUpdateSettingSecret
-      x-implemented: false
+      x-implemented: true
       summary: 写入敏感设置
       description: "需 `settings.secret_reveal` 权限；写入后仅返回脱敏预览。"
       tags: [settings]
@@ -8257,7 +8263,7 @@ paths:
   /api/v1/admin/logs/{channel}:
     get:
       operationId: adminListLogs
-      x-implemented: false
+      x-implemented: true
       summary: 运行日志
       description: 通道固定为 activity / runtime / admin-logins / api / sms / email / tasks / gateway / schedules。
       tags: [logs]
@@ -8305,7 +8311,7 @@ paths:
   /api/v1/admin/log_summaries/{channel}:
     get:
       operationId: adminGetLogSummary
-      x-implemented: false
+      x-implemented: true
       summary: 日志摘要
       tags: [logs]
       parameters:
@@ -8394,7 +8400,7 @@ paths:
   /api/v1/admin/log_archives:
     get:
       operationId: adminListLogArchives
-      x-implemented: false
+      x-implemented: true
       summary: 日志归档批
       description: 两阶段归档：暂存导出 → 校验 → 发布 manifest → 显式清除。
       tags: [logs]
@@ -8429,7 +8435,7 @@ paths:
           type: string
     post:
       operationId: adminCheckLogArchiveRestore
-      x-implemented: false
+      x-implemented: true
       summary: 归档恢复只读校验
       description: 按 manifest 只读校验归档物可恢复性，不导入数据（对应 C-OPS-004c）。
       tags: [logs]
@@ -8446,7 +8452,7 @@ paths:
   /api/v1/admin/database/status:
     get:
       operationId: adminGetDatabaseStatus
-      x-implemented: false
+      x-implemented: true
       summary: 数据库状态
       description: 含表容量、当前 schema 版本账本与备份策略摘要。
       tags: [database]
@@ -8463,7 +8469,7 @@ paths:
   /api/v1/admin/database/optimizations:
     post:
       operationId: adminCreateDatabaseOptimization
-      x-implemented: false
+      x-implemented: true
       summary: 执行数据库优化
       tags: [database]
       requestBody:
@@ -8492,7 +8498,7 @@ paths:
   /api/v1/admin/database/backups:
     get:
       operationId: adminListDatabaseBackups
-      x-implemented: false
+      x-implemented: true
       summary: 备份列表
       tags: [database]
       parameters:
@@ -8519,7 +8525,7 @@ paths:
                           $ref: '#/components/schemas/DatabaseBackup'
     post:
       operationId: adminCreateDatabaseBackup
-      x-implemented: false
+      x-implemented: true
       summary: 发起全量备份
       description: 异步执行；完成后必须有 sha256 与大小，否则不得视为 completed。
       tags: [database]
@@ -8549,7 +8555,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminVerifyDatabaseBackup
-      x-implemented: false
+      x-implemented: true
       summary: 校验备份完整性
       description: 重算 sha256 与记录比对；不一致即标记失败并告警。
       tags: [database]
@@ -8570,7 +8576,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminRestoreDrillDatabaseBackup
-      x-implemented: false
+      x-implemented: true
       summary: 恢复演练
       description: |
         把备份 restore 到临时库，比对关键表行数与校验和，随后销毁临时库。
@@ -8619,7 +8625,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: adminDownloadDatabaseBackup
-      x-implemented: false
+      x-implemented: true
       summary: 下载备份
       description: 返回一次性签名下载地址，短时效。
       tags: [database]
@@ -8644,7 +8650,7 @@ paths:
   /api/v1/admin/schedules:
     get:
       operationId: adminListSchedules
-      x-implemented: false
+      x-implemented: true
       summary: 定时任务列表
       tags: [automation]
       parameters:
@@ -8675,7 +8681,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminTriggerSchedule
-      x-implemented: false
+      x-implemented: true
       summary: 手动触发任务
       description: "需 `schedule.trigger` 权限；同槽位去重仍生效。"
       tags: [automation]
@@ -8694,7 +8700,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: adminListScheduleRuns
-      x-implemented: false
+      x-implemented: true
       summary: 任务运行记录
       tags: [automation]
       parameters:
@@ -8723,7 +8729,7 @@ paths:
   /api/v1/admin/schedule_queue_jobs:
     get:
       operationId: adminListScheduleQueueJobs
-      x-implemented: false
+      x-implemented: true
       summary: 队列作业
       description: 数据库是待投递队列真源，Redis 只是加速通道。
       tags: [automation]
@@ -8759,7 +8765,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminRetryScheduleQueueJob
-      x-implemented: false
+      x-implemented: true
       summary: 重试队列作业
       tags: [automation]
       responses:
@@ -8771,7 +8777,7 @@ paths:
   /api/v1/admin/alerts:
     get:
       operationId: adminListAlerts
-      x-implemented: false
+      x-implemented: true
       summary: 告警列表
       description: |
         关键定时任务连续失败、备份校验失败、对账差异累积等必须在此可见。
@@ -8812,7 +8818,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminAcknowledgeAlert
-      x-implemented: false
+      x-implemented: true
       summary: 确认告警
       tags: [admin-ops]
       responses:
@@ -8826,7 +8832,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminResolveAlert
-      x-implemented: false
+      x-implemented: true
       summary: 关闭告警
       tags: [admin-ops]
       requestBody:
@@ -8850,7 +8856,7 @@ paths:
   /api/v1/admin/dashboard/summary:
     get:
       operationId: adminGetDashboardSummary
-      x-implemented: false
+      x-implemented: true
       summary: 仪表盘摘要
       tags: [admin-ops]
       responses:
@@ -8867,7 +8873,7 @@ paths:
   /api/v1/site/config:
     get:
       operationId: siteGetConfig
-      x-implemented: false
+      x-implemented: true
       summary: 站点配置
       description: '构建期（ISR）获取；支持 ETag + `Cache-Control: public, s-maxage=60, stale-while-revalidate=300`。'
       tags: [site]
@@ -8892,7 +8898,7 @@ paths:
   /api/v1/site/home:
     get:
       operationId: siteGetHome
-      x-implemented: false
+      x-implemented: true
       summary: 首页聚合
       tags: [site]
       security: []
@@ -9102,7 +9108,7 @@ paths:
   /api/v1/site/purchase_context:
     get:
       operationId: siteGetPurchaseContext
-      x-implemented: false
+      x-implemented: true
       summary: 购买上下文
       description: 登录态、客户类型、限购规则与配置项 Schema，用于购买页渲染。
       tags: [site]
@@ -9276,7 +9282,7 @@ paths:
   /api/v1/site/seo/landing_pages/{slug}:
     get:
       operationId: siteGetSeoLandingPage
-      x-implemented: false
+      x-implemented: true
       summary: SEO 落地页
       description: 云服务器/高防/香港/美国/云电脑等落地页的结构化内容；配合 JSON-LD 与 canonical。
       tags: [site]
@@ -9306,7 +9312,7 @@ paths:
   /api/v1/open/services:
     get:
       operationId: openListServices
-      x-implemented: false
+      x-implemented: true
       summary: 实例列表（只读）
       description: '需要 scope `service:read`。'
       tags: [open-api]
@@ -9333,6 +9339,10 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/services/{id}:
     parameters:
@@ -9343,7 +9353,7 @@ paths:
           type: string
     get:
       operationId: openGetService
-      x-implemented: false
+      x-implemented: true
       summary: 实例详情（只读）
       description: '需要 scope `service:read`。'
       tags: [open-api]
@@ -9358,6 +9368,14 @@ paths:
                 $ref: '#/components/schemas/ServiceInstance'
         '404':
           $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/services/{id}/power_status:
     parameters:
@@ -9368,7 +9386,7 @@ paths:
           type: string
     get:
       operationId: openGetPowerStatus
-      x-implemented: false
+      x-implemented: true
       summary: 电源状态（只读）
       description: '需要 scope `service:read`。'
       tags: [open-api]
@@ -9385,6 +9403,14 @@ paths:
                   state:
                     type: string
                     enum: [on, off, unknown]
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/services/{id}/power_actions:
     parameters:
@@ -9395,7 +9421,7 @@ paths:
           type: string
     post:
       operationId: openPowerAction
-      x-implemented: false
+      x-implemented: true
       summary: 执行电源操作
       description: '需要 scope `service:operate`。**资金无关但影响业务连续性**，需要 Idempotency-Key。'
       tags: [open-api]
@@ -9419,6 +9445,14 @@ paths:
           description: 已受理
         '409':
           $ref: '#/components/responses/Conflict'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/services/{id}/password_resets:
     parameters:
@@ -9429,7 +9463,7 @@ paths:
           type: string
     post:
       operationId: openResetPassword
-      x-implemented: false
+      x-implemented: true
       summary: 重置实例密码
       description: '需要 scope `service:operate`。'
       tags: [open-api]
@@ -9450,6 +9484,14 @@ paths:
       responses:
         '202':
           description: 已受理
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/services/{id}/reinstallations/options:
     parameters:
@@ -9460,7 +9502,7 @@ paths:
           type: string
     get:
       operationId: openGetReinstallOptions
-      x-implemented: false
+      x-implemented: true
       summary: 可重装系统列表
       description: '需要 scope `service:read`。'
       tags: [open-api]
@@ -9483,6 +9525,14 @@ paths:
                           type: string
                         name:
                           type: string
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/services/{id}/reinstallations:
     parameters:
@@ -9493,7 +9543,7 @@ paths:
           type: string
     post:
       operationId: openReinstall
-      x-implemented: false
+      x-implemented: true
       summary: 执行重装
       description: '需要 scope `service:operate`。**破坏性操作**，必须带 Idempotency-Key。'
       tags: [open-api]
@@ -9516,6 +9566,14 @@ paths:
       responses:
         '202':
           description: 已受理
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/services/{id}/security_groups:
     parameters:
@@ -9526,7 +9584,7 @@ paths:
           type: string
     get:
       operationId: openListSecurityGroups
-      x-implemented: false
+      x-implemented: true
       summary: 安全组列表
       description: '需要 scope `network:read`。'
       tags: [open-api]
@@ -9545,9 +9603,18 @@ paths:
                     items:
                       type: object
                       additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
     post:
       operationId: openCreateSecurityGroup
-      x-implemented: false
+      x-implemented: true
       summary: 创建安全组
       description: '需要 scope `network:write`。'
       tags: [open-api]
@@ -9572,6 +9639,14 @@ paths:
                 type: string
               description: 新建资源的 URI
           description: 已创建
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/services/{id}/security_groups/{group_id}/rules:
     parameters:
@@ -9587,7 +9662,7 @@ paths:
           type: string
     get:
       operationId: openListSecurityRules
-      x-implemented: false
+      x-implemented: true
       summary: 安全组规则列表
       description: '需要 scope `network:read`。'
       tags: [open-api]
@@ -9601,9 +9676,18 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
     post:
       operationId: openCreateSecurityRule
-      x-implemented: false
+      x-implemented: true
       summary: 新增安全组规则
       description: '需要 scope `network:write`。'
       tags: [open-api]
@@ -9635,6 +9719,14 @@ paths:
                 type: string
               description: 新建资源的 URI
           description: 已创建
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/services/{id}/security_groups/{group_id}/rules/{rule_id}:
     parameters:
@@ -9655,7 +9747,7 @@ paths:
           type: string
     delete:
       operationId: openDeleteSecurityRule
-      x-implemented: false
+      x-implemented: true
       summary: 删除安全组规则
       description: '需要 scope `network:write`。'
       tags: [open-api]
@@ -9664,6 +9756,14 @@ paths:
       responses:
         '204':
           description: 已删除
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/services/{id}/security_groups/{group_id}/apply:
     parameters:
@@ -9679,7 +9779,7 @@ paths:
           type: string
     post:
       operationId: openApplySecurityGroup
-      x-implemented: false
+      x-implemented: true
       summary: 应用安全组
       description: '需要 scope `network:write`。'
       tags: [open-api]
@@ -9688,6 +9788,14 @@ paths:
       responses:
         '202':
           description: 已受理
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/services/{id}/nat_forwardings:
     parameters:
@@ -9698,7 +9806,7 @@ paths:
           type: string
     get:
       operationId: openListNatForwardings
-      x-implemented: false
+      x-implemented: true
       summary: NAT 转发列表
       description: '需要 scope `network:read`。'
       tags: [open-api]
@@ -9712,9 +9820,18 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
     post:
       operationId: openCreateNatForwarding
-      x-implemented: false
+      x-implemented: true
       summary: 创建 NAT 转发
       description: '需要 scope `network:write`。'
       tags: [open-api]
@@ -9745,6 +9862,14 @@ paths:
                 type: string
               description: 新建资源的 URI
           description: 已创建
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/services/{id}/nat_forwardings/{forwarding_id}:
     parameters:
@@ -9760,7 +9885,7 @@ paths:
           type: string
     delete:
       operationId: openDeleteNatForwarding
-      x-implemented: false
+      x-implemented: true
       summary: 删除 NAT 转发
       description: '需要 scope `network:write`。'
       tags: [open-api]
@@ -9769,11 +9894,19 @@ paths:
       responses:
         '204':
           description: 已删除
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/invoices:
     get:
       operationId: openListInvoices
-      x-implemented: false
+      x-implemented: true
       summary: 账单列表（只读）
       description: '需要 scope `billing:read`。'
       tags: [open-api]
@@ -9796,6 +9929,14 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/Invoice'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/invoices/{id}:
     parameters:
@@ -9806,7 +9947,7 @@ paths:
           type: string
     get:
       operationId: openGetInvoice
-      x-implemented: false
+      x-implemented: true
       summary: 账单详情（只读）
       description: '需要 scope `billing:read`。'
       tags: [open-api]
@@ -9819,11 +9960,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Invoice'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/orders:
     get:
       operationId: openListOrders
-      x-implemented: false
+      x-implemented: true
       summary: 订单列表（只读）
       description: '需要 scope `billing:read`。'
       tags: [open-api]
@@ -9847,6 +9996,14 @@ paths:
                         items:
                           type: object
                           additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/orders/{id}:
     parameters:
@@ -9857,7 +10014,7 @@ paths:
           type: string
     get:
       operationId: openGetOrder
-      x-implemented: false
+      x-implemented: true
       summary: 订单详情（只读）
       description: '需要 scope `billing:read`。'
       tags: [open-api]
@@ -9871,11 +10028,19 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/ledger_entries:
     get:
       operationId: openListLedgerEntries
-      x-implemented: false
+      x-implemented: true
       summary: 资金流水（只读）
       description: '需要 scope `billing:read`。'
       tags: [open-api]
@@ -9899,11 +10064,19 @@ paths:
                         items:
                           type: object
                           additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/call_logs:
     get:
       operationId: openListCallLogs
-      x-implemented: false
+      x-implemented: true
       summary: 本密钥调用记录
       description: '需要 scope `key:read`。'
       tags: [open-api]
@@ -9927,11 +10100,19 @@ paths:
                         items:
                           type: object
                           additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/sms/messages:
     get:
       operationId: openListSmsMessages
-      x-implemented: false
+      x-implemented: true
       summary: 短信发送记录
       description: '需要 scope `sms:read`。'
       tags: [open-api]
@@ -9955,9 +10136,18 @@ paths:
                         items:
                           type: object
                           additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
     post:
       operationId: openSendSms
-      x-implemented: false
+      x-implemented: true
       summary: 发送短信（开放 API 硬上限 1000 个号码）
       description: |
         需要 scope `sms:send`。**资金相关**（按量扣费），必须带 `Idempotency-Key`。
@@ -9997,6 +10187,14 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/sms/messages/{message_id}:
     parameters:
@@ -10007,7 +10205,7 @@ paths:
           type: string
     get:
       operationId: openGetSmsMessage
-      x-implemented: false
+      x-implemented: true
       summary: 短信批次详情
       description: '需要 scope `sms:read`。'
       tags: [open-api]
@@ -10021,11 +10219,19 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/sms/signatures:
     get:
       operationId: openListSmsSignatures
-      x-implemented: false
+      x-implemented: true
       summary: 短信签名列表
       description: '需要 scope `sms:read`。'
       tags: [open-api]
@@ -10039,11 +10245,19 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/v1/open/sms/packages:
     get:
       operationId: openListSmsPackages
-      x-implemented: false
+      x-implemented: true
       summary: 短信资源包余量
       description: '需要 scope `sms:read`。'
       tags: [open-api]
@@ -10057,6 +10271,14 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   # ─────────────────────────────────────────────
   # B-5 补齐：P1 审查指出的缺失能力
@@ -10134,7 +10356,7 @@ paths:
   /api/v1/admin/auth/login/mfa:
     post:
       operationId: adminLoginMfa
-      x-implemented: false
+      x-implemented: true
       summary: 管理员登录（第二步 MFA）
       description: '能力 C-IDN-006。按 IP 每分钟 10 次限流，既容许输错重试，又不给 6 位码留枚举空间。'
       tags: [auth]
@@ -10166,7 +10388,7 @@ paths:
   /api/v1/admin/auth/mfa/setup:
     post:
       operationId: adminMfaSetup
-      x-implemented: false
+      x-implemented: true
       summary: 生成 MFA 密钥（待启用）
       description: '能力 C-IDN-007。每次调用生成新密钥并覆盖待启用状态，故独立限流。'
       tags: [auth]
@@ -10190,7 +10412,7 @@ paths:
   /api/v1/admin/auth/mfa/enable:
     post:
       operationId: adminMfaEnable
-      x-implemented: false
+      x-implemented: true
       summary: 启用 MFA
       tags: [auth]
       requestBody:
@@ -10211,7 +10433,7 @@ paths:
   /api/v1/admin/auth/mfa/disable:
     post:
       operationId: adminMfaDisable
-      x-implemented: false
+      x-implemented: true
       summary: 禁用 MFA
       description: '**削弱账号安全**，独立限流 + 写审计。'
       tags: [auth]
@@ -10287,7 +10509,7 @@ paths:
   /api/v1/admin/cpu_models:
     get:
       operationId: adminListCpuModels
-      x-implemented: false
+      x-implemented: true
       summary: CPU 型号目录列表
       description: '能力 C-CAT-014。'
       tags: [catalog]
@@ -10314,7 +10536,7 @@ paths:
                           type: integer
     post:
       operationId: adminCreateCpuModel
-      x-implemented: false
+      x-implemented: true
       summary: 新增 CPU 型号
       tags: [catalog]
       requestBody:
@@ -10349,7 +10571,7 @@ paths:
           type: string
     patch:
       operationId: adminUpdateCpuModel
-      x-implemented: false
+      x-implemented: true
       summary: 修改 CPU 型号
       tags: [catalog]
       requestBody:
@@ -10370,7 +10592,7 @@ paths:
           description: 已更新
     delete:
       operationId: adminDeleteCpuModel
-      x-implemented: false
+      x-implemented: true
       summary: 删除 CPU 型号
       tags: [catalog]
       responses:
@@ -10481,7 +10703,7 @@ paths:
   /api/v1/admin/verifications:
     get:
       operationId: adminListVerifications
-      x-implemented: false
+      x-implemented: true
       summary: 实名记录列表
       description: '能力 C-EXT-003。PII 脱敏返回。'
       tags: [verification]
@@ -10518,7 +10740,7 @@ paths:
           type: string
     get:
       operationId: adminGetVerification
-      x-implemented: false
+      x-implemented: true
       summary: 某用户的实名详情
       description: '能力 C-EXT-003。原始证件号需 `privacy.view_raw` 权限，否则脱敏。'
       tags: [verification]
@@ -10540,7 +10762,7 @@ paths:
           type: string
     post:
       operationId: adminUnbindVerification
-      x-implemented: false
+      x-implemented: true
       summary: 解绑实名
       description: '能力 C-EXT-003。需 `verification.unbind` 权限，写审计。'
       tags: [verification]
@@ -10569,7 +10791,7 @@ paths:
           type: string
     get:
       operationId: adminSampleLogArchive
-      x-implemented: false
+      x-implemented: true
       summary: 归档内容抽样
       description: |
         从冷存储流式读取前 N 行，用于排障（不提供在线全文检索——成本过高）。
@@ -10610,7 +10832,7 @@ paths:
           type: string
     post:
       operationId: adminRequestArchiveRestore
-      x-implemented: false
+      x-implemented: true
       summary: 请求恢复归档到临时库
       description: |
         异步任务：把归档物恢复到指定临时库，用于数据找回或恢复演练。
@@ -11444,6 +11666,20 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    ServiceUnavailable:
+      description: |
+        服务暂不可用（`PLT_SERVICE_UNAVAILABLE`）。
+
+        **开放 API 特有语义**：鉴权链路已完整校验通过（签名、时间戳、
+        nonce、限流、scope 全部通过），但该端点的业务投影尚未落地。
+        这不是「你的请求有问题」，也不会因为重试而恢复——
+        请关注发布说明，业务上线后同一请求会返回 200。
+
+        集成商应把它与 5xx 一般性故障区分开：**不要指数退避重试**。
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
 
   schemas:
     # ── 通用 ──
@@ -11948,6 +12184,35 @@ components:
         updated_at:
           type: ['string', 'null']
           format: date-time
+
+    AlipayAccountUpdate:
+      type: object
+      required: [account, code]
+      description: |
+        修改支付宝收款账号。
+
+        **必须同时提交口令或短信验证码**：这是资金打款目标，一旦被改，
+        后续退款会打到别人账上。旧系统要求 password + code 双因子；
+        新契约至少要求其一（`code` 必填，`current_password` 可选叠加）。
+
+        `real_name_masked` / `verified` / `updated_at` 会被接受但**忽略**——
+        客户端可能把 GET 响应原样回传，把 `real_name_masked` 写回姓名列
+        等于用 `张*` 覆盖真实姓名。
+      properties:
+        account:
+          type: string
+        code:
+          type: string
+          description: 短信/邮件验证码（`purpose=bind_alipay`）
+        current_password:
+          type: string
+          description: 当前登录口令（可选，与 code 叠加时更强）
+        real_name_masked:
+          type: string
+        verified:
+          type: boolean
+        updated_at:
+          type: ['string', 'null']
 
     CaptchaConfig:
       type: object
@@ -13039,7 +13304,18 @@ components:
           type: boolean
         billing_status:
           type: string
-          enum: [active, suspended, observation]
+          enum: [ok, insufficient]
+          description: |
+            计费状态（领域真源：`sms_accounts.billing_status`）。
+
+            `ok` 正常 / `insufficient` 余额不足（按量计费已停）。
+
+            **不设 `observation`（观察期）**：观察期是「新租户的发信阈值观察」，
+            与计费状态是两个维度，由 `SmsAntiAbuseSettings` 表达。
+            把两者塞进同一个枚举会让「观察期但余额充足」这种正常状态无法表示。
+          x-legacy-enum-note: |
+            旧库该列曾有 active/suspended/observation 三值，迁移时已归一为
+            ok/insufficient；observation 语义迁到 anti_abuse 设置。
         observation_ends_at:
           type: ['string', 'null']
           format: date-time

@@ -104,7 +104,7 @@ func actorOf(a *provisioning.ProvisionAttempt) string {
 		return "system"
 	}
 }
-//
+
 // 无快照时返回 (nil, nil)：catalog 侧据此渲染 unknown，而不是 404——
 // 新开通服务在首次同步前本来就没有快照。
 // ReadRuntime 读服务的最新运行态并裁剪成客户端可见子集。

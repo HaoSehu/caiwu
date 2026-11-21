@@ -72,7 +72,7 @@ const (
 	maxBrowserLen          = 64
 	maxOperatingSystemLen  = 64
 	// 注：`failure_reason` 列宽 VARCHAR(32) 不设常量。该列是**闭集枚举**
-	// （FailureReason 只有 3 个取值，最长 `invalid_credentials` 19 字符），
+	// （FailureReason 是闭集枚举，最长取值 `invalid_credentials` 19 字符），
 	// Valid() 已保证不会写入超长值；再加一道长度校验是永远不可达的死代码，
 	// 而不可达的校验会让人误以为「这里有被验证过的防护」。
 	ratioScale int32 = 10000
@@ -280,9 +280,9 @@ func (s LoginStatus) Valid() bool {
 
 // FailureReason 是管理员登录失败的原因，取值来自迁移列注释。
 //
-// 只有这两个值：对外响应永远是统一的「账号或口令错误」，原因只进审计表——
-// 把「账号不存在」「口令错」「账号禁用」分别回显给调用方，等于给出
-// 账号枚举与状态探测接口。
+// 三个值：invalid_credentials / account_disabled / mfa_invalid。对外响应永远是
+// 统一的「账号或口令错误」，原因只进审计表——把「账号不存在」「口令错」
+// 「账号禁用」「动态码错」分别回显给调用方，等于给出账号枚举与状态探测接口。
 type FailureReason string
 
 const (
@@ -297,12 +297,18 @@ const (
 	// FailureAccountDisabled 账号已被禁用（口令正确时才记录，否则仍记
 	// invalid_credentials，避免「猜对禁用账号的口令」被发现）。
 	FailureAccountDisabled FailureReason = "account_disabled"
+	// FailureMFAInvalid 双因素第二步失败：挑战过期/已消费/环境不符/动态码或恢复码错误。
+	//
+	// 四种情况合并成一个取值是刻意的（与旧库 `AdminLoginLog::REASON_MFA_INVALID`
+	// 一致）：分开记会让审计表本身变成「攻击者猜对了哪一步」的结果集。
+	// 列宽 VARCHAR(32) 足够（`mfa_invalid` 11 字符）。
+	FailureMFAInvalid FailureReason = "mfa_invalid"
 )
 
 // Valid 报告失败原因是否是迁移允许的取值。
 func (r FailureReason) Valid() bool {
 	switch r {
-	case FailureNone, FailureInvalidCredentials, FailureAccountDisabled:
+	case FailureNone, FailureInvalidCredentials, FailureAccountDisabled, FailureMFAInvalid:
 		return true
 	}
 	return false
@@ -341,6 +347,12 @@ var (
 	ErrAdminNotFound = errors.New("identity: 管理员不存在")
 	// ErrRoleNotFound 角色不存在
 	ErrRoleNotFound = errors.New("identity: 角色不存在")
+	// ErrAdminUsernameTaken 管理员登录账号已被占用（唯一键 uk_username 冲突）。
+	//
+	// 与 ErrAdminNotFound 一样是**仓储层哨兵**：持久化层只知道「唯一键冲突」，
+	// 由服务层翻译成 409（IDN_CONFLICT）。放在这里而不是让适配器直接造业务错误，
+	// 是为了让「适配器不 import errs 的码表」这条边界保持成立。
+	ErrAdminUsernameTaken = errors.New("identity: 管理员登录账号已被占用")
 	// ErrMemberLevelNotFound 会员等级不存在
 	ErrMemberLevelNotFound = errors.New("identity: 会员等级不存在")
 	// ErrDiscountNotFound 该等级在指定营销组下没有折扣配置
@@ -509,6 +521,14 @@ func (a *AdminUser) Validate() error {
 	}
 	if a.Email != nil && utf8.RuneCountInString(*a.Email) > maxAdminEmailLen {
 		return errs.Newf(errs.CodePLTValidationFailed, "管理员邮箱超长（上限 %d）", maxAdminEmailLen)
+	}
+	// MFAEnabled 与 MFAEnabledAt 必须一致：前者是后者的派生值（见适配器的
+	// identityAdminToDomain）。两者不符会让登录主路径与 MFA 用例读到不同的
+	// 「这个账号开没开双因素」——那正是「跳过第二步直接登录」的入口。
+	if a.MFAEnabled != (a.MFAEnabledAt != nil) {
+		return errs.Newf(errs.CodePLTValidationFailed,
+			"管理员 %d 的 MFA 状态自相矛盾（enabled=%t, enabled_at 非空=%t）",
+			a.ID, a.MFAEnabled, a.MFAEnabledAt != nil)
 	}
 	return nil
 }

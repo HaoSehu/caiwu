@@ -281,25 +281,27 @@ backend/storage/app/installer/
 /backend/**/*dump*.sql
 /backend/**/*schema*.sql
 
-# ── reconstruction 前端（P4）──
-reconstruction/frontend/*/node_modules/
-reconstruction/frontend/*/dist/
-reconstruction/frontend/*/dist-e2e/
-reconstruction/frontend/*/playwright-report/
-reconstruction/frontend/*/test-results/
-reconstruction/frontend/*/.vite/
+# ── backend 前端（P4）──
+backend/frontend/*/node_modules/
+backend/frontend/*/dist/
+backend/frontend/*/dist-e2e/
+backend/frontend/*/playwright-report/
+backend/frontend/*/test-results/
+backend/frontend/*/.vite/
 
-# ── reconstruction 构建产物与本机临时文件（2026-11-18 提交前清理）──
+# ── backend 构建产物与本机临时文件（2026-11-18 提交前清理）──
 # 编译出的可执行文件：由 make build 现场生成，体积大且随平台变化
-/reconstruction/*.exe
-/reconstruction/bin/
+/backend/*.exe
+# 编辑器/覆盖写留下的备份（如 api.exe~，25 MB 的二进制）
+/backend/*.exe~
+/backend/bin/
 # 工作流脚本：本机配置，不入库（CLAUDE.md 明确「本机配置，不入库」）
-/reconstruction/.claude-wf-*.js
-/reconstruction/.claude-workflow-*.js
+/backend/.claude-wf-*.js
+/backend/.claude-workflow-*.js
 # 临时目录与误生成文件
-/reconstruction/.tmp/
-/reconstruction/.tmpmig/
-/reconstruction/notification
+/backend/.tmp/
+/backend/.tmpmig/
+/backend/notification
 
 # Laravel Boost 本地配置
 old_backend/boost.json

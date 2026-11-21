@@ -312,7 +312,7 @@ func TestClientList_Success(t *testing.T) {
 	if len(body.Data.List) != 2 || body.Data.Total != 2 || body.Data.Page != 1 {
 		t.Fatalf("分页信封不符合预期: %+v", body)
 	}
-	if body.Data.List[0].ID != "10" || body.Data.List[0].Status != "open" || body.Data.List[0].Priority != "medium" {
+	if body.Data.List[0].ID != "10" || body.Data.List[0].Status != "open" || body.Data.List[0].Priority != "normal" {
 		t.Fatalf("工单 DTO 映射有误: %+v", body.Data.List[0])
 	}
 	// 已关闭工单的关闭来源是审计字段：列表 DTO 必须把它原样透出，

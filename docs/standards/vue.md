@@ -1,3 +1,9 @@
+---
+status: current
+updated: 2026-11-22
+owner: docs-governance
+---
+
 # Vue 开发规范
 
 三端统一：Vue `^3.5.18` · Vue Router `^4.6.0` · Pinia `^3.0.4` · TypeScript `~5.4.3` · Vite `^6.2.2`

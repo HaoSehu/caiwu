@@ -10,6 +10,8 @@ package notification
 //	POST /api/v1/client/notices/read_all            clientMarkAllNoticesRead
 //	GET  /api/v1/client/notifications               clientListNotifications
 //	GET  /api/v1/client/notifications/unread_count  clientGetNotificationsUnreadCount
+//	GET  /api/v1/client/notifications/feed          clientGetNotificationsFeed（第 2 批）
+//	PUT  /api/v1/client/notifications/{id}/read_state clientUpdateNotificationReadState（第 2 批）
 //	GET  /api/v1/client/help_articles               clientListHelpArticles
 //
 // # 路径以 spec 为准，不是旧系统路径
@@ -61,6 +63,12 @@ package notification
 //  4. `publish_at` 恒非 null：DB 允许为空（表示「未设置发布时间」），
 //     此时回落到 created_at。spec 的 Notice 把发布时间列为必需字段，
 //     返回 null 会让前端时间线排序出现空值。
+//  5. `GET /client/notifications/feed` **返回已读公告**（旧 InboxService::feed
+//     只返回未读公告）。理由见上方第 2 批说明第 3 条：新契约无 unread_only 参数
+//     且条目带 is_read，只回未读会让该字段恒为 false。旧前端铃铛面板对已读条目
+//     的展示样式（非高亮）本就能处理。
+//  6. feed 的公告条目 `channel` 输出 `inapp`：公告只存在于站内消息中心，
+//     没有 email/sms 版本；输出其它渠道等于暗示存在实际不存在的投递。
 //
 // # 装配清单（协调者在串行收口阶段必须完成）
 //
@@ -87,13 +95,37 @@ package notification
 //     NoticeHandler）按 api.go 的约定应登记进该文件的导出清单；api.go 不在
 //     本批允许修改的文件内，留待协调者统一整理。
 //
+// # 第 2 批：消息流与站内信已读
+//
+// 本批追加两个端点（`clientGetNotificationsFeed` /
+// `clientUpdateNotificationReadState`），语义如下：
+//
+//  1. **feed 是真正的混合时间线**：公告（content_articles，可见性谓词与公告
+//     列表逐字一致）与站内信（identity_user_notifications）按
+//     `COALESCE(publish_at, created_at)` / `created_at` 倒序归并后分页。
+//     归并在 SQL 的 UNION ALL 里完成（适配器），内存只保留当前页——
+//     若在 Go 里各取 offset+limit 再合并，深翻页会退化成 O(offset) 行扫描。
+//
+//  2. **feed 条目 ID 有两种形态**（有意为之，不统一）：
+//     - 站内信：十进制字符串，可直接用于 `PUT /client/notifications/{id}/read_state`；
+//     - 公告：`notice-<id>` 前缀。公告与站内信是两张表、主键各自从 1 开始，
+//       裸用数字必然撞号；前缀既避免碰撞，也明确「这条已读要走公告端点」。
+//     因此 read_state 只接受站内信 ID——对 `notice-12` 会以 422（非正整数）拒绝，
+//     不会静默改错行。
+//
+//  3. **feed 返回已读条目**。旧 InboxService::feed 只返回未读公告（已读即从
+//     下拉消失）。新契约没有 unread_only 参数，且条目 schema 带 `is_read`——
+//     只有已读条目也能出现，这个字段才有意义；与 `clientListNotifications`
+//     返回全部的口径一致。该差异在文件头显式记录（见「与旧实现的有意差异」）。
+//
+//  4. **read_state 幂等且保留首次阅读时间**：`read_at = COALESCE(read_at, now)`。
+//     重复标记返回 204（已读是事实，不是错误）；不存在或不属于当前用户返回 404
+//     （与不存在同形，反枚举）。
+//
 // # 尚未覆盖（本批范围外）
 //
 //   - `GET /client/help_articles/{id}`（clientGetHelpArticle）：
 //     需要正文详情与分类树，属于 content 域的能力；本批只做列表。
-//   - `GET /client/notifications/feed` 与 `PUT /client/notifications/{id}/read_state`：
-//     不在本任务清单内。feed 需要公告与站内信的时间线归并（旧 InboxService），
-//     建议单独立项而不是在本文件追加一个「混合分页」实现。
 
 import (
 	"context"
@@ -208,6 +240,42 @@ type InboxMessage struct {
 // IsRead 报告站内信是否已读。
 func (n *InboxMessage) IsRead() bool { return n != nil && n.ReadAt != nil }
 
+// FeedItem 是消息流的一条（公告与站内信的**统一形状**，spec `Notification`）。
+//
+// Source 区分两种来源，决定 ID 的编码与「标记已读走哪个端点」：
+//
+//	SourceMessage：ID 是站内信主键（十进制字符串），已读走 PUT /client/notifications/{id}/read_state
+//	SourceNotice ：ID 是 `notice-<公告主键>`，已读走 PUT /client/notices/{id}/read_state
+//
+// **两种 ID 不允许混用**：两张表主键各自从 1 开始，裸数字必然撞号，
+// 而撞错行的后果是「标了一条与本意无关的公告/消息」。
+type FeedItem struct {
+	// Source 是来源标记（`message` / `notice`）。
+	Source string
+	// ID 是已编码的对外 ID（见上）。
+	ID string
+	// Scene 是消息场景 key；公告固定为 `notice`。
+	Scene string
+	Title string
+	Body  string
+	Link  string
+	// IsRead 已含「强制复读」判定（公告的已读行早于 require_reread_at 视为未读），
+	// 与未读数统计同源——两处各写一遍会出现「列表说已读、角标还在加一」。
+	IsRead  bool
+	ReadAt  *time.Time
+	Created time.Time
+}
+
+// FeedQuery 是消息流的查询条件。
+//
+// 与列表不同，feed **不接受** UserID 以外的过滤：它是「最近发生了什么」的
+// 时间线，任何额外筛选都会让前端的分页链接语义漂移。
+type FeedQuery struct {
+	UserID uint64
+	Limit  int
+	Offset int
+}
+
 // HelpArticle 是帮助文章列表项（`content_articles` content_type='help' 的只读投影）。
 //
 // 不含正文：列表只给摘要，详情端点（clientGetHelpArticle）尚未实现。
@@ -268,15 +336,19 @@ type HelpArticleQuery struct {
 
 // ClientInbox 是客户端消息中心的数据能力（由 `cmd/adapter` 实现并注入）。
 //
-// 七个端点放在同一个接口上：它们的依赖完全相同（一个 DB 句柄），且
-// `NewNoticeHandler` 要求整体非 nil——拆成七个接口只会让装配层多六次
+// 九个端点放在同一个接口上：它们的依赖完全相同（一个 DB 句柄），且
+// `NewNoticeHandler` 要求整体非 nil——拆成九个接口只会让装配层多八次
 // nil 判断，没有任何隔离收益（同 NotificationAdminRepo 的理由）。
 //
 // 实现方必须保证：
 //   - 所有方法按 UserID 收敛结果，不得把 UserID 当作可选过滤；
 //   - UserID 为 0 返回错误而不是空列表（0 在库里是「不存在的用户」，
 //     按 0 查询会静默返回空，把「claims 解析漏了」伪装成「没有数据」）；
-//   - 不存在的公告返回 ErrNoticeNotFound（handler 映射 404）。
+//   - 不存在的公告返回 ErrNoticeNotFound（handler 映射 404）；
+//   - ListFeed 的合并必须在 SQL 内完成（UNION ALL + 统一排序键），
+//     不得在 Go 里各取 offset+limit 再合并——深翻页会退化成 O(offset) 扫描；
+//   - MarkNotificationRead 对「不存在或不属于该用户」返回 ErrNoticeNotFound，
+//     与公告已读同形（反枚举），且必须幂等保留首次阅读时间。
 type ClientInbox interface {
 	ListNotices(ctx context.Context, q *NoticeQuery) ([]Notice, int64, error)
 	GetNotice(ctx context.Context, userID, noticeID uint64) (*Notice, error)
@@ -285,6 +357,10 @@ type ClientInbox interface {
 	ListNotifications(ctx context.Context, q *InboxQuery) ([]InboxMessage, int64, error)
 	CountUnread(ctx context.Context, userID uint64) (UnreadCounts, error)
 	ListHelpArticles(ctx context.Context, q *HelpArticleQuery) ([]HelpArticle, int64, error)
+	// ListFeed 返回公告与站内信归并后的消息流（按时间倒序分页）。
+	ListFeed(ctx context.Context, q *FeedQuery) ([]FeedItem, int64, error)
+	// MarkNotificationRead 标记一条站内信已读（幂等）。
+	MarkNotificationRead(ctx context.Context, userID, notificationID uint64) error
 }
 
 // ── Handler ─────────────────────────────────────────────────────────────
@@ -322,6 +398,12 @@ func NewNoticeHandler(deps NoticeHandlerDeps) (*NoticeHandler, error) {
 // 路径相对 `/api/v1` 挂载点。与既有 `Handler.MountClient` 注册的
 // `/client/notifications/notice_reads` 不重叠：chi 允许同一 router 上
 // 注册互不相同的 pattern。
+//
+// **第 2 批的两个端点在 MountClientNoticeFeed**：它们需要同时往
+// `cmd/api/routes.go` 的 `apiRoutes` 追加条目（`verifyRouteTable` 会对
+// 「已注册但不在表里」的路由 panic），而本批不允许改那个文件。拆成两个
+// Mount 方法后，协调者可以「先加表、再挂载」两步完成接线，中间不会出现
+// 启动即 panic 的窗口。
 func (h *NoticeHandler) MountClientNotice(r chi.Router) {
 	r.Get("/client/notices", h.handleListNotices)
 	// 固定段 read_all 与参数段 {id} 同层：chi 的静态路由优先于参数路由，
@@ -336,13 +418,33 @@ func (h *NoticeHandler) MountClientNotice(r chi.Router) {
 	r.Get("/client/help_articles", h.handleListHelpArticles)
 }
 
+// MountClientNoticeFeed 注册第 2 批的两个端点：消息流与站内信已读。
+//
+// **接线顺序（协调者）**：先往 `cmd/api/routes.go` 的 `apiRoutes` 追加
+//
+//	{http.MethodGet, "/client/notifications/feed",            authClient, "notification", true, ""}
+//	{http.MethodPut, "/client/notifications/{id}/read_state", authClient, "notification", true, ""}
+//
+// 再在 client 路由组里调用本方法。顺序反了会在启动时 panic
+// 「已注册但不在 apiRoutes 表中」（`verifyRouteTable` 的既定行为，
+// 它防的正是「实现了却漏登记」）。
+//
+// 同时把 spec 里这两个 operation 的 `x-implemented` 改为 true。
+func (h *NoticeHandler) MountClientNoticeFeed(r chi.Router) {
+	// 固定段 feed 与参数段 {id} 同层：chi 的静态路由优先于参数路由，
+	// 因此 GET /notifications/feed 不会被当成 id="feed"。
+	r.Get("/client/notifications/feed", h.handleNotificationsFeed)
+	r.Put("/client/notifications/{id}/read_state", h.handleMarkNotificationRead)
+}
+
 // Routes 返回包含本 handler 全部路由的子路由器（仅用于测试）。
 //
-// 生产装配应调用 MountClientNotice 以便套 requireAuth；**不要**与
-// MountClientNotice 同时挂到同一个 router（chi 会因重复注册 panic）。
+// 生产装配应调用 MountClientNotice / MountClientNoticeFeed 以便套 requireAuth；
+// **不要**与它们同时挂到同一个 router（chi 会因重复注册 panic）。
 func (h *NoticeHandler) Routes() chi.Router {
 	r := chi.NewRouter()
 	h.MountClientNotice(r)
+	h.MountClientNoticeFeed(r)
 	return r
 }
 
@@ -484,6 +586,66 @@ func (h *NoticeHandler) handleListNotifications(w http.ResponseWriter, r *http.R
 		out = append(out, newNotificationDTO(&items[i]))
 	}
 	httpx.WriteJSON(w, http.StatusOK, httpx.NewPage(page, pageTotal(total), out, r))
+}
+
+// handleNotificationsFeed 处理 GET /client/notifications/feed。
+//
+// 返回公告与站内信归并后的时间线（spec `Notification` 形状）。
+// 分页走统一信封；total 是「两类来源合计」，不是当前页条数。
+func (h *NoticeHandler) handleNotificationsFeed(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	userID, ok := h.requireClient(w, r)
+	if !ok {
+		return
+	}
+	page, err := httpx.ParsePage(r, clientDefaultPageSize, nil)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	page = clampPage(page)
+
+	items, total, err := h.inbox.ListFeed(ctx, &FeedQuery{
+		UserID: userID,
+		Limit:  page.Limit(),
+		Offset: page.Offset(),
+	})
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+
+	out := make([]feedItemDTO, 0, len(items))
+	for i := range items {
+		out = append(out, newFeedItemDTO(&items[i]))
+	}
+	httpx.WriteJSON(w, http.StatusOK, httpx.NewPage(page, pageTotal(total), out, r))
+}
+
+// handleMarkNotificationRead 处理 PUT /client/notifications/{id}/read_state。
+//
+// 204：已读是幂等事实，没有可回传的资源。不存在或不属于当前用户一律 404
+// （不是 403）——区分二者等于承认主键存在但归属他人，是枚举入口。
+//
+// **只接受站内信 ID**：feed 里的公告条目 ID 形如 `notice-12`，会在这里以
+// 422（非正整数）被拒绝，而不是被解析成 12 后误标一条公告（公告有独立端点
+// `PUT /client/notices/{id}/read_state`）。
+func (h *NoticeHandler) handleMarkNotificationRead(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	userID, ok := h.requireClient(w, r)
+	if !ok {
+		return
+	}
+	id, err := positiveUint64(chi.URLParam(r, pathParamID), pathParamID)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	if err := h.inbox.MarkNotificationRead(ctx, userID, id); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	httpx.NoContent(w)
 }
 
 // handleUnreadCount 处理 GET /client/notifications/unread_count。
@@ -778,6 +940,41 @@ type unreadCountDTO struct {
 	Notifications int64 `json:"notifications"`
 	Notices       int64 `json:"notices"`
 	Total         int64 `json:"total"`
+}
+
+// feedItemDTO 是消息流的对外表示（spec `Notification`）。
+//
+// `kind` / `publish_at` 是 spec 里 Notice 独有的字段，这里用 omitempty 让
+// 站内信条目不出现空值字段；`id` 的编码规则见 FeedItem 注释。
+//
+// **不输出 source**：spec 的 Notification 没有该字段，来源信息已经编码在
+// id 前缀里。多输出一个未声明字段会让前端出现两套判据（id 前缀 vs source），
+// 长期必然漂移。
+type feedItemDTO struct {
+	ID        string  `json:"id"`
+	Scene     string  `json:"scene"`
+	Channel   string  `json:"channel"`
+	Title     string  `json:"title"`
+	Body      *string `json:"body"`
+	Link      *string `json:"link"`
+	IsRead    bool    `json:"is_read"`
+	ReadAt    *string `json:"read_at"`
+	CreatedAt string  `json:"created_at"`
+}
+
+// newFeedItemDTO 映射消息流条目。
+func newFeedItemDTO(it *FeedItem) feedItemDTO {
+	return feedItemDTO{
+		ID:        it.ID,
+		Scene:     it.Scene,
+		Channel:   notificationChannelInApp,
+		Title:     it.Title,
+		Body:      optString(it.Body),
+		Link:      optString(it.Link),
+		IsRead:    it.IsRead,
+		ReadAt:    optFormattedTime(it.ReadAt),
+		CreatedAt: formatTime(it.Created),
+	}
 }
 
 // optFormattedTime 把可空时间渲染为 RFC 3339（UTC）或 null。

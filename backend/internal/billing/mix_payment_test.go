@@ -42,6 +42,15 @@ func (m *mpInvoices) Get(_ context.Context, id uint64) (*Invoice, error) {
 	return &c, nil
 }
 
+// GetForUpdate 让 `mpInvoices` 同时满足 `InvoiceLockedReader`。
+//
+// 内存仓储的读天然串行，行锁语义由真实适配器的 `SELECT ... FOR UPDATE` 承担
+// （`cmd/adapter/billing.go`）。这里显式转发到 `Get`，**不**返回 (nil, nil)：
+// 混付路径会直接解引用返回值。
+func (m *mpInvoices) GetForUpdate(ctx context.Context, id uint64) (*Invoice, error) {
+	return m.Get(ctx, id)
+}
+
 func (m *mpInvoices) ListByUser(context.Context, uint64, int32, int32) ([]Invoice, error) {
 	return nil, errors.New("未使用")
 }
@@ -306,6 +315,13 @@ func assertCode(t *testing.T, err error, want errs.Code) {
 
 // ── 构造与参数拒绝路径 ──
 
+// plainMixedInvoices 是**只实现 InvoiceRepository** 的包装：用于验证
+// 「仓储缺行锁读取能力时构造必须失败」。
+//
+// 嵌入**接口**：方法集由静态类型决定，`GetForUpdate` 不被提升，
+// 因此类型断言必然失败。（嵌入 `*mpInvoices` 会把它一并提升，断言恒真。）
+type plainMixedInvoices struct{ InvoiceRepository }
+
 func TestNewMixPaymentServiceRejectsNil(t *testing.T) {
 	repo := newMPInvoices()
 	bal := &mpBalance{}
@@ -317,6 +333,11 @@ func TestNewMixPaymentServiceRejectsNil(t *testing.T) {
 
 	cases := map[string]func() (*MixPaymentService, error){
 		"invoices": func() (*MixPaymentService, error) { return NewMixPaymentService(nil, bal, gw, pend, lk, au, txn) },
+		// 仓储不实现 InvoiceLockedReader = 混付退化成无行锁的普通读；
+		// 网关单在事务外创建，CAS 兜不住，并发时会重复扣款。
+		"locked": func() (*MixPaymentService, error) {
+			return NewMixPaymentService(plainMixedInvoices{repo}, bal, gw, pend, lk, au, txn)
+		},
 		"balance":  func() (*MixPaymentService, error) { return NewMixPaymentService(repo, nil, gw, pend, lk, au, txn) },
 		"gateway":  func() (*MixPaymentService, error) { return NewMixPaymentService(repo, bal, nil, pend, lk, au, txn) },
 		"pending":  func() (*MixPaymentService, error) { return NewMixPaymentService(repo, bal, gw, nil, lk, au, txn) },
@@ -329,6 +350,48 @@ func TestNewMixPaymentServiceRejectsNil(t *testing.T) {
 		if _, err := ctor(); err == nil {
 			t.Errorf("%s 为 nil 时必须拒绝构造（fail-closed）", name)
 		}
+	}
+}
+
+// mixLockSpy 记录行锁读与普通读的调用次数。
+//
+// 只有区分两者才能证明「走的是行锁」：混付的网关单在事务之外创建，
+// 一旦退化成普通读，并发请求会各自通过预检 → 各扣一次余额 + 各建一张可支付单。
+type mixLockSpy struct {
+	*mpInvoices
+	lockedCalls int
+	plainCalls  int
+}
+
+func (r *mixLockSpy) Get(ctx context.Context, id uint64) (*Invoice, error) {
+	r.plainCalls++
+	return r.mpInvoices.Get(ctx, id)
+}
+
+func (r *mixLockSpy) GetForUpdate(ctx context.Context, id uint64) (*Invoice, error) {
+	r.lockedCalls++
+	return r.mpInvoices.Get(ctx, id)
+}
+
+// TestMixPayReadsInvoiceForUpdate **行锁铁律回归**（混付侧）。
+func TestMixPayReadsInvoiceForUpdate(t *testing.T) {
+	inv := mpInvoice()
+	spy := &mixLockSpy{mpInvoices: newMPInvoices(inv)}
+	f := newMPFixture(t, nil)
+	f.repo = spy.mpInvoices // 仅供断言用；下面用 spy 重建服务
+	svc, err := NewMixPaymentService(spy, f.balance, f.gateway, f.pending, f.locks, f.auditor, f.tx)
+	if err != nil {
+		t.Fatalf("NewMixPaymentService: %v", err)
+	}
+
+	if _, err := svc.Pay(context.Background(), validMixReq()); err != nil {
+		t.Fatalf("Pay: %v", err)
+	}
+	if spy.lockedCalls != 1 {
+		t.Fatalf("混付必须在事务内以行锁读账单一次，实际 locked=%d", spy.lockedCalls)
+	}
+	if spy.plainCalls != 0 {
+		t.Fatalf("混付主路径不得用普通读（无行锁），实际 plain=%d 次", spy.plainCalls)
 	}
 }
 
@@ -546,6 +609,13 @@ func (m *mpShiftedInvoices) Get(ctx context.Context, id uint64) (*Invoice, error
 		return m.inner.Get(ctx, m.actualID)
 	}
 	return m.inner.Get(ctx, id)
+}
+
+// GetForUpdate 保持与 Get 相同的「请求 ID 解析成另一张账单」语义：
+// 本用例要验证的正是**扣款血缘取自锁内读到的 inv.ID**，行锁读必须走同一条路径，
+// 否则替身行为与真实适配器分叉，用例就失去了回归价值。
+func (m *mpShiftedInvoices) GetForUpdate(ctx context.Context, id uint64) (*Invoice, error) {
+	return m.Get(ctx, id)
 }
 
 func (m *mpShiftedInvoices) ListByUser(ctx context.Context, userID uint64, limit, offset int32) ([]Invoice, error) {

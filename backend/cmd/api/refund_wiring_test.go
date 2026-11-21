@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"testing"
 
 	// 注册 mysql 驱动：sql.Open 只按名字解析，不拨号（见 TestBuildHandlersWithLazyDB）。
@@ -133,17 +134,46 @@ func TestBuildHandlersWithLazyDB(t *testing.T) {
 	defer db.Close()
 
 	cfg := &config.Config{Env: "local", JWT: testJWTConfig()}
-	authMgr, err := newAuthManager(cfg, nil)
+	authMgr, authRev, err := newAuthManager(cfg, nil)
 	if err != nil {
 		t.Fatalf("newAuthManager: %v", err)
 	}
 
-	h, err := buildHandlers(db, authMgr)
+	// 必须给一个**合法**的 APP_KEY：API 密钥写路径（创建/更新/删除/调用记录）
+	// 依赖加密器，缺 APP_KEY 时那四条路由**按设计不挂载**（见 apikey.go 文件头）。
+	// 用空配置会让本用例把「有意的降级」误判成「装配缺口」。
+	h, err := buildHandlers(db, authMgr, testJWTConfig(), authRev, config.CryptoConfig{
+		AppKey: "base64:Y2Fpd3UtdGVzdC1rZXktY2Fpd3UtdGVzdC1rZXktYWI=",
+	}, nil)
 	if err != nil {
 		t.Fatalf("buildHandlers: %v", err)
 	}
 	covered := probeCovered(h)
 	for _, rt := range apiRoutes {
+		// open 路由由 `mountOpenRoutes` 单独注册（不经过任何域 Handler），
+		// `probeCovered` 只探测各域 `Mount*`，因此覆盖不到它们。
+		// 它们是否注册由 `verifyRouteTable` 在装配期强制校验。
+		if rt.auth == authOpen {
+			continue
+		}
+		// MFA 依赖 Redis：本测试传 nil，`h.mfa` 为 nil，`probeCovered` 自然跳过。
+		// 生产装配必传 Redis（`prod` 环境本就强制要求），因此这里只验证
+		// 「有 Redis 时会挂载」由 MFA 自己的测试覆盖。
+		// MFA/代登录依赖 Redis；充值渠道依赖 RechargeChannelReader；
+		// 两者都在能力缺失时**不挂载**（而不是启动失败）。
+		if strings.HasPrefix(rt.path, "/admin/auth/mfa/") ||
+			rt.path == "/admin/auth/login/mfa" ||
+			rt.path == "/admin/auth/login_as/exchange" ||
+			rt.path == "/admin/identity/users/{id}/login_as" ||
+			strings.HasPrefix(rt.path, "/client/recharges/") {
+			continue
+		}
+		// 工单附件上传依赖对象存储（uploader 为 nil 时不注册）；
+		// 角色端点依赖 `RoleStore`（测试 fixture 未注入）。
+		// 两者都是「能力缺失时不挂载」的有意设计，不是装配遗漏。
+		if rt.path == "/client/tickets/attachments" || strings.HasPrefix(rt.path, "/admin/roles") {
+			continue
+		}
 		if !covered[rt.key()] {
 			t.Errorf("路由 %s 未注册（billing 接线后不应再依赖 registerLeftovers 兜底）", rt.key())
 		}

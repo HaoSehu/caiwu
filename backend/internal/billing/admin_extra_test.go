@@ -426,6 +426,9 @@ func adminExtraServe(h *AdminExtraHandler, method, path, body string, c *authz.C
 	}
 	r := chi.NewRouter()
 	h.MountAdminExtra(r)
+	// 退款标记清除由独立的 MountAdminRefundRequirement 注册（理由见该方法：
+	// 它需要与 apiRoutes 表条目同批落地）。测试 router 必须与生产接线一致。
+	h.MountAdminRefundRequirement(r)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	return rec
@@ -1312,7 +1315,140 @@ func TestAdminClearRefundRequirementNotFound(t *testing.T) {
 	wantProblem(t, rec, http.StatusNotFound, errs.CodePLTNotFound)
 }
 
-// ── 用例：纯函数 ───────────────────────────────────────────────────────
+// TestAdminClearRefundRequirementNoClaims 无 claims → 401（不得回退到 0 号操作人）。
+func TestAdminClearRefundRequirementNoClaims(t *testing.T) {
+	f := newAdminExtraFixture(t)
+	inv := refundableInvoice()
+	inv.RequiresRefund = true
+	inv.RequiresRefundState = RefundStateFlagged
+	f.withLookup(t, []*Invoice{inv}, nil)
+
+	rec := adminExtraServe(f.h, http.MethodDelete,
+		"/admin/billing/invoices/11/refund_requirement",
+		`{"resolution":"written_off","evidence":"审批单 AP-2026-001"}`, nil,
+		map[string]string{IdempotencyHeader: adminExtraValidKey})
+	wantProblem(t, rec, http.StatusUnauthorized, errs.CodeIDNUnauthenticated)
+	if f.rev.lastClearID != 0 {
+		t.Fatal("无操作人不得调用 CAS 更新")
+	}
+}
+
+// TestAdminClearRefundRequirementBadSubjectIs403 claims 主体非法 → 403。
+func TestAdminClearRefundRequirementBadSubjectIs403(t *testing.T) {
+	f := newAdminExtraFixture(t)
+	inv := refundableInvoice()
+	inv.RequiresRefund = true
+	inv.RequiresRefundState = RefundStateFlagged
+	f.withLookup(t, []*Invoice{inv}, nil)
+
+	for _, sub := range []string{"", "abc", "0", "  "} {
+		t.Run(sub, func(t *testing.T) {
+			rec := adminExtraServe(f.h, http.MethodDelete,
+				"/admin/billing/invoices/11/refund_requirement",
+				`{"resolution":"written_off","evidence":"审批单 AP-2026-001"}`,
+				&authz.Claims{Subject: sub, Type: authz.TypAdmin},
+				map[string]string{IdempotencyHeader: adminExtraValidKey})
+			wantProblem(t, rec, http.StatusForbidden, errs.CodeIDNForbidden)
+		})
+	}
+	if f.rev.lastClearID != 0 {
+		t.Fatal("claims 非法不得调用 CAS 更新")
+	}
+}
+
+// TestAdminClearRefundRequirementStoreFailureIs500 行锁/CAS 存储故障 → 500。
+//
+// 不得伪装成 404（客户端会停止重试）或 409（客户端会以为是并发冲突而刷新重试，
+// 但根本原因是数据库不可用）。
+func TestAdminClearRefundRequirementStoreFailureIs500(t *testing.T) {
+	f := newAdminExtraFixture(t)
+	inv := refundableInvoice()
+	inv.RequiresRefund = true
+	inv.RequiresRefundState = RefundStateFlagged
+	f.withLookup(t, []*Invoice{inv}, nil)
+	f.rev.clearErr = errors.New("db down")
+
+	rec := adminExtraServe(f.h, http.MethodDelete,
+		"/admin/billing/invoices/11/refund_requirement",
+		`{"resolution":"written_off","evidence":"审批单 AP-2026-001"}`,
+		adminExtraAdminClaims(), map[string]string{IdempotencyHeader: adminExtraValidKey})
+	wantProblem(t, rec, http.StatusInternalServerError, errs.CodePLTInternal)
+}
+
+// TestAdminClearRefundRequirementAuditFailureIs500 状态已落库但审计失败 → 500。
+//
+// 500 的 detail 按设计恒为空（`errs.WriteProblem` 不外泄内部细节），
+// 因此这里只断言状态码与「CAS 确实已执行」：审计失败不能让人误以为
+// 整笔操作被回滚——账单状态已经变了，必须进人工补录流程。
+func TestAdminClearRefundRequirementAuditFailureIs500(t *testing.T) {
+	f := newAdminExtraFixture(t)
+	inv := refundableInvoice()
+	inv.RequiresRefund = true
+	inv.RequiresRefundState = RefundStateFlagged
+	f.withLookup(t, []*Invoice{inv}, nil)
+	f.auditor.err = errors.New("audit db down")
+
+	rec := adminExtraServe(f.h, http.MethodDelete,
+		"/admin/billing/invoices/11/refund_requirement",
+		`{"resolution":"written_off","evidence":"审批单 AP-2026-001"}`,
+		adminExtraAdminClaims(), map[string]string{IdempotencyHeader: adminExtraValidKey})
+	wantProblem(t, rec, http.StatusInternalServerError, errs.CodePLTInternal)
+	if f.rev.lastClearID != 11 {
+		t.Fatal("审计失败时状态已落库，CAS 应已执行")
+	}
+}
+
+// TestAdminClearRefundRequirementBadPathID 非法路径 ID → 422。
+func TestAdminClearRefundRequirementBadPathID(t *testing.T) {
+	f := newAdminExtraFixture(t)
+
+	rec := adminExtraServe(f.h, http.MethodDelete,
+		"/admin/billing/invoices/abc/refund_requirement",
+		`{"resolution":"written_off","evidence":"审批单 AP-2026-001"}`,
+		adminExtraAdminClaims(), map[string]string{IdempotencyHeader: adminExtraValidKey})
+	wantProblem(t, rec, http.StatusUnprocessableEntity, errs.CodePLTValidationFailed)
+}
+
+// TestAdminRefundRequirementIsSeparateMount 退款标记清除必须由独立的 Mount 注册。
+//
+// # 为什么这条用例重要
+//
+// 路由的注册必须与 `cmd/api/routes.go` 的 `apiRoutes` 条目**同批**出现，
+// 否则 `verifyRouteTable` 在装配期 panic（整个服务起不来）。而本批不允许改
+// 那张表，所以 `DELETE …/refund_requirement` 不能写进 `MountAdminExtra`——
+// 否则协调者接线前服务就已经站不起来（同 Mount 的另外七条已在表中，
+// 不能一起挪走）。
+//
+// 与 ticket 的 `TestReopenRoutesAreSeparateMounts`、billing 客户端的
+// `TestClientOrderCancelIsSeparateMount` 同一先例。任何人把它挪回
+// `MountAdminExtra`，本用例第一条断言即变红，而不是等到线上启动 panic。
+func TestAdminRefundRequirementIsSeparateMount(t *testing.T) {
+	f := newAdminExtraFixture(t)
+
+	// 只挂 MountAdminExtra：清除标记不得出现在路由表里。
+	withoutExtra := chi.NewRouter()
+	f.h.MountAdminExtra(withoutExtra)
+	req := httptest.NewRequest(http.MethodDelete,
+		"/admin/billing/invoices/11/refund_requirement", http.NoBody)
+	rec := httptest.NewRecorder()
+	withoutExtra.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("只挂 MountAdminExtra 时清除标记不应可达（实际 %d）——"+
+			"请把它移回 MountAdminRefundRequirement", rec.Code)
+	}
+
+	// 挂上独立 Mount 后：路由存在（无 claims 时命中 401，而不是 404）。
+	withClear := chi.NewRouter()
+	f.h.MountAdminExtra(withClear)
+	f.h.MountAdminRefundRequirement(withClear)
+	req = httptest.NewRequest(http.MethodDelete,
+		"/admin/billing/invoices/11/refund_requirement", http.NoBody)
+	rec = httptest.NewRecorder()
+	withClear.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("挂载后应命中断言 401，实际 %d（%s）", rec.Code, rec.Body.String())
+	}
+}
 
 // TestRefundStateClearPlan 只有 flagged / in_progress 需要 CAS 推进。
 func TestRefundStateClearPlan(t *testing.T) {

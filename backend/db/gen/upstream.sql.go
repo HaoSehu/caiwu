@@ -541,6 +541,59 @@ func (q *Queries) UpdateBindingStatus(ctx context.Context, arg UpdateBindingStat
 	return q.db.ExecContext(ctx, updateBindingStatus, arg.Status, arg.UpdatedAt, arg.ID)
 }
 
+const updateSupplier = `-- name: UpdateSupplier :execresult
+UPDATE upstream_suppliers
+SET name = ?,
+    contact_name = ?,
+    contact_phone = ?,
+    contact_email = ?,
+    website = ?,
+    status = ?,
+    sort_order = ?,
+    notes = ?,
+    updated_at = ?
+WHERE id = ?
+`
+
+type UpdateSupplierParams struct {
+	Name         string         `db:"name" json:"name"`
+	ContactName  sql.NullString `db:"contact_name" json:"contact_name"`
+	ContactPhone sql.NullString `db:"contact_phone" json:"contact_phone"`
+	ContactEmail sql.NullString `db:"contact_email" json:"contact_email"`
+	Website      sql.NullString `db:"website" json:"website"`
+	Status       int8           `db:"status" json:"status"`
+	SortOrder    int32          `db:"sort_order" json:"sort_order"`
+	Notes        sql.NullString `db:"notes" json:"notes"`
+	UpdatedAt    sql.NullTime   `db:"updated_at" json:"updated_at"`
+	ID           uint64         `db:"id" json:"id"`
+}
+
+// 修改供应商的整行可编辑字段（PATCH /admin/upstream/suppliers/{id}）。
+// 调用方注意：
+//  1. **不含 code**：编码是上游侧的稳定标识（legacy_supplier_code、插件回指、
+//     历史订单快照都按它对齐），服务层已在写入前拒绝任何改动，SQL 层再少一列
+//     做双保险——即使将来有人绕过服务层直接调仓储，也改不到编码；
+//  2. 可空列传 NULL 表示清空（PATCH 的显式 null 语义），空串由服务层拒绝
+//     （「未配置」与「配置为空」必须可区分）；
+//  3. updated_at 由调用方传入非空 UTC 时间（列可空，传 NULL 会清空时间）；
+//     created_at 不动；
+//  4. 0 行 = 行不存在（服务层映射 404）；值未变化时 MySQL 可能返回 0 行
+//     （默认 changed-rows 语义），适配器需回查主键区分，见 cmd/adapter。
+func (q *Queries) UpdateSupplier(ctx context.Context, arg UpdateSupplierParams) (sql.Result, error) {
+	return q.db.ExecContext(ctx, updateSupplier,
+		arg.Name,
+		arg.ContactName,
+		arg.ContactPhone,
+		arg.ContactEmail,
+		arg.Website,
+		arg.Status,
+		arg.SortOrder,
+		arg.Notes,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+}
+
 const updateSupplierStatus = `-- name: UpdateSupplierStatus :execresult
 UPDATE upstream_suppliers
 SET status = ?, updated_at = ?
@@ -553,7 +606,7 @@ type UpdateSupplierStatusParams struct {
 	ID        uint64       `db:"id" json:"id"`
 }
 
-// 启用/停用供应商（不做整行更新；改名等编辑走后续批次）。
+// 启用/停用供应商（不做整行更新；改名等编辑走 UpdateSupplier）。
 // 调用方注意：
 //  1. 显式写 updated_at，避免 MySQL「值未变化 → affected rows=0」与「行不存在」
 //     无法区分；返回 0 行即可判为不存在（404）；

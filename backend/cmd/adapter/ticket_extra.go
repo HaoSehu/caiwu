@@ -22,12 +22,16 @@ package adapter
 //   - 复用 `queries` / `executor`（事务作用域优先）与全部行转换；
 //   - `GetReply` 直接满足 `ticket.ReplyFetcher`，不需要转发方法。
 //
-// # 为什么是手写 SQL
+// # 手写 SQL 只剩跨域只读投影
 //
-// 与 identity.go / identity_admin_ops.go 的既有先例一致：本批次不改
-// `db/queries` 与 `db/gen`（sqlc 全量重生成会与并行批次抢 db/gen/querier.go，
-// 见 BATCH-PLAN.md 的共享文件约束）。列清单与 `ticketGetReplySQL` 逐字对齐；
-// 任何加列必须同步扫描目标，否则会静默串列。
+// 本域自己的三条查询（`CountRepliesByTicket` / `ListRepliesByTicketPage` /
+// `GetTicketSummary`）都登记在 `db/queries/ticket/ticket.sql`，并且已由
+// `sqlc generate` 产出 `db/gen/ticket.sql.go` 的生成函数——本文件**调用的是
+// 生成物**，没有本地 SQL 副本。SQL 的唯一真源因此回到 `db/queries`。
+//
+// 其余手写语句全部是**跨域只读投影**（读 identity 域的两张表），按域隔离规则
+// 不登记进 `db/queries/ticket/`（登记会让人以为工单域拥有这两张表）。
+// 先例：`cmd/adapter/billing_admin_extra.go` 的 `IdentityUserBriefRepo` 同样手写。
 //
 // # 跨域读取的边界
 //
@@ -35,6 +39,7 @@ package adapter
 // customer_type），客服摘要读 `identity_admin_users`（username / nickname）：
 // 这是**装配层的只读投影**，域内（internal/ticket）不 JOIN 任何其它域的表。
 // 只取展示所需列：不读 email / phone 明文 / password_hash / 证件号密文。
+// `account` 是三合一登录账号，读出后经 `ticketMaskAccount` 脱敏再进响应。
 //
 // 统计摘要只读本域 `tickets` 表，不跨域。
 //
@@ -48,6 +53,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"caiwu/reconstruction/db/gen"
 	"caiwu/reconstruction/internal/ticket"
@@ -57,28 +63,20 @@ import (
 var errTicketExtraRepoNotReady = errors.New(
 	"adapter: ticket 剩余端点适配器未初始化（请用 NewTicketExtraRepo 构造）")
 
-// ticketListRepliesPageSQL 分页读取工单会话流。
-//
-// 列清单与 ListRepliesByTicket / ticketGetReplySQL **逐字一致**；
-// 排序 `created_at ASC, id ASC` 与全量读取同口径（否则翻页会漏行或重行）。
-// 已召回的回复照样返回：正文隐藏是 DTO 层的事，SQL 过滤会让总数变化、
-// 历史位置错乱，审计也看不到召回痕迹。
-const ticketListRepliesPageSQL = `
-SELECT id, ticket_id, user_id, content, is_staff, attachments, quote_reply_id,
-       recalled_at, created_at
-FROM ticket_replies
-WHERE ticket_id = ?
-ORDER BY created_at ASC, id ASC
-LIMIT ? OFFSET ?`
-
-// ticketCountRepliesSQL 与分页查询使用**逐字相同**的过滤条件（只按 ticket_id），
-// 否则会出现「列表有 3 页、总数只有 1 页」的分页错位。
-const ticketCountRepliesSQL = `SELECT COUNT(*) FROM ticket_replies WHERE ticket_id = ?`
-
 // ticketMemberBriefSQL 读会员摘要。
 //
 // 软删行按不存在处理（与 GetUserByID 同口径）：已删除会员的工单详情不应
 // 再次展示其账号；handler 收到 nil 后省略 user 对象。
+//
+// **只取 `phone_masked` 与 `account`，不取 `phone` / `email`**：后者是完整
+// 联系方式的唯一真源，工单详情页没有任何展示需求，多查一列就多一份泄露面。
+// `account` 是「手机号 / 邮箱 / 用户名」三合一，读出后必须经 ticketMaskAccount
+// 脱敏才能进响应（见该函数的说明）。
+//
+// 这一条与客服摘要仍是手写 SQL：它们读的是 identity 域的表，按域隔离规则
+// 不登记进 `db/queries/ticket/`（那会让人以为工单域拥有这两张表）。跨域只读
+// 投影放在装配层是本仓库的既有先例（`cmd/adapter/billing_admin_extra.go` 的
+// `IdentityUserBriefRepo` 同样手写）。
 const ticketMemberBriefSQL = `
 SELECT id, account, display_name, phone_masked, customer_type
 FROM identity_users
@@ -93,22 +91,9 @@ SELECT id, username, nickname
 FROM identity_admin_users
 WHERE id = ?`
 
-// ticketSummarySQL 一次取回管理端统计的五个计数。
-//
-// 用 `COUNT(CASE WHEN … THEN 1 END)` 而不是 `SUM(cond)`：COUNT 返回 BIGINT，
-// 扫描目标是 int64；SUM 在 MySQL 里是 DECIMAL，必须绕道 CAST AS CHAR 再解析
-// （见 finance 服务流水的先例），多一层解析就多一个出错面。
-//
-// unassigned 的口径：**未关闭且未指派**。已关闭的未指派工单不属于待认领队列，
-// 混进来会让「待认领」永远降不下去。
-const ticketSummarySQL = `
-SELECT
-  COUNT(CASE WHEN status = 0 THEN 1 END),
-  COUNT(CASE WHEN status = 1 THEN 1 END),
-  COUNT(CASE WHEN status = 2 THEN 1 END),
-  COUNT(CASE WHEN status = 3 THEN 1 END),
-  COUNT(CASE WHEN status <> 3 AND assignee_id IS NULL THEN 1 END)
-FROM tickets`
+// 统计摘要不再有本地 SQL 常量：它已登记为 `db/queries/ticket/ticket.sql` 的
+// `GetTicketSummary`，由 sqlc 生成 `dbgen.Queries.GetTicketSummary`。
+// SQL 的唯一真源必须留在 `db/queries`，本地副本会与它各自演进。
 
 // TicketExtraRepo 实现 ticket 剩余端点的读取能力。
 //
@@ -138,6 +123,10 @@ var (
 //
 // 先计数再查询（total 为 0 时直接返回空页）：与 TicketRepo 的列表方法同口径，
 // 空结果返回 `[]` 而不是 nil（JSON 形状对前端有区别）。
+//
+// 两条语句都是 `db/queries/ticket/ticket.sql` 登记过的查询（`CountRepliesByTicket` /
+// `ListRepliesByTicketPage`）的 sqlc 生成物：它们的 WHERE 与 ORDER BY 在 SQL 里
+// 逐字相同，分页元数据不会与实际行数错位。
 func (r *TicketExtraRepo) ListRepliesPage(
 	ctx context.Context, ticketID uint64, limit, offset int32,
 ) ([]ticket.Reply, int64, error) {
@@ -153,49 +142,34 @@ func (r *TicketExtraRepo) ListRepliesPage(
 	if offset < 0 {
 		return nil, 0, fmt.Errorf("adapter: 回复分页 offset 不能为负（当前 %d）", offset)
 	}
-	ex, err := r.executor(ctx)
+	q, err := r.queries(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
 
-	var total int64
-	if scanErr := ex.QueryRowContext(ctx, ticketCountRepliesSQL, ticketID).Scan(&total); scanErr != nil {
-		return nil, 0, fmt.Errorf("adapter: 统计工单 %d 的回复数失败: %w", ticketID, scanErr)
+	total, err := q.CountRepliesByTicket(ctx, ticketID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("adapter: 统计工单 %d 的回复数失败: %w", ticketID, err)
 	}
 	if total == 0 {
 		return []ticket.Reply{}, 0, nil
 	}
 
-	rows, err := ex.QueryContext(ctx, ticketListRepliesPageSQL, ticketID, limit, offset)
+	rows, err := q.ListRepliesByTicketPage(ctx, dbgen.ListRepliesByTicketPageParams{
+		TicketID: ticketID,
+		Limit:    limit,
+		Offset:   offset,
+	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("adapter: 分页读取工单 %d 的回复失败: %w", ticketID, err)
 	}
-	defer rows.Close()
-
-	out := make([]ticket.Reply, 0, limit)
-	for rows.Next() {
-		var row dbgen.TicketReply
-		if serr := rows.Scan(
-			&row.ID,
-			&row.TicketID,
-			&row.UserID,
-			&row.Content,
-			&row.IsStaff,
-			&row.Attachments,
-			&row.QuoteReplyID,
-			&row.RecalledAt,
-			&row.CreatedAt,
-		); serr != nil {
-			return nil, 0, fmt.Errorf("adapter: 扫描工单 %d 的回复行失败: %w", ticketID, serr)
-		}
-		reply, convErr := ticketReplyFromRow(&row)
+	out := make([]ticket.Reply, 0, len(rows))
+	for i := range rows {
+		reply, convErr := ticketReplyFromRow(&rows[i])
 		if convErr != nil {
 			return nil, 0, convErr
 		}
 		out = append(out, *reply)
-	}
-	if rerr := rows.Err(); rerr != nil {
-		return nil, 0, fmt.Errorf("adapter: 遍历工单 %d 的回复失败: %w", ticketID, rerr)
 	}
 	// 计数与分页查询不在同一事务里：并发写入会让 total 与 items 短暂不一致。
 	// 与 TicketRepo 的列表方法同一取舍（列表本身也会随翻页变化）。
@@ -228,9 +202,108 @@ func (r *TicketExtraRepo) GetMemberBrief(
 	}
 	if phone.Valid {
 		v := phone.String
+		// 库里的脱敏列可能被历史脚本/脏数据写成完整号码：DTO 前再过一次
+		// 脱敏。本函数**幂等**（对 `138****0000` 再调用结果不变），
+		// 因此「已脱敏」与「明文」两种输入都能安全通过。
+		v = ticketMaskPhone(v)
 		brief.PhoneMasked = &v
 	}
+	brief.Account = ticketMaskAccount(brief.Account)
 	return &brief, nil
+}
+
+// ticketMaskPhone 把手机号渲染成 `前 3 + **** + 后 4`。
+//
+// **幂等**：输入已是 `138****0000` 时原样返回。幂等是硬要求——本函数同时在
+// 「适配器读库」与「历史脏数据修复」两条路径上调用，不幂等就会把脱敏值再打
+// 一次码变成 `*******`，运维再也看不出这是哪个号段的用户。
+//
+// 长度不足 8 的值整体打码：返回原文可能泄露短号码，返回空串会让排障失去
+// 「这里有个值」的线索。
+//
+// 刻意**不复用** identity 域的脱敏函数：那个函数带「本地部分保留 2 位」等
+// 支付宝账号专用口径，且跨域引用会把工单的展示口径绑在另一个域的变更上
+// （本批次只允许改 ticket 域与 cmd/adapter，跨域依赖需要协调者裁决）。
+func ticketMaskPhone(raw string) string {
+	phone := strings.TrimSpace(raw)
+	if phone == "" {
+		return ""
+	}
+	// 已脱敏（`***` 或 `****`）→ 原样返回，保证幂等。
+	if strings.Contains(phone, "***") {
+		return phone
+	}
+	runes := []rune(phone)
+	if len(runes) <= 7 {
+		return strings.Repeat("*", len(runes))
+	}
+	return string(runes[:3]) + "****" + string(runes[len(runes)-4:])
+}
+
+// ticketMaskEmail 把邮箱脱敏为「本地部分前 2 位 + *** + 域名」。
+//
+// **幂等**：本地部分已含 `*` 时原样返回。本地部分 ≤2 位时保留首字符
+// （`ab@x.com` → `a*@x.com`）。不含 `@` 的输入原样返回——它不是邮箱，
+// 由调用方按账号形态另行判定。
+func ticketMaskEmail(raw string) string {
+	v := strings.TrimSpace(raw)
+	local, domain, ok := strings.Cut(v, "@")
+	if !ok || local == "" || domain == "" {
+		return v
+	}
+	if strings.Contains(local, "*") {
+		return v // 已脱敏，保持幂等
+	}
+	runes := []rune(local)
+	if len(runes) <= 2 {
+		return string(runes[:1]) + "*@" + domain
+	}
+	return string(runes[:2]) + strings.Repeat("*", len(runes)-2) + "@" + domain
+}
+
+// ticketMaskAccount 把 `identity_users.account` 脱敏为可对外展示的形态。
+//
+// # 为什么必须脱敏
+//
+// `account` 是「手机号 / 邮箱 / 用户名」三合一（000014_identity.up.sql 的列注释），
+// 而工单详情是管理端高频翻页的页面。原样输出等于在响应体里放完整手机号或邮箱
+// ——本批次的硬规则第二条明确禁止 PII 出响应。
+//
+// # 为什么用户名形态保持原样
+//
+// 登录账号里相当一部分是纯用户名（如 `alice`、`corp_ops`）。对它们套「前 3 后 4」
+// 会得到 `ali****_ops` 之类的怪值：既没减少多少泄露（用户名本来就要在
+// 客户列表里显示），又让客服认不出这张单是谁的。判定规则取「看起来像手机号
+// 或邮箱」——含 `@` 走邮箱脱敏，纯数字且长度 ≥ 8 走手机号脱敏，其余原样。
+func ticketMaskAccount(account string) string {
+	v := strings.TrimSpace(account)
+	if v == "" {
+		return ""
+	}
+	if strings.Contains(v, "@") {
+		return ticketMaskEmail(v)
+	}
+	if isAllDigits(v) && len(v) >= 8 {
+		return ticketMaskPhone(v)
+	}
+	return v
+}
+
+// isAllDigits 报告字符串是否全部由 ASCII 数字组成（空串返回 false）。
+//
+// 不用 strconv.Atoi 判定：`+8613800000000` 之类的形态会因前缀符号被判成
+// 非数字而漏过脱敏，这里会先被上面的 TrimSpace 之外的字符挡下——手机号在
+// account 列里是纯数字形态，带符号的属于用户名，不需要打码。
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // GetStaffBrief 读客服摘要；不存在返回 (nil, nil)。
@@ -268,20 +341,31 @@ func (r *TicketExtraRepo) GetStaffBrief(
 	return &brief, nil
 }
 
-// TicketSummary 读取管理端统计摘要。
+// TicketSummary 读取管理端统计摘要（`db/queries/ticket/ticket.sql` 的
+// `GetTicketSummary`，sqlc 生成）。
+//
+// 五个计数一次查询取回：分五条语句会有「读取过程中有工单被关闭」导致
+// open+in_progress+resolved+closed ≠ 总数的窗口，而这张摘要卡片通常正
+// 用来核对总量。
 func (r *TicketExtraRepo) TicketSummary(ctx context.Context) (ticket.TicketSummary, error) {
 	var out ticket.TicketSummary
 	if r == nil || r.TicketRepo == nil || !r.ready() {
 		return out, errTicketExtraRepoNotReady
 	}
-	ex, err := r.executor(ctx)
+	q, err := r.queries(ctx)
 	if err != nil {
 		return out, err
 	}
-	if scanErr := ex.QueryRowContext(ctx, ticketSummarySQL).Scan(
-		&out.Open, &out.InProgress, &out.Resolved, &out.Closed, &out.Unassigned,
-	); scanErr != nil {
-		return out, fmt.Errorf("adapter: 读取工单统计失败: %w", scanErr)
+	row, err := q.GetTicketSummary(ctx)
+	if err != nil {
+		return out, fmt.Errorf("adapter: 读取工单统计失败: %w", err)
+	}
+	out = ticket.TicketSummary{
+		Open:       row.Open,
+		InProgress: row.InProgress,
+		Resolved:   row.Resolved,
+		Closed:     row.Closed,
+		Unassigned: row.Unassigned,
 	}
 	return out, nil
 }

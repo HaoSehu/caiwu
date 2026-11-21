@@ -1,3 +1,9 @@
+---
+status: current
+updated: 2026-11-22
+owner: docs-governance
+---
+
 # Redis 规范
 
 客户端：`github.com/redis/go-redis/v9 v9.14.1`

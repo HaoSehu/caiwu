@@ -191,6 +191,10 @@ INSERT INTO billing_invoices (
 -- name: ClearInvoiceRefundRequirement :execrows
 -- 以 CAS 把 requires_refund_state 推进到 cleared。
 --
+-- **必须在事务内、且紧跟在 LockInvoiceRefundState 之后调用**：
+-- 服务层先用 `LockInvoiceRefundState` 行锁重读并复核前置状态，
+-- 再执行本语句；两步同事务保证「复核 → 写」之间没有并发窗口。
+--
 -- **不清 requires_refund 布尔**：它是"曾被打标"的审计痕迹，只增不减；
 -- 且 ck_refund_state 要求 state<>'none' 时 flag=1，写 0 会直接破坏约束。
 -- 前置状态由调用方按"处理方式"给出（见 billing.RefundRequirementResolution.fromStates）：
@@ -202,6 +206,15 @@ SET requires_refund_state     = 'cleared',
     updated_at                = CURRENT_TIMESTAMP(3)
 WHERE id = sqlc.arg('id')
   AND requires_refund_state IN (sqlc.slice('from_states'));
+
+-- name: LockInvoiceRefundState :one
+-- 清除退款标记前的行锁读（只取状态一列）。
+-- **必须在事务内调用**：与 LockInvoiceForReversal 同一理由——行锁在自动提交下
+-- 语句结束即释放，「复核前置状态 → CAS 写入」之间会出现并发窗口。
+SELECT requires_refund_state
+FROM billing_invoices
+WHERE id = ?
+FOR UPDATE;
 
 -- ─────────────────────────────────────────────────────────────
 -- 跨域只读投影

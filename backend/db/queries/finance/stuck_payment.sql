@@ -54,3 +54,17 @@ WHERE created_at >= ? AND created_at < ?
   AND deleted_at IS NULL
 GROUP BY DATE(created_at)
 ORDER BY day ASC;
+
+-- name: GetPendingRestoreForUpdate :one
+-- 重放时**行锁**读一条滞留记录（写路径专用，`cmd/adapter/finance_stuck_replay.go`）。
+--
+-- 调用方要注意：
+--   · 必须在**事务内**调用：FOR UPDATE 的行锁在自动提交下语句结束即释放，
+--     「锁 → 判定 → 闭环 → 回补」的互斥就是空的；
+--   · 无行返回 sql.ErrNoRows，由适配器映射为「记录不存在」（域层据此给 404）；
+--   · 与 GetPendingRestore 列集相同，但**不过滤** replayed_at——
+--     「已闭环」要由锁内判定并返回 409，而不是伪装成 404。
+SELECT id, invoice_id, user_id, amount_cents, ref, last_error, replayed_at, created_at
+FROM finance_pending_restores
+WHERE id = ?
+FOR UPDATE;

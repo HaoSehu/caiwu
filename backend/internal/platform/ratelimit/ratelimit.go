@@ -160,3 +160,61 @@ func (d *Distributed) Allow(ctx context.Context, key string, lim Limit) (Result,
 	}
 	return d.store.Take(ctx, key, lim, d.clock())
 }
+
+// AllowChecker 是**统一限流入口**，单实例与分布式实现都满足。
+//
+// # 为什么需要这个接口
+//
+// `Limiter.Allow` 不带 ctx 与 error，`Distributed.Allow` 带。调用方
+// （HTTP handler）需要在两种实现间切换而不改签名，因此引入本接口。
+//
+// 语义统一为「带 ctx、可能返回 error」：
+//   - error 非 nil 表示**存储故障**，调用方必须 fail-closed（拒绝请求）；
+//   - 内存实现永不返回 error（它没有外部依赖），但为统一契约保留该返回值。
+type AllowChecker interface {
+	Allow(ctx context.Context, key string, lim Limit) (Result, error)
+}
+
+// MemoryChecker 把进程内 Limiter 适配成 AllowChecker。
+type MemoryChecker struct {
+	l *Limiter
+}
+
+// NewMemoryChecker 构造；nil 时用默认时钟新建一个。
+func NewMemoryChecker(l *Limiter) *MemoryChecker {
+	if l == nil {
+		l = NewLimiter(nil)
+	}
+	return &MemoryChecker{l: l}
+}
+
+// Allow 实现 AllowChecker（内存实现没有存储故障）。
+func (m *MemoryChecker) Allow(_ context.Context, key string, lim Limit) (Result, error) {
+	return m.l.Allow(key, lim), nil
+}
+
+// DistributedChecker 把 Distributed 适配成 AllowChecker。
+//
+// Distributed 的 Allow 签名本来就匹配，这里只做一层命名与 nil 保护。
+type DistributedChecker struct {
+	d *Distributed
+}
+
+// NewDistributedChecker 构造；nil 返回 error（fail-closed）。
+func NewDistributedChecker(d *Distributed) (*DistributedChecker, error) {
+	if d == nil {
+		return nil, errors.New("ratelimit: Distributed 不能为 nil")
+	}
+	return &DistributedChecker{d: d}, nil
+}
+
+// Allow 实现 AllowChecker。
+func (c *DistributedChecker) Allow(ctx context.Context, key string, lim Limit) (Result, error) {
+	return c.d.Allow(ctx, key, lim)
+}
+
+// 编译期断言：两种实现都满足统一接口。
+var (
+	_ AllowChecker = (*MemoryChecker)(nil)
+	_ AllowChecker = (*DistributedChecker)(nil)
+)

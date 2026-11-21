@@ -1,3 +1,9 @@
+---
+status: current
+updated: 2026-11-22
+owner: backend-platform
+---
+
 # 数据流
 
 ## 一次会员请求的完整链路

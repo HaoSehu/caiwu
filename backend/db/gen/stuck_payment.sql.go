@@ -109,6 +109,49 @@ func (q *Queries) GetPendingRestore(ctx context.Context, id uint64) (GetPendingR
 	return i, err
 }
 
+const getPendingRestoreForUpdate = `-- name: GetPendingRestoreForUpdate :one
+SELECT id, invoice_id, user_id, amount_cents, ref, last_error, replayed_at, created_at
+FROM finance_pending_restores
+WHERE id = ?
+FOR UPDATE
+`
+
+type GetPendingRestoreForUpdateRow struct {
+	ID          uint64       `db:"id" json:"id"`
+	InvoiceID   uint64       `db:"invoice_id" json:"invoice_id"`
+	UserID      uint64       `db:"user_id" json:"user_id"`
+	AmountCents int64        `db:"amount_cents" json:"amount_cents"`
+	Ref         string       `db:"ref" json:"ref"`
+	LastError   string       `db:"last_error" json:"last_error"`
+	ReplayedAt  sql.NullTime `db:"replayed_at" json:"replayed_at"`
+	CreatedAt   time.Time    `db:"created_at" json:"created_at"`
+}
+
+// 重放时**行锁**读一条滞留记录（写路径专用，`cmd/adapter/finance_stuck_replay.go`）。
+//
+// 调用方要注意：
+//
+//	· 必须在**事务内**调用：FOR UPDATE 的行锁在自动提交下语句结束即释放，
+//	  「锁 → 判定 → 闭环 → 回补」的互斥就是空的；
+//	· 无行返回 sql.ErrNoRows，由适配器映射为「记录不存在」（域层据此给 404）；
+//	· 与 GetPendingRestore 列集相同，但**不过滤** replayed_at——
+//	  「已闭环」要由锁内判定并返回 409，而不是伪装成 404。
+func (q *Queries) GetPendingRestoreForUpdate(ctx context.Context, id uint64) (GetPendingRestoreForUpdateRow, error) {
+	row := q.db.QueryRowContext(ctx, getPendingRestoreForUpdate, id)
+	var i GetPendingRestoreForUpdateRow
+	err := row.Scan(
+		&i.ID,
+		&i.InvoiceID,
+		&i.UserID,
+		&i.AmountCents,
+		&i.Ref,
+		&i.LastError,
+		&i.ReplayedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertPendingRestore = `-- name: InsertPendingRestore :execresult
 INSERT INTO finance_pending_restores (invoice_id, user_id, amount_cents, ref, last_error)
 VALUES (?, ?, ?, ?, ?)

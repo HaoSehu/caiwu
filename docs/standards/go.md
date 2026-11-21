@@ -1,3 +1,9 @@
+---
+status: current
+updated: 2026-11-22
+owner: docs-governance
+---
+
 # Go 开发规范
 
 版本以 `backend/go.mod` 为准：**Go 1.26.11**。只用该版本及以下特性。

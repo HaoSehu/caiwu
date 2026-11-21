@@ -61,13 +61,35 @@ type InvoiceUpdater interface {
 	MarkPaid(ctx context.Context, invoiceID uint64, paidCents int64, paidAt time.Time) error
 }
 
+// InvoiceLockedReader 是「事务内行锁读账单」的能力面。
+//
+// **为什么支付不能只用 `InvoiceRepository.Get`**：普通读不加行锁，
+// 锁外读到的快照在事务内仍可能被并发事务改写。本项目同时持有 `LockManager`
+// （进程内/Redis 互斥）与事务，但 `LockManager` 在**多实例 + Redis 不可用**
+// 或**进程内实现**时只是单机互斥；行锁是数据库层的强串行化，是最后一道防线。
+//
+// 资金写操作铁律（任务卡）：行锁 + 事务 + 幂等键，三者缺一不可。
+type InvoiceLockedReader interface {
+	// GetForUpdate 在事务内以 `SELECT ... FOR UPDATE` 读账单。
+	//
+	// 实现必须在**无事务作用域**时拒绝调用：autocommit 下 `FOR UPDATE` 的锁
+	// 在语句结束即释放，静默降级会让「读到 unpaid」与「写入 paid」之间出现窗口。
+	GetForUpdate(ctx context.Context, invoiceID uint64) (*Invoice, error)
+}
+
 // InvoicePaymentService 是「以账单为入口」的余额支付用例（C-BIL-005）。
 //
 // 为什么支付必须走账单而不是订单：账单是资金域的唯一真源（C-BIL-002），
 // 订单金额只是下单快照。余额支付直接推进账单状态，不再产生 `payments` 记录
 // （余额不是真实第三方资金流入，C-BIL-003）。
 type InvoicePaymentService struct {
-	repo     InvoiceRepository
+	// repo 是**只读**账单仓储（`PartiallyPaid` 等无锁读路径用）。
+	repo InvoiceRepository
+	// locked 是事务内行锁读取能力（支付主路径必须用它）。
+	//
+	// 与 `repo` 分开而不是给 `InvoiceRepository` 加方法：读路径（详情/列表）
+	// 不需要写权限与行锁，合并会让每个查询服务都被迫依赖锁能力。
+	locked   InvoiceLockedReader
 	balance  BalanceCharger
 	invoices InvoiceUpdater
 	locks    LockManager
@@ -87,6 +109,10 @@ type InvoicePaymentService struct {
 //
 // 所有依赖**必须非 nil**（fail-closed）：支付链路缺任何一环都会导致
 // 「钱扣了账没落」或「账落了没审计」，宁可在构造期炸掉，也不能在生产里静默降级。
+//
+// `repo` **必须同时实现 `InvoiceLockedReader`**（行锁读）。不用独立参数是因为
+// 装配层对账单仓储只有一份实例：同一份仓储既能普通读又能行锁读时，
+// 调用点选错会静默绕过行锁；这里在构造期断言，把「选错」变成启动期失败。
 func NewInvoicePaymentService(
 	repo InvoiceRepository,
 	balance BalanceCharger,
@@ -97,6 +123,14 @@ func NewInvoicePaymentService(
 ) (*InvoicePaymentService, error) {
 	if repo == nil {
 		return nil, errors.New("billing: InvoiceRepository 不能为 nil")
+	}
+	locked, ok := repo.(InvoiceLockedReader)
+	if !ok {
+		// 缺行锁读取能力时退化成普通读 = 并发支付可能双扣余额。
+		// CAS（`MarkPaid` 的 `status='unpaid'`）只在同一事务内兜底，
+		// 跨实例必须靠数据库行锁。
+		return nil, errors.New(
+			"billing: InvoiceRepository 必须同时实现 InvoiceLockedReader（支付必须在 SELECT ... FOR UPDATE 内重读账单）")
 	}
 	if balance == nil {
 		return nil, errors.New("billing: BalanceCharger 不能为 nil")
@@ -119,6 +153,7 @@ func NewInvoicePaymentService(
 	}
 	return &InvoicePaymentService{
 		repo:     repo,
+		locked:   locked,
 		balance:  balance,
 		invoices: invoices,
 		locks:    locks,
@@ -177,7 +212,10 @@ func (s *InvoicePaymentService) PayWithBalance(
 	err := s.locks.WithInvoiceLock(ctx, invoiceID, func(lockedCtx context.Context) error {
 		// 锁内再开事务：锁负责互斥，事务负责原子性与行锁凭据，两者职责不同。
 		return s.tx.RunInTx(lockedCtx, func(txCtx context.Context) error {
-			inv, err := s.repo.Get(txCtx, invoiceID)
+			// **行锁读**（`SELECT ... FOR UPDATE`）：`LockManager` 只保证同一进程/
+			// Redis 租约内互斥，多实例或进程内实现失效时，行锁是数据库层最后一道
+			// 串行化。支付铁律要求「行锁 + 事务 + 幂等」三者齐备。
+			inv, err := s.locked.GetForUpdate(txCtx, invoiceID)
 			if err != nil {
 				return err
 			}

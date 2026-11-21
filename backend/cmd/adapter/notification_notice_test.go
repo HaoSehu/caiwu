@@ -701,3 +701,199 @@ func TestNoticeEscapeLike(t *testing.T) {
 		}
 	}
 }
+
+// ── 第 2 批：消息流（feed）与站内信已读 ─────────────────────────────────
+
+// TestSQLListFeed 钉死归并语句的形状：UNION ALL、两类来源、参数顺序、扫描映射。
+//
+// 三件事必须同时成立，否则分页会静默错乱：
+//   - 归并在 SQL 内（UNION ALL）而不是 Go 内；
+//   - 公告分支的可见性谓词与公告列表逐字一致（同一常量）；
+//   - 参数顺序：user_id（公告已读 JOIN）、user_id（站内信）、limit、offset。
+func TestSQLListFeed(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo := newNoticeRepoMust(t, db)
+
+	mock.ExpectQuery(`(SELECT COUNT(*) FROM content_articles a WHERE`).
+		WithArgs(uint64(42)).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(7)))
+
+	mock.ExpectQuery(`UNION ALL`).
+		WithArgs(uint64(42), uint64(42), int32(10), int32(20)).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"source", "item_id", "scene", "title", "body", "link",
+			"is_read", "read_at", "sort_at",
+		}).
+			AddRow("message", uint64(501), "order_paid", "订单已支付", "订单 A1", "/client/orders/1",
+				true, testTime, testTime).
+			AddRow("notice", uint64(12), "notice", "系统维护", "9 月维护", "/client/notices/12",
+				false, nil, testTime.Add(-time.Hour)))
+
+	items, total, err := repo.ListFeed(context.Background(), &notification.FeedQuery{
+		UserID: 42, Limit: 10, Offset: 20,
+	})
+	if err != nil {
+		t.Fatalf("ListFeed: %v", err)
+	}
+	if total != 7 {
+		t.Errorf("total = %d, want 7", total)
+	}
+	if len(items) != 2 {
+		t.Fatalf("条数 = %d, want 2", len(items))
+	}
+
+	msg := items[0]
+	if msg.Source != "message" || msg.ID != "501" {
+		t.Errorf("站内信 source/ID = %q/%q，期望 message/501（裸十进制）", msg.Source, msg.ID)
+	}
+	if !msg.IsRead || msg.ReadAt == nil {
+		t.Errorf("站内信已读状态错误: %+v", msg)
+	}
+	if msg.Link != "/client/orders/1" || msg.Body != "订单 A1" {
+		t.Errorf("站内信 link/body 错误: %+v", msg)
+	}
+
+	notice := items[0+1]
+	if notice.Source != "notice" || notice.ID != "notice-12" {
+		t.Errorf("公告 source/ID = %q/%q，期望 notice/notice-12（前缀避免撞号）", notice.Source, notice.ID)
+	}
+	if notice.IsRead || notice.ReadAt != nil {
+		t.Errorf("未读公告 is_read/read_at 错误: %+v", notice)
+	}
+	if notice.Scene != "notice" {
+		t.Errorf("公告 scene = %q, want notice", notice.Scene)
+	}
+	mustMet(t, mock)
+}
+
+// TestSQLListFeedUsesSharedVisibilityPredicate 验证公告分支与公告列表同谓词。
+//
+// 两处谓词一旦漂移，会出现「feed 里有这条公告、公告列表里没有」这类
+// 只能靠用户投诉发现的不一致。本用例断言 feed 的 SQL 文本包含
+// noticeVisibleWhere 的语义承载片段。
+func TestSQLListFeedUsesSharedVisibilityPredicate(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo := newNoticeRepoMust(t, db)
+
+	// 计数侧必须带与公告列表一致的可见性谓词（同一常量）。
+	mock.ExpectQuery(`(SELECT COUNT(*) FROM content_articles a WHERE a.content_type = 'notice' AND a.status = 1 AND a.deleted_at IS NULL AND (a.publish_at IS NULL OR a.publish_at <= CURRENT_TIMESTAMP(3))) + (SELECT COUNT(*) FROM identity_user_notifications n WHERE n.user_id = ?)`).
+		WithArgs(uint64(7)).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(0)))
+
+	// 归并侧：可见性谓词 + 强制复读判定 + 决胜排序键必须同时出现。
+	// 匹配器按空白归一后的子串比对，因此这里写成紧凑的单行片段。
+	mock.ExpectQuery(`WHERE a.content_type = 'notice' AND a.status = 1 AND a.deleted_at IS NULL AND (a.publish_at IS NULL OR a.publish_at <= CURRENT_TIMESTAMP(3)) UNION ALL SELECT 'message' AS source, n.id AS item_id, n.type AS scene, n.title AS title, COALESCE(n.content, '') AS body, n.link AS link, (n.read_at IS NOT NULL) AS is_read, n.read_at AS read_at, n.created_at AS sort_at FROM identity_user_notifications n WHERE n.user_id = ? ORDER BY sort_at DESC, source ASC, item_id DESC LIMIT ? OFFSET ?`).
+		WithArgs(uint64(7), uint64(7), int32(15), int32(0)).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"source", "item_id", "scene", "title", "body", "link",
+			"is_read", "read_at", "sort_at",
+		}))
+
+	items, total, err := repo.ListFeed(context.Background(), &notification.FeedQuery{
+		UserID: 7, Limit: 15,
+	})
+	if err != nil {
+		t.Fatalf("ListFeed: %v", err)
+	}
+	if total != 0 || len(items) != 0 {
+		t.Errorf("total/条数 = %d/%d, want 0/0", total, len(items))
+	}
+	mustMet(t, mock)
+}
+
+// TestSQLListFeedRejectsZeroUserID 验证 feed 在 user_id = 0 时直接报错。
+func TestSQLListFeedRejectsZeroUserID(t *testing.T) {
+	db, _ := newMockDB(t)
+	repo := newNoticeRepoMust(t, db)
+
+	_, _, err := repo.ListFeed(context.Background(), &notification.FeedQuery{UserID: 0, Limit: 10})
+	if err == nil {
+		t.Fatal("user_id = 0 必须报错")
+	}
+	if e := errs.As(err); e == nil || e.Code != errs.CodePLTValidationFailed {
+		t.Fatalf("应为 422 业务错误，实际 %v", err)
+	}
+}
+
+// TestSQLListFeedRejectsNilQuery 验证 nil 查询条件不 panic。
+func TestSQLListFeedRejectsNilQuery(t *testing.T) {
+	db, _ := newMockDB(t)
+	repo := newNoticeRepoMust(t, db)
+
+	if _, _, err := repo.ListFeed(context.Background(), nil); err == nil {
+		t.Fatal("nil 查询条件必须报错")
+	}
+}
+
+// TestSQLMarkNotificationRead 钉死标记已读的两步：归属判定 + 幂等 UPDATE。
+func TestSQLMarkNotificationRead(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo := newNoticeRepoMust(t, db)
+
+	mock.ExpectQuery(`SELECT id FROM identity_user_notifications WHERE id = ? AND user_id = ?`).
+		WithArgs(uint64(501), uint64(42)).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(uint64(501)))
+
+	// 幂等：read_at 用 COALESCE 保留首次时间，不得整列覆盖。
+	mock.ExpectExec(`UPDATE identity_user_notifications SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP(3)) WHERE id = ? AND user_id = ?`).
+		WithArgs(uint64(501), uint64(42)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	if err := repo.MarkNotificationRead(context.Background(), 42, 501); err != nil {
+		t.Fatalf("MarkNotificationRead: %v", err)
+	}
+	mustMet(t, mock)
+}
+
+// TestSQLMarkNotificationReadNotFound 验证归属不符时返回域哨兵且不写库。
+//
+// 必须有第二条查询的期望缺失：命中 0 行还继续 UPDATE 就是越权写。
+func TestSQLMarkNotificationReadNotFound(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo := newNoticeRepoMust(t, db)
+
+	mock.ExpectQuery(`SELECT id FROM identity_user_notifications WHERE id = ? AND user_id = ?`).
+		WithArgs(uint64(999), uint64(42)).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+	err := repo.MarkNotificationRead(context.Background(), 42, 999)
+	if !errors.Is(err, notification.ErrNoticeNotFound) {
+		t.Fatalf("err = %v, want ErrNoticeNotFound", err)
+	}
+	mustMet(t, mock)
+}
+
+// TestSQLMarkNotificationReadRejectsBadIDs 验证零值参数不发查询。
+func TestSQLMarkNotificationReadRejectsBadIDs(t *testing.T) {
+	db, _ := newMockDB(t)
+	repo := newNoticeRepoMust(t, db)
+	ctx := context.Background()
+
+	if err := repo.MarkNotificationRead(ctx, 0, 501); err == nil {
+		t.Fatal("user_id = 0 必须报错")
+	}
+	if err := repo.MarkNotificationRead(ctx, 42, 0); err == nil {
+		t.Fatal("notification_id = 0 必须报错")
+	}
+}
+
+// TestSQLMarkNotificationReadDBFailure 验证 DB 故障不被吞成 nil。
+//
+// 失败的 UPDATE 必须返回错误：吞掉会让 handler 回 204，客户端据此把条目
+// 标成已读并递减角标，而服务端仍是未读——下次刷新时数字回弹。
+func TestSQLMarkNotificationReadDBFailure(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo := newNoticeRepoMust(t, db)
+
+	mock.ExpectQuery(`SELECT id FROM identity_user_notifications`).
+		WithArgs(uint64(501), uint64(42)).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(uint64(501)))
+	mock.ExpectExec(`UPDATE identity_user_notifications`).
+		WithArgs(uint64(501), uint64(42)).
+		WillReturnError(errors.New("deadlock"))
+
+	if err := repo.MarkNotificationRead(context.Background(), 42, 501); err == nil {
+		t.Fatal("DB 故障必须返回错误")
+	}
+	mustMet(t, mock)
+}

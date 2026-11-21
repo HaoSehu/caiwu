@@ -55,6 +55,12 @@ type memVerificationSessions struct {
 
 	// createdRecords 记录每次 Create 收到的会话（用于断言掩码与金额）。
 	createdRecords []VerificationSession
+
+	// latestCalls 记录 LatestByUser 的调用次数。
+	//
+	// 用于断言「会员读取失败时不该再查会话」这类顺序不变量：只断言状态码
+	// 无法区分「查了但吞错」与「根本没查」。
+	latestCalls int
 }
 
 func newMemVerificationSessions(rows ...VerificationSession) *memVerificationSessions {
@@ -102,6 +108,7 @@ func (m *memVerificationSessions) GetByUserAndID(_ context.Context, userID, sess
 }
 
 func (m *memVerificationSessions) LatestByUser(_ context.Context, userID uint64) (*VerificationSession, error) {
+	m.latestCalls++
 	if m.latestErr != nil {
 		return nil, m.latestErr
 	}

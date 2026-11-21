@@ -57,9 +57,9 @@ function menuKeyOf(routeName: string): string {
 export const usePermissionStore = defineStore('permission', {
   state: () => ({
     whiteListRouters: ['/client/login', '/client/register', '/client/forgot-password', '/client/login-as'],
-    routers: [],
-    removeRoutes: [],
-    asyncRoutes: [],
+    routers: [] as RouteRecordRaw[],
+    removeRoutes: [] as (() => void)[],
+    asyncRoutes: [] as RouteRecordRaw[],
     routesBuilt: false,
   }),
   actions: {

@@ -48,7 +48,7 @@ open 分组**不套** `requireAuth`（那是 JWT）。它套 `apauth.RequireAPIK
 ## 6. 安全要求
 
 - **时间戳必须在时间窗内**，否则拒绝（防重放）
-- **nonce 必须去重**：用 Redis 存 `caiwu:apikey:nonce:{keyID}:{nonce}`，TTL = 时间窗 ×2
+- **nonce 必须去重**：用 Redis 存 `caiwu:openapi:nonce:{keyID}:{nonce}`，TTL = 时间窗 ×2
 - **签名比较必须恒定时间**（`hmac.Equal`），防时序攻击
 - **错误响应不区分**「密钥不存在」与「签名错误」，统一 401（不泄露密钥有效性）
 - **请求体参与签名**：开放 API 的写操作必须对 body 摘要签名

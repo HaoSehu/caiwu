@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,10 @@ func testJWTConfig() config.JWTConfig {
 		Secret:    "test-signing-key-0123456789abcdef0123456789abcdef",
 		Issuer:    "caiwu-test",
 		AccessTTL: 15 * time.Minute,
+		// RefreshTTL 必须设置：刷新令牌服务会校验它在 1h..2160h 区间内，
+		// 零值会被判为非法配置而拒绝构造（这是有意的 fail-closed——
+		// TTL 为 0 意味着「刷新令牌立即过期」，等于把刷新功能静默关掉）。
+		RefreshTTL: 7 * 24 * time.Hour,
 	}
 }
 
@@ -30,7 +35,7 @@ func testJWTConfig() config.JWTConfig {
 // 这必须是**启动期硬失败**，而不是运行期日志警告。
 func TestNewAuthManagerRejectsMemoryInProd(t *testing.T) {
 	cfg := &config.Config{Env: "prod", JWT: testJWTConfig()}
-	if _, err := newAuthManager(cfg, nil); err == nil {
+	if _, _, err := newAuthManager(cfg, nil); err == nil {
 		t.Fatal("prod 且未注入 RedisRevoker 时必须报错，不能静默回退到内存实现")
 	}
 }
@@ -40,7 +45,7 @@ func TestNewAuthManagerAllowsMemoryOutsideProd(t *testing.T) {
 	for _, env := range []string{"local", "staging"} {
 		t.Run(env, func(t *testing.T) {
 			cfg := &config.Config{Env: env, JWT: testJWTConfig()}
-			m, err := newAuthManager(cfg, nil)
+			m, _, err := newAuthManager(cfg, nil)
 			if err != nil {
 				t.Fatalf("%s 应允许内存实现: %v", env, err)
 			}
@@ -59,7 +64,7 @@ func TestNewAuthManagerAllowsMemoryOutsideProd(t *testing.T) {
 func TestNewAuthManagerRejectsMemoryRevokerInProd(t *testing.T) {
 	cfg := &config.Config{Env: "prod", JWT: testJWTConfig()}
 	rev := authz.NewMemoryRevoker(nil)
-	if _, err := newAuthManager(cfg, rev); err == nil {
+	if _, _, err := newAuthManager(cfg, rev); err == nil {
 		t.Fatal("prod 传入 MemoryRevoker 必须报错（不只是拒绝 nil）")
 	}
 }
@@ -72,7 +77,7 @@ func TestNewAuthManagerAcceptsRedisRevokerInProd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRedisRevoker: %v", err)
 	}
-	if _, err := newAuthManager(cfg, rev); err != nil {
+	if _, _, err := newAuthManager(cfg, rev); err != nil {
 		t.Fatalf("注入 RedisRevoker 后应可启动: %v", err)
 	}
 }
@@ -117,7 +122,7 @@ func TestBearerToken(t *testing.T) {
 // TestRequireAuth 覆盖三种失败语义与成功路径。
 func TestRequireAuth(t *testing.T) {
 	cfg := &config.Config{Env: "local", JWT: testJWTConfig()}
-	m, err := newAuthManager(cfg, nil)
+	m, _, err := newAuthManager(cfg, nil)
 	if err != nil {
 		t.Fatalf("newAuthManager: %v", err)
 	}
@@ -194,7 +199,7 @@ func TestRequireAuth(t *testing.T) {
 // TestRequireAuthFailsClosedOnRevokerFailure 吊销存储故障必须 500，不得放行。
 func TestRequireAuthFailsClosedOnRevokerFailure(t *testing.T) {
 	cfg := &config.Config{Env: "local", JWT: testJWTConfig()}
-	m, err := newAuthManager(cfg, failingRevoker{})
+	m, _, err := newAuthManager(cfg, failingRevoker{})
 	if err != nil {
 		t.Fatalf("newAuthManager: %v", err)
 	}
@@ -225,7 +230,9 @@ func TestRequireAuthFailsClosedOnRevokerFailure(t *testing.T) {
 // failingRevoker 的每次查询都报错，用于验证 fail-closed。
 type failingRevoker struct{}
 
-func (failingRevoker) Revoke(context.Context, string, time.Time) error { return errStore }
+func (failingRevoker) Revoke(context.Context, string, time.Time) (bool, error) {
+	return false, errStore
+}
 func (failingRevoker) Revoked(context.Context, authz.TokenRef) (bool, error) {
 	return false, errStore
 }
@@ -242,7 +249,7 @@ func (*storeError) Error() string { return "redis down" }
 // TestRequireAuthDoesNotLeakToken 认证失败的错误响应不得包含 token 原文。
 func TestRequireAuthDoesNotLeakToken(t *testing.T) {
 	cfg := &config.Config{Env: "local", JWT: testJWTConfig()}
-	m, merr := newAuthManager(cfg, nil)
+	m, _, merr := newAuthManager(cfg, nil)
 	if merr != nil {
 		t.Fatalf("newAuthManager: %v", merr)
 	}
@@ -277,20 +284,71 @@ func TestSetupLoggerLevels(t *testing.T) {
 	}
 }
 
-// TestNewRevokerLocalReturnsMemoryPath 非 prod 不建 Redis 连接：
-// 返回 nil revoker，由 newAuthManager 落到 MemoryRevoker（本地开发不依赖 Redis）。
-func TestNewRevokerLocalReturnsMemoryPath(t *testing.T) {
+// TestNewRevokerLocalReturnsNilOnlyWhenRedisNotConfigured 非 prod **未配置**
+// REDIS_ADDR 时不建连接：返回 nil revoker，由 newAuthManager 落到 MemoryRevoker
+// （本地开发不依赖 Redis 就能跑）。
+func TestNewRevokerLocalReturnsNilOnlyWhenRedisNotConfigured(t *testing.T) {
 	for _, env := range []string{"local", "staging"} {
 		t.Run(env, func(t *testing.T) {
-			cfg := &config.Config{Env: env, Redis: config.RedisConfig{Addr: "127.0.0.1:1"}}
+			cfg := &config.Config{Env: env}
 			rev, client, err := newRevoker(context.Background(), cfg)
 			if err != nil {
-				t.Fatalf("非 prod 不应尝试连 Redis: %v", err)
+				t.Fatalf("未配置 REDIS_ADDR 不应尝试连 Redis: %v", err)
 			}
 			if rev != nil || client != nil {
-				t.Fatalf("非 prod 应返回 nil revoker/client，实际 rev=%v client=%v", rev, client)
+				t.Fatalf("未配置时应返回 nil revoker/client，实际 rev=%v client=%v", rev, client)
 			}
 		})
+	}
+}
+
+// TestNewRevokerLocalConnectsWhenRedisConfigured 非 prod **配了** REDIS_ADDR
+// 就必须真的连上并把 client 交出去。
+//
+// 这条曾经是反的：无条件返回 nil 让本地即便启动了 Redis，MFA、开放 API 的
+// nonce 去重、分布式限流仍全部降级，而日志只说「未连接 Redis」——配置写了却
+// 不生效，且没有任何线索指向 newRevoker。revoker 仍留给进程内实现（本地不要求
+// 多实例一致），client 供其余能力使用。
+//
+// 需要真实 Redis：设 CAIWU_TEST_REDIS_ADDR 才会运行（不引入 miniredis 依赖）。
+func TestNewRevokerLocalConnectsWhenRedisConfigured(t *testing.T) {
+	addr := strings.TrimSpace(os.Getenv("CAIWU_TEST_REDIS_ADDR"))
+	if addr == "" {
+		t.Skip("未设置 CAIWU_TEST_REDIS_ADDR，跳过（本用例需要真实 Redis）")
+	}
+
+	for _, env := range []string{"local", "staging"} {
+		t.Run(env, func(t *testing.T) {
+			cfg := &config.Config{Env: env, Redis: config.RedisConfig{Addr: addr}}
+			rev, client, err := newRevoker(context.Background(), cfg)
+			if err != nil {
+				t.Fatalf("配置了可达 Redis 应连接成功: %v", err)
+			}
+			if client == nil {
+				t.Fatal("应返回 client（MFA/开放 API/分布式限流依赖它）")
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			if rev != nil {
+				t.Fatalf("非 prod 的吊销实现应是进程内，revoker 应为 nil，实际 %v", rev)
+			}
+			if perr := client.Ping(context.Background()).Err(); perr != nil {
+				t.Fatalf("返回的 client 不可用: %v", perr)
+			}
+		})
+	}
+}
+
+// TestNewRevokerLocalFailsOnUnreachableRedis 非 prod 配置了**不可达**的
+// REDIS_ADDR 必须报错而不是静默降级：写了配置却假装没配，是最难排查的一类故障。
+func TestNewRevokerLocalFailsOnUnreachableRedis(t *testing.T) {
+	// 127.0.0.1:1 没有监听：连接会立刻被拒，不需要等 3s 拨号超时
+	cfg := &config.Config{Env: "local", Redis: config.RedisConfig{Addr: "127.0.0.1:1"}}
+	rev, client, err := newRevoker(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("配置了不可达 Redis 时必须报错，不得静默降级为进程内实现")
+	}
+	if rev != nil || client != nil {
+		t.Fatalf("失败时不得返回半成品: rev=%v client=%v", rev, client)
 	}
 }
 

@@ -35,6 +35,18 @@ func (m *memInvoices) Get(_ context.Context, id uint64) (*Invoice, error) {
 	return &c, nil
 }
 
+// GetForUpdate 让 `memInvoices` 同时满足 `InvoiceLockedReader`。
+//
+// 内存实现「读」本身就是行锁语义的近似：CAS 由 `MarkPaid` 的替身负责。
+// **真实的并发保证必须在 SQL 层**（`SELECT ... FOR UPDATE`），见
+// `cmd/adapter/billing.go` 的 `BillingInvoiceRepo.GetForUpdate`。
+//
+// 返回 `ErrInvoiceNotFound` 而非 `(nil, nil)`：支付路径会直接解引用返回值，
+// 返回 nil 会把「账单不存在」变成 panic（500），掩盖真实的 404。
+func (m *memInvoices) GetForUpdate(ctx context.Context, id uint64) (*Invoice, error) {
+	return m.Get(ctx, id)
+}
+
 func (m *memInvoices) ListByUser(_ context.Context, userID uint64, limit, offset int32) ([]Invoice, error) {
 	if m.listErr != nil {
 		return nil, m.listErr

@@ -4,9 +4,9 @@ package adapter
 //
 // # 域契约
 //
-// `ticket.Repository`（internal/ticket/service.go:32）有 7 个方法：
+// `ticket.Repository`（internal/ticket/service.go:32）有 8 个方法：
 // InsertTicket / GetTicket / InsertReply / GetReply / AdvanceStatus / Assign /
-// RecallReply。接口**没有 InTx**，因此本文件不提供事务开启；但所有读写仍经过
+// RecallReply / Reopen。接口**没有 InTx**，因此本文件不提供事务开启；但所有读写仍经过
 // `queries` / `executor` 选择执行面——若调用方已在同一 ctx 上挂了事务作用域
 // （例如另一个域用 InTx 包住「写工单 + 写审计」），这里的语句会走同一事务，
 // 不会在别人事务中途另开连接提交。
@@ -18,24 +18,24 @@ package adapter
 //
 // # 为什么有手写 SQL
 //
-// 下面四处用 sqlc 生成物表达不了（或语义不符），因此手写：
+// 下面三处用 sqlc 生成物表达不了（或语义不符），因此手写：
 //
-//  1. **GetReply**：生成物里没有按主键读单条回复的查询（只有
-//     ListRepliesByTicket）。契约明确要求「无行返回 ErrReplyNotFound」。
-//  2. **InsertReply**：生成物是**无条件** INSERT。契约要求适配器在写入语句
+//  1. **InsertReply**：生成物是**无条件** INSERT。契约要求适配器在写入语句
 //     内部原子地拒绝已关闭工单（service.go:27-31）——先读状态再插入，两步之间
 //     的关闭会让工单在关闭后又长出一条回复，且时间戳晚于关闭时间，审计无法
 //     判断谁错。这里用 `INSERT … SELECT … FROM tickets WHERE id=? AND status<>3`，
 //     受影响行数为 0 即返回 ticket.ErrTicketClosed。
-//  3. **Assign**：生成物里没有任何写 assignee_id 的语句。用单条 CAS UPDATE
+//  2. **Assign**：生成物里没有任何写 assignee_id 的语句。用单条 CAS UPDATE
 //     补齐：`WHERE id=? AND status=期望旧值`。
-//  4. **RecallReply**：生成物 `RecallReply` 的 SQL 是
+//  3. **RecallReply**：生成物 `RecallReply` 的 SQL 是
 //     `recalled_at = CURRENT_TIMESTAMP(3)`，不接受域时钟（接口签名带 `at`）。
 //     手写语句**保留 operator 条件**（`user_id = ?`，只能撤回自己的回复）
 //     并把 `recalled_at` 绑定到域时钟。
 //
 // 其余一律走 sqlc 生成函数（函数名/参数名照抄，未做任何猜测）。
-// 项目允许 sqlc + 手写 SQL，禁止的是 ORM。
+// 单条回复读取与重开（GetReply / Reopen）也已切到生成物 `GetReplyByID` /
+// `ReopenTicket`——本地 SQL 副本与真源会各自演进，漂移时编译与单测全绿，
+// 只有真库行为不同。项目允许 sqlc + 手写 SQL，禁止的是 ORM 和「同一语句两份真源」。
 //
 // # 并发
 //
@@ -169,13 +169,6 @@ SELECT ?, ?, ?, ?, ?, ?
 FROM tickets
 WHERE id = ? AND status <> 3`
 
-// ticketGetReplySQL 按主键读单条回复；列清单与 ListRepliesByTicket 逐字一致。
-const ticketGetReplySQL = `
-SELECT id, ticket_id, user_id, content, is_staff, attachments, quote_reply_id,
-       recalled_at, created_at
-FROM ticket_replies
-WHERE id = ?`
-
 // ticketAssignSQL 是 CAS 指派：状态必须仍是调用方读到的旧值。
 //
 // 显式写 updated_at：改派给同一人时 assignee_id 不变，MySQL 默认返回
@@ -205,6 +198,18 @@ const ticketRecallReplySQL = `
 UPDATE ticket_replies
 SET recalled_at = ?
 WHERE id = ? AND user_id = ? AND recalled_at IS NULL`
+
+// 重开（closed → open）**没有**本地 SQL 常量：它已由 sqlc 生成
+// （`db/queries/ticket/ticket.sql` 的 `ReopenTicket` → `dbgen.Queries.ReopenTicket`），
+// 直接调用生成函数。SQL 的唯一真源必须留在 `db/queries`——本地副本会与它
+// 各自演进，而两者漂移时编译与单测全绿，只有真库行为不同。
+//
+// 语义要点（供读调用点的人参考，不构成第二真源）：
+//   - **必须同时清空 close_reason**：域模型 `Ticket.Validate` 拒绝「未关闭却带
+//     关闭原因」，留着它会让按 close_reason 的统计把一张 open 工单算成已关闭。
+//     `status = 3` 在 WHERE 里是 CAS 期望旧值，0 行即前置状态已变。
+//   - 目标状态固定为 0（open），不由调用方传：关闭前的中间状态没有保存，
+//     猜一个会让「谁在处理」凭空出现。
 
 // ─────────────────────────────────────────────────────────────
 // Repository 实现
@@ -505,22 +510,12 @@ func (r *TicketRepo) InsertReply(ctx context.Context, rep *ticket.Reply) (uint64
 
 // GetReply 按主键读回复；无行返回 ticket.ErrReplyNotFound。
 func (r *TicketRepo) GetReply(ctx context.Context, id uint64) (*ticket.Reply, error) {
-	ex, err := r.executor(ctx)
+	q, err := r.queries(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var row dbgen.TicketReply
-	if err := ex.QueryRowContext(ctx, ticketGetReplySQL, id).Scan(
-		&row.ID,
-		&row.TicketID,
-		&row.UserID,
-		&row.Content,
-		&row.IsStaff,
-		&row.Attachments,
-		&row.QuoteReplyID,
-		&row.RecalledAt,
-		&row.CreatedAt,
-	); err != nil {
+	row, err := q.GetReplyByID(ctx, id)
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ticket.ErrReplyNotFound
 		}
@@ -637,6 +632,39 @@ func ticketAffectedRows(res sql.Result, id uint64) (int64, error) {
 	affected, err := res.RowsAffected()
 	if err != nil {
 		return 0, fmt.Errorf("adapter: 读取工单 %d 状态更新的受影响行数失败: %w", id, err)
+	}
+	return affected, nil
+}
+
+// Reopen 以 CAS 方式把已关闭工单重开（closed → open 的唯一写路径）。
+//
+// 只执行一条语句：状态与 close_reason 必须**原子地**一起改。拆成两条
+// （先改状态、再清原因）会在中间态留下「open 却带 close_reason」的行，
+// 而那一瞬间恰好被列表查询读到，就会得到一张自相矛盾的工单。
+//
+// 返回受影响行数；0 行由域服务翻译成「状态已被并发修改」。
+// Reopen 以 CAS 方式把已关闭工单重开（closed → open 的唯一写路径）。
+//
+// 走 sqlc 生成物 `dbgen.Queries.ReopenTicket`：**一条**语句原子地同时改 status
+// 与 close_reason。拆成两条（先改状态、再清原因）会在中间态留下「open 却带
+// close_reason」的行，而那一瞬间恰好被列表查询读到，就会得到一张自相矛盾的工单。
+//
+// 返回受影响行数；0 行由域服务翻译成「状态已被并发修改」（409）。
+func (r *TicketRepo) Reopen(ctx context.Context, id uint64) (int64, error) {
+	if id == 0 {
+		return 0, errors.New("adapter: 重开工单时 ID 不能为 0")
+	}
+	q, err := r.queries(ctx)
+	if err != nil {
+		return 0, err
+	}
+	res, err := q.ReopenTicket(ctx, id)
+	if err != nil {
+		return 0, fmt.Errorf("adapter: 重开工单 %d 失败: %w", id, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("adapter: 读取重开工单 %d 的受影响行数失败: %w", id, err)
 	}
 	return affected, nil
 }

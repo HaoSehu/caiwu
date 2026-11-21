@@ -54,6 +54,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"caiwu/reconstruction/internal/notification"
@@ -563,6 +564,210 @@ LIMIT ? OFFSET ?`
 		return nil, 0, fmt.Errorf("adapter: 遍历帮助文章结果集失败: %w", rerr)
 	}
 	return out, total, nil
+}
+
+// ── 消息流（feed） ──────────────────────────────────────────────────────
+
+// 消息流条目来源标记（与 feedUnionSQL 的两个分支逐字一致）。
+const (
+	feedSourceNotice  = "notice"
+	feedSourceMessage = "message"
+)
+
+// feedUnionSQL 是消息流的**单条**归并语句（公告 + 站内信 → 统一列集）。
+//
+// # 为什么在 SQL 里归并而不是各查一遍再在 Go 里合并
+//
+// 分页要求「全局第 N 页」。若两类来源各自 `LIMIT offset+limit` 再内存合并，
+// 深翻页时每条来源都要扫过 offset 行，整体成本 O(offset) 且随页数线性增长；
+// 而 UNION ALL 后由数据库按统一排序键排序 + LIMIT，扫描量只与页深相关的一次排序
+// 有关。更重要的是：内存合并无法给出**正确的总数**——总数必须来自两类计数之和，
+// 与列表同一份谓词，否则会出现「最后一页之后还有数据」。
+//
+// # 列集与排序键
+//
+//	source       'notice' / 'message'
+//	item_id      两类来源各自的主键
+//	scene        公告固定 'notice'；站内信取 type 列
+//	title        标题
+//	body         公告取 summary（列表不带正文）；站内信取 content
+//	link         公告固定前端路由；站内信取 link（可为空）
+//	is_read      公告含强制复读判定；站内信 read_at IS NOT NULL
+//	read_at      已读时间（未读为 NULL）
+//	sort_at      统一时间键：公告 COALESCE(publish_at, created_at)，站内信 created_at
+//
+// 排序 `sort_at DESC, source ASC, item_id DESC`：时间相同是常态（同一事务批量写入），
+// source 与 item_id 作为决胜键保证分页稳定；不加决胜键会在翻页时出现行漂移/重复。
+//
+// # 参数顺序（与下方 QueryContext 的实参逐项对应）
+//
+//  1. user_id        （公告 LEFT JOIN 的已读行）
+//  2. user_id        （站内信 WHERE）
+//  3. limit
+//  4. offset
+const feedUnionSQL = `SELECT 'notice' AS source, a.id AS item_id, 'notice' AS scene,
+       a.title AS title, COALESCE(a.summary, a.excerpt, '') AS body,
+       CONCAT('/client/notices/', a.id) AS link,
+       (r.id IS NOT NULL
+        AND (a.require_reread_at IS NULL OR r.read_at >= a.require_reread_at)) AS is_read,
+       CASE WHEN r.id IS NOT NULL
+             AND (a.require_reread_at IS NULL OR r.read_at >= a.require_reread_at)
+            THEN r.read_at ELSE NULL END AS read_at,
+       COALESCE(a.publish_at, a.created_at) AS sort_at
+FROM content_articles a
+LEFT JOIN notification_notice_reads r
+  ON r.article_id = a.id AND r.user_id = ?
+WHERE` + noticeVisibleWhere + `
+UNION ALL
+SELECT 'message' AS source, n.id AS item_id, n.type AS scene,
+       n.title AS title, COALESCE(n.content, '') AS body,
+       n.link AS link,
+       (n.read_at IS NOT NULL) AS is_read,
+       n.read_at AS read_at,
+       n.created_at AS sort_at
+FROM identity_user_notifications n
+WHERE n.user_id = ?
+ORDER BY sort_at DESC, source ASC, item_id DESC
+LIMIT ? OFFSET ?`
+
+// feedCountSQL 是 feedUnionSQL 的配对数：两类来源各自计数后相加。
+//
+// 两个子查询的 WHERE 必须与上面 UNION 的两个分支**逐字一致**（同一份
+// noticeVisibleWhere 常量）；任何一处漂移都会让分页的 total 与列表不符。
+const feedCountSQL = `SELECT
+  (SELECT COUNT(*)
+   FROM content_articles a
+   WHERE` + noticeVisibleWhere + `)
+  +
+  (SELECT COUNT(*)
+   FROM identity_user_notifications n
+   WHERE n.user_id = ?)`
+
+// ListFeed 返回公告与站内信归并后的消息流（按时间倒序分页）。
+//
+// 归并在 SQL 内完成（见 feedUnionSQL 的理由）。公告条目的 ID 在 Go 侧编码为
+// `notice-<id>`：两张表主键各自从 1 开始，裸数字必然撞号。
+func (r *NotificationNoticeRepo) ListFeed(
+	ctx context.Context, q *notification.FeedQuery,
+) ([]notification.FeedItem, int64, error) {
+	if q == nil {
+		return nil, 0, errors.New("adapter: 消息流查询条件不能为 nil")
+	}
+	if err := assertUserID(q.UserID, "消息流"); err != nil {
+		return nil, 0, err
+	}
+	limit, offset, err := pageArgs(q.Limit, q.Offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	conn, err := r.conn(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	// 计数：公告侧不需要 user_id（可见性谓词与用户无关），站内信侧需要。
+	var total int64
+	if err = conn.QueryRowContext(ctx, feedCountSQL, q.UserID).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("adapter: 统计用户 %d 的消息流失败: %w", q.UserID, err)
+	}
+
+	rows, err := conn.QueryContext(ctx, feedUnionSQL, q.UserID, q.UserID, limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("adapter: 列出用户 %d 的消息流失败: %w", q.UserID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]notification.FeedItem, 0, limit)
+	for rows.Next() {
+		var (
+			it     notification.FeedItem
+			source string
+			itemID uint64
+			body   sql.NullString
+			link   sql.NullString
+			readAt sql.NullTime
+		)
+		if serr := rows.Scan(
+			&source, &itemID, &it.Scene, &it.Title, &body, &link,
+			&it.IsRead, &readAt, &it.Created,
+		); serr != nil {
+			return nil, 0, fmt.Errorf("adapter: 扫描消息流行失败: %w", serr)
+		}
+		it.Source = source
+		it.ID = feedItemID(source, itemID)
+		it.Body = body.String
+		it.Link = link.String
+		it.ReadAt = nullTimePtr(readAt)
+		out = append(out, it)
+	}
+	if rerr := rows.Err(); rerr != nil {
+		return nil, 0, fmt.Errorf("adapter: 遍历消息流结果集失败: %w", rerr)
+	}
+	return out, total, nil
+}
+
+// feedItemID 编码消息流条目的对外 ID。
+//
+// 站内信：十进制字符串（可直接用于 PUT /client/notifications/{id}/read_state）；
+// 公告  ：`notice-<id>`（与站内信区分，且明确「已读走公告端点」）。
+//
+// 未知 source 视为实现缺陷：返回带 `unknown-` 前缀的 ID 而不是空串，
+// 让问题在响应里可见（空 ID 会被前端当成「没有主键」而静默丢弃该条）。
+func feedItemID(source string, id uint64) string {
+	switch source {
+	case feedSourceNotice:
+		return feedSourceNotice + "-" + strconv.FormatUint(id, 10)
+	case feedSourceMessage:
+		return strconv.FormatUint(id, 10)
+	default:
+		return "unknown-" + strconv.FormatUint(id, 10)
+	}
+}
+
+// MarkNotificationRead 标记一条站内信已读（幂等，保留首次阅读时间）。
+//
+// # 三条口径
+//
+//  1. **不存在或不属于当前用户 → ErrNoticeNotFound**（对外 404）。
+//     查询条件同时含 user_id 与 id，命中 0 行时二者不可区分——这正是反枚举
+//     想要的效果：区分它们等于承认「这条消息存在但归别人」。
+//  2. **幂等**：已读行不覆盖 read_at（`COALESCE(read_at, now)`），
+//     重复标记返回 nil，handler 输出 204。
+//  3. **不新增行**：站内信已读是 UPDATE 而非 upsert——消息行本身由投递链路
+//     写入，读侧凭空创建消息行等于伪造数据。
+func (r *NotificationNoticeRepo) MarkNotificationRead(
+	ctx context.Context, userID, notificationID uint64,
+) error {
+	if err := assertUserID(userID, "标记站内信已读"); err != nil {
+		return err
+	}
+	if notificationID == 0 {
+		return errsValidation("站内信 ID 必须为正整数")
+	}
+	conn, err := r.conn(ctx)
+	if err != nil {
+		return err
+	}
+
+	// 先查存在性：命中 0 行 → 404（与公告已读同形）。
+	const existsQuery = `SELECT id FROM identity_user_notifications WHERE id = ? AND user_id = ?`
+	var found uint64
+	err = conn.QueryRowContext(ctx, existsQuery, notificationID, userID).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return notification.ErrNoticeNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("adapter: 校验站内信 %d 归属失败: %w", notificationID, err)
+	}
+
+	// 幂等：已有 read_at 时保持首次阅读时间（审计事实）。
+	const markRead = `UPDATE identity_user_notifications
+SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP(3))
+WHERE id = ? AND user_id = ?`
+	if _, err = conn.ExecContext(ctx, markRead, notificationID, userID); err != nil {
+		return fmt.Errorf("adapter: 标记站内信 %d 已读失败: %w", notificationID, err)
+	}
+	return nil
 }
 
 // ── 内部工具 ────────────────────────────────────────────────────────────

@@ -1,3 +1,9 @@
+---
+status: current
+updated: 2026-11-22
+owner: backend-platform
+---
+
 # PHP 模块 → Go 模块映射
 
 ## 总览
@@ -24,7 +30,7 @@
 | `Referral/` | （无） | ⬜ 未开始 |
 | `Admin/` | 分散到各域的 `MountAdmin` | 🔄 部分 |
 | `Client/` | 分散到各域的 `MountClient` | 🔄 部分 |
-| `Integrations/` | `upstream` + `plugin`（未实现） | ⬜ 部分 |
+| `Integrations/` | `upstream` + `plugin`（插件管理 7/7 端点；升级/扫描为异步受理 + 显式桩执行体，待清单真源裁决） | 🔄 部分 |
 | `Automation/` | （无） | ⬜ 未开始 |
 | `System/` | `platform` | 🔄 部分 |
 
@@ -62,7 +68,7 @@
 | `Services/Sms/` | 短信全域 |
 | `Services/Referral/` | 返利 |
 | `Services/Automation/` | 自动化任务 |
-| `Services/Integrations/` | 部分（插件体系） |
+| `Services/Integrations/` | 部分（插件注册表/配置/启停/运行日志/升级受理/扫描受理已迁；升级与扫描的执行体待「清单真源」架构裁决，当前固定失败并写明原因；凭据写入未迁） |
 | `Services/Mail/` | 邮件 |
 | `Services/Messaging/` | 消息 |
 

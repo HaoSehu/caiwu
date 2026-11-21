@@ -1,3 +1,9 @@
+---
+status: current
+updated: 2026-11-22
+owner: docs-governance
+---
+
 # 数据库规范
 
 MySQL 8.0 · 92 张表 · 19 个迁移文件（`backend/db/migrations/`）

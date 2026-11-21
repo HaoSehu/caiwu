@@ -74,6 +74,17 @@ type stubInbox struct {
 	helpErr   error
 	gotHelpQ  *HelpArticleQuery
 	helpCalls int
+
+	feed      []FeedItem
+	feedTotal int64
+	feedErr   error
+	gotFeedQ  *FeedQuery
+	feedCalls int
+
+	markNotifErr   error
+	markNotifUID   uint64
+	markNotifID    uint64
+	markNotifCalls int
 }
 
 func (s *stubInbox) ListNotices(_ context.Context, q *NoticeQuery) ([]Notice, int64, error) {
@@ -116,6 +127,28 @@ func (s *stubInbox) ListHelpArticles(_ context.Context, q *HelpArticleQuery) ([]
 	s.helpCalls++
 	s.gotHelpQ = q
 	return s.help, s.helpTotal, s.helpErr
+}
+
+func (s *stubInbox) ListFeed(_ context.Context, q *FeedQuery) ([]FeedItem, int64, error) {
+	s.feedCalls++
+	s.gotFeedQ = q
+	return s.feed, s.feedTotal, s.feedErr
+}
+
+func (s *stubInbox) MarkNotificationRead(_ context.Context, userID, notificationID uint64) error {
+	s.markNotifCalls++
+	s.markNotifUID, s.markNotifID = userID, notificationID
+	return s.markNotifErr
+}
+
+// totalCalls 汇总所有桩方法的调用次数。
+//
+// 身份/参数被拒绝时**不得调用服务**：「没调用」与「调用了但参数错」是两种
+// 完全不同的缺陷。新增端点后忘记把方法计入本函数，会让这类断言静默失效。
+func (s *stubInbox) totalCalls() int {
+	return s.noticeCalls + s.getCalls + s.markReadCalls + s.markAllCalls +
+		s.notificationCalls + s.countCalls + s.helpCalls +
+		s.feedCalls + s.markNotifCalls
 }
 
 // noticeClock 是固定的 UTC 时间，避免断言出现本机时区。
@@ -170,7 +203,7 @@ func decodeNoticeProblem(t *testing.T, rec *httptest.ResponseRecorder) errs.Prob
 	return p
 }
 
-// allNoticeRoutes 是七个端点的方法与路径（用于身份类断言）。
+// allNoticeRoutes 是本 handler 全部端点的方法与路径（用于身份类断言）。
 //
 // 路径**以 spec 为准**：`read_state` / `read_all` / `unread_count` 是
 // 新契约的固定段，不是旧系统的 `read-state` / `mark-all-read`。
@@ -181,6 +214,8 @@ func allNoticeRoutes() []struct{ method, target string } {
 		{http.MethodPut, "/client/notices/12/read_state"},
 		{http.MethodPost, "/client/notices/read_all"},
 		{http.MethodGet, "/client/notifications"},
+		{http.MethodGet, "/client/notifications/feed"},
+		{http.MethodPut, "/client/notifications/12/read_state"},
 		{http.MethodGet, "/client/notifications/unread_count"},
 		{http.MethodGet, "/client/help_articles"},
 	}
@@ -230,9 +265,8 @@ func TestNoticeRoutesRequireAuth(t *testing.T) {
 		})
 	}
 
-	if inbox.noticeCalls+inbox.getCalls+inbox.markReadCalls+inbox.markAllCalls+
-		inbox.notificationCalls+inbox.countCalls+inbox.helpCalls != 0 {
-		t.Error("未认证时不应调用服务")
+	if n := inbox.totalCalls(); n != 0 {
+		t.Errorf("未认证时不应调用服务，实际调用 %d 次", n)
 	}
 }
 
@@ -277,9 +311,8 @@ func TestNoticeRoutesRejectUserIDParam(t *testing.T) {
 		})
 	}
 
-	if inbox.noticeCalls+inbox.getCalls+inbox.markReadCalls+inbox.markAllCalls+
-		inbox.notificationCalls+inbox.countCalls+inbox.helpCalls != 0 {
-		t.Error("参数被拒绝时不应调用服务")
+	if n := inbox.totalCalls(); n != 0 {
+		t.Errorf("参数被拒绝时不应调用服务，实际调用 %d 次", n)
 	}
 }
 
@@ -954,5 +987,271 @@ func TestRejectClientUserIDParam(t *testing.T) {
 	req = httptest.NewRequest(http.MethodGet, "/client/notices?user_id=42", http.NoBody)
 	if err := rejectClientUserIDParam(req); err == nil {
 		t.Fatal("非空 user_id 必须拒绝")
+	}
+}
+
+// ── 第 2 批：消息流（feed）与站内信已读 ─────────────────────────────────
+
+// TestNotificationsFeedSuccess 验证 feed 的信封、ID 编码与字段形状。
+//
+// ID 编码是本端点最容易错的地方：公告与站内信主键各自从 1 开始，
+// 若不区分前缀，`GET feed` 拿到「12」时无法判断该标记哪一类资源。
+func TestNotificationsFeedSuccess(t *testing.T) {
+	h, inbox := newNoticeHandler(t, noticeClientClaims("42"))
+	readAt := noticeClock.Add(-2 * time.Minute)
+	inbox.feed = []FeedItem{
+		{
+			Source: "message", ID: "501", Scene: "order_paid",
+			Title: "订单已支付", Body: "订单 A1 已支付", Link: "/client/orders/1",
+			IsRead: true, ReadAt: &readAt, Created: noticeClock,
+		},
+		{
+			Source: "notice", ID: "notice-12", Scene: "notice",
+			Title: "系统维护通知", Body: "9 月 1 日维护", Link: "/client/notices/12",
+			Created: noticeClock.Add(-time.Hour),
+		},
+	}
+	inbox.feedTotal = 2
+
+	rec := serveNotice(h, http.MethodGet, "/client/notifications/feed?page_size=10")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200（body=%s）", rec.Code, rec.Body.String())
+	}
+	if inbox.gotFeedQ == nil {
+		t.Fatal("服务未被调用")
+	}
+	if inbox.gotFeedQ.UserID != 42 {
+		t.Errorf("user_id = %d, want 42（必须取自 claims）", inbox.gotFeedQ.UserID)
+	}
+	if inbox.gotFeedQ.Limit != 10 || inbox.gotFeedQ.Offset != 0 {
+		t.Errorf("limit/offset = %d/%d", inbox.gotFeedQ.Limit, inbox.gotFeedQ.Offset)
+	}
+
+	var body struct {
+		Data struct {
+			List  []feedItemDTO `json:"list"`
+			Total int64         `json:"total"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("解析响应失败: %v（body=%s）", err, rec.Body.String())
+	}
+	if len(body.Data.List) != 2 {
+		t.Fatalf("data 条数 = %d, want 2", len(body.Data.List))
+	}
+	if body.Data.Total != 2 {
+		t.Errorf("data.total = %d, want 2", body.Data.Total)
+	}
+
+	msg := body.Data.List[0]
+	if msg.ID != "501" {
+		t.Errorf("站内信 ID = %q，期望裸十进制（可直接用于 read_state）", msg.ID)
+	}
+	if msg.Channel != notificationChannelInApp {
+		t.Errorf("channel = %q, want %q", msg.Channel, notificationChannelInApp)
+	}
+	if !msg.IsRead || msg.ReadAt == nil {
+		t.Errorf("站内信已读状态错误: %+v", msg)
+	}
+	if msg.Link == nil || *msg.Link != "/client/orders/1" {
+		t.Errorf("link = %v", msg.Link)
+	}
+
+	notice := body.Data.List[1]
+	if notice.ID != "notice-12" {
+		t.Errorf("公告 ID = %q，期望 notice-<id> 前缀（避免与站内信撞号）", notice.ID)
+	}
+	if notice.Scene != "notice" {
+		t.Errorf("公告 scene = %q, want notice", notice.Scene)
+	}
+	if notice.IsRead || notice.ReadAt != nil {
+		t.Errorf("未读公告 is_read/read_at 错误: %+v", notice)
+	}
+	if notice.Link == nil || *notice.Link != "/client/notices/12" {
+		t.Errorf("公告 link = %v", notice.Link)
+	}
+}
+
+// TestNotificationsFeedEmptyIsArray 验证空 feed 序列化为 [] 而不是 null。
+func TestNotificationsFeedEmptyIsArray(t *testing.T) {
+	h, _ := newNoticeHandler(t, noticeClientClaims("42"))
+	rec := serveNotice(h, http.MethodGet, "/client/notifications/feed")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200（body=%s）", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Data struct {
+			List []feedItemDTO `json:"list"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("解析响应失败: %v", err)
+	}
+	if body.Data.List == nil {
+		t.Error("空列表必须序列化为 []，不能是 null")
+	}
+	if !strings.Contains(rec.Body.String(), `"list":[]`) {
+		t.Errorf("body = %s", rec.Body.String())
+	}
+}
+
+// TestNotificationsFeedRejectsBadParams 验证 feed 的非法分页参数返回 422。
+func TestNotificationsFeedRejectsBadParams(t *testing.T) {
+	cases := []struct{ name, target, field string }{
+		{"page=0", "/client/notifications/feed?page=0", "page"},
+		{"page_size=0", "/client/notifications/feed?page_size=0", "page_size"},
+		{"page_size=101", "/client/notifications/feed?page_size=101", "page_size"},
+		{"page=abc", "/client/notifications/feed?page=abc", "page"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h, inbox := newNoticeHandler(t, noticeClientClaims("42"))
+			rec := serveNotice(h, http.MethodGet, c.target)
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422（body=%s）", rec.Code, rec.Body.String())
+			}
+			p := decodeNoticeProblem(t, rec)
+			if p.Code != errs.CodePLTValidationFailed {
+				t.Errorf("code = %q", p.Code)
+			}
+			if len(p.Errors) == 0 || p.Errors[0].Field != c.field {
+				t.Errorf("errors = %+v, want field=%s", p.Errors, c.field)
+			}
+			if inbox.feedCalls != 0 {
+				t.Error("参数被拒绝时不应调用服务")
+			}
+		})
+	}
+}
+
+// TestMarkNotificationReadSuccess 验证成功路径：204 + 身份与 ID 透传。
+func TestMarkNotificationReadSuccess(t *testing.T) {
+	h, inbox := newNoticeHandler(t, noticeClientClaims("42"))
+	rec := serveNotice(h, http.MethodPut, "/client/notifications/501/read_state")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204（body=%s）", rec.Code, rec.Body.String())
+	}
+	if rec.Body.Len() != 0 {
+		t.Errorf("204 不得有响应体，实际 %s", rec.Body.String())
+	}
+	if inbox.markNotifCalls != 1 {
+		t.Fatalf("服务调用 %d 次，want 1", inbox.markNotifCalls)
+	}
+	if inbox.markNotifUID != 42 {
+		t.Errorf("user_id = %d, want 42（必须取自 claims）", inbox.markNotifUID)
+	}
+	if inbox.markNotifID != 501 {
+		t.Errorf("notification id = %d, want 501", inbox.markNotifID)
+	}
+}
+
+// TestMarkNotificationReadNotFound 验证「不存在 / 不属于该用户」同形 404。
+//
+// 不能是 403：区分二者等于承认「这条消息存在但归别人」，是枚举入口。
+func TestMarkNotificationReadNotFound(t *testing.T) {
+	h, inbox := newNoticeHandler(t, noticeClientClaims("42"))
+	inbox.markNotifErr = ErrNoticeNotFound
+
+	rec := serveNotice(h, http.MethodPut, "/client/notifications/999/read_state")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404（body=%s）", rec.Code, rec.Body.String())
+	}
+	if p := decodeNoticeProblem(t, rec); p.Code != errs.CodeCNTArticleNotFound {
+		t.Errorf("code = %q，与公告不存在同码才不泄露资源类型", p.Code)
+	}
+}
+
+// TestMarkNotificationReadRejectsNoticePrefixedID 验证 feed 的公告 ID 不会被误标。
+//
+// `notice-12` 是 feed 里公告条目的编码。若本端点把它当作「去掉前缀后是合法数字」
+// 而接受，就会静默去标记站内信 12（另一张表的另一行），属于改错资源的隐蔽 bug。
+// 期望：422（非正整数），且**服务不被调用**。
+func TestMarkNotificationReadRejectsNoticePrefixedID(t *testing.T) {
+	h, inbox := newNoticeHandler(t, noticeClientClaims("42"))
+	rec := serveNotice(h, http.MethodPut, "/client/notifications/notice-12/read_state")
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422（body=%s）", rec.Code, rec.Body.String())
+	}
+	if p := decodeNoticeProblem(t, rec); p.Code != errs.CodePLTValidationFailed {
+		t.Errorf("code = %q", p.Code)
+	}
+	if inbox.markNotifCalls != 0 {
+		t.Error("非法 ID 时不应调用服务（否则会改错行）")
+	}
+}
+
+// TestMarkNotificationReadRejectsBadID 验证零值与非数字 ID 一律 422。
+func TestMarkNotificationReadRejectsBadID(t *testing.T) {
+	for _, raw := range []string{"0", "abc", "-1", "1.5"} {
+		t.Run("id="+raw, func(t *testing.T) {
+			h, inbox := newNoticeHandler(t, noticeClientClaims("42"))
+			rec := serveNotice(h, http.MethodPut, "/client/notifications/"+raw+"/read_state")
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422（body=%s）", rec.Code, rec.Body.String())
+			}
+			if inbox.markNotifCalls != 0 {
+				t.Error("非法 ID 时不应调用服务")
+			}
+		})
+	}
+}
+
+// TestFeedAndMarkReadErrorMapping 验证两个新端点的 500 归一。
+func TestFeedAndMarkReadErrorMapping(t *testing.T) {
+	cases := []struct {
+		name   string
+		method string
+		target string
+		setup  func(*stubInbox)
+		status int
+		code   errs.Code
+	}{
+		{
+			name: "feed DB 故障 500", method: http.MethodGet, target: "/client/notifications/feed",
+			setup:  func(s *stubInbox) { s.feedErr = errors.New("db down") },
+			status: http.StatusInternalServerError, code: errs.CodePLTInternal,
+		},
+		{
+			name: "标记已读 DB 故障 500", method: http.MethodPut, target: "/client/notifications/501/read_state",
+			setup:  func(s *stubInbox) { s.markNotifErr = errors.New("db down") },
+			status: http.StatusInternalServerError, code: errs.CodePLTInternal,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h, inbox := newNoticeHandler(t, noticeClientClaims("42"))
+			c.setup(inbox)
+			rec := serveNotice(h, c.method, c.target)
+			if rec.Code != c.status {
+				t.Fatalf("status = %d, want %d（body=%s）", rec.Code, c.status, rec.Body.String())
+			}
+			p := decodeNoticeProblem(t, rec)
+			if p.Code != c.code {
+				t.Errorf("code = %q, want %q", p.Code, c.code)
+			}
+			if p.Detail != "" {
+				t.Errorf("500 不得外泄内部细节，实际 detail=%q", p.Detail)
+			}
+		})
+	}
+}
+
+// TestFeedRouteNotShadowedByIDParam 验证 /feed 与 /unread_count 不被 {id} 捕获。
+//
+// chi 里静态段优先于参数段，但这条依赖版本行为；一旦路由器换成「按注册顺序」
+// 的实现，GET /notifications/feed 会变成「详情 id=feed」而以 422 报错。
+// 本用例用成功响应钉住这一事实。
+func TestFeedRouteNotShadowedByIDParam(t *testing.T) {
+	h, inbox := newNoticeHandler(t, noticeClientClaims("42"))
+	inbox.counts = UnreadCounts{Notifications: 1, Notices: 0}
+
+	if rec := serveNotice(h, http.MethodGet, "/client/notifications/feed"); rec.Code != http.StatusOK {
+		t.Fatalf("GET /feed status = %d, want 200（被 {id} 捕获了？body=%s）", rec.Code, rec.Body.String())
+	}
+	if inbox.feedCalls != 1 {
+		t.Errorf("feed 调用 %d 次，want 1", inbox.feedCalls)
+	}
+	if rec := serveNotice(h, http.MethodGet, "/client/notifications/unread_count"); rec.Code != http.StatusOK {
+		t.Fatalf("GET /unread_count status = %d, want 200（body=%s）", rec.Code, rec.Body.String())
 	}
 }

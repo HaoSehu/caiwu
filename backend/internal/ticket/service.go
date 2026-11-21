@@ -48,6 +48,16 @@ type Repository interface {
 	// `UPDATE ticket_replies SET recalled_at=? WHERE id=? AND user_id=? AND recalled_at IS NULL`。
 	// 返回 0 行可能因为「不是本人」「已召回」或「不存在」，由 service 区分。
 	RecallReply(ctx context.Context, replyID, authorID uint64, at time.Time) (int64, error)
+	// Reopen 以 CAS 方式把**已关闭**工单重开：
+	// `UPDATE tickets SET status=0, close_reason=NULL WHERE id=? AND status=3`。
+	//
+	// 必须同时清空 close_reason：`Ticket.Validate` 拒绝「未关闭却带关闭原因」，
+	// 也不存在「重开但仍保留关闭来源」的合法语义（关闭来源描述的是最后一次
+	// 关闭动作，留着它会让按 close_reason 的统计把一张 open 工单算成已关闭）。
+	//
+	// 返回受影响行数：0 表示工单在读取与写入之间被并发改动（或已被别人重开），
+	// 由 service 翻译为业务错误。适配器不做重试。
+	Reopen(ctx context.Context, id uint64) (int64, error)
 }
 
 // Service 是工单用例层。
@@ -332,6 +342,76 @@ func (s *Service) Transition(ctx context.Context, actor Actor, ticketID uint64, 
 // Close 关闭工单（客户 / 员工 / 系统各自记录来源）。
 func (s *Service) Close(ctx context.Context, actor Actor, ticketID uint64) error {
 	return s.Transition(ctx, actor, ticketID, StatusClosed)
+}
+
+// Reopen 重开已关闭工单（closed → open）。
+//
+// # 为什么单独一个入口，而不复用 Transition
+//
+// `Transition` 的状态图是**单向**的：它拒绝 closed → 任意目标，这条拒绝是
+// 自动闭单扫描、待处理队列与解决时长统计的共同前提。把重开塞进去会让所有
+// 调用 `Transition` 的路径同时获得回流能力，而它们的角色判定并不覆盖这种语义
+// （例如系统身份只能关闭，却会因此能重开）。
+//
+// # 谁能重开
+//
+// 客户只能重开**自己的**工单（`loadVisible` 已把「不存在」与「不可见」合并成
+// 同一个 404，不给 ID 探测留信号）；员工不受归属限制。系统身份不能重开——
+// 自动任务没有「重新开始处理」的诉求，允许它在审计里冒充人为重开只会污染
+// 关闭/重开统计。
+//
+// # 为什么目标状态固定是 open
+//
+// 关闭前的中间状态（in_progress / resolved 及其指派）没有被保存，无法恢复。
+// 猜一个会让「谁在处理」凭空出现，而固定回到 open 至少语义诚实：这张工单
+// 重新进入待认领队列。
+func (s *Service) Reopen(ctx context.Context, actor Actor, ticketID uint64) error {
+	if err := s.ready(); err != nil {
+		return err
+	}
+	if err := actor.Validate(); err != nil {
+		return err
+	}
+	if actor.Role == RoleSystem {
+		// 系统自动闭单不产生重开；允许它会让「重开」统计里混入无人发起的动作。
+		return errs.New(errs.CodeTKTStatusInvalid, "系统操作不可重开工单")
+	}
+	if ticketID == 0 {
+		return errs.New(errs.CodePLTValidationFailed, "工单 ID 不能为 0")
+	}
+
+	t, err := s.loadVisible(ctx, actor, ticketID)
+	if err != nil {
+		return err
+	}
+	if !t.Status.CanReopen() {
+		// 未关闭的工单没有「重开」语义：它已经在处理队列里。
+		//
+		// **409 而不是 422**：契约（`clientReopenTicket` / `adminReopenTicket`）
+		// 只声明 204 与 409，没有 422。语义上这也确实是 409——请求参数没错，
+		// 是对象当前状态做不了这个动作，客户端应「刷新后重试」而不是「改参数重发」。
+		// 422 会让按契约写的 409 分支永远不触发。
+		//
+		// 错误码复用 `CodeIDNConflict`（标题「当前状态不允许该操作」）：
+		// `platform/errs` 没有 TKT 域的冲突码，而本批不允许改 platform。
+		// 先例：`internal/catalog/marketing_group.go` / `cpu_model.go` 在同样的
+		// 边界下做了同一取舍。补上 `TKT_CONFLICT` 后只需改这一处（已入 coordinatorTodo）。
+		return errs.Newf(errs.CodeIDNConflict,
+			"工单 %d 当前状态为 %s，只有已关闭的工单可以重开", t.ID, t.Status)
+	}
+
+	affected, rerr := s.repo.Reopen(ctx, t.ID)
+	if rerr != nil {
+		return fmt.Errorf("ticket: 重开工单失败: %w", rerr)
+	}
+	if affected == 0 {
+		// 读后写窗口里状态被改过（另一名客服刚把它重开、或客户重新提交后又关闭）。
+		// 对客户端而言正确动作是「刷新后重试」，与 409 的语义完全一致；
+		// 仍用 `CodeIDNConflict` 的理由见上方 CanReopen 分支。
+		return errs.Newf(errs.CodeIDNConflict,
+			"工单 %d 状态已被并发修改，请刷新后重试", t.ID)
+	}
+	return nil
 }
 
 // AutoClose 是自动闭单用的**幂等**关闭入口（C-TKT-008）。

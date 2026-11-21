@@ -11,12 +11,92 @@ import (
 )
 
 type Querier interface {
+	// open → acknowledged。`WHERE status='open'` 是核心：影响 0 行表示
+	// 已被别人确认或已关闭，调用方据此返回 409（而不是覆盖对方的时间与操作人）。
+	//
+	// 用 `:execrows` 而不是 `:execresult`：调用方只关心影响行数（0 行 = 状态冲突），
+	// 与同目录 `database.sql` / `schedule.sql` 的状态转移语句一致。
+	AcknowledgeAlert(ctx context.Context, arg AcknowledgeAlertParams) (int64, error)
+	// 管理端强制下线：approved → offline（reason 进 reject_reason 作为留痕）。
+	// 参数：reason, reviewed_by, reviewed_at, id, expected_status。
+	AdminOfflineSmsSignature(ctx context.Context, arg AdminOfflineSmsSignatureParams) (sql.Result, error)
 	// CAS 推进状态：仅当当前 status 等于调用方读到的旧值时才更新。
 	// 返回受影响行数：1=成功；0=状态已被他人改变（或工单不存在），调用方必须重新读取后再决定，
 	// **禁止**不回读直接重试，否则会覆盖别人的状态迁移。
 	// 显式写 updated_at：status 未变但其它列变化时 ON UPDATE 才触发，显式赋值保证列表排序稳定。
 	// 目标状态合法性（0/1/2，以及 3 只能走 CloseTicket）由调用方状态机校验，本语句不拦。
 	AdvanceTicketStatus(ctx context.Context, arg AdvanceTicketStatusParams) (sql.Result, error)
+	// 按 UTC 自然日聚合。key 为 `YYYY-MM-DD`。
+	AggregateSmsMessagesByDay(ctx context.Context, arg AggregateSmsMessagesByDayParams) ([]AggregateSmsMessagesByDayRow, error)
+	// 按签名聚合。未指定签名的批次（signature_id IS NULL）归为 key = ''。
+	AggregateSmsMessagesBySignature(ctx context.Context, arg AggregateSmsMessagesBySignatureParams) ([]AggregateSmsMessagesBySignatureRow, error)
+	// 按模板聚合。直发正文批次（template_id IS NULL）归为 key = ''。
+	// 排序 `total DESC, bucket_key`：业务上先看量大的模板；
+	// key 兜底保证同量级下的顺序确定性（前端图表不会每次抖）。
+	//
+	// `COALESCE(CAST(... AS CHAR), '')` 的**顺序不能反**：若写成
+	// `CAST(COALESCE(template_id, 0) AS CHAR)`，NULL 会变成字符串 `"0"`，
+	// 前端会把它当成模板 ID 0 去跳转。
+	AggregateSmsMessagesByTemplate(ctx context.Context, arg AggregateSmsMessagesByTemplateParams) ([]AggregateSmsMessagesByTemplateRow, error)
+	// 审批通过：发布包 reviewing → approved，记审批人。
+	//
+	// WHERE 带 `status = 'reviewing'`：即使行锁被绕过也不会把已发布/已下线的
+	// 版本改回 approved（那会让一个线上生效的版本重新出现在「待发布」队列里）。
+	ApproveProductRelease(ctx context.Context, arg ApproveProductReleaseParams) (sql.Result, error)
+	// 管理端通过：pending → approved。
+	//
+	// `reviewed_by` 是审核员 ID（逻辑外键 → identity_admin_users.id）。
+	// 参数：reviewed_by, reviewed_at, id, expected_status。
+	ApproveSmsSignature(ctx context.Context, arg ApproveSmsSignatureParams) (sql.Result, error)
+	// 管理端通过：pending → approved。
+	// 参数：reviewed_by, reviewed_at, id, expected_status。
+	ApproveSmsTemplate(ctx context.Context, arg ApproveSmsTemplateParams) (sql.Result, error)
+	// 校验失败时累加尝试次数；达到上限时把状态改为 expired（防止无限次试错）。
+	// 达到上限即失效，而不是把错误计数留在旁边：再保留 active 只会让爆破窗口变长。
+	BumpVerificationChallengeAttempts(ctx context.Context, arg BumpVerificationChallengeAttemptsParams) error
+	CancelPendingOrder(ctx context.Context, arg CancelPendingOrderParams) (int64, error)
+	// 取消账单所属的 pending 订单；任一其他账单已付/已退则不取消。
+	CancelPendingOrderOfInvoice(ctx context.Context, arg CancelPendingOrderOfInvoiceParams) (int64, error)
+	// billing 域：客户端取消 / 支付查询 / 下单明细 / 下单幂等（只读 + 写路径声明）
+	//
+	// # 与 Go 实现的对应关系
+	//
+	// `cmd/adapter/billing_client_ops.go` 与 `cmd/adapter/billing_create_bridges.go`
+	// 实现本文件登记的全部语义。适配器当前走**参数化常量 SQL**（与
+	// `billing.go` / `billing_admin_extra.go` 同一口径：生成查询的列集与这里不一致，
+	// 且 CAS/条件更新的形状用 sqlc 表达会丢掉「必须同时满足多个前置条件」的可读性）。
+	//
+	// # 生成说明（协调者执行）
+	//
+	// `sqlc generate` 后应在 `db/gen/` 产出以下符号：
+	//
+	//   CancelUnpaidInvoice            → :execrows（invoiceID, at）
+	//   CancelPendingOrderOfInvoice    → :execrows（invoiceID, at）
+	//   CancelUnpaidInvoicesOfOrder    → :execrows（orderID, at）
+	//   CancelPendingOrder             → :execrows（orderID, at）
+	//   CountPendingPaymentsByInvoice  → :one
+	//   CountPendingPaymentsByOrder    → :one
+	//   InsertBillingInvoiceItem       → :exec
+	//   GetCouponForOrder              → :one
+	//   CountPaidOrdersByUser          → :one
+	//   GetOrderForUpdate              → :one
+	//
+	// **适配器不依赖**这些生成物：`db/gen/querier.go` 与 `db/gen/models.go` 是
+	// 全局聚合文件，只能由协调者串行重生成（见 BATCH-PLAN.md「并行硬约束」）。
+	//
+	// # 三条不可放宽的条件
+	//
+	// 1. 取消账单的 `paid_cents = 0`：已收款不取消（服务层已判，SQL 是第二道）。
+	// 2. 取消订单前的 `NOT EXISTS (… status IN ('paid','refunded'))`：
+	//    一单多账单时，取消一张未付账单不得毁掉已付款的购买契约。
+	// 3. 待支付单存在时**不取消**（业务层 fail-closed）：关闭网关单会让混付预扣的
+	//    余额失去回补凭据（`finance_deduct_refs` 缺失，见 docs/planning/risks.md）。
+	// ─────────────────────────────────────────────────────────────
+	// 账单取消
+	// ─────────────────────────────────────────────────────────────
+	// 只改状态与时间戳，**不动金额列**：取消是状态事实，不是金额调整。
+	CancelUnpaidInvoice(ctx context.Context, arg CancelUnpaidInvoiceParams) (int64, error)
+	CancelUnpaidInvoicesOfOrder(ctx context.Context, arg CancelUnpaidInvoicesOfOrderParams) (int64, error)
 	// 取待投递候选：status=pending 且到期（next_attempt_at / queue_after 都 <= DB now）。
 	// 走 idx_due（status, next_attempt_at, queue_after）。
 	// 调用方注意：
@@ -25,7 +105,22 @@ type Querier interface {
 	//   2. 返回 payload_encrypted 是密文，只允许在本进程内解密后使用，禁止落日志/队列。
 	//   3. 崩溃后租约过期的行不会出现在这里（status=processing），由 ListExpiredLeases 回收。
 	ClaimDeliveries(ctx context.Context, limit int32) ([]ClaimDeliveriesRow, error)
+	// worker 认领一个待执行任务。
+	//
+	// **带 `status = 'pending'` 条件**：两个 worker 同时认领同一条时，
+	// 只有一个能拿到 RowsAffected=1。不加这个条件会重复执行任务
+	// （例如重复备份、重复清理日志）。
+	//
+	// 上层应当先 `SELECT ... FOR UPDATE SKIP LOCKED` 取候选 id 再调本语句；
+	// 本语句自身也带条件，是第二道防线。
+	ClaimPendingBackgroundTask(ctx context.Context, arg ClaimPendingBackgroundTaskParams) (int64, error)
+	// 清空三列（解绑）。以 `mfa_enabled_at IS NOT NULL` 为条件，让重复解绑幂等。
+	ClearAdminMFA(ctx context.Context, arg ClearAdminMFAParams) (sql.Result, error)
 	// 以 CAS 把 requires_refund_state 推进到 cleared。
+	//
+	// **必须在事务内、且紧跟在 LockInvoiceRefundState 之后调用**：
+	// 服务层先用 `LockInvoiceRefundState` 行锁重读并复核前置状态，
+	// 再执行本语句；两步同事务保证「复核 → 写」之间没有并发窗口。
 	//
 	// **不清 requires_refund 布尔**：它是"曾被打标"的审计痕迹，只增不减；
 	// 且 ck_refund_state 要求 state<>'none' 时 flag=1，写 0 会直接破坏约束。
@@ -41,10 +136,52 @@ type Querier interface {
 	// 返回受影响行数：1=成功；0=已被他人关闭或状态已变，调用方按「幂等成功」处理即可
 	// （重复闭单不是错误），但不要继续覆盖 close_reason。
 	CloseTicket(ctx context.Context, arg CloseTicketParams) (sql.Result, error)
+	// 标记完成。`finished_at` 与 status 必须同时写（有 CHECK 约束保证一致）。
+	CompleteBackgroundTask(ctx context.Context, arg CompleteBackgroundTaskParams) (int64, error)
+	// 一次性消费：状态从 active 推进到 consumed，同时累加尝试次数。
+	// 以 status = 'active' 为条件：并发两次提交只有一次能消费成功，
+	// 另一条 0 行返回，调用方按「验证码已失效」处理（防重放）。
+	ConsumeVerificationChallenge(ctx context.Context, arg ConsumeVerificationChallengeParams) (sql.Result, error)
+	// ListAPICallLogsByKey 的配对数。WHERE 必须与列表**逐字一致**，
+	// 否则分页会出现「最后一页为空 / 越界仍显示有数据」。
+	CountAPICallLogsByKey(ctx context.Context, arg CountAPICallLogsByKeyParams) (int64, error)
 	CountAPIKeysByUser(ctx context.Context, userID uint64) (int64, error)
+	// ListAccountLogsByUser 的配对数。WHERE 必须与列表**逐字一致**。
+	CountAccountLogsByUser(ctx context.Context, arg CountAccountLogsByUserParams) (int64, error)
 	CountAckPendingOperations(ctx context.Context) (int64, error)
+	// ListAdminCoupons 的配对数。WHERE 必须与列表**逐字一致**。
+	CountAdminCoupons(ctx context.Context, arg CountAdminCouponsParams) (int64, error)
 	CountAdminInvoices(ctx context.Context, arg CountAdminInvoicesParams) (int64, error)
 	CountAdminOrders(ctx context.Context, arg CountAdminOrdersParams) (int64, error)
+	// 与 ListAdminRecharges **同一 WHERE**：否则分页元数据会与列表条数漂移。
+	CountAdminRecharges(ctx context.Context, arg CountAdminRechargesParams) (int64, error)
+	// ListAdminReferralWithdrawals 的配对数。
+	//
+	// WHERE 必须与列表**逐字一致**（同样包含 COALESCE 那一段），
+	// 否则一边过滤、一边不滤，会产出「列表只有 1 页、总数说有 5 页」的分页错位。
+	CountAdminReferralWithdrawals(ctx context.Context, status sql.NullInt16) (int64, error)
+	// 打款凭证号占用统计（除自身外）。
+	//
+	// **必须在持有目标单据行锁之后、同一事务内调用**：先查重再锁单会让两个
+	// 并发确认各自查空、各自通过，最终两张单共用同一个支付宝流水号。
+	//
+	// 为什么不是唯一索引：旧库刻意不加（注释「需兼容历史重复」），
+	// 历史数据里同一 payment_no 可能已有多行；此时唯一索引会让整个迁移失败。
+	// 新库是否补唯一索引待裁决（已登记 coordinatorTodo）。
+	CountAdminReferralWithdrawalsByPaymentNo(ctx context.Context, arg CountAdminReferralWithdrawalsByPaymentNoParams) (int64, error)
+	// 与 ListAdminSmsAccounts **逐字同 WHERE**（不含 SELECT 里的聚合参数）。
+	// 参数：status_mode ×3、q ×4（空串 / LIKE ×2 / 精确 ID）。
+	CountAdminSmsAccounts(ctx context.Context, arg CountAdminSmsAccountsParams) (int64, error)
+	// 与 ListAdminSmsTemplates **逐字同 WHERE**。
+	CountAdminSmsTemplates(ctx context.Context, arg CountAdminSmsTemplatesParams) (int64, error)
+	// 与 ListAdminStaff **逐字相同**的 WHERE（改一处必须改两处）。
+	CountAdminStaff(ctx context.Context, arg CountAdminStaffParams) (int64, error)
+	// 与 ListAlerts **逐字同 WHERE**（否则最后一页会空、或越界仍有数据）。
+	CountAlerts(ctx context.Context, arg CountAlertsParams) (int64, error)
+	// 名称判重。库里**没有**名称唯一键（旧系统靠应用层判重），
+	// 因此这是「尽力而为」的检查：并发下两个同名请求可能双双通过。
+	// 加强需加唯一索引（迁移，本批禁改）——见 coordinatorTodo。
+	CountAmbassadorName(ctx context.Context, name string) (int64, error)
 	// ListArticlesForAdmin 的配对数。WHERE 必须与列表**逐字一致**。
 	CountArticlesForAdmin(ctx context.Context, arg CountArticlesForAdminParams) (int64, error)
 	// 为什么需要：`ListAttemptsByService` 用 LIMIT/OFFSET 分页，
@@ -55,25 +192,134 @@ type Querier interface {
 	//   · 与 ListAttemptsByService 使用**同一** WHERE 条件，否则会出现
 	//     「最后一页之后仍显示有数据」。
 	CountAttemptsByService(ctx context.Context, serviceID sql.NullInt64) (int64, error)
+	CountBackgroundTasksByCreator(ctx context.Context, arg CountBackgroundTasksByCreatorParams) (int64, error)
+	// 该券的领取总数（含已使用与已回收）。领取上限判定用它，口径与旧系统
+	// `assertCouponCanBeClaimedByUser` 的 `UserCoupon::where('coupon_id')->count()` 一致。
+	CountClaimedByCoupon(ctx context.Context, couponID uint64) (int64, error)
+	// ListClientFeed 的配对数：两类来源各自计数后相加。
+	// 两个子查询的 WHERE 必须与 ListClientFeed 的两个分支**逐字一致**。
+	CountClientFeed(ctx context.Context, userID uint64) (int32, error)
 	// ListClientHelpArticles 的配对数。五个 LIKE 条件必须与列表逐字一致。
 	CountClientHelpArticles(ctx context.Context, arg CountClientHelpArticlesParams) (int64, error)
 	// ListClientNotices 的配对数。WHERE（含 unread_only 分支）必须与列表**逐字一致**。
 	CountClientNotices(ctx context.Context, arg CountClientNoticesParams) (int64, error)
 	// ListClientNotifications 的配对数。WHERE 必须与列表逐字一致。
 	CountClientNotifications(ctx context.Context, arg CountClientNotificationsParams) (int64, error)
+	CountClientPaymentsByUser(ctx context.Context, userID uint64) (int64, error)
 	// 公告未读数（/client/notifications/unread_count 的 notices 字段）。
 	// 与列表的 unread_only = 1 分支同一谓词；只算可见公告。
 	CountClientUnreadNotices(ctx context.Context, userID uint64) (int64, error)
 	// 站内信未读数（/client/notifications/unread_count 的 notifications 字段）。
 	CountClientUnreadNotifications(ctx context.Context, userID uint64) (int64, error)
+	// 邮箱占用检查（排除自身），理由同上。
+	CountClientUsersByEmail(ctx context.Context, arg CountClientUsersByEmailParams) (int64, error)
+	// 手机号占用检查（排除自身）。`id <> ?` 在注册场景传 0（不排除任何人）。
+	CountClientUsersByPhone(ctx context.Context, arg CountClientUsersByPhoneParams) (int64, error)
+	CountCouponCampaigns(ctx context.Context) (int64, error)
+	// ── 4. 待人工核销的幂等操作 ──
+	// ack_pending = 「资金已提交但终态记录失败」，必须人工核销（000001）。
+	CountDashboardAckPendingOperations(ctx context.Context) (int64, error)
+	// 管理端仪表盘摘要（adminGetDashboardSummary）的八个计数器。
+	//
+	// 本文件是**只读聚合**：八条 SQL 各读一张表，无 JOIN、无写操作。
+	//
+	// # 为什么八条独立的 COUNT / SUM 而不是一条大 JOIN
+	//
+	// 八张表之间没有可用的关联键（告警指向任意资源、提现与工单无关）。
+	// 强行 JOIN 只能得到笛卡尔积再 DISTINCT，代价远高于八次索引扫描。
+	// 每次 COUNT 都走「状态前缀索引」，行数在万级以内。
+	//
+	// # 时间参数一律由 Go 侧传入
+	//
+	// **不要**在 SQL 里写 `CURDATE()` / `NOW()`：数据库会话时区由 DSN 决定
+	// （`loc=UTC`），会得到 UTC 的「今日」；而业务口径是 Asia/Shanghai。
+	// `:day_start` / `:day_end` 是服务层按服务端时区切好的 UTC 时刻。
+	//
+	// # 金额口径（today_income / today_recharge）
+	//
+	//   today_income   = 已付账单的实收 − 已退款，按 paid_at 落在今日切分。
+	//                    `type` 排除 recharge / deduction / referral_credit /
+	//                    refund 四类「非销售」账单——与旧系统
+	//                    `DashboardService::salesIncomeInvoices()` 逐条对齐。
+	//                    用 `payable_cents - refund_cents` 而不是 `paid_cents`：
+	//                    `paid_cents` 是投影（部分支付场景），而 payable 是
+	//                    应偿额、refund_cents 是累计已退，两者相减即净收入。
+	//                    GREATEST(..., 0) 防止历史脏数据（refund > payable）出现负数。
+	//
+	//   today_recharge = 充值记录的入账方向汇总（direction='in'），
+	//                    按 created_at 落在今日切分。刻意**不**减退款：
+	//                    退款的冲正记录是 direction='out'，把它减进来会让
+	//                    「今日充值」对不上支付渠道的流水（渠道方看到的是
+	//                    收款额，退款记在另一个账期）。这是与旧系统的有意差异，
+	//                    已在回执里登记。
+	// ── 1. 未处理告警 ──
+	CountDashboardOpenAlerts(ctx context.Context) (int64, error)
+	// ── 5. 未处理对账差异 ──
+	CountDashboardOpenReconciliationDiffs(ctx context.Context) (int64, error)
+	// ── 2. 待处理工单 ──
+	// status: 0=开启 1=客户回复 2=员工回复 3=已关闭（000016 的 ck_ticket_status）。
+	CountDashboardPendingTickets(ctx context.Context) (int64, error)
+	// ── 3. 待审提现 ──
+	// status=0 是「待处理」（000021 的 ck_withdrawal_status）。
+	CountDashboardPendingWithdrawals(ctx context.Context) (int64, error)
+	// ── 6. 待退款账单 ──
+	// 用 requires_refund_state='flagged' 而不是 requires_refund：后者是
+	// 「曾被打标」的审计痕迹，置 1 后不复位（000010 的列注释）。
+	CountDashboardRequiringRefundInvoices(ctx context.Context) (int64, error)
+	// 与 ListDatabaseBackupTasks **逐字同 WHERE**（否则最后一页会空/越界仍有数据）。
+	CountDatabaseBackupTasks(ctx context.Context, arg CountDatabaseBackupTasksParams) (int64, error)
 	// ListDeliveries 的配对数；过滤条件必须与 ListDeliveries 逐字一致。
 	CountDeliveries(ctx context.Context, arg CountDeliveriesParams) (int64, error)
+	// 校验请求里的商品 ID 是否都存在（含已软删：软删商品仍可保留在历史营销组里，
+	// 但**新圈品**只允许未删除商品——圈一个已删商品等于给一个买不到的东西打折）。
+	//
+	// 返回命中数；调用方与去重后的 ID 数比对，不等即拒绝并列出缺失的 ID。
+	// 用 IN (sqlc.slice('product_ids')) 一次查完，不做逐 ID 往返。
+	CountExistingProducts(ctx context.Context, productIds []uint64) (int64, error)
 	CountInvoicesByUser(ctx context.Context, userID uint64) (int64, error)
 	// ListLedgerEntries 的配对数。WHERE 必须与列表**逐字一致**：两边一旦漂移，
 	// 就会表现成「最后一页之后仍显示有数据」这类只能靠翻页发现的错乱。
 	CountLedgerEntries(ctx context.Context, arg CountLedgerEntriesParams) (int64, error)
+	// 与 ListLogCleanupTasks **逐字同 WHERE**。
+	CountLogCleanupTasks(ctx context.Context) (int64, error)
+	// content 域：媒体库存储驱动用量聚合
+	//
+	// # 对应端点
+	//
+	//   GET /api/v1/admin/media/storage_drivers → CountMediaFilesByDisk
+	//                                            （领域名 MediaUsageByDisk）
+	//
+	// # 与本文件对应的 Go 实现
+	//
+	// `cmd/adapter/media_ops.go`（`MediaOpsRepo`）。与同批其它适配器一致：
+	// 本批硬约束不允许执行 `sqlc generate`，适配器以**手写参数化 SQL** 实现
+	// （列清单集中为常量，扫描与 SQL 共用同一顺序）。本文件先登记语句供
+	// 协调者统一生成；生成后适配器可逐条迁到生成函数，迁时列集与参数
+	// 顺序不得变化。
+	//
+	// # 不变量
+	//
+	//   · 媒体表没有软删（content_media_files 无 deleted_at）：全部行都算用量；
+	//   · size_bytes 是 UNSIGNED BIGINT（字节数，非金额），SUM 可能超过
+	//     INT64 的语义边界——即便如此也不做饱和处理：一旦真的超过，
+	//     说明单库存储已到 8 EiB，那不是这条查询该掩盖的问题；
+	//   · 结果**不得分页**：调用方是「每个驱动一行」的完整清单，
+	//     漏行会让某个驱动的 file_count 永远显示 0；
+	//   · 聚合结果里可能出现 catalog 外的 disk（插件自定义 slug）：
+	//     调用方按闭集过滤，SQL 不 WHERE——若在这里 WHERE，新增驱动
+	//     就要改 SQL，而清单真源是 Go 常量（见 internal/content/media_storage.go）。
+	// 按存储驱动聚合文件数与总字节数。
+	//
+	// 用 COUNT(*) + COALESCE(SUM(...), 0) 而不是两条查询：
+	// 两次查询之间有窗口，文件数与非零字节数可能来自不同快照。
+	// GROUP BY 让每个 disk 只出一行；空 disk 在库里有 NOT NULL DEFAULT 'local'
+	// 兜底，理论上不会出现，调用方仍会对它做防御性校验。
+	CountMediaFilesByDisk(ctx context.Context) ([]CountMediaFilesByDiskRow, error)
 	// ListMediaFilesForAdmin 的配对数。WHERE 必须与列表**逐字一致**。
 	CountMediaFilesForAdmin(ctx context.Context, arg CountMediaFilesForAdminParams) (int64, error)
+	// ListMessageScenes 的配对数。用 UNION（去重）而不是 UNION ALL + COUNT(DISTINCT)：
+	// 两分支的「场景身份」就是 (audience, scene_code)，去重语义与 GROUP BY 完全一致。
+	CountMessageScenes(ctx context.Context) (int64, error)
 	// 为什么需要：管理端「新客户日报」（admin/finance/reports/new_customer_daily）。
 	//
 	// 口径：按**注册时间**（identity_users.created_at）落在 [from, to) 的自然日分组。
@@ -94,16 +340,42 @@ type Querier interface {
 	// ListNoticeReadsByUser 的配对数。
 	CountNoticeReadsByUser(ctx context.Context, userID uint64) (int64, error)
 	CountOrdersByUser(ctx context.Context, userID uint64) (int64, error)
+	// 「最后一个超管」保护的唯一判据：除 exclude_id 之外仍启用、且持有超管角色的
+	// 管理员数。0 表示排他后系统将失去全部入口。
+	//
+	// 超管判据：任一绑定角色（主角色或关联表）的 permissions 含 "*"。
+	// 用 EXISTS 而不是把角色读出来在 Go 侧过滤：后者在管理员数量增长后会变成
+	// 一次全表扫描 + 每条一次 JSON 解析。
+	CountOtherActiveSuperAdmins(ctx context.Context, excludeID uint64) (int64, error)
+	// ListOwnedCoupons 的配对数。WHERE 必须与列表**逐字一致**。
+	CountOwnedCoupons(ctx context.Context, arg CountOwnedCouponsParams) (int64, error)
+	// 与 ListPackTransactions 严格同 WHERE。
+	CountPackTransactions(ctx context.Context, arg CountPackTransactionsParams) (int64, error)
+	// 首单券判据：只要有过已支付订单就不是首单（cancelled/refunded 不改变购买事实）。
+	CountPaidOrdersByUser(ctx context.Context, userID uint64) (int64, error)
+	// ─────────────────────────────────────────────────────────────
+	// 待支付单计数（取消前置检查）
+	// ─────────────────────────────────────────────────────────────
+	CountPendingPaymentsByInvoice(ctx context.Context, invoiceID sql.NullInt64) (int64, error)
+	// 经账单关联：`billing_payments.order_id` 是可空冗余列（旧数据可能没写）。
+	CountPendingPaymentsByOrder(ctx context.Context, orderID sql.NullInt64) (int64, error)
 	// 与 ListPendingRestores 使用**同一** WHERE 条件，否则分页元数据会漂移。
 	CountPendingRestores(ctx context.Context) (int64, error)
+	CountPlatformSettingsByGroup(ctx context.Context, groupKey string) (int64, error)
 	// ListProductReleasesForAdmin 的配对数。WHERE 必须与列表**逐字一致**。
 	CountProductReleasesForAdmin(ctx context.Context, arg CountProductReleasesForAdminParams) (int64, error)
 	// ListProductsForAdmin 的配对数。WHERE 必须与列表**逐字一致**：
 	// 条件漂移会让分页出现「最后一页为空」或「越界仍显示有数据」。
 	CountProductsForAdmin(ctx context.Context, arg CountProductsForAdminParams) (int64, error)
+	// 沿 商品 → 三级 → 二级 → 一级 上溯。不过滤 deleted_at：软删商品同样被
+	// ON DELETE RESTRICT 外键挡住，漏数会让删除在最后一步变成 500。
+	CountProductsInFirstGroup(ctx context.Context, firstProductGroupID uint64) (int64, error)
+	CountProductsInSecondGroup(ctx context.Context, secondProductGroupID uint64) (int64, error)
+	CountProductsInThirdGroup(ctx context.Context, productGroupID sql.NullInt64) (int64, error)
 	// 与 ListProductsOnSale 严格同条件（status=1 AND deleted_at IS NULL）的计数，
 	// 两处条件必须同步修改，否则分页末页会出现空页/多页。
 	CountProductsOnSale(ctx context.Context) (int64, error)
+	CountPromotionAmbassadors(ctx context.Context) (int64, error)
 	// ListPublishedArticles 的配套总数。**筛选条件必须与列表逐字一致**，
 	// 否则前端分页会出现「最后一页为空 / 页码越界」。
 	CountPublishedArticles(ctx context.Context, contentType string) (int64, error)
@@ -111,6 +383,48 @@ type Querier interface {
 	CountPublishedNoticesForSite(ctx context.Context) (int64, error)
 	// ListReconciliationDiffsPage 的配对数；WHERE 必须与列表逐字一致。
 	CountReconciliationDiffs(ctx context.Context, arg CountReconciliationDiffsParams) (int64, error)
+	// ListRepliesByTicketPage 的配对数：WHERE 必须**逐字相同**（只按 ticket_id）。
+	// 已召回的回复计入总数——正文隐藏是 DTO 层的事，SQL 过滤会让总数随召回动作跳动。
+	CountRepliesByTicket(ctx context.Context, ticketID uint64) (int64, error)
+	// 与 ListResourcePacksByUser 严格同 WHERE（只有 user_id），
+	// 两处条件必须同步修改，否则分页末页会出现空页/多页。
+	CountResourcePacksByUser(ctx context.Context, userID uint64) (int64, error)
+	// ListRewardsByReferrer 的配对数。WHERE 必须与列表**逐字一致**。
+	CountRewardsByReferrer(ctx context.Context, arg CountRewardsByReferrerParams) (int64, error)
+	// 绑定到该角色的管理员人数（主角色 ∪ 关联表，distinct）。
+	// 删除前的「仍有人使用」判定与列表里的 staff_count 必须用**同一个口径**：
+	// 分成两套写法会让「列表显示 2 人、删除却说没人用」变成无法解释的现象。
+	// 不存在返回 0（删除流程已在事务内用 GetRoleForUpdate 判定存在性）。
+	CountRoleUsers(ctx context.Context, arg CountRoleUsersParams) (int64, error)
+	// ListRoles 的配对数。**不得**带任何额外过滤：一旦与 ListRoles 漂移，就会
+	// 表现成「翻到最后一页仍显示还有 N 条」这类很难复现的分页错乱。
+	CountRoles(ctx context.Context) (int64, error)
+	// 运行日志分页总数。WHERE 必须与 ListRuntimeLogsByPlugin **逐字一致**，
+	// 否则分页元数据与实际条数不符（最后一页凭空多出或缺失）。
+	//
+	// status_csv 是逗号分隔的落库状态串（本批只会传 'ok,failed,timeout' 或
+	// 'success' 的形式）；空串表示不过滤。用 FIND_IN_SET 而不是 IN (sqlc.slice)：
+	// 后者要求至少一个值，无法表达「不过滤」，调用方就得为两种情形各写一条查询。
+	// 这样写还有一个好处：`success`→`ok` 的映射可以在**调用方**做陈旧的
+	// 历史值兼容（存量 ETL 过来的行是 success），无需改表。
+	CountRuntimeLogsByPlugin(ctx context.Context, arg CountRuntimeLogsByPluginParams) (int64, error)
+	// 与 ListScheduleQueueJobs **逐字同 WHERE**。
+	CountScheduleQueueJobs(ctx context.Context, arg CountScheduleQueueJobsParams) (int64, error)
+	// 与 ListScheduleQueueJobsAllStatuses **逐字同 WHERE**。
+	CountScheduleQueueJobsAllStatuses(ctx context.Context, arg CountScheduleQueueJobsAllStatusesParams) (int64, error)
+	// 与 ListScheduleRunsForTask **逐字同 WHERE**。
+	CountScheduleRunsForTask(ctx context.Context, arg CountScheduleRunsForTaskParams) (int64, error)
+	// 与 ListScheduleRunsForTaskAllStatuses **逐字同 WHERE**。
+	CountScheduleRunsForTaskAllStatuses(ctx context.Context, taskKey string) (int64, error)
+	// ─────────────────────────────────────────────────────────────
+	// 删除前置计数
+	// ─────────────────────────────────────────────────────────────
+	CountSecondGroupsByFirst(ctx context.Context, firstProductGroupID uint64) (int64, error)
+	CountServiceOperationAttemptsForAdmin(ctx context.Context, serviceID sql.NullInt64) (int64, error)
+	CountServiceTrackingRecordsForAdmin(ctx context.Context, serviceID uint64) (int64, error)
+	// 删除前置校验：有服务实例的商品不得删除（旧实现同样拒绝）。
+	// catalog_services 无 deleted_at（交易四表之一），统计全部行。
+	CountServicesByProduct(ctx context.Context, productID uint64) (int64, error)
 	// 为什么需要：控制台「服务概览」按商品类型分组统计（前 5 个 + 兜底「其它」）。
 	//
 	// 调用方要注意：
@@ -121,6 +435,79 @@ type Querier interface {
 	CountServicesByProductType(ctx context.Context, arg CountServicesByProductTypeParams) ([]CountServicesByProductTypeRow, error)
 	// 与 ListServicesByUser 同条件的计数；两处条件必须同步改。
 	CountServicesByUser(ctx context.Context, userID uint64) (int64, error)
+	// 与 `ListSmsAnomalyEventsForUser` **逐字同 WHERE**。
+	//
+	// 参数：user_id。
+	CountSmsAnomalyEventsForUser(ctx context.Context, userID uint64) (int64, error)
+	// 通道编码平台内唯一（uk_code）。excludeID = 0 表示新建。
+	CountSmsChannelCodeTaken(ctx context.Context, arg CountSmsChannelCodeTakenParams) (int64, error)
+	// 删除前的引用检查：仍被路由引用的通道不可删除（契约 409）。
+	// 表上虽然有 ON DELETE RESTRICT，但先查一次能给出明确的 409 而不是
+	// 把 MySQL 1451 翻译成 500。
+	CountSmsChannelRoutesByChannel(ctx context.Context, channelID uint64) (int64, error)
+	// 与 `ListSmsGuardEventsForUser` **逐字同 WHERE**（分页总数必须与列表一致）。
+	//
+	// 参数：user_id, from, to。
+	CountSmsGuardEventsForUser(ctx context.Context, arg CountSmsGuardEventsForUserParams) (int64, error)
+	// ListSmsMessageRecipientsByBatch 的配对数。WHERE 必须与列表逐字一致。
+	CountSmsMessageRecipientsByBatch(ctx context.Context, batchID uint64) (int64, error)
+	// ListSmsMessagesForUser 的配对数。WHERE 必须与列表**逐字一致**。
+	CountSmsMessagesForUser(ctx context.Context, arg CountSmsMessagesForUserParams) (int64, error)
+	// 与 ListSmsMonitorEvents **逐字同分支、同谓词**（只投影常量列，省掉
+	// CONCAT / CAST 的拼接开销）。参数同样是 kind ×8。
+	CountSmsMonitorEvents(ctx context.Context, arg CountSmsMonitorEventsParams) (int64, error)
+	// 同租户同名互斥（uk_user_name）。创建/改名前的预检。
+	//
+	// 参数：user_id、normalized_name、exclude_id（0 = 不排除）。
+	// 用 `id <> ?` 而不是 `(? = 0 OR id <> ?)`：MySQL 对同一占位符重复出现的
+	// 推断在部分写法下会歧义，这里把两种情形拆成两条语句更稳。
+	CountSmsSignatureNameTaken(ctx context.Context, arg CountSmsSignatureNameTakenParams) (int64, error)
+	// 与 ListSmsSignaturesForAdmin 完全同 WHERE。
+	CountSmsSignaturesForAdmin(ctx context.Context, status sql.NullString) (int64, error)
+	// 与 ListSmsSignaturesForAdminByUser 完全同 WHERE。
+	CountSmsSignaturesForAdminByUser(ctx context.Context, arg CountSmsSignaturesForAdminByUserParams) (int64, error)
+	// 与 ListSmsSignaturesForUser 完全同 WHERE（NULL=不过滤）。
+	CountSmsSignaturesForUser(ctx context.Context, arg CountSmsSignaturesForUserParams) (int64, error)
+	// sms 域：租户签名 / 模板 CRUD 的**守卫查询**（第四批）
+	//
+	// # 为什么单独一个文件
+	//
+	// 本批 7 个端点的核心写语句（INSERT / UPDATE / DELETE）已在
+	// `db/queries/sms/sms_write.sql` 落位并生成（`db/gen/sms_write.sql.go`）。
+	// 把它们搬到这里会产生**同名查询**，sqlc 直接报重复定义；而复制一份改名
+	// 再存，等于让同一条 SQL 在两处独立演化——早晚漂移成「删除用 A 条件、
+	// 改内容用 B 条件」。
+	//
+	// 因此本文件只承载本批**新增**的两条读查询：它们是 7 个端点里两条硬规则
+	// 的执行点，与业务写语句的关注点不同（决定「能不能写」而不是「怎么写」）。
+	//
+	// # 两条硬规则
+	//
+	// 1. **删除签名前必须确认没有被模板引用**（`CountSmsTemplatesBySignature`）。
+	//    `sms_templates.signature_id` 是 000042 新增列，没有外键；硬删签名
+	//    会让模板指向一个不存在的 ID，模板列表照常显示、发送时才失败——
+	//    错误位置离根因太远。
+	//
+	// 2. **模板绑定的 signature_id 必须可用**（`GetSmsSignatureForTemplateBind`）。
+	//    归属条件写进 SQL（`user_id = ? OR is_platform = 1`），而不是先读后判：
+	//    服务层拿到的行**天生**已通过归属收敛，不存在「判归属的 if 被后来的
+	//    改动绕过」这种可能。这是本批最重要的一条——漏了就能拿别人的签名发信。
+	// 统计引用某签名的模板数（**不限租户**）。
+	//
+	// 为什么不加 `user_id = ?`：归属校验（见下一条查询）保证了跨租户引用
+	// 不该存在，但历史脏数据或直接改库可能已经造出来。此时若按租户过滤，
+	// 租户删掉自己的签名会让**别人的**模板悬空——那比多返回一个 409 更糟。
+	// 409 的详情只说「仍被 N 个模板引用」，不说是谁的（不泄露他人存在性）。
+	//
+	// 参数：signature_id。
+	CountSmsTemplatesBySignature(ctx context.Context, signatureID sql.NullInt64) (int64, error)
+	// ListSmsTemplatesForUser 的配对数。WHERE 必须与列表**逐字一致**。
+	CountSmsTemplatesForUser(ctx context.Context, arg CountSmsTemplatesForUserParams) (int64, error)
+	// 卡死检测：running 但 started_at 早于阈值的任务数。
+	//
+	// 用 COUNT 而不是列表：告警只需要知道「有几条卡住」，
+	// 具体是哪些可以再查。这个查询会被定时任务高频调用。
+	CountStaleRunningTasks(ctx context.Context, startedAt sql.NullTime) (int64, error)
 	// 统计该用户累计**真实提交**的认证次数（免费额度口径）。
 	//
 	// 不含 closed：关闭是用户主动放弃，不应消耗免费额度。
@@ -132,6 +519,7 @@ type Querier interface {
 	// ListTemplatesByChannel 的配对数。四个过滤条件必须**逐字一致**：
 	// 两边一旦漂移，分页会表现成「最后一页之后还显示有数据」。
 	CountTemplatesByChannel(ctx context.Context, arg CountTemplatesByChannelParams) (int64, error)
+	CountThirdGroupsBySecond(ctx context.Context, secondProductGroupID uint64) (int64, error)
 	// 与 ListTicketsByUser 使用同一个 status 过滤语义（NULL=全部），供分页组件算总页数。
 	// 调用方注意：user_id 与 status 必须与列表查询完全一致。
 	CountTicketsByUser(ctx context.Context, arg CountTicketsByUserParams) (int64, error)
@@ -139,6 +527,14 @@ type Querier interface {
 	// 单独一条语句而不是复用 CountTicketsByUser：后者强制 user_id 相等，
 	// 而管理端的 user_id 是可选条件，语义不同，复用它会让「全站工单」总数退化成 0。
 	CountTicketsForAdmin(ctx context.Context, arg CountTicketsForAdminParams) (int64, error)
+	// 「未结清」= 未支付，或已付但履约未完成。
+	//
+	// 为什么必须在转移的事务内、且对命中的账单行加锁后判定：续费建单同样会
+	// 锁 services 行，只在锁外判一次会让「校验通过 → 并发建单」的窗口漏放行，
+	// 结果是新持有人查不到旧账单、同一份服务被重复收款。
+	CountUnsettledInvoicesByService(ctx context.Context, serviceID sql.NullInt64) (int64, error)
+	// 该用户对该券的持券记录数（`uk_coupon_user` 保证 0 或 1）。
+	CountUserCoupons(ctx context.Context, arg CountUserCouponsParams) (int64, error)
 	// ListUsers 的配对数。条件必须与 ListUsers **逐字一致**：两边一旦漂移，
 	// 就会表现成「翻到最后一页仍显示还有 N 条」这类很难复现的分页错乱。
 	CountUsers(ctx context.Context, arg CountUsersParams) (int64, error)
@@ -147,12 +543,253 @@ type Querier interface {
 	CountUsersForAdmin(ctx context.Context, arg CountUsersForAdminParams) (int64, error)
 	// ListVisibleProductsByGroups 的配对数。WHERE 必须与列表**逐字一致**。
 	CountVisibleProductsByGroups(ctx context.Context, groupIds []sql.NullInt64) (int64, error)
+	// ListWithdrawalsByUser 的配对数。WHERE 必须与列表**逐字一致**。
+	CountWithdrawalsByUser(ctx context.Context, arg CountWithdrawalsByUserParams) (int64, error)
+	// 通用后台任务（platform_background_tasks）读写。
+	//
+	// 设计依据：000043_platform_background_tasks.up.sql 的建表注释。
+	//
+	// # 为什么查询里不出现「按 kind 分表」
+	//
+	// 所有异步操作共用一张表。`kind` 是过滤维度，不是分表依据——
+	// 分表会让「我最近发起的所有任务」这类跨类型查询变成 UNION。
+	// 创建任务。`dedupe_key` 可为 NULL（不去重）。
+	//
+	// 唯一键 `uk_dedupe_active` 只在「未完成」时生效（生成列把
+	// completed/failed 折叠成 NULL），因此重复创建已完成的同 key 任务是允许的。
+	CreateBackgroundTask(ctx context.Context, arg CreateBackgroundTaskParams) (sql.Result, error)
+	// 插入一条人工触发的运行记录（queued）。
+	//
+	// `rule_description` 固定「手动触发」、`source` 固定 `manual_trigger`：
+	// 这两列是旧系统的既有语义，管理端据此区分「心跳派发」与「人工触发」。
+	// `attempt` 恒 1：人工触发是一次全新的运行，不是某条失败的续跑
+	// （续跑需要 parent_run_id 与失败原因，本域没有对应端点）。
+	//
+	// summary 只放触发者 ID（`{"admin_user_id": N}`）：用于追溯「谁点的」，
+	// **不含**任何请求参数（本端点没有请求体）。
+	CreateManualScheduleRun(ctx context.Context, arg CreateManualScheduleRunParams) (sql.Result, error)
+	// 把某类型下**除指定行外**的生效行归零。
+	//
+	// 为什么必须带 `id <> ?` 而不是「先全部归零、再把新行置 1」：
+	// CreateVersion 的执行顺序是「先 INSERT 后归零」，若归零不排除新行，
+	// 刚插入并标记 is_active=1 的新版本会被自己归零——表现为「保存成功但版本没生效」。
+	// 「先全部归零再更新时间窗」则会在两条语句之间出现「该类型零生效版本」的瞬间，
+	// 那一瞬的下单校验会跳过全部属性检查。
+	DeactivateOtherAttributeSchemas(ctx context.Context, arg DeactivateOtherAttributeSchemasParams) (sql.Result, error)
+	// 推进审批状态（pending → approved/rejected），写决策三列。
+	//
+	// WHERE 里的 `status = 'pending'` 是**幂等的第二道闸**：调用方已持有行锁并
+	// 校验过状态，这里是防「锁被绕过 / 跨连接写入」。affected rows 必须为 1，
+	// 否则返回 ErrApprovalAlreadyDecided——不能静默成功，否则并发两次点击会
+	// 覆盖第一决策人的 decided_by。
+	//
+	// reason 列 VARCHAR(255)：调用方必须按列宽截断后再传入（域层已按 255 校验）。
+	DecideApprovalRequest(ctx context.Context, arg DecideApprovalRequestParams) (sql.Result, error)
+	// 物理删除（对齐腾讯云口径：删除不可恢复；旧实现同样硬删）。
+	// 条件带 user_id：0 行 = 不存在或不是本人的（handler 统一 404）。
+	// 调用记录**不级联删除**：identity_api_call_logs 是 append-only 审计，
+	// 且密钥删除后 api_id 是唯一还能追溯的标识（见 DeleteAPIKey 的审计 detail）。
+	DeleteAPIKey(ctx context.Context, arg DeleteAPIKeyParams) (sql.Result, error)
+	// 硬删管理员（表无 deleted_at，与旧库 `$staff->delete()` 一致）。
+	// 关联表由 ON DELETE CASCADE 清理，但调用方仍应显式先删关联行：外键在
+	// 分库/去外键的部署里不一定存在，显式删除让「删了哪些行」可被断言。
+	DeleteAdminStaff(ctx context.Context, id uint64) error
+	// 清空某管理员的关联表绑定（ReplaceRoles 的第一步）。
+	DeleteAdminUserRolesByStaff(ctx context.Context, adminUserID uint64) error
+	DeleteCpuModel(ctx context.Context, id uint64) error
+	// ─────────────────────────────────────────────────────────────
+	// DELETE
+	// ─────────────────────────────────────────────────────────────
+	DeleteFirstProductGroup(ctx context.Context, id uint64) (sql.Result, error)
+	DeletePlatformSetting(ctx context.Context, arg DeletePlatformSettingParams) error
+	// ─────────────────────────────────────────────────────────────
+	// 灰度（marketing 域表，跨域同事务写）
+	// ─────────────────────────────────────────────────────────────
+	// 同一发布包同时只保留一条启用规则：多条百分比规则叠加会让「命中率」
+	// 变成无法解释的复合概率。发布/回滚时整体替换（先删后插）。
+	DeleteReleaseRollouts(ctx context.Context, releaseID uint64) error
+	// 删除角色。两条外键都是 ON DELETE RESTRICT（identity_admin_users.role_id、
+	// identity_admin_user_roles.role_id），因此「仍有人使用」在并发下会以 MySQL
+	// 1451 的形式兜住；适配器必须把它翻译成 ErrRoleInUse 而不是 500。
+	// 返回受影响行数：0 = 行已不存在。
+	DeleteRole(ctx context.Context, id uint64) (int64, error)
+	DeleteSecondProductGroup(ctx context.Context, id uint64) (sql.Result, error)
+	// 清空自定义主机名：删键而不是写空串（理由见 SetServiceCustomHostname）。
+	//
+	// JSON_REMOVE 对不存在的键是幂等的（不报错），因此对「本来就没有主机名」的
+	// 服务执行也不会失败——这正是运营批量清空时需要的语义。
+	DeleteServiceCustomHostname(ctx context.Context, arg DeleteServiceCustomHostnameParams) (int64, error)
+	// 物理删除通道（本域无软删列）。引用检查在服务层用上面的 COUNT 完成。
+	DeleteSmsChannel(ctx context.Context, id uint64) (sql.Result, error)
+	// ─────────────────────────────────────────────────────────────
+	// 2. 删除通道凭据（adminUpdateSmsChannel 传 `{}` / adminDeleteSmsChannel）
+	// ─────────────────────────────────────────────────────────────
+	// 清除某通道的凭据。
+	//
+	// 幂等：无行不算错。「清除一份本来就不存在的凭据」与「清除成功」对
+	// 调用方是同一件事，判成 404 只会让前端为「首次配置先清空」写特判。
+	//
+	// **不带 scope 条件**：按 owner 三列删除能覆盖 scope 曾经写错的存量行
+	// （scope 只是唯一键的一部分，不是语义真源）。若按 scope 删，一行
+	// scope 与 owner 不一致的脏数据会删不掉，而 EXISTS 判定又会命中它——
+	// 表现为「凭据删了但还是显示已配置」。
+	//
+	// 参数：owner_kind, owner_id, secret_name。
+	DeleteSmsChannelCredentials(ctx context.Context, arg DeleteSmsChannelCredentialsParams) error
+	DeleteSmsChannelRoute(ctx context.Context, id uint64) (sql.Result, error)
+	// 物理删除（库无 deleted_at）。服务层限制只允许 draft / rejected。
+	//
+	// 参数：id, user_id, expected_status。
+	DeleteSmsSignatureOwned(ctx context.Context, arg DeleteSmsSignatureOwnedParams) (sql.Result, error)
+	// 物理删除（只允许 draft / rejected，由服务层把关）。
+	// 参数：id, user_id, expected_status。
+	DeleteSmsTemplateOwned(ctx context.Context, arg DeleteSmsTemplateOwnedParams) (sql.Result, error)
+	// ─────────────────────────────────────────────────────────────
+	// 3. 删除租户覆盖行（回落到平台默认）
+	// ─────────────────────────────────────────────────────────────
+	//
+	// 当前 6 个端点不使用：PATCH 传空列表写 `[]`（显式「我没有黑名单」，遮蔽平台默认），
+	// 与「从未配置、回落到平台」是两种不同状态，`source` 要能区分它们。
+	// 保留语句是为了「恢复平台默认」这个动作有落点（coordinatorTodo：契约未提供）。
+	// 参数：user_id, setting_key。
+	DeleteSmsTenantSetting(ctx context.Context, arg DeleteSmsTenantSettingParams) (sql.Result, error)
+	DeleteThirdProductGroup(ctx context.Context, id uint64) (sql.Result, error)
+	// catalog 域：商品分组写路径（新建 / 修改 / 删除）
+	//
+	// # 对应端点
+	//
+	//   POST   /api/v1/admin/product_groups        → adminCreateProductGroup
+	//   PATCH  /api/v1/admin/product_groups/{id}   → adminUpdateProductGroup
+	//   DELETE /api/v1/admin/product_groups/{id}   → adminDeleteProductGroup
+	//
+	// # 对应 Go 实现
+	//
+	// `cmd/adapter/catalog_group_write.go`（`CatalogGroupWriteRepo`）。该文件目前
+	// **手写 SQL**（与 `catalog_admin_extra.go` / `catalog_write.go` 同一先例）：
+	// 本批硬约束不允许执行 `sqlc generate`，而适配器若引用尚未生成的函数会直接
+	// 编译失败。本文件登记语句供协调者统一生成；生成后适配器可逐条迁到生成函数，
+	// 迁移时**列集与参数顺序不得变化**。
+	//
+	// # 为什么不合并成单表 + level 列
+	//
+	// 迁移 `000011_catalog.up.sql` 有意保留三张独立表：一级分组带
+	// code / product_type / icon / banner_image / is_system，二三级没有。
+	// 因此「按 (level, id) 写哪张表」在 SQL 层必须显式分支。
+	//
+	// # 不变量
+	//
+	//   · 写路径**不碰** slug / code / product_type / icon / banner_image / description
+	//     （契约 `ProductGroupInput` 未声明这些字段，见 group_write.go 文件头）；
+	//   · 唯一的「部分更新」粒度是：name / 父列 / sort_order / is_visible；
+	//   · 删除前置必须**同时**检查下级分组与商品（含已软删），因为两者都是
+	//     ON DELETE RESTRICT 外键——漏检会让物理 DELETE 撞外键被兜成 500；
+	//   · 一级/二级的商品计数要沿 三级→二级→一级 上溯：商品只挂三级分组；
+	//   · updated_at 由列上的 ON UPDATE CURRENT_TIMESTAMP(3) 自动推进，不手写。
+	// ─────────────────────────────────────────────────────────────
+	// 存在性探测（层级歧义解析 + 父分组前置校验）
+	// ─────────────────────────────────────────────────────────────
+	ExistsFirstProductGroup(ctx context.Context, id uint64) (bool, error)
+	// 产品类型是能力契约，商品必须引用一个已注册的 code（逻辑引用，不建 FK）。
+	ExistsProductTypeByCode(ctx context.Context, code string) (bool, error)
+	ExistsSecondProductGroup(ctx context.Context, id uint64) (bool, error)
+	// catalog 域：商品写路径（管理端 CRUD + 发布包快照）
+	//
+	// # 对应端点
+	//
+	//   POST   /api/v1/admin/catalog/products              → adminCreateProduct
+	//   PATCH  /api/v1/admin/catalog/products/{id}         → adminUpdateProduct
+	//   DELETE /api/v1/admin/catalog/products/{id}         → adminDeleteProduct
+	//   POST   /api/v1/admin/catalog/products/{id}/restore → adminRestoreProduct
+	//
+	// # 对应 Go 实现
+	//
+	// `cmd/adapter/catalog_write.go`（`CatalogWriteRepo`）。该文件目前**手写 SQL**
+	// （与 `catalog_admin_extra.go`、`billing_admin_extra.go` 同一先例）：本批硬约束
+	// 不允许执行 `sqlc generate`，而适配器若引用尚未生成的函数会直接编译失败。
+	// 本文件登记语句供协调者统一生成；生成后适配器可逐条迁到生成函数，
+	// 迁移时**列集与参数顺序不得变化**。
+	//
+	// # 不变量
+	//
+	//   · C-CAT-007 已发布版本不可变：改商品 = 新增一行 release + 把旧 published
+	//     标 superseded + 切 products.active_release_id，**绝不 UPDATE 旧 release**；
+	//   · version 自增用单语句 `COALESCE(MAX(version),0)+1`（见 MaxProductReleaseVersion），
+	//     不能先查后加，否则并发两次保存会撞 uk_product_version；
+	//   · 金额列一律整数分（BIGINT），pricing JSON 内的价格键同样是整数分；
+	//   · 软删只动 deleted_at，不物理删除：历史订单/账单引用商品快照；
+	//   · 删除前置校验要看 catalog_services（无软删列，统计全部行）。
+	// ─────────────────────────────────────────────────────────────
+	// 存在性校验（写前 422，而不是让外键 1452 兜底成 500）
+	// ─────────────────────────────────────────────────────────────
+	// 商品只能挂在三级分组下（fk_products_group 指向 catalog_third_product_groups）。
+	// 存在性必须在写前显式判定：靠外键 1452 兜底会把「参数填错」报成 500。
+	ExistsThirdProductGroup(ctx context.Context, id uint64) (bool, error)
+	// 标记失败。error 截断到 500（列宽），避免长堆栈写不进去。
+	FailBackgroundTask(ctx context.Context, arg FailBackgroundTaskParams) (int64, error)
+	// 把一条 queued 记录推进到 failed（CAS：仅当仍为 queued）。
+	//
+	// 带 `status = 'queued'` 条件：若执行器（将来）已经认领了它，
+	// 这里必须写 0 行而不是把一条 running 记录改写成失败——
+	// 那会让真实执行中的任务在台账里显示为失败，运维据此排查会走错方向。
+	//
+	// `updated_at` 必须同时写：回收陈旧记录的判据用 COALESCE(updated_at, ...)，
+	// 不写它会让一条刚收尾的记录在下次回收时被当成「更新时间仍是入账时刻」。
+	FailQueuedScheduleRun(ctx context.Context, arg FailQueuedScheduleRunParams) (int64, error)
+	// 「同 key 的未完成任务」——用于「正在扫描中，请稍后」这类响应。
+	//
+	// **空去重键返回 0 行**（不是「匹配所有同 kind 的未完成任务」）：
+	// 生成列在 dedupe_key IS NULL 时为 NULL，而 `NULL = ...` 恒为 NULL。
+	// 语义上「不去重」= 没有「活动任务」可复用，调用方应当新建。
+	// 用 sqlc.arg 给两个参数起名：`CONCAT(?, ':', ?)` 会被生成成
+	// CONCAT / CONCAT_2 这种无法阅读的字段名，且顺序容易搞错。
+	FindActiveBackgroundTaskByDedupe(ctx context.Context, arg FindActiveBackgroundTaskByDedupeParams) (FindActiveBackgroundTaskByDedupeRow, error)
+	// 取**当前未完成**的数据库维护任务（pending / running），按 ID 倒序。
+	//
+	// 用途：数据库维护的**单飞**约束。全量备份、OPTIMIZE TABLE、恢复演练
+	// 三者都会长时间占满 IO，且 OPTIMIZE 期间的表结构与备份导出的快照可能
+	// 互相干扰，因此同一时刻只允许一个。表上的 `uk_dedupe_active` 只对
+	// 「同 kind + 同 dedupe_key」生效，三类任务共用 kind=db_backup 但
+	// dedupe_key 不同，唯一键拦不住跨 op 并发——这条查询是唯一的拦截点。
+	FindActiveDatabaseTask(ctx context.Context) (FindActiveDatabaseTaskRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 3. 人工触发
+	// ─────────────────────────────────────────────────────────────
+	// 该任务未结束（queued / running）的最新一条记录。
+	//
+	// 只认这两种状态作为「活跃」：retrying / dispatch_failed 在旧系统里有专门的
+	// 回收与重派逻辑，而新库的约束 `ck_task_run_status` 根本没有这两态
+	// （000041 的闭集是 queued/running/success/failed/skipped/cancelled）。
+	FindActiveScheduleRunForTask(ctx context.Context, taskKey string) (FindActiveScheduleRunForTaskRow, error)
 	// 取该用户进行中的会话（created / redirecting / pending）。
 	// 同时最多一条由服务层保证；这里 LIMIT 1 只是防御（若出现多条，
 	// 取最新一条，避免一行脏数据让整个端点 500）。
 	FindActiveVerificationSessionByUser(ctx context.Context, userID uint64) (IdentityVerificationSession, error)
+	// 邮箱定点读，理由与 FindClientUserByPhone 相同。
+	FindClientUserByEmail(ctx context.Context, email sql.NullString) (FindClientUserByEmailRow, error)
+	// ---------------------------------------------------------------------------
+	// 按手机号 / 邮箱定位会员（验证码登录、重置密码、注册查重共用）
+	// ---------------------------------------------------------------------------
+	// 手机号定点读。phone 没有唯一索引（软删释放唯一性），取 id 最小的确定性一条；
+	// 若同一手机号存在多条 active 行，说明应用层唯一性失守，调用方必须告警。
+	// 必须回传 password_hash：改绑手机时要用它校验当前口令（服务层 CAS 也以它为条件）。
+	FindClientUserByPhone(ctx context.Context, phone sql.NullString) (FindClientUserByPhoneRow, error)
+	// 邀请码 → 推荐人 ID。referral_code 唯一（uk_referral_code，软删时由 ETL/应用置 NULL），
+	// 不存在返回 sql.ErrNoRows，调用方按 422 字段错误处理（**不得**静默忽略邀请码）。
+	FindClientUserIDByReferralCode(ctx context.Context, referralCode sql.NullString) (uint64, error)
+	// 按去重键取**最近一条**任务（不限状态）。
+	//
+	// 用途：恢复演练的 Idempotency-Key 重放。`uk_dedupe_active` 只在未完成时
+	// 生效，已完成的同 key 任务仍会被本查询找到并原样返回，从而让「同键重放」
+	// 不产生第二条演练任务。备份创建**不**用它：重建备份是合法操作。
+	FindDatabaseBackupTaskByDedupe(ctx context.Context, dedupeKey sql.NullString) (FindDatabaseBackupTaskByDedupeRow, error)
 	// 查同原单的有效红字。存在即冲突（同原单至多一张红字）。
 	FindRedLetterByOrigin(ctx context.Context, originInvoiceID sql.NullInt64) (FindRedLetterByOriginRow, error)
+	// ---------------------------------------------------------------------------
+	// 代登录：目标会员可用性
+	// ---------------------------------------------------------------------------
+	// 代登录签发/兑换时复核目标会员（存在、未软删、状态）。
+	// 只选判定所需的三列：代登录不需要 PII，也不该把口令哈希带进内存。
+	FindUserForLoginAs(ctx context.Context, id uint64) (FindUserForLoginAsRow, error)
 	// 按 (user_id, idempotency_key) 回读首次创建结果（幂等重放）。
 	// 唯一键保证至多一行；key 为 NULL 的行永远不会命中（SQL 三值逻辑）。
 	FindVerificationSessionByIdempotencyKey(ctx context.Context, arg FindVerificationSessionByIdempotencyKeyParams) (IdentityVerificationSession, error)
@@ -164,6 +801,10 @@ type Querier interface {
 	//      禁止写厂商响应正文；attempt_logs 表没有 error_msg 列，失败摘要不得入库。
 	//   3. duration_ms 由调用方测量后传入；无法测量时传 0 而不是猜。
 	FinishDeliveryAttempt(ctx context.Context, arg FinishDeliveryAttemptParams) (sql.Result, error)
+	// 按 (user_id, id) 定点读，**不含 secret_ciphertext**。
+	// 无行返回 sql.ErrNoRows → 适配器翻译成域哨兵 → handler 404（不是 403）。
+	// 用于 Update / Delete / CallLogs 的归属校验与回读。
+	GetAPIKeyByIDForUser(ctx context.Context, arg GetAPIKeyByIDForUserParams) (GetAPIKeyByIDForUserRow, error)
 	// finance 域查询
 	//
 	// 约束（决策表 + 红线）：
@@ -178,6 +819,13 @@ type Querier interface {
 	// 资金写入前的行锁读（决策表 §1.6：必须行锁 + version 双层保护）。
 	// 调用方必须在同一事务内完成「读 → 校验 → 写」，否则锁无意义。
 	GetAccountForUpdate(ctx context.Context, arg GetAccountForUpdateParams) (FinanceAccount, error)
+	// 某产品类型当前生效的版本（is_active = 1）。
+	// 调用方注意：无行返回 sql.ErrNoRows——「该类型尚未配置属性」是正常状态，
+	// 不是数据异常（下单校验据此跳过属性检查）。
+	GetActiveAttributeSchema(ctx context.Context, productTypeCode string) (CatalogAttributeSchema, error)
+	// 产品类型当前生效的属性 Schema 原文（config_options 的形状定义）。
+	// 无行返回 sql.ErrNoRows：上层按「尚未配置属性」处理（这不是错误）。
+	GetActiveAttributeSchemaJSON(ctx context.Context, productTypeCode string) (json.RawMessage, error)
 	// ---------------------------------------------------------------------------
 	// 管理员与 RBAC（identity_admin_users / identity_roles / identity_admin_user_roles）
 	// ---------------------------------------------------------------------------
@@ -194,6 +842,16 @@ type Querier interface {
 	// 行不存在时返回 sql.ErrNoRows，调用方按 IDN_* 的 not-found 处理，不要退化成「新建」。
 	// 同样不过滤 status（禁用中的管理员也要能被启用/改密）。
 	GetAdminForUpdate(ctx context.Context, id uint64) (GetAdminForUpdateRow, error)
+	// 发布事件里的 `actor_name` 是**名称快照**：即使管理员后来改名或离职，
+	// 账本仍要显示当时的操作人叫什么。此查询只用于写事件前取当前昵称。
+	//
+	// 为什么拆成两列而不是 `COALESCE(NULLIF(nickname,''), username)`：
+	// sqlc 的 MySQL 引擎对 COALESCE 的类型推断不稳定（同一问题在
+	// `MaxProductReleaseVersion` 的注释里已记录），推导成 interface{} 后
+	// 调用方每次都要类型断言，而断言失败会把显示名静默当成空串。
+	// 两列都是明确的 VARCHAR 列，生成物一定是 (string, sql.NullString)。
+	// 调用方注意：无行返回 sql.ErrNoRows → 用空串（不阻断操作）。
+	GetAdminIdentityForReleaseEvent(ctx context.Context, id uint64) (GetAdminIdentityForReleaseEventRow, error)
 	// ─────────────────────────────────────────────────────────────
 	// 账单
 	// ─────────────────────────────────────────────────────────────
@@ -201,6 +859,39 @@ type Querier interface {
 	// 前者用于推导开通状态、把红字账单挂回实例账单页签；
 	// 后者是运营认领/冲抵/清除时写下的处理依据。
 	GetAdminInvoice(ctx context.Context, id uint64) (GetAdminInvoiceRow, error)
+	// identity 域查询：管理端双因素（MFA）与代登录
+	//
+	// 依据：
+	//   - 表结构：db/migrations/000014_identity.up.sql（identity_admin_users 的
+	//     mfa_secret_encrypted / mfa_enabled_at / mfa_recovery_codes 三列）
+	//   - 域契约：internal/identity/mfa.go 的 MFARepository
+	//   - 适配器：cmd/adapter/identity_mfa.go（**当前为手写参数化 SQL，与本文件逐字对应**）
+	//
+	// 为什么适配器还没改用生成物：BATCH-PLAN.md 的共享文件规则禁止本批次跑
+	// `sqlc generate`（db/gen 是全局聚合）。协调者收口时执行一次生成，然后
+	// 把 identity_mfa.go 的手写 SQL 常量换成这里的生成方法即可——SQL 文本、
+	// 参数顺序、扫描目标已由双方逐字对齐，替换是纯机械操作。
+	//
+	// 约束（与 identity.sql / auth_extra.sql 同口径）：
+	//   - identity_admin_users **没有 deleted_at**（管理员是硬删），不要加软删条件
+	//   - 时间列 DATETIME(3)，驱动按 UTC 解析，SQL 里不做时区转换
+	//   - `mfa_secret_encrypted` 是 Laravel Crypt 信封密文（VARCHAR(512)），
+	//     **本层不做任何加解密**，原样存取
+	//   - 恢复码只存 bcrypt 哈希数组（JSON），**明文永不落库**
+	//
+	// 命名：`-- name: <GoMethod> :one|:many|:exec|:execresult`
+	// ---------------------------------------------------------------------------
+	// MFA 三列
+	// ---------------------------------------------------------------------------
+	// 读 MFA 三列（绑定/解绑/登录第二步共用）。
+	// 行不存在时返回 sql.ErrNoRows，适配器翻译成 identity.ErrAdminNotFound → 404。
+	// 刻意**只选三列**：登录主路径不该把口令哈希与其它 PII 一起带进内存。
+	GetAdminMFAState(ctx context.Context, id uint64) (GetAdminMFAStateRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 审计与通知（写路径）
+	// ─────────────────────────────────────────────────────────────
+	// 审计与通知里的操作者名称快照来源。
+	GetAdminNicknameByID(ctx context.Context, id uint64) (sql.NullString, error)
 	// billing 域：管理端订单 / 账单查询与冲正（`/api/v1/admin/billing/*`）
 	//
 	// # 与本文件对应的 Go 实现
@@ -244,6 +935,82 @@ type Querier interface {
 	// ─────────────────────────────────────────────────────────────
 	// 管理端订单详情。列集与 ListAdminOrders 共用（列表/详情不得分叉）。
 	GetAdminOrder(ctx context.Context, id uint64) (GetAdminOrderRow, error)
+	// 推荐提现（管理端审批队列）写路径查询
+	//
+	// # 对应端点与 Go 实现
+	//
+	//   POST /api/v1/admin/referral_withdrawals/{id}/payment_confirmations
+	//     → GetAdminReferralWithdrawalForUpdate
+	//     → CountAdminReferralWithdrawalsByPaymentNo
+	//     → MarkAdminReferralWithdrawalPaid
+	//       实现：internal/finance/referral_withdrawal_action.go
+	//       适配器：cmd/adapter/finance_referral_withdrawal_action.go
+	//
+	// # 同文件下另外三个写动作为什么不在本批
+	//
+	//   approve / reject / payment_failures 三者都要改 `referral_referral_accounts`
+	//   的四列余额（frozen / available / pending_withdrawal / withdrawn），
+	//   而该表在 db/migrations 全目录零命中（000021_referral.up.sql:38-42 已记录
+	//   缺口待裁决后单独补迁移）。没有真源表就没有行锁、没有 version 乐观锁、
+	//   没有四列非负 CHECK —— 此时实现写端点只能做到「单据状态变了、余额没动」，
+	//   是比 404 严重得多的资金事故。缺口按表与列逐项登记在任务报告 needsMigration。
+	//
+	//   payment_confirmations **不动任何余额**（审核通过时资金已从 pending_withdrawal
+	//   记入 withdrawn），因此它可以在缺表的情况下独立落地。
+	//
+	// # 口径（与只读列表逐条对齐）
+	//
+	//   1. **status 是 TINYINT 0..4**：0 待处理 / 1 已通过 / 2 已拒绝 / 3 已打款 /
+	//      4 打款失败。契约枚举（pending/approved/paid/rejected/failed）**顺序不同**，
+	//      0/1 一致，2/3 互换。SQL 里的字面量是 DB 值，注释同时写出契约名。
+	//   2. **UPDATE 不含 trace_id**：该列 NOT NULL + UNIQUE。旧库专门处理过
+	//      「调用方不传就保留原值」（ReferralService.php:1553），否则写 null 会 500。
+	//      本语句根本不列出该列，从根上无法写出 null。
+	//   3. **payment_no 无唯一索引**（旧库刻意不加，需兼容历史重复）。查重只能用
+	//      「按 payment_no 统计其它单据数」，且必须与 UPDATE 在同一事务内。
+	//   4. **CAS 的 WHERE 带 status = 1（已通过）**：返回受影响行数 0 表示单据
+	//      已被别人处理，调用方据此返回 409。去掉该条件会让并发确认互相覆盖。
+	//   5. 表无 deleted_at，不加软删条件。
+	//
+	// # sqlc 约束（实测）
+	//
+	//   与只读列表同一硬约束：语句里**不得出现表别名**，否则裸列名会被判成
+	//   `column reference is ambiguous`，而 sqlc 的失败是整个仓库级的。
+	//   本文件的 UPDATE **显式列出表名**（不带别名），依赖同一份 schema 推导。
+	//
+	//   本文件已由 `sqlc generate` 产出（`db/gen/referral_withdrawal_actions.sql.go`），
+	//   适配器 `cmd/adapter/finance_referral_withdrawal_action.go` 直接调用生成函数，
+	//   不再手写 SQL 常量。改语句**只能改本文件并重新生成**：Go 侧没有第二份副本，
+	//   因此不存在「适配器与 sql 文件漂移」的可能。
+	// 写动作的行锁读（`SELECT ... FOR UPDATE`），**必须在事务内调用**。
+	//
+	// 取的列比列表少：确认动作只需要「状态 + 方式 + 已有备注 + 审计要素」。
+	// **account_name / account_no 不取**是刻意的：写路径不展示账号，多取一列 PII
+	// 就多一份泄露面（与列表端「不取 account_name」同一口径）。
+	//
+	// trace_id 必须取出：虽然 UPDATE 不改它，但审计要记下原链路，
+	// 且它是 NOT NULL 的提醒（旧库因此有「不传就保留原值」的分支）。
+	// user_id / amount_cents 供审计回答「谁的、多少钱」——必须用锁内读到的真值，
+	// 不能改用调用方入参。
+	GetAdminReferralWithdrawalForUpdate(ctx context.Context, id uint64) (GetAdminReferralWithdrawalForUpdateRow, error)
+	// 单租户账户详情：与列表**同一套聚合子查询**（口径必须一致，否则列表与
+	// 详情会对同一个租户给出两个「还能发多少条」）。
+	// 无行 = 尚未开通 → 适配器翻译成 sms.ErrAdminAccountNotFound → 404。
+	//
+	// 参数：now、month_start、now×2（租户单价窗口）、now×2（全局单价窗口）、user_id。
+	GetAdminSmsAccount(ctx context.Context, arg GetAdminSmsAccountParams) (GetAdminSmsAccountRow, error)
+	// 单个通道；无行 = 不存在（适配器翻译成 sms.ErrAdminChannelNotFound → 404）。
+	GetAdminSmsChannel(ctx context.Context, id uint64) (GetAdminSmsChannelRow, error)
+	// 员工详情（含 role_id 主角色，供 Go 侧把主角色排到角色列表最前）。
+	// 不取 password_hash：详情页没有展示需求，少读一列就少一处高敏列的泄露面。
+	GetAdminStaffByID(ctx context.Context, id uint64) (GetAdminStaffByIDRow, error)
+	// 按 ID 取一条（确认 / 关闭失败后回读当前状态，用于区分 404 与 409）。
+	GetAlert(ctx context.Context, id uint64) (GetAlertRow, error)
+	// 创建档位时的会员存在性校验与名称来源（只查脱敏列）。
+	GetAmbassadorUser(ctx context.Context, id uint64) (GetAmbassadorUserRow, error)
+	// 事务外回读决策后的审批行（响应 204 不返回 body，但服务层需要返回决策结果
+	// 供将来扩展；同时它是「写后读」的一致性检查：决策行确实被改成了目标状态）。
+	GetApprovalRequestByID(ctx context.Context, id uint64) (GetApprovalRequestByIDRow, error)
 	// content 域：公告 / 帮助文章、分类、媒体库
 	//
 	// 表真源：db/migrations/000018_content.up.sql
@@ -283,16 +1050,52 @@ type Querier interface {
 	// 调用方要注意：request/response JSON 可能含订单号、上游实例标识，
 	// 属于内部排障数据，**不得**直接序列化进用户可见的 API 响应。
 	GetAttemptByID(ctx context.Context, id uint64) (ProvisioningServiceProvisionAttempt, error)
+	// **必须包含 payload_json 与 dedupe_key**：worker 按 payload 执行任务，
+	// 少了这两列会让任务「领到了但不知道该做什么」。
+	GetBackgroundTask(ctx context.Context, id uint64) (GetBackgroundTaskRow, error)
 	// 按主键读绑定（管理端编辑页、排障时按 id 定位）。
 	// 调用方注意：不返回 secret_json 密文；has_secret_json 只给「配没配」的布尔投影。
 	GetBindingByID(ctx context.Context, id uint64) (GetBindingByIDRow, error)
 	// 文章保存时校验 / 展示分类名，以及分类编辑回显。
 	// 不过滤 status：已禁用的分类仍需要能读出名称来展示历史文章。
 	GetCategoryByID(ctx context.Context, id uint64) (ContentCategory, error)
+	// ---------------------------------------------------------------------------
+	// 支付宝收款账号（identity_users.alipay_account / alipay_real_name）
+	// ---------------------------------------------------------------------------
+	// 读取收款账号与收款人姓名（明文只在服务端内存里用于脱敏输出，不回传明文）。
+	// 两个列都可空/可为空串：空串与 NULL 在旧库语义里都表示「未绑定」。
+	GetClientAlipayAccount(ctx context.Context, id uint64) (GetClientAlipayAccountRow, error)
 	// 客户端公告详情：在列表列集之上追加正文。
 	// 可见性判据与列表一致；不存在 / 未发布 / 已软删 / 未到发布时间一律查无此行，
 	// 由适配器统一映射为 ErrNoticeNotFound（对外 404，不区分具体原因，反枚举）。
 	GetClientNotice(ctx context.Context, arg GetClientNoticeParams) (GetClientNoticeRow, error)
+	// identity 域查询：会员认证剩余端点（刷新令牌之外的全部持久化）
+	//
+	// 依据：
+	//   - 表结构：db/migrations/000014_identity.up.sql（唯一真源）
+	//              db/migrations/000035_identity_verification_challenges.up.sql
+	//   - 域契约：internal/identity/client_auth_extra.go 的 AuthExtraStore / CodeVerifier
+	//   - 适配器：cmd/adapter/identity_auth_extra.go（本批次 SQL 为手写并与此文件逐字对应；
+	//     sqlc 生成后适配器应改为调用生成物，本文件即生成来源）
+	//
+	// 约束（与 identity.sql / verification.sql 同口径）：
+	//   - 软删：identity_users 一律过滤 deleted_at IS NULL；验证码挑战表无软删列
+	//   - 时间列 DATETIME(3)，驱动按 UTC 解析，SQL 里不做时区转换
+	//   - PII：**不选 phone / email 明文进列表**；本文件只用定点读（按单值过滤）
+	//   - 口令写操作只能 CAS（以旧哈希为条件），禁止无条件覆盖
+	//   - 验证码只存 HMAC 摘要（target_hash / code_hash），**明文永不落库**
+	//   - 唯一性：identity_users 的 phone / email 没有唯一索引（软删释放唯一性），
+	//     冲突检测由应用层在同一事务内完成；account 有 uk_account 兜底
+	//
+	// 命名：`-- name: <GoMethod> :one|:many|:exec|:execresult|:execrows`
+	// ---------------------------------------------------------------------------
+	// 通知偏好（identity_users 的 7 个 tinyint 开关）
+	// ---------------------------------------------------------------------------
+	// 会员自助读取通知偏好。7 列都是 NOT NULL DEFAULT，行存在即一定有值。
+	// 软删行按不存在处理：已删除账号不应再读到自己（服务端会映射成 404）。
+	GetClientNotificationPreferences(ctx context.Context, id uint64) (GetClientNotificationPreferencesRow, error)
+	// `user_id = ?` 是归属的唯一实现点：命中 0 行即「不存在或不是你的」，两者同形。
+	GetClientPaymentOwned(ctx context.Context, arg GetClientPaymentOwnedParams) (GetClientPaymentOwnedRow, error)
 	// ─────────────────────────────────────────────────────────────
 	// 2. 服务连接快照（每服务每连接类型一行）
 	// ─────────────────────────────────────────────────────────────
@@ -308,6 +1111,113 @@ type Querier interface {
 	//   · `connection_json` 是业务明细（hostname/assigned_ips 等），旧数据曾混入
 	//     凭据旁路，读侧不要假定里面一定没有敏感字段。
 	GetConnectionSnapshotByService(ctx context.Context, arg GetConnectionSnapshotByServiceParams) (ProvisioningServiceConnectionSnapshot, error)
+	// 新建后回读（拿到 DB 生成的时间戳与自增 ID）。不过滤 status：刚建的行必然启用。
+	GetContentCategoryByIDForWrite(ctx context.Context, id uint64) (ContentCategory, error)
+	// billing 域：优惠券（`/api/v1/client/coupons*` 与 `/api/v1/admin/coupons*`）
+	//
+	// 对应端点（api/openapi.yaml）：
+	//   GET    /api/v1/client/coupons              clientListCoupons
+	//   GET    /api/v1/client/coupons/public       clientListPublicCoupons
+	//   POST   /api/v1/client/coupons/{id}/claim   clientClaimCoupon
+	//   GET    /api/v1/admin/coupons               adminListCoupons
+	//   POST   /api/v1/admin/coupons               adminCreateCoupon
+	//   PATCH  /api/v1/admin/coupons/{id}          adminUpdateCoupon
+	//   PUT    /api/v1/admin/coupons/{id}/status   adminUpdateCouponStatus
+	//
+	// 适配器：`cmd/adapter/billing_coupon.go`（`BillingCouponRepo`）。
+	//
+	// # 契约字段 ↔ 列名对照（**必读**，两套同名不同义）
+	//
+	// | 契约字段              | 落库列                        | 备注 |
+	// |----------------------|------------------------------|------|
+	// | `scope`              | **无列**                      | 契约指「适用范围」：all/product_group/marketing_group/product |
+	// | `scope_ids`          | `product_ids`（仅 scope=product） | 其余 scope 无列承载，见下 |
+	// | `discount_type`      | `discount_type`               | 契约 fixed/percent ↔ 库 fixed/percentage/override |
+	// | `value`              | `discount_value_cents` / `discount_percent_bp` | fixed → 前者（分）；percent → 后者（万分比） |
+	// | `min_amount_cents`   | `min_amount_cents`            | 分 |
+	// | `max_discount_cents` | `max_discount_amount_cents`   | 分 |
+	// | `claim_limit_per_user` | **无列**（恒 1）             | 由 `uk_coupon_user` 强制；`per_user_limit` 是「核销次数」上限，不是领取张数 |
+	// | `total_quantity`     | `total_usage_limit`           | NULL = 不限量 |
+	// | `valid_from`         | `starts_at`                   | |
+	// | `valid_to`           | `expires_at`                  | |
+	// | `high_value`         | **无列**（派生）               | fixed 且 value > 100000 分（旧系统 1000 元阈值）→ true |
+	// | `status`             | `status`（TINYINT 0/1）       | 四态由 status + starts_at + expires_at 派生，见 billing/coupon.go |
+	//
+	// `discount_scope`（first_month/recurring/renew，优惠**阶段**）与契约的
+	// `scope`（适用**范围**）同名不同义，**不要**互相赋值。本文件里任何
+	// `discount_scope` 都不出现：新券一律落默认值 `first_month`，沿用旧系统
+	// 「券作用于首月」的口径；该字段不在本批契约内。
+	//
+	// # 为什么可选筛选用 `sqlc.arg(...) = ''` 而不是 sqlc.narg
+	//
+	// 与 `db/queries/sms/admin_read.sql` / `catalog/admin_extra.sql` 同一形态：
+	// MySQL 引擎的 sqlc 对 `col = COALESCE(narg, col)` 的推断会按语句内其它同名
+	// 引用漂移，一旦判成 `column reference is ambiguous` 会让**整个仓库**的
+	// `sqlc generate` 失败。空串短路既避开歧义，又让「不过滤」用一个参数表达。
+	//
+	// # 软删
+	//
+	// `billing_coupons` 是 billing 域唯一带 `deleted_at` 的表（000010 差异 6），
+	// 所有查询都必须带 `deleted_at IS NULL`：旧系统用 Eloquent SoftDeletes，
+	// 漏掉它会把已删除的券重新暴露给会员。
+	// ─────────────────────────────────────────────────────────────
+	// 1. 管理端读取
+	// ─────────────────────────────────────────────────────────────
+	// 单券读取（管理端更新前的行锁外读取、以及创建/更新后的回读）。
+	//
+	// `claimed_count` / `used_count` 读时聚合，不读 `billing_coupons.used_count`：
+	// 那个计数列目前没有写入路径（券核销尚未迁移），读它恒为 0，会让管理端
+	// 看到「无人使用」的假象。聚合口径与旧系统 adminList 的 withCount 一致：
+	//   claimed_count = 该券全部领取记录（含已用、已回收）
+	//   used_count    = 仅 status=2（已使用）
+	GetCouponByID(ctx context.Context, id uint64) (GetCouponByIDRow, error)
+	// 按主键读一行（创建后回读）。列清单必须与 ListCouponCampaigns 逐字一致。
+	GetCouponCampaign(ctx context.Context, id uint64) (GetCouponCampaignRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 优惠券（下单校验）
+	// ─────────────────────────────────────────────────────────────
+	// 一次读齐「持券 + 模板」：两次读会留下「持券可用、模板同时被停用」的窗口。
+	GetCouponForOrder(ctx context.Context, arg GetCouponForOrderParams) (GetCouponForOrderRow, error)
+	GetCpuModel(ctx context.Context, id uint64) (CatalogCpuModel, error)
+	// 按 ID 取**数据库维护任务**（kind 限定，op 不限；含 payload 与 result）。
+	//
+	// 为什么要连 payload 一起取：
+	//   1. `background.Task` 的 Get 不选 payload_json，而校验 / 演练 / 下载
+	//      必须先看 op 才知道这个 ID 是不是一次备份；
+	//   2. 去重复用的返回路径（background.Create 命中已存在任务）里 Payload
+	//      也是 nil，服务层需要回读才能判断 op 是否一致。
+	//
+	// 不是 db_backup 任务（或不存在）时返回 sql.ErrNoRows——上层按 404 处理，
+	// 不区分「不存在」与「不是本域任务」：对外暴露这个差别等于提供 ID 枚举。
+	GetDatabaseTask(ctx context.Context, id uint64) (GetDatabaseTaskRow, error)
+	// 取同域内**另一条**已启用插件（单启用域互斥校验的前置查询）。
+	//
+	// 本查询**不加** FOR UPDATE：调用方必须在写事务里先对目标行加锁
+	// （GetPluginByIDForUpdate），再执行本查询；行锁在目标行上，本查询只读快照。
+	// 这里不用 `LIMIT 1` 之外的排序手段——`ORDER BY id` 让冲突提示稳定指向
+	// 最早启用的那条，与旧系统 `orderBy('id')` 一致（PluginInstaller.php:297）。
+	//
+	// 调用方注意：`exclude_id = 0` 表示「不排除自己」（新建/无目标行时用不到）；
+	// 本批只需要「排除自身」语义，故不提供兜底分支。
+	GetEnabledPluginInDomain(ctx context.Context, arg GetEnabledPluginInDomainParams) (GetEnabledPluginInDomainRow, error)
+	// 冲突判定用：uk_kind_key 的唯一行。
+	// 调用方注意：无行返回 sql.ErrNoRows（可注册），有行即 409。
+	GetExperienceTemplateByKindAndKey(ctx context.Context, arg GetExperienceTemplateByKindAndKeyParams) (CatalogExperienceTemplate, error)
+	// ─────────────────────────────────────────────────────────────
+	// 会员现金账户（finance 域只读投影）
+	// ─────────────────────────────────────────────────────────────
+	// 金额一律 BIGINT 分。不存在时调用方按「尚未开户」返回 404，
+	// 而不是伪造一个零余额账户。
+	GetFinanceAccountByUser(ctx context.Context, arg GetFinanceAccountByUserParams) (GetFinanceAccountByUserRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 回读（列序必须与适配器 scanGroupRow 逐字对应）
+	// ─────────────────────────────────────────────────────────────
+	GetFirstProductGroup(ctx context.Context, id uint64) (CatalogFirstProductGroup, error)
+	// 全局阶梯单价（分/条）：scope='global' AND user_id IS NULL 中命中的最高档。
+	//
+	// `user_id IS NULL` 是 DDL 的 ck_price_scope_user 约束（全局规则不得挂租户）。
+	// 无行 = 没有任何全局规则；适配器返回 0（「没配价格」不是故障）。
+	GetGlobalSmsUnitPriceCents(ctx context.Context, arg GetGlobalSmsUnitPriceCentsParams) (int64, error)
 	// 「等级 × 营销组」折扣（唯一键 uk_level_group 保证至多一行）。
 	// marketing_product_group_id 是 marketing 域 ID，跨域只存 ID 不建 FK：目标分组可能已被
 	// 删除，消费方不得假设「有 ID 就有分组」，查不到分组时按「无折扣」走原价。
@@ -327,9 +1237,22 @@ type Querier interface {
 	// 取该用户最近创建的一条会话（created_at, id 双排序保证确定性）。
 	// 从未发起过时返回 sql.ErrNoRows，调用方转成 (nil, nil)。
 	GetLatestVerificationSessionByUser(ctx context.Context, userID uint64) (IdentityVerificationSession, error)
+	// 按 ID 取一条清理任务；不存在返回 sql.ErrNoRows。
+	//
+	// 带 op 条件：**不区分**「不存在」与「不是清理任务」——对外都是 404，
+	// 暴露这个差别等于提供任务 ID 枚举。
+	GetLogCleanupTask(ctx context.Context, id uint64) (GetLogCleanupTaskRow, error)
 	// 引用校验 / 删除前确认 / 详情弹窗。
 	// 本表无软删列，取不到就是真的不存在。
 	GetMediaFileByID(ctx context.Context, id uint64) (ContentMediaFile, error)
+	// ─────────────────────────────────────────────────────────────
+	// 附件（content 域只读投影）
+	// ─────────────────────────────────────────────────────────────
+	// 按 ID 逐个读取附件元数据（上限 10 个，逐个读的代价可忽略）。
+	//
+	// 只在 content 域没有「按 ID 集合批量读」查询时逐个调用；查不到的 ID 由
+	// 调用方转成 422 而不是静默丢弃。
+	GetMediaFileForAttachment(ctx context.Context, id uint64) (GetMediaFileForAttachmentRow, error)
 	// 单等级详情。调用方用于回读用户等级、以及定价前确认等级是否仍启用。
 	// 不存在返回 sql.ErrNoRows，按 IDN_MEMBER_LEVEL_NOT_FOUND 处理。
 	GetMemberLevelByID(ctx context.Context, id uint64) (IdentityMemberLevel, error)
@@ -378,8 +1301,59 @@ type Querier interface {
 	// 不变量 C-BIL-001：订单是购买契约，记录「买什么、多少钱、履约状态」。
 	// **订单不是资金真源**——金额汇总以账单为准（C-BIL-002）。
 	GetOrderByID(ctx context.Context, id uint64) (GetOrderByIDRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 订单取消
+	// ─────────────────────────────────────────────────────────────
+	GetOrderForUpdate(ctx context.Context, id uint64) (GetOrderForUpdateRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 渠道回执
+	// ─────────────────────────────────────────────────────────────
+	//
+	// 归属经**接收人行**判定：notification_message_recipients 的
+	// (audience='customer', account_id=?) 。不按 deliveries.recipient_id 直接比用户 ID
+	// —— recipient_id 是接收人行主键，与用户 ID 不在同一命名空间。
+	//
+	// 幂等与「不倒退」全部写进 UPDATE 的 WHERE（CAS），不做「先读后判断」：
+	// 并发下先读后改会基于过时快照决策，让迟到的失败回执推翻一条已送达的任务。
+	// 定位「该投递 + 该归属用户」并取当前状态。命中 0 行 → ErrDeliveryNotFound（404 同形）。
+	GetOwnedDeliveryStatus(ctx context.Context, arg GetOwnedDeliveryStatusParams) (string, error)
 	// 重放前按 id 读一条；无行返回 sql.ErrNoRows，由调用方映射为「不存在」。
 	GetPendingRestore(ctx context.Context, id uint64) (GetPendingRestoreRow, error)
+	// 重放时**行锁**读一条滞留记录（写路径专用，`cmd/adapter/finance_stuck_replay.go`）。
+	//
+	// 调用方要注意：
+	//   · 必须在**事务内**调用：FOR UPDATE 的行锁在自动提交下语句结束即释放，
+	//     「锁 → 判定 → 闭环 → 回补」的互斥就是空的；
+	//   · 无行返回 sql.ErrNoRows，由适配器映射为「记录不存在」（域层据此给 404）；
+	//   · 与 GetPendingRestore 列集相同，但**不过滤** replayed_at——
+	//     「已闭环」要由锁内判定并返回 409，而不是伪装成 404。
+	GetPendingRestoreForUpdate(ctx context.Context, id uint64) (GetPendingRestoreForUpdateRow, error)
+	GetPlatformSetting(ctx context.Context, arg GetPlatformSettingParams) (PlatformSetting, error)
+	// 按 (domain, slug) 读插件。扫码/升级按清单定位注册表行时用（uk_domain_slug）。
+	GetPluginByDomainSlug(ctx context.Context, arg GetPluginByDomainSlugParams) (GetPluginByDomainSlugRow, error)
+	// 按主键读插件。管理端配置读/写、运行日志三条路径的前置读取都走它。
+	//
+	// 选 `config_schema_json`（与 ListPlugins 不同）：配置端点要据此派生字段清单，
+	// 而 schema 是表单定义（几十行 JSON 量级），单条读取的代价可以忽略。
+	// 列表端点不选它——一页 20+ 个插件的 schema 会让响应体膨胀数倍。
+	//
+	// 调用方注意：不过滤 status——停用插件必须可读可编辑（管理员要能重新启用）。
+	// 无行返回 sql.ErrNoRows，由适配器翻译成域哨兵 ErrNotFound。
+	GetPluginByID(ctx context.Context, id uint64) (PluginIntegrationPlugin, error)
+	// 读插件配置（1:1，uk_plugin）。
+	//
+	// **不选 secret_json**：密文一旦离开存储就多一份可离线爆破的副本，
+	// 而本批的读端点只需要「配没配」（has_secret_json 投影）与脱敏预览。
+	// 无行返回 sql.ErrNoRows——"从未保存过配置"是合法状态（不是错误），
+	// 适配器翻译成"空配置"由服务层决定如何呈现。
+	GetPluginConfigByPluginID(ctx context.Context, pluginID uint64) (GetPluginConfigByPluginIDRow, error)
+	// 按主键读插件并加行锁（写路径专用）。
+	//
+	// **必须在事务内调用**：行锁随事务提交/回滚释放，事务外调用等于没锁
+	// （autocommit 下每条语句各自一个事务）。
+	// 锁的用途：单启用域互斥（两个管理员同时启用同域两个插件时，
+	// 后到者必须看到先到者已提交的 status=1，否则两边都通过校验）。
+	GetPluginForUpdate(ctx context.Context, id uint64) (GetPluginForUpdateRow, error)
 	// catalog 域：商品 / 分组 / 产品类型 / 发布包 / 服务实例 / 上游绑定 查询（只读）
 	//
 	// 不变量与前提（见 000011_catalog.up.sql 与 docs/API-DESIGN.md）：
@@ -408,6 +1382,16 @@ type Querier interface {
 	// 运营要能翻到已软删的行做排查）。
 	// 调用方注意：无行时返回 sql.ErrNoRows，须转成 404。
 	GetProductForAdmin(ctx context.Context, id uint64) (CatalogProduct, error)
+	// ─────────────────────────────────────────────────────────────
+	// 商品主表写路径
+	// ─────────────────────────────────────────────────────────────
+	// 写路径的行锁读：**含已软删**（删除/恢复都要看到真实行），且 `FOR UPDATE`
+	// 让同一商品的并发保存串行化（版本号自增才有意义）。
+	// 调用方注意：无行返回 sql.ErrNoRows；必须在事务内调用，否则锁立即释放。
+	GetProductForUpdate(ctx context.Context, id uint64) (CatalogProduct, error)
+	// 按 ID 读完整发布包行（回读 / 发布 / 回滚共用）。
+	// 调用方注意：无行返回 sql.ErrNoRows → 404。
+	GetProductReleaseByID(ctx context.Context, id uint64) (CatalogProductRelease, error)
 	// ── 发布包（只读；C-CAT-007 不可变快照）────────────────────────
 	// 商品当前生效的发布包：以 catalog_products.active_release_id 为唯一真源
 	// （迁移注释：读路径以它为准），**不要**改成「取最新 published」——灰度/回滚后
@@ -415,14 +1399,65 @@ type Querier interface {
 	// 调用方注意：active_release_id 为 NULL（未发布过）时返回 sql.ErrNoRows，
 	// 这是正常状态，须按「无生效版本」处理而不是 404/500。
 	GetProductReleaseCurrent(ctx context.Context, id uint64) (CatalogProductRelease, error)
+	// 发布包 manifest 需要类型的计费/交付形态与模板键。
+	// 调用方注意：无行返回 sql.ErrNoRows，须转成 422（引用了不存在的类型）。
+	GetProductTypeByCode(ctx context.Context, code string) (CatalogProductType, error)
 	// 产品类型详情。类型是能力契约（purchase_template_key / console_template_key /
 	// capabilities_json 决定前端渲染与开通方式），调用方不要只取 code/label。
 	GetProductTypeByID(ctx context.Context, id uint64) (CatalogProductType, error)
+	// 写入后回读：列集与 `catalog.sql` 的 `GetProductTypeByID` 逐字相同。
+	// **不要**改成「只回读 id/code」——新建响应是完整 ProductType，缺字段会让
+	// 客户端拿到零值（如 billing_mode 空串），而它看起来像一条合法的空值。
+	GetProductTypeByIDForWrite(ctx context.Context, id uint64) (CatalogProductType, error)
+	// 按主键读一行（创建后回读）。列清单必须与 ListPromotionAmbassadors 逐字一致。
+	GetPromotionAmbassador(ctx context.Context, id uint64) (GetPromotionAmbassadorRow, error)
 	// 站点公告详情（含正文）。可见性三条件与 GetArticleBySlugPublic 同口径；
 	// 时间点由调用方传入（`publish_at IS NULL OR publish_at <= ?`），
 	// 不在 SQL 里取 NOW()：列表与详情的「现在」必须来自同一个时钟。
 	// 调用方注意：无行返回 sql.ErrNoRows，须与「不存在」同形处理。
 	GetPublishedNoticeForSite(ctx context.Context, arg GetPublishedNoticeForSiteParams) (ContentArticle, error)
+	// ─────────────────────────────────────────────────────────────
+	// 客户端：按支付单号读单笔充值
+	// ─────────────────────────────────────────────────────────────
+	// 按 `payment_no`（唯一键 uk_payment_no）读单笔充值。
+	//
+	// 归属校验**不在 SQL 里**：与 `GetByID` 同口径，本查询只回答
+	// 「这个单号对应哪条支付」，由 handler 用 claims 里的用户 ID 判定归属
+	// （服务层不得把 user_id 混进 WHERE 来"顺带"做鉴权：那会让
+	// 「不存在」与「属于别人」在服务层就无法区分，handler 也就无法
+	// 按硬规则统一成同一个 404）。
+	//
+	// 仍然保留充值口径条件：充值端点不应能查到新购/续费订单的支付单。
+	GetRechargeByPaymentNo(ctx context.Context, paymentNo string) (GetRechargeByPaymentNoRow, error)
+	// 按主键读单条回复（管理端回复成功后回读响应体、召回前的作者校验、
+	// 引用回复的归属校验都走这条）。列清单必须与 ListRepliesByTicket /
+	// ListRepliesByTicketPage **逐字一致**：同一条回复在三个入口被解读成
+	// 三种形状，会让「详情页看到的正文」与「回复接口返回的正文」出现差异。
+	// 无行时必须由调用方翻译成 ticket.ErrReplyNotFound（不要返回零值回复：
+	// 零值回复的 AuthorID=0 会让「只能召回本人回复」的判定静默变成拒绝，
+	// 掩盖「回复不存在」这个真实原因）。
+	GetReplyByID(ctx context.Context, id uint64) (TicketReply, error)
+	// 单包归属校验：不属于该租户与不存在返回同一个空结果（调用方统一 404）。
+	//
+	// 列集包含 member 端展示所需字段；**刻意不含 unit_price_cents**
+	// （成本口径，见文件头第 2 条）。
+	GetResourcePackOwned(ctx context.Context, arg GetResourcePackOwnedParams) (GetResourcePackOwnedRow, error)
+	// 单个角色（含 staff_count）。不存在返回 sql.ErrNoRows，调用方翻译成
+	// identity.ErrRoleNotFound（HTTP 404）。
+	// 列清单与 ListRoles 逐字一致：同一个 DTO 由两处扫描，列顺序漂移会静默串列。
+	GetRoleByID(ctx context.Context, id uint64) (GetRoleByIDRow, error)
+	// 角色标识唯一性预检（uk_name 是唯一键，这里只是为了给出 409 而不是 500）。
+	// 只回 id：调用方只需要「是否已被占用」，回整行会诱使调用方把它当成读接口。
+	// **预检不是并发保证**：两个请求同时通过预检后，仍会有一个撞上 uk_name 的 1062，
+	// 适配器必须把 1062 也翻译成同一个「标识已占用」错误（见 identity_role.go）。
+	GetRoleByName(ctx context.Context, name string) (uint64, error)
+	// 行锁读，**必须在事务内**执行（否则语句一结束锁就释放，等于没加锁）。
+	// 供改 / 删 / 复制使用：先锁行再判定「内置角色不可改」「是否仍有人使用」，
+	// 否则判定与写入之间会被并发请求穿透。
+	// 不带 staff_count：人数判定走 CountRoleUsers 的独立语句，口径与列表一致，
+	// 而把聚合并进 FOR UPDATE 会让加锁范围扩大到 identity_admin_users 的行。
+	// 不存在返回 sql.ErrNoRows（调用方翻译成 ErrRoleNotFound）。
+	GetRoleForUpdate(ctx context.Context, id uint64) (IdentityRole, error)
 	// ─────────────────────────────────────────────────────────────
 	// 3. 服务运行态快照（每服务一行）
 	// ─────────────────────────────────────────────────────────────
@@ -436,11 +1471,436 @@ type Querier interface {
 	//     对外 API 需裁剪后再下发，别把 snapshot_json 原样吐给前端。
 	//   · synced_at 为 NULL 表示从未同步成功过，与「同步过但上游没给状态」不同。
 	GetRuntimeSnapshotByService(ctx context.Context, serviceID uint64) (ProvisioningServiceRuntimeSnapshot, error)
+	// 按 id 取一条；不存在返回 sql.ErrNoRows。
+	GetScheduleQueueJob(ctx context.Context, id uint64) (GetScheduleQueueJobRow, error)
+	// 按 id 取一条运行记录（人工触发后回读终态用）。
+	GetScheduleRun(ctx context.Context, id uint64) (GetScheduleRunRow, error)
+	GetSecondProductGroup(ctx context.Context, id uint64) (CatalogSecondProductGroup, error)
 	// ── 服务实例（无软删）──────────────────────────────────────────
 	// 服务详情（控制台/工单定位用）。
 	// 调用方注意：provision_data 内含 connection_secret 密文，
 	// 只能由下游按白名单字段投影后再出参，禁止整块回显给前端。
 	GetServiceByID(ctx context.Context, id uint64) (CatalogService, error)
+	// 转移前的行锁读。**必须在事务内执行**：事务外调用会让行锁在语句结束时
+	// 立即释放，「锁内复核」的保护就是空的（见 cmd/adapter/txscope.go 的说明）。
+	//
+	// 只取复核与写回所需的三列：归属（user_id）、auto_renew（写回时置 0）、
+	// 以及 name（审计与通知文案）。
+	GetServiceForUpdate(ctx context.Context, id uint64) (GetServiceForUpdateRow, error)
+	// 管理端「会员 × 服务」补全端点的查询。
+	//
+	// # 为什么这些跨域表出现在 identity 目录
+	//
+	// 这六个端点的 URL 挂在 `/admin/identity/users/{id}/...` 下，但数据分别属于
+	// finance（账户与资金批次）、provisioning（履约证据链）、catalog（服务实例与
+	// 跟踪备注）、billing（未结清账单）、platform（操作审计）与 identity（站内通知）。
+	//
+	// identity 域**不 import** 这些域的包（`.golangci.yml` 的 depguard 硬规则），
+	// 跨域能力由 `cmd/adapter.IdentityServiceOpsRepo` 用本文件的查询做投影。
+	// 与 `db/queries/notification/notice.sql` 读 `identity_user_notifications` 同构：
+	// **跨域读表**在装配层是既有做法，**跨域 import 包**才是被禁止的那条。
+	//
+	// # 白名单列
+	//
+	// 所有查询只取展示所需列，刻意不读：
+	//   · `catalog_services.provision_data`（内含加密凭据）
+	//   · `catalog_services.locked_pricing` / `renew_coupon_snapshot`（计费内部结构）
+	//   · `catalog_service_upstream_bindings.runtime_snapshot_json`（含上游凭据）
+	//   · `provisioning_service_provision_attempts.request_meta_json` /
+	//     `response_meta_json`（含上游实例标识等运营内部数据）
+	// 多取一列就多一份泄露面，而列表页一列都用不上。
+	// ─────────────────────────────────────────────────────────────
+	// 服务归属（所有服务级端点的前置校验）
+	// ─────────────────────────────────────────────────────────────
+	// 路径是 `/users/{id}/services/{service_id}`，两段必须同时匹配。
+	// 只返回主键：归属校验不需要任何业务列。
+	GetServiceOwnershipForAdmin(ctx context.Context, arg GetServiceOwnershipForAdminParams) (uint64, error)
+	// ─────────────────────────────────────────────────────────────
+	// 批量读取（运营批量维护主机名）
+	// ─────────────────────────────────────────────────────────────
+	// 按 ID 集合批量读服务实例。
+	//
+	// 为什么不用 200 次点查：批量接口一次最多 200 条，逐条 Get 会打 200 次往返，
+	// 且每条都是一次独立的连接借还。IN 列表全部走 `sqlc.slice('ids')` 参数展开
+	// （不是字符串拼接），注入面为零。
+	//
+	// 调用方要注意：
+	//   · 返回**不含** provision_data 之外的大字段吗？——含。批量主机名需要读
+	//     provision_data 里的 custom_hostname 做「是否变化」判定，这也是本查询
+	//     唯一的使用者；不做字段裁剪是因为裁掉它就得再点查一次，反而更慢。
+	//   · **缺失的 ID 不出现在结果里**（SQL 的 IN 语义天然如此），调用方按
+	//     「查不到 = 不存在」判定；补零值会让脏数据通过存在性检查。
+	GetServicesByIDs(ctx context.Context, ids []uint64) ([]CatalogService, error)
+	// ─────────────────────────────────────────────────────────────
+	// 站点：商品投影（跨域只读，catalog 表）
+	// ─────────────────────────────────────────────────────────────
+	// 站点商品投影：只取售卖判据需要的列（定价 / 初装费 / 库存 / 状态 / 计费形态）。
+	//
+	// 过滤 `deleted_at IS NULL`：软删商品的定价不可再用（历史订单有快照）。
+	// **不过滤 status**：下架商品的详情/库存仍可读（已购买用户要能看到自己的商品），
+	// 是否可售由上层按 status + stock 判定（见 internal/content/site.go 的 Sellable）。
+	//
+	// billing_mode 来自产品类型（LEFT JOIN）：未登记的产品类型得到空串，
+	// 上层按 recurring（更严格的单次数量上限）处理。
+	GetSiteProductByID(ctx context.Context, id uint64) (GetSiteProductByIDRow, error)
+	// sms 域：账户与签名查询（只读）
+	//
+	// # 对应端点与 Go 实现
+	//
+	//   GET /api/v1/client/sms/account             → GetSmsAccountByUser
+	//                                               + SumSmsPackageAvailable
+	//                                               + SumSmsMonthPaygUsage
+	//                                               + GetTenantSmsUnitPriceCents
+	//                                               + GetGlobalSmsUnitPriceCents
+	//                                                 实现：internal/sms/account.go
+	//   GET /api/v1/client/sms/access_info         → 无 SQL（纯配置，见
+	//                                               internal/sms/account.go 的 AccessInfoService）
+	//   GET /api/v1/client/sms/signatures          → ListSmsSignaturesForUser
+	//                                               + CountSmsSignaturesForUser
+	//   GET /api/v1/client/sms/signatures/{id}     → GetSmsSignatureOwned
+	//   GET /api/v1/admin/sms/signatures           → ListSmsSignaturesForAdmin（全站）
+	//                                               或 ListSmsSignaturesForAdminByUser
+	//                                               （按租户过滤）+ 对应 Count
+	//                                               + ListIdentityUserBriefsByIDs
+	//
+	// 适配器：`cmd/adapter/sms.go`（`SmsAccountRepo` / `SmsSignatureRepo` / `SmsUserBriefRepo`）。
+	//
+	// # 生成物
+	//
+	// 本文件由 `sqlc generate` 生成 `db/gen/sms.sql.go`（`dbgen` 包）。
+	// 适配器 `cmd/adapter/sms.go` 直接调用生成函数，**不手写 SQL**。
+	// 列集与参数顺序是对外契约的一部分：改动会让 `cmd/adapter/sms_test.go`
+	// 的 sqlmock 断言失败，而不是「看起来对但其实是邻居的值」。
+	//
+	// # sqlc 与本文件的三条硬约束（都是实测量出来的）
+	//
+	// 1. **可选过滤的两条路**：MySQL 引擎的 sqlc 对 `col = COALESCE(narg, col)`
+	//    的处理取决于语句里有没有同名列的其它引用，一旦判成
+	//    `column reference "col" is ambiguous`，会让**整个仓库**的
+	//    `sqlc generate` 失败（不只是本文件）。
+	//    - 状态过滤：`status = COALESCE(sqlc.narg('status'), status)` 在**无别名**
+	//      语句里可用（生成 `sql.NullString`，nil = 不过滤）；
+	//    - 租户过滤：只能拆成两条语句（全站 / 按租户），见
+	//      ListSmsSignaturesForAdmin 与 ListSmsSignaturesForAdminByUser。
+	// 2. **带别名的语句里所有列引用都要带别名前缀**：`FROM sms_signatures AS sig`
+	//    之后写裸 `user_id`/`id` 会与 SELECT 列表里的裸列名冲突而报歧义。
+	//    本文件的签名语句全部写成 `sig.<col>`。
+	// 3. **标量子查询里不得出现与外层同名的列**：`SELECT COALESCE((SELECT …
+	//    WHERE user_id = ?), (SELECT …))` 会被判成歧义，所以单价解析拆成
+	//    tenant / global 两条语句，两级优先级在 Go 侧表达。
+	//
+	// # 口径（与 000019_sms.up.sql / 000014_identity.up.sql 的注释一致）
+	//
+	// 1. **条数是条数、金额是金额**：
+	//    - `sms_resource_packs.remaining_count`、`sms_payg_charges.quantity`
+	//      是「条」；
+	//    - `sms_payg_charges.amount_cents`、`sms_pricing_rules.unit_price_cents`
+	//      是「分」。
+	//    两套量纲不得在 SQL 里相加或换算；余额 ÷ 单价的折算在 Go 侧完成
+	//    （`AccountService.Overview`），因为它依赖账户状态判断。
+	// 2. **SUM(BIGINT) 在 MySQL 里是 DECIMAL**：金额/条数聚合一律
+	//    `CAST(COALESCE(SUM(...), 0) AS SIGNED)`，让生成物直接得到 int64
+	//    （若 CAST 成 CHAR，生成物是 `interface{}`，适配器还要做文本解析）。
+	//    禁止让 DECIMAL 经 float64 中转。
+	// 3. **签名可见性**：
+	//    - 会员端只看 `user_id = ? AND is_platform = 0`——平台预留签名
+	//      （user_id=0）不得出现在任何租户的列表里，也不可被单个 GET 读到；
+	//    - 管理端可跨租户：全站用 ListSmsSignaturesForAdmin（含平台预留行），
+	//      按租户过滤用 ListSmsSignaturesForAdminByUser。
+	// 4. **状态值域**（库注释，逐字）：
+	//    - `sms_accounts.status`: active / suspended
+	//    - `sms_accounts.billing_status`: ok / insufficient
+	//    - `sms_signatures.status`: draft / pending / approved / rejected / offline
+	//    查询**不过滤未知状态**（历史数据可能有契约外的值），按状态过滤时才用等值。
+	// 5. 本域 13 张表**均无 deleted_at**（迁移头部原则 5），不要加软删条件。
+	// 6. `sms_payg_charges.status` 的合法值是 charged / refunded / waived / failed；
+	//    本月用量只算 charged + waived（与旧库 `SmsQueryService::monthlyMetered` 一致：
+	//    refunded 已冲销，failed 没有扣钱）。
+	// 7. 资源包可用余量口径与旧库 `SmsPackageService::summaryForUser` 一致：
+	//    `status='active' AND expires_at > ? AND remaining_count > 0`。
+	//    注意：资源包**列表**端点的可用性判据是「只看 expires_at、不看 status」
+	//    （见 sms_package.sql）；这里统计「可用余量」时按旧库口径同时看 status，
+	//    因为 depleted/expired 行的 remaining_count 未保证归零（DDL 注释说
+	//    「过期后归零」是由扣减链路保证的，不保证历史 ETL 行），只看 expires_at
+	//    会把已耗尽的包重复计入。
+	// 8. 所有租户侧查询都带 `user_id = ?`：越权行在 SQL 层就不可见，
+	//    仓储返回 `sms.ErrSignatureNotFound`，handler 统一 404（不泄露主键存在性）。
+	// ─────────────────────────────────────────────────────────────
+	// 1. 账户
+	// ─────────────────────────────────────────────────────────────
+	// 按租户读短信账户（1:1，uk_user 唯一键）。
+	// 无行 = 尚未开通，适配器翻译成 sms.ErrAccountNotFound。
+	// 只取对外需要的列：notify_email 是 PII，本查询**不选它**
+	// （概览与任何响应都用不到它，少选一列就少一份泄露面）。
+	// allow_template_submit / smart_check_* 属于设置端点，概览不下发。
+	GetSmsAccountByUser(ctx context.Context, userID uint64) (GetSmsAccountByUserRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 6. 账户调整（adminUpdateSmsAccount）
+	// ─────────────────────────────────────────────────────────────
+	//
+	// TODO(contract)：契约 `billing_status` 枚举 active/suspended/observation
+	// 与库值 ok/insufficient 不是同一语义（model.go 的 TODO(contract)）。
+	// 本批**不接受** billing_status 写入（服务层 422 拒绝并说明），
+	// 只允许 payg_enabled / price_per_message_cents / reason。
+	//
+	// `price_per_message_cents` 的落点是 `sms_pricing_rules` 的租户专属规则
+	// （scope='tenant'），不是 sms_accounts 的列。写它有两条语句：
+	// 先尝试更新现行租户规则，无行时插入一条新的 0 档规则。
+	//
+	// `preferred_channel_id` **没有落库列**（coordinatorTodo 已登记）：
+	// 服务层对非 null 值返回 422，不静默丢弃。
+	// 账户存在性检查 + 拿主键（更新前的 CAS 前提）。
+	GetSmsAccountIDByUser(ctx context.Context, userID uint64) (uint64, error)
+	// ─────────────────────────────────────────────────────────────
+	// 7. 租户设置（sms_settings 两级：平台默认 + 租户覆盖）
+	// ─────────────────────────────────────────────────────────────
+	//
+	// `SmsAntiAbuseSettings` 有 5 个字段，其中 3 个在 `sms_accounts` 有列
+	// （per_phone_daily_limit ← anti_abuse_phone_day_limit、
+	//   per_phone_min_interval_seconds ← anti_abuse_interval_seconds、
+	//   enabled ← anti_abuse_enabled），
+	// `per_signature_hourly_limit` **无列**（000042 未补，coordinatorTodo 已登记），
+	// `blocklist` 走 sms_settings 的 setting_key='blocklist'。
+	//
+	// `SmsSmartCheckSettings` 的 `enabled` ← smart_check_enabled 列，
+	// `daily_failure_rate_percent` / `daily_volume_spike_percent` 走
+	// `smart_check_overrides_json`（已有列，零迁移），
+	// `notify_emails` 走 sms_settings 的 setting_key='smart_check_notify_emails'
+	// （`sms_accounts.notify_email` 是单值 PII 列，不用于数组）。
+	// 读设置所需的账户列。`notify_email` **不选**：PII，且数组落点在 sms_settings。
+	GetSmsAccountSettings(ctx context.Context, userID uint64) (GetSmsAccountSettingsRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 3. 通道
+	// ─────────────────────────────────────────────────────────────
+	// 写路径读通道（含 code 冲突检测与删除前的路由引用检查所需的最小列集）。
+	GetSmsChannelForWrite(ctx context.Context, id uint64) (GetSmsChannelForWriteRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 4. 通道路由
+	// ─────────────────────────────────────────────────────────────
+	// 写路径读路由。
+	GetSmsChannelRouteForWrite(ctx context.Context, id uint64) (GetSmsChannelRouteForWriteRow, error)
+	// 读「租户覆盖 → 平台默认」的**单条**生效值。
+	//
+	// 两级用 ORDER BY 表达（`user_id = ?` 的行排前面），而不是 UNION：
+	// 同一 (setting_key) 至多两行（租户 1 + 平台 1），ORDER BY 后取 1 行即可，
+	// 且不需要派生表（sqlc 的 MySQL 引擎解析不了外层别名）。
+	//
+	// 参数：user_id（用于排序）, setting_key, user_id（用于过滤）。
+	GetSmsEffectiveSetting(ctx context.Context, arg GetSmsEffectiveSettingParams) (GetSmsEffectiveSettingRow, error)
+	// 单个发送批次。越权与不存在同形：查无此行。
+	GetSmsMessageForUser(ctx context.Context, arg GetSmsMessageForUserParams) (GetSmsMessageForUserRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 5. 资源包发放（adminGrantSmsPackage）
+	// ─────────────────────────────────────────────────────────────
+	// 发放前锁货架行：`FOR UPDATE` 必须在事务内，保证「读有效天数」与
+	// 「算 expires_at」之间没人改货架。无行 = sku 不存在 → 422。
+	GetSmsPackageSKUForGrant(ctx context.Context, id uint64) (GetSmsPackageSKUForGrantRow, error)
+	// 读平台默认（user_id IS NULL）的某项设置；无行 = 未配置（不是故障）。
+	GetSmsPlatformSetting(ctx context.Context, settingKey string) (GetSmsPlatformSettingRow, error)
+	// 发放后回读（供 201 响应）。
+	GetSmsResourcePackForRead(ctx context.Context, id uint64) (GetSmsResourcePackForReadRow, error)
+	// 解析预览要按签名归一化名匹配历史 `match_type='signature'` 规则。
+	// 签名不存在（含已删除）时预览仍要能给出「命中哪条通用规则」，
+	// 因此调用方在无行时按「无签名上下文」继续，而不是直接 404。
+	GetSmsSignatureForResolve(ctx context.Context, id uint64) (GetSmsSignatureForResolveRow, error)
+	// 读取「模板可绑定的签名」，归属与平台豁免**写进 WHERE**。
+	//
+	// 允许的两类：
+	//   - 当前租户自己的签名：`user_id = ? AND is_platform = 0`
+	//     （`is_platform = 0` 是防御：脏数据里可能出现 user_id 非 0 却
+	//     标了 is_platform 的行，那种行不该被当成租户签名）；
+	//   - 平台预留签名：`user_id = 0 AND is_platform = 1`
+	//     （表注释写明「全租户可选用」，不让绑等于这条能力无法使用）。
+	//
+	// 无行 = 不存在 **或** 属于他人（对外同形 422，不区分）。
+	//
+	// 只读 4 列：`status` 供服务层拒绝绑定终态 `offline`；其余列（remark /
+	// provider_* / source_proof 等）与绑定判定无关，不读即不落日志、不进响应。
+	//
+	// 参数：signature_id、user_id。
+	GetSmsSignatureForTemplateBind(ctx context.Context, arg GetSmsSignatureForTemplateBindParams) (GetSmsSignatureForTemplateBindRow, error)
+	// sms 域：写路径查询（批次 B / C）
+	//
+	// # 对应端点（api/openapi.yaml）
+	//
+	//   签名写 5 个
+	//     POST   /api/v1/client/sms/signatures                  clientCreateSmsSignature
+	//     PATCH  /api/v1/client/sms/signatures/{id}             clientUpdateSmsSignature
+	//     DELETE /api/v1/client/sms/signatures/{id}             clientDeleteSmsSignature
+	//     POST   /api/v1/client/sms/signatures/{id}/submit      clientSubmitSmsSignature
+	//     POST   /api/v1/client/sms/signatures/{id}/offline     clientOfflineSmsSignature
+	//
+	//   模板写 4 个
+	//     POST   /api/v1/client/sms/templates                   clientCreateSmsTemplate
+	//     PATCH  /api/v1/client/sms/templates/{id}              clientUpdateSmsTemplate
+	//     DELETE /api/v1/client/sms/templates/{id}              clientDeleteSmsTemplate
+	//     POST   /api/v1/client/sms/templates/{id}/submit       clientSubmitSmsTemplate
+	//
+	//   管理端审核 5 个
+	//     POST   /api/v1/admin/sms/signatures/{id}/approve      adminApproveSmsSignature
+	//     POST   /api/v1/admin/sms/signatures/{id}/reject       adminRejectSmsSignature
+	//     POST   /api/v1/admin/sms/signatures/{id}/offline      adminOfflineSmsSignature
+	//     POST   /api/v1/admin/sms/templates/{id}/approve       adminApproveSmsTemplate
+	//     POST   /api/v1/admin/sms/templates/{id}/reject        adminRejectSmsTemplate
+	//
+	//   通道 / 路由 6 个
+	//     POST   /api/v1/admin/sms/channels                     adminCreateSmsChannel
+	//     PATCH  /api/v1/admin/sms/channels/{id}                adminUpdateSmsChannel
+	//     DELETE /api/v1/admin/sms/channels/{id}                adminDeleteSmsChannel
+	//     POST   /api/v1/admin/sms/channel_routes               adminCreateSmsChannelRoute
+	//     PATCH  /api/v1/admin/sms/channel_routes/{id}          adminUpdateSmsChannelRoute
+	//     DELETE /api/v1/admin/sms/channel_routes/{id}          adminDeleteSmsChannelRoute
+	//
+	//   资源包发放 1 个
+	//     POST   /api/v1/admin/sms/accounts/{user_id}/package_grants  adminGrantSmsPackage
+	//
+	//   账户调整 1 个
+	//     PATCH  /api/v1/admin/sms/accounts/{user_id}           adminUpdateSmsAccount
+	//
+	//   设置读写 4 个（本文件的 sms_settings 部分）
+	//     GET    /api/v1/client/sms/settings/anti_abuse         clientGetSmsAntiAbuseSettings
+	//     PATCH  /api/v1/client/sms/settings/anti_abuse         clientUpdateSmsAntiAbuseSettings
+	//     GET    /api/v1/client/sms/settings/smart_check        clientGetSmsSmartCheckSettings
+	//     PATCH  /api/v1/client/sms/settings/smart_check        clientUpdateSmsSmartCheckSettings
+	//
+	//   定价写入 1 个
+	//     PUT    /api/v1/admin/sms/pricing                      adminUpdateSmsPricing
+	//
+	// 适配器：`cmd/adapter/sms_write.go`（`SmsWriteRepo`）。
+	//
+	// # 生成物的关系
+	//
+	// 本批硬约束不允许改 `db/gen/**`、也不允许跑 `sqlc generate`（那是协调者的
+	// 串行收口动作）。因此适配器使用**逐字等价的手写参数化 SQL**，先例见
+	// `db/queries/sms/admin_read.sql` 与 `cmd/adapter/sms_message.go`。
+	// 生成后可按 `TODO(sqlc)` 逐条替换，列集与参数顺序不变。
+	//
+	// # 为什么 CAS 推进状态而不是「先读后写」
+	//
+	// 签名/模板的状态迁移必须与「读到的旧状态」绑定，否则两个并发请求可以
+	// 都通过前置校验、各自写一次终态（例如两次 approve）。所有 UPDATE 都带
+	// `AND status = ?`（期望旧状态）+ 检查 `RowsAffected`；0 行表示被别人抢先
+	// 改了，服务层翻译成 409。
+	//
+	// # 为什么所有 client 侧 UPDATE/DELETE 都带 user_id
+	//
+	// 越权 = 404（`signature.go` 文件头已定此规则）。把 `user_id = ?` 写进
+	// WHERE，让「他人的行」与「不存在的行」在仓储层就不可区分。
+	// 先 SELECT 再 UPDATE 的两段式会让「读时是你的、写时已被转走」出现窗口。
+	//
+	// # 口径
+	//
+	// 1. **条数是条数、金额是金额**：`sms_resource_packs.total_count` /
+	//    `remaining_count` / `sms_pack_transactions.delta_count` 是条；
+	//    `unit_price_cents` / `price_cents` 是分。本文件任何语句都不得把两者
+	//    相加或换算。
+	// 2. **append-only**：`sms_pack_transactions` 只有 INSERT，没有 UPDATE/DELETE。
+	//    剩余条数的权威值在 `sms_resource_packs.remaining_count`，流水用于对账。
+	// 3. 本域 13 张表均无 `deleted_at`：删除是**物理删除**，且只允许
+	//    draft/rejected（approved 必须先 offline）。这条由领域层把关，
+	//    SQL 侧只按 id+user_id+status 收敛。
+	// 4. `sms_settings` 的唯一键是 `(default_scope_key, setting_key)`，其中
+	//    `default_scope_key = COALESCE(user_id, 0)`。写入用 ON DUPLICATE KEY
+	//    UPDATE，避免「读-改-写」竞态产生重复行。
+	// ─────────────────────────────────────────────────────────────
+	// 1. 签名读（写路径的前置读取 + 回读）
+	// ─────────────────────────────────────────────────────────────
+	//
+	// 写路径需要读取比只读端点更多的列（normalized_name / channel_type /
+	// sign_type / remark / source_proof / is_default），但仍然**不读**
+	// notify_email 一类 PII，也不读 provider_* 的上游密钥字段。
+	// 按 id 读签名（不限租户；管理端审核与 client 写路径共用）。
+	// 归属校验由调用方据返回行的 user_id 完成，或改用下面的 Owned 版本。
+	GetSmsSignatureForWrite(ctx context.Context, id uint64) (GetSmsSignatureForWriteRow, error)
+	// 会员端签名详情：**归属校验写进 SQL**（user_id + is_platform=0）。
+	// 无行 = 不存在或属于他人，适配器统一翻译成 sms.ErrSignatureNotFound → 404。
+	// 即使调用方忘了先校验归属，这里也不会返回他人行。
+	GetSmsSignatureOwned(ctx context.Context, arg GetSmsSignatureOwnedParams) (GetSmsSignatureOwnedRow, error)
+	// 会员端写路径读取：归属写进 SQL，无行 = 不存在或属于他人（统一 404）。
+	GetSmsSignatureOwnedForWrite(ctx context.Context, arg GetSmsSignatureOwnedForWriteParams) (GetSmsSignatureOwnedForWriteRow, error)
+	// sms 域：**上游提审网关**所需的状态读写（第五批）
+	//
+	// # 对应端点（相对 /api/v1）
+	//
+	//   POST /client/sms/signatures/{id}/submit   clientSubmitSmsSignature   （已挂载）
+	//   POST /client/sms/signatures/{id}/sync     clientSyncSmsSignature     （待挂载）
+	//   POST /client/sms/templates/{id}/submit    clientSubmitSmsTemplate    （已挂载）
+	//   POST /client/sms/templates/{id}/sync      clientSyncSmsTemplate      （待挂载）
+	//
+	// # 为什么不复用 sms_write.sql 的读写语句
+	//
+	// `sms_write.sql` 里的 `GetSmsSignatureOwnedForWrite` / `GetSmsTemplateOwnedForWrite`
+	// 是**写路径的前置读取**，列集刻意不含 `provider_status_text` /
+	// `provider_reason` / `reviewed_by`（那些与「能不能改」无关）。提审与同步
+	// 需要它们：
+	//
+	//   · `reviewed_by`：平台管理员人工驳回后，上游的「通过」不得覆盖人工结论
+	//     （否则管理员驳回一次、下次同步又把它放回可发送集合）；
+	//   · `provider_status_text` / `provider_reason`：同步要判断「有无变化」，
+	//     少了这两列就永远判成「无变化」，租户点了「刷新状态」看不到任何反馈。
+	//
+	// 模板侧更彻底：`TemplateWriteRecord` 一个 provider_* 列都没有（000019 建表时
+	// 只考虑只读），提审/同步必须自己读。
+	//
+	// 因此本文件只登记**确实新增**的 4 条语句：两读两写（写语句按表各一条，
+	// 提交与同步共用——见下）。
+	//
+	// # 提交与同步共用一条 UPDATE
+	//
+	// 提交要写 provider_key / provider_sign_id / provider_status / provider_status_text /
+	// provider_submitted_at / provider_synced_at；同步还要写 provider_reason 并可能
+	// 推进本地状态。两者若各写一条 UPDATE，就会出现「提交时漏清 reject_reason、
+	// 同步时忘了 provider_submitted_at」这类只在一边成立的规则——正是两份 SQL
+	// 各自演化的典型结果。
+	//
+	// 所以每条表只有**一条** `SaveSms*ProviderState`：全部 provider_* 列无条件写
+	// （值由领域层算好），条件性字段用 `COALESCE(?, 列)` / `CASE WHEN ? = 1` 表达
+	// 「传 NULL/0 = 保持不变」。谁需要改什么由领域层决策（`internal/sms/provider.go`
+	// 的 `decide*ProviderState`，纯函数、有迁移表测试）。
+	//
+	// # CAS 与 RowsAffected
+	//
+	// 所有写语句都带 `AND status = ?`（期望旧状态）+ `AND user_id = ? AND is_platform = 0`
+	// （越权同形 404 的唯一执行点）。`provider_synced_at = ?` 每次都写**新时刻**，
+	// 因此「真的有变化」的写入必然至少改一行；0 行 = 状态已变或资源不存在 → 409。
+	// 领域层在调用前先做 `Differs*` 判定，无变化直接返回，不写库——否则 MySQL
+	// 的 RowsAffected 会把「值没变」也报成 0，与「CAS 失败」不可区分。
+	//
+	// # 列裁剪（硬约束）
+	//
+	// 本文件的查询**逐字不出现**：`notify_email`、`credentials`、任何
+	// `platform_secrets` 列、上游密钥。响应不得含完整手机号 / 完整邮箱 /
+	// 渠道凭据 / 上游密钥。
+	// ─────────────────────────────────────────────────────────────
+	// 1. 签名提审读取（含 provider_* 与人工审核痕迹）
+	// ─────────────────────────────────────────────────────────────
+	// 读取提审/同步所需的签名投影。
+	//
+	// 归属写进 WHERE：无行 = 不存在或属于他人（handler 统一 404，不区分）。
+	//
+	// 参数：id、user_id。
+	GetSmsSignatureProviderState(ctx context.Context, arg GetSmsSignatureProviderStateParams) (GetSmsSignatureProviderStateRow, error)
+	// 单个租户自建模板。越权（他人模板）与不存在同形：查无此行。
+	// 平台模板被显式排除（`is_platform = 0`）：详情端点只服务租户自建模板，
+	// 与旧实现 SmsTemplateService::findForUserOrFail 同口径。
+	GetSmsTemplateForUser(ctx context.Context, arg GetSmsTemplateForUserParams) (GetSmsTemplateForUserRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 2. 模板读
+	// ─────────────────────────────────────────────────────────────
+	// 按 id 读模板（不限租户；管理端审核用）。
+	// `signature_id` 是 000042 新增列；`scene` 是 DB 词表（verify/notify/marketing）。
+	GetSmsTemplateForWrite(ctx context.Context, id uint64) (GetSmsTemplateForWriteRow, error)
+	// 会员端写路径读取：归属 + 非平台模板。
+	GetSmsTemplateOwnedForWrite(ctx context.Context, arg GetSmsTemplateOwnedForWriteParams) (GetSmsTemplateOwnedForWriteRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 3. 模板提审读取
+	// ─────────────────────────────────────────────────────────────
+	// 读取提审/同步所需的模板投影。
+	//
+	// 参数：id、user_id。
+	GetSmsTemplateProviderState(ctx context.Context, arg GetSmsTemplateProviderStateParams) (GetSmsTemplateProviderStateRow, error)
+	// 读租户覆盖设置；无行 = 未覆盖（回落平台默认）。
+	GetSmsTenantSetting(ctx context.Context, arg GetSmsTenantSettingParams) (GetSmsTenantSettingRow, error)
 	// 按 code 读供应商（code 全局唯一，uk_code）。ETL 导入、按编码幂等重放时用。
 	// 调用方注意：命中唯一键冲突时不要在这里重试，用本查询先查后插/更新。
 	GetSupplierByCode(ctx context.Context, code string) (UpstreamSupplier, error)
@@ -484,13 +1944,37 @@ type Querier interface {
 	// 调用方注意：必须自行判断 is_enabled；停用模板也要能让管理端读到，
 	// 所以这里不过滤 is_enabled（过滤条件由调用场景决定）。
 	GetTemplateByKey(ctx context.Context, arg GetTemplateByKeyParams) (NotificationNotificationTemplate, error)
+	// 租户专属单价（分/条）：scope='tenant' AND user_id=? 中 min_count 命中的最高档。
+	//
+	// 生效窗口：effective_from 空或 <= now，effective_to 空或 > now；
+	// status 必须为 1（启用）。同 min_count 多行时取 id 最大（后建覆盖先建，
+	// 与旧库 orderByDesc('id') 一致）。
+	//
+	// 无行 = 该租户没有命中任何规则；适配器此时回落到 **全局** 语句
+	// （GetGlobalSmsUnitPriceCents），两级优先级放在 Go 侧表达。
+	//
+	// 为什么拆成两条而不是一条 COALESCE(子查询, 子查询)：MySQL 引擎的 sqlc 会把
+	// 子查询里的 `user_id` 判成 `column reference "user_id" is ambiguous`
+	// （列在标量子查询与外层语句间重名），导致整个仓库 `sqlc generate` 失败。
+	// 这与「可选过滤必须拆查询」是同一类约束，见本文件头。
+	GetTenantSmsUnitPriceCents(ctx context.Context, arg GetTenantSmsUnitPriceCentsParams) (int64, error)
+	GetThirdProductGroup(ctx context.Context, id uint64) (CatalogThirdProductGroup, error)
 	// ticket 域：工单与工单回复
 	//
 	// 表结构真源：db/migrations/000016_ticket.up.sql
-	// 关键语义（迁移文件注释 + 域模型）：
-	//   - tickets.status：0=开启 1=客户回复 2=员工回复 3=已关闭（TINYINT，非枚举表）
+	// 关键语义（迁移文件注释 + 域模型 internal/ticket/model.go）：
+	//   - tickets.status 是**生命周期**编码（TINYINT，非枚举表）：
+	//     0=open 已开启未接手 / 1=in_progress 处理中 / 2=resolved 已解决待关闭 / 3=closed 已关闭
+	//     **不是**旧库注释里的「客户回复 / 员工回复」——「最后回复方」从 ticket_replies
+	//     最新一行派生，不占状态位（两者塞进同一列会让「员工已接手但还没说话」与
+	//     「员工说过话」无法区分，自动闭单按「长时间无员工响应」筛单时会漏单）。
+	//   - 状态**通用图单向**：open→in_progress→resolved→closed，另允许任意未关闭态直接关闭。
+	//   - **重开（closed→open）是一条独立的受控回流边**，只由 `ReopenTicket` 一条语句实现：
+	//     它必须同时清空 close_reason，否则会出现「open 却带关闭来源」的不一致行；
+	//     通用状态图（AdvanceTicketStatus / CloseTicket）**不得**表达这条边，
+	//     否则任何走通用流转的调用方都会顺带获得重开能力。
 	//   - tickets.close_reason：admin / client / auto；历史行允许 NULL
-	//   - tickets.priority：1..4
+	//   - tickets.priority：1..4（对外名称 low/normal/high/urgent，见 api/openapi.yaml）
 	//   - ticket_replies 无 deleted_at；召回用 recalled_at 软标记，**不物理删除**
 	//     （旧系统允许客户召回自己的回复，审计必须可追溯）
 	//   - 两张表都**没有** deleted_at 列，因此所有查询都不加 `deleted_at IS NULL`
@@ -509,6 +1993,17 @@ type Querier interface {
 	// 事务提交前锁不释放；跨事务调用等于没加锁。
 	// 返回的 status 就是后续 CAS 的期望旧值。
 	GetTicketForUpdate(ctx context.Context, id uint64) (Ticket, error)
+	// 管理端统计摘要（`GET /admin/tickets/summary`），一次取回五个计数。
+	//
+	// 用 `COUNT(CASE WHEN … THEN 1 END)` 而不是 `SUM(cond)`：COUNT 返回 BIGINT，
+	// 扫描目标是 int64；SUM 在 MySQL 里是 DECIMAL，必须绕道 CAST AS CHAR 再解析
+	// （见 finance 服务流水的先例），多一层解析就多一个出错面。
+	//
+	// unassigned 的口径是**未关闭且未指派**：已关闭的未指派工单不属于待认领队列，
+	// 混进来会让「待认领」永远降不下去。
+	//
+	// 只读本域 tickets 表，不跨域 JOIN（域隔离硬规则）。
+	GetTicketSummary(ctx context.Context) (GetTicketSummaryRow, error)
 	// ── 商品上游绑定 ───────────────────────────────────────────────
 	// 取商品的「主」上游绑定（status=1 中 id 最小的一条）。
 	// 注意 uk_product_binding_upstream 是三元组 (product_id, supplier_plugin_binding_id,
@@ -551,6 +2046,8 @@ type Querier interface {
 	// 再查一次会多出一个竞态窗口，且多一次高敏列的读放大。
 	// 调用方注意：password_hash 禁止写入日志、错误信息与指标标签。
 	GetUserByID(ctx context.Context, id uint64) (GetUserByIDRow, error)
+	// 领取成功后的回读（只允许读自己的券：`user_id` 同时进 WHERE）。
+	GetUserCouponOwned(ctx context.Context, arg GetUserCouponOwnedParams) (GetUserCouponOwnedRow, error)
 	// 禁用/启用、改密前的加锁读。
 	// **必须在事务内调用**，且「读 → 校验 → UpdateStatus/UpdateUserPassword → 提交」
 	// 必须落在同一事务里；否则锁在读取后立即释放，判断结果当场过期
@@ -575,6 +2072,44 @@ type Querier interface {
 	// （隐藏任意一层都让三级分组在站点上没有可达路径）。
 	// 调用方注意：无行返回 sql.ErrNoRows。
 	GetVisibleThirdGroupForSite(ctx context.Context, id uint64) (CatalogThirdProductGroup, error)
+	// identity 域：会员 API 密钥的**控制台写侧**与调用记录读取。
+	//
+	// # 为什么不并进 api_key_auth.sql
+	//
+	// 那个文件的注释写明它是**鉴权视图**（按 api_id 查，必须含密文），
+	// 本文件是**控制台视图**（按 user_id / id 收敛，**永不选密文**）。
+	// 两者用途相反，混在一起最容易发生的错误就是「列表查询顺手把密文带出来」。
+	//
+	// # 与其他 identity 查询的关系
+	//
+	// `identity.sql` 里已有 `ListAPIKeysByUser` / `CountAPIKeysByUser`（只读列表），
+	// 本文件补齐写路径（Insert / Get / Update / Delete）与调用记录（ListCallLogs）。
+	//
+	// # 三条不可动摇的约束
+	//
+	//   1. **所有按主键的语句都必须同时带 `user_id`**：只按 id 查/改/删，
+	//      一次 ID 猜测就能读写他人密钥。越权在 SQL 层就不可见，适配器把
+	//      「0 行」翻译成 404。
+	//   2. **GET / UPDATE / DELETE 的 SELECT 里没有 `secret_ciphertext`**：
+	//      密文只允许被鉴权链路（LookupAPIKeyByApiID）读取。控制台拿到的永远是
+	//      `secret_hint`（末 4 位）。
+	//   3. **UPDATE 必须支持「未提交的字段不被覆盖成零值」**：旧实现用
+	//      `array_key_exists` 语义区分「不传」与「传空」，单条 `UPDATE ... SET name = ?`
+	//      做不到。这里用 `COALESCE(narg, 原值)` 表达「传 NULL = 不改」，
+	//      用 `CASE WHEN set_x = 1 THEN narg ELSE 原值 END` 表达「可清空的列」。
+	// ---------------------------------------------------------------------------
+	// 写路径
+	// ---------------------------------------------------------------------------
+	// 新建密钥。返回 sql.Result：调用方用 LastInsertId() 回填 id。
+	//
+	// 调用方注意：
+	//   · `secret_ciphertext` 必须是**已加密**的密文（Laravel Crypt 信封），
+	//     列上的 ck_apikey_secret_nonempty 会拒绝空串——明文落库会让开放 API
+	//     验签全线失败，且列注释明写「禁止哈希替代」；
+	//   · `secret_hint` 必须是 secret 的**末 4 位**（ck_apikey_hint_len 要求 4 字符）；
+	//   · `api_id` 撞 uk_api_id 时 MySQL 报 1062，由服务层重试（最多 3 次）；
+	//   · created_at / updated_at 走列默认值 CURRENT_TIMESTAMP(3)，不在此赋值。
+	InsertAPIKey(ctx context.Context, arg InsertAPIKeyParams) (sql.Result, error)
 	// ---------------------------------------------------------------------------
 	// 管理员登录审计（identity_admin_login_logs）
 	// ---------------------------------------------------------------------------
@@ -590,6 +2125,17 @@ type Querier interface {
 	//      先校验/截断，否则严格模式下整行插入失败、审计静默丢失。
 	//   5. :exec 不返回自增 ID；审计行不需要回读，需要时另加 :execresult。
 	InsertAdminLoginLog(ctx context.Context, arg InsertAdminLoginLogParams) error
+	// ---------------------------------------------------------------------------
+	// 写路径
+	// ---------------------------------------------------------------------------
+	// 新建管理员。口令列只接受哈希（明文不得出现在本文件）。
+	// status 显式写 1（启用）：迁移有 DEFAULT 1，但显式写让「新建即可登录」
+	// 成为可断言的语句事实，而不是依赖 DDL 默认值。
+	InsertAdminStaff(ctx context.Context, arg InsertAdminStaffParams) (sql.Result, error)
+	// 追加一条关联表绑定（ReplaceRoles 的第二步，逐条插入）。
+	// 唯一键 uk_admin_role 保证同一 (admin_user_id, role_id) 不会重复；
+	// 重复插入会报错而不是静默忽略——调用方已去重，报错说明有缺陷。
+	InsertAdminUserRole(ctx context.Context, arg InsertAdminUserRoleParams) error
 	// provisioning 域：开通尝试证据链 / 连接快照 / 运行态快照
 	//
 	// 结构真源：db/migrations/000012_provisioning.up.sql（列名以它为准，不猜）
@@ -625,6 +2171,13 @@ type Querier interface {
 	//   · created_at / updated_at 走列默认值，不要显式传时刻。
 	//   · 返回 sql.Result：取 LastInsertId() 作为尝试 id，供 MarkAttemptStatus 使用。
 	InsertAttempt(ctx context.Context, arg InsertAttemptParams) (sql.Result, error)
+	// 写入一个新版本。is_active 由调用方给出（activate=true 时才为 1，
+	// 且调用方必须已在同一事务里执行过 DeactivateAttributeSchemasOfType）。
+	InsertAttributeSchema(ctx context.Context, arg InsertAttributeSchemaParams) (sql.Result, error)
+	// ─────────────────────────────────────────────────────────────
+	// 账单明细（下单）
+	// ─────────────────────────────────────────────────────────────
+	InsertBillingInvoiceItem(ctx context.Context, arg InsertBillingInvoiceItemParams) error
 	// 新建绑定（supplier × plugin × environment 唯一）。
 	// 调用方注意：
 	//   1. 唯一键 uk_supplier_plugin_env 冲突抛 1062，由调用方映射 409，
@@ -637,6 +2190,51 @@ type Querier interface {
 	//      （不是空 JSON `{}`）；has_secret_json 传 NULL 表示「未知」，不是「无密钥」；
 	//   5. 不写 created_at/updated_at（列有 DEFAULT）。
 	InsertBinding(ctx context.Context, arg InsertBindingParams) (sql.Result, error)
+	// 注册建号。只写必要的列，其余走列默认值：
+	//   - display_name 默认空串（「未设置」）；customer_type 由入参给定
+	//   - status 显式写 1：不依赖列默认值，避免将来默认值漂移时新用户直接不可登录
+	//   - referrer_user_id / referred_at 仅在邀请码命中时非 NULL
+	// account 冲突由 uk_account 抛 1062，适配器翻译成域哨兵 ErrAccountTaken。
+	// phone / email 冲突没有 DB 约束兜底，由调用方在消费验证码**之前**做占用检查。
+	InsertClientUser(ctx context.Context, arg InsertClientUserParams) (sql.Result, error)
+	// 新建分类。created_at / updated_at 走列默认值；created_by / updated_by 同时写。
+	//
+	// parent_id **不在列清单里**：当前 schema 的 content_categories 是扁平表
+	// （迁移 000018 第 24-44 行没有该列），写进去会 1054 Unknown column。
+	// 上层对非空 parent_id 一律 422（见 internal/content/admin_write.go 文件头）。
+	//
+	// 唯一键 uk_type_name (content_type, name) 与 uk_type_slug (content_type, slug)
+	// 都可能在并发下冲突；适配器按 1062 的键名区分并翻译成对应哨兵。
+	InsertContentCategory(ctx context.Context, arg InsertContentCategoryParams) (sql.Result, error)
+	// 新建券模板。
+	//
+	// 只写本批契约覆盖的列，其余列走迁移默认值（`discount_scope='first_month'`、
+	// `first_order_only=0`、`only_old_client=0`、`is_discount=1`、`sort_order=0`）。
+	// `code` 由服务层生成（CPN + 10 位大写字母数字），唯一键 `uk_code` 兜底；
+	// 撞键时适配器返回 `billing.ErrCouponCodeTaken`，由服务层重试。
+	//
+	// `status` 与 `per_user_limit` 用**字面量**而不是参数：
+	//   - 新建恒为启用（status=1）；契约没有 draft 写法，停用走 UpdateCouponStatus；
+	//   - `per_user_limit` 是「核销次数」上限，不在本批契约内，写 NULL 保持不限；
+	//     若做成参数而调用方传 0，会被旧系统语义读成「零次可用」，反而更糟。
+	InsertCoupon(ctx context.Context, arg InsertCouponParams) (sql.Result, error)
+	// 从券模板复制面额与适用范围，创建活动。
+	//
+	// 为什么是一条 INSERT ... SELECT：活动表的 discount_scope / discount_type /
+	// discount_value_cents 都是 NOT NULL 且带 CHECK 约束（000010 迁移），而契约的
+	// CouponCampaignInput 只有 name/coupon_id/weekdays/trigger_time/audience/enabled
+	// ——面额必须来自被引用的券模板。把「券模板存在性」与「复制」合成一条语句，
+	// 避免「先查后插」在并发下漏掉「查完就被软删」的券模板；
+	// RowsAffected = 0 精确表示「券模板不存在或已软删」。
+	//
+	// weekdays 以 JSON 字面量参数写入：MySQL 接受字符串到 JSON 列的隐式转换，
+	// 非法 JSON 会以 3140 在插入期失败（比写入一段坏 JSON 更早暴露）。
+	// 刻意不写 description：活动描述留空，旧系统的描述由运营另填（本批契约无该字段）。
+	InsertCouponCampaign(ctx context.Context, arg InsertCouponCampaignParams) (sql.Result, error)
+	// ─────────────────────────────────────────────────────────────
+	// 写入
+	// ─────────────────────────────────────────────────────────────
+	InsertCpuModel(ctx context.Context, arg InsertCpuModelParams) (sql.Result, error)
 	// Outbox 第二步：为「接收对象 × 渠道」落一条投递任务，**与 InsertMessage 同事务**。
 	// 幂等靠 uk_request_key（同一接收对象同一渠道只允许一条）：
 	// 冲突返回 MySQL 1062，由调用方决定是「忽略」还是「回读既有行」——
@@ -655,6 +2253,44 @@ type Querier interface {
 	// 因此这里的 1062 只可能来自调用方算错 attempt_no（属于 bug，应暴露而非吞掉）。
 	// duration_ms 在 FinishDeliveryAttempt 收口时回填。
 	InsertDeliveryAttempt(ctx context.Context, arg InsertDeliveryAttemptParams) (sql.Result, error)
+	// 版本号查询**不在此重复登记**：`product_write.sql` 的
+	// `MaxProductReleaseVersion` 就是同一条语句（同一张表、同一个 WHERE）。
+	// 两个名字对应同一语义会让「改一处忘另一处」成为必然；适配器
+	// `catalog_release_write.go` 复用它登记的那条 SQL 形状即可。
+	// 追加一条草稿发布包。status 恒为 'draft'：契约把「创建」与「发布」分成
+	// 两个端点，创建阶段不得直接生效（否则「编辑与发布分权」形同虚设）。
+	// requested_by 是提交人（identity 域 admin_users.id，跨域只存 ID）。
+	// published_at 留 NULL：草稿尚未生效，写入时间会让「何时上线」无从判断。
+	InsertDraftProductRelease(ctx context.Context, arg InsertDraftProductReleaseParams) (sql.Result, error)
+	// 注册模板。is_builtin 恒为 0（内置模板只能来自迁移种子，管理端不得凭空造
+	// 一个「不可删除」的模板）。
+	InsertExperienceTemplate(ctx context.Context, arg InsertExperienceTemplateParams) (sql.Result, error)
+	// ─────────────────────────────────────────────────────────────
+	// INSERT
+	// ─────────────────────────────────────────────────────────────
+	// 只写调用方提供了值的列，其余走列默认值：
+	//   · 一级的 code / slug 是 UNIQUE 且允许 NULL（MySQL 唯一索引对多个 NULL
+	//     不冲突），不传就落 NULL，避免多家一级分组撞 uk_code / uk_slug；
+	//   · is_visible 由 enabled 决定，默认 1。
+	InsertFirstProductGroup(ctx context.Context, arg InsertFirstProductGroupParams) (sql.Result, error)
+	// 还没有全局 0 档规则时插入一条。
+	// 参数：unit_price_cents。
+	InsertGlobalSmsPricingRule(ctx context.Context, unitPriceCents int64) (sql.Result, error)
+	// ─────────────────────────────────────────────────────────────
+	// 营销组（写）
+	// ─────────────────────────────────────────────────────────────
+	// 新建营销组。sort_order 缺省 0（列默认值），由调用方显式传 0。
+	//
+	// 撞 `uk_name` 时返回 1062：调用方翻译成「名称已存在」409。不先 SELECT 查重——
+	// 先查后插在并发下仍会撞唯一键，多一次往返只会让「查到了但插不进去」
+	// 成为另一条需要解释的路径。
+	InsertMarketingGroup(ctx context.Context, arg InsertMarketingGroupParams) (sql.Result, error)
+	// 往营销组里圈一个商品。
+	//
+	// 撞 `uk_group_product` 说明同一个商品在请求里出现了两次——域层已去重，
+	// 走到这里说明适配器被绕过。调用方逐条插入而不是批量 INSERT：批量插入
+	// 无法定位「哪一个商品不存在」，而外键 1452 的错误信息只给约束名。
+	InsertMarketingGroupItem(ctx context.Context, arg InsertMarketingGroupItemParams) error
 	// 上传落库。**先写文件存储、再插本表**：插入失败要回滚已落盘文件，
 	// 否则会出现「有对象没登记」的孤儿文件（清理任务只能靠对象存储侧扫描发现）。
 	// 用 :execresult 取 LastInsertId；created_at / updated_at 走列默认值，不在此赋值。
@@ -665,8 +2301,62 @@ type Querier interface {
 	// 幂等靠 uk_event_key：重复事件会返回 MySQL 1062；调用方应捕获 1062 后改用
 	// GetMessageByEventKey 回读既有主键，而不是把整个业务事务判失败。
 	InsertMessage(ctx context.Context, arg InsertMessageParams) (sql.Result, error)
+	// 新建场景配置（revision 从 1 起，与 ck_ntf_config_revision CHECK (revision >= 1) 一致）。
+	// configuration_encrypted 是整条配置的密文：调用方（域层）负责加密，
+	// 本语句只搬运，**不得**在此拼接或记录明文（P0 R-23）。
+	// 唯一键 uk_audience_type 冲突（1062）由适配器翻译成 ErrSceneExists（409）。
+	InsertMessageSceneConfiguration(ctx context.Context, arg InsertMessageSceneConfigurationParams) error
 	// 回补失败时落库。ref 唯一键兜底：同一笔扣款只会有一条滞留记录。
 	InsertPendingRestore(ctx context.Context, arg InsertPendingRestoreParams) (sql.Result, error)
+	// 管理端操作审计（append-only）。
+	//
+	// `description` 由调用方在写库前过 PII 脱敏（platform/audit.Redact 的口径）：
+	// 审计表一旦落库就改不回来，明文手机号/邮箱会在那里长期留存。
+	InsertPlatformActivityLog(ctx context.Context, arg InsertPlatformActivityLogParams) (sql.Result, error)
+	// 新建商品。active_release_id 留空（首次编辑才生成发布包，与旧实现一致）。
+	// console_template 由调用方归一化后写入（列有 DEFAULT 'compute'，但 INSERT
+	// 列了该字段时默认值不生效，所以空值必须在 Go 侧补）。
+	InsertProduct(ctx context.Context, arg InsertProductParams) (sql.Result, error)
+	// 写入一条不可变发布包。status 恒为 'published'（地基期「保存即发布」，
+	// 审批流接入后改为 draft + 审批，届时调用方传别的状态）。
+	InsertProductRelease(ctx context.Context, arg InsertProductReleaseParams) (sql.Result, error)
+	// catalog 域：产品类型新建写路径
+	//
+	// # 对应端点
+	//
+	//   POST /api/v1/admin/product_types → adminCreateProductType
+	//
+	// # 对应 Go 实现
+	//
+	// `cmd/adapter/catalog_product_type_write.go`（`CatalogProductTypeWriteRepo`）。该文件目前
+	// **手写 SQL**（与 `catalog_write.go` / `catalog_release_write.go` / `catalog_group_write.go`
+	// 同一先例：本批硬约束不允许执行 `sqlc generate`，适配器引用未生成的函数会直接失败）。
+	// 本文件登记语句供协调者统一生成；生成后适配器可逐条迁到生成函数，
+	// 迁移时**列集与参数顺序不得变化**。
+	//
+	// # 为什么不复用 `catalog.sql` 的 `GetProductTypeByID`
+	//
+	// 那条是**读**语句（已生成，`q.GetProductTypeByID`），本文件只需要它的
+	// 列集作为回读口径。SQL 常量在适配器里与它**逐字相同**（见
+	// `catalogProductTypeColumns`），但两者职责不同：读路径可能为列表优化列集，
+	// 写路径要保证「写入的每个字段都能读回」。合并成一个常量会让改动互相牵连。
+	//
+	// # 不变量
+	//
+	//   · code 是跨域逻辑外键（attribute_schemas / products / first_product_groups 都以字符串
+	//     引用它），因此**只 trim + 校验字符集**，不做大小写折叠：折叠会让两个「看起来不同」
+	//     的 code 静默合并成一个类型；
+	//   · 唯一性由 `uk_code` 保证，本文件**不预查**（预查在并发下恒为 TOCTOU），
+	//     适配器把 1062 翻成 `catalog.ErrProductTypeCodeConflict`；
+	//   · description 在库里没有列，写路径不碰它（见 domain 文件头）；
+	//   · is_enabled 由调用方的 enabled 决定，未提交时落 1（与列默认一致）。
+	// 新建产品类型。参数顺序必须与适配器的 ExecContext 一致。
+	// capabilities_json 由适配器序列化成 JSON（空清单传 NULL）。
+	InsertProductType(ctx context.Context, arg InsertProductTypeParams) (sql.Result, error)
+	// 契约只有一个 rebate_bp，而表里分新购/续费两个比率：本实现把两者写成**同值**
+	// （契约未区分）。旧系统这两个比率独立可配；若产品要求恢复区分，需在契约里加字段，
+	// 本批不擅自编造第二个值。
+	InsertPromotionAmbassador(ctx context.Context, arg InsertPromotionAmbassadorParams) (sql.Result, error)
 	// 写入负数红字账单。
 	//
 	// 继承原单的 service_id（实例账单页签按它过滤），**不继承 order_id**
@@ -675,11 +2365,77 @@ type Querier interface {
 	// `requires_refund_state='none'` 与 `requires_refund=0` 必须同向：
 	// `ck_refund_state` 要求 none ⇔ flag=0。
 	InsertRedLetterInvoice(ctx context.Context, arg InsertRedLetterInvoiceParams) (sql.Result, error)
+	// ─────────────────────────────────────────────────────────────
+	// 发布事件账本（marketing 域表，跨域同事务写）
+	// ─────────────────────────────────────────────────────────────
+	// 追加一条发布事件。append-only：本文件不提供它的 UPDATE / DELETE。
+	// checksum 覆盖 before/after 全量载荷（见 Go 侧 ComputeReleaseEventChecksum），
+	// 用于事后证明「这条事件记录的是什么，没有被改过」。
+	InsertReleaseEvent(ctx context.Context, arg InsertReleaseEventParams) (sql.Result, error)
+	// 插入一条灰度规则。
+	// scope_type ∈ all/user/segment/percent（表 CHECK 约束）；
+	// scope_value 是 JSON：user 存用户 ID 数组，all 存 NULL；
+	// percentage 列 NOT NULL DEFAULT 100，all/user 由 Go 侧显式写 100。
+	InsertReleaseRollout(ctx context.Context, arg InsertReleaseRolloutParams) (sql.Result, error)
 	// 追加一条回复。is_staff 由服务层根据操作者身份决定（1=员工 0=客户），不要从请求体直接取。
 	// attachments 为 NULL 表示无附件；quote_reply_id 为 NULL 表示非引用回复。
 	// 调用方注意：写回复与推进 tickets.status（0→1 客户回复 / 0|1→2 员工回复）应在同一事务内，
 	// 否则会出现「回复已落库但工单状态没变」的半更新。
 	InsertReply(ctx context.Context, arg InsertReplyParams) (sql.Result, error)
+	// 新建角色。created_at / updated_at 走列默认值：DB 时钟是审计时间的唯一真源，
+	// 不在 Go 侧赋值（否则多实例时钟偏移会让「创建时间」倒挂）。
+	// uk_name 冲突（MySQL 1062）必须被适配器识别并翻译成 ErrRoleNameTaken，
+	// **不要**像早期 content 批次那样把裸 1062 冒成 500。
+	InsertRole(ctx context.Context, arg InsertRoleParams) (sql.Result, error)
+	InsertSecondProductGroup(ctx context.Context, arg InsertSecondProductGroupParams) (sql.Result, error)
+	// `operator_id` / `operator_name` 是**快照**：管理员改名或离职后，
+	// 历史备注仍要显示当时的操作者。
+	InsertServiceTrackingRecord(ctx context.Context, arg InsertServiceTrackingRecordParams) (sql.Result, error)
+	// 新建通道。
+	//
+	// **不写 credentials**：凭据属于 `platform_secrets`，而 Go 侧尚无 cw1 信封
+	// 实现（见文件头）。服务层对带 credentials 的请求直接 422 拒绝，
+	// 不静默忽略、也不明文落库。
+	//
+	// `endpoint` 是 000042 新增列。`price_cents_per_segment` / `daily_cap` /
+	// `weight` 不在契约的 SmsChannelInput 里，走库默认值。
+	//
+	// 参数：code, name, provider_key, status, priority, endpoint。
+	InsertSmsChannel(ctx context.Context, arg InsertSmsChannelParams) (sql.Result, error)
+	// 新建路由。
+	//
+	// `scope` 由 `user_id` 表达（NULL = global，非 NULL = tenant），迁移 000042
+	// 的判定：可等价推导就不加列。
+	// `match_type` / `match_value` 是历史维度：新建一律写 'all' / ''，
+	// 新维度（signature_id / template_id / category）走 000042 的列。
+	//
+	// 参数：user_id, channel_id, priority, signature_id, template_id, category, status。
+	InsertSmsChannelRoute(ctx context.Context, arg InsertSmsChannelRouteParams) (sql.Result, error)
+	// 发放流水（append-only）。`delta_count` 为正、`count_after` = 发放后剩余。
+	//
+	// 参数：pack_id, user_id, delta_count, count_after, operator_id, remark。
+	InsertSmsPackTransactionGrant(ctx context.Context, arg InsertSmsPackTransactionGrantParams) error
+	// 发放资源包。
+	//
+	// `package_no` 由服务层生成（唯一键 uk_package_no 兜底）。
+	// `source` 写 'admin_grant'（库注释的合法值；契约 `SmsPackage.source`
+	// 枚举是 purchase/grant/compensation，DTO 层做一次映射）。
+	// `unit_price_cents` 写 0：管理端发放没有成本单价。
+	// `invoice_id` 为 NULL：不产生账单。
+	//
+	// 参数：user_id, package_no, sku_id, name_snapshot, total_count,
+	//       unit_price_cents(恒 0), status('active'), effective_at, expires_at, remark。
+	InsertSmsResourcePackGrant(ctx context.Context, arg InsertSmsResourcePackGrantParams) (sql.Result, error)
+	// 新建签名（状态恒为 draft，由服务层决定是否立即 submit）。
+	//
+	// 不写 provider_* 列：上游提审属于 sync/submit 端点，创建时为空。
+	// `source_proof` 是 000042 新增列（资质材料），与 remark 语义不同。
+	InsertSmsSignature(ctx context.Context, arg InsertSmsSignatureParams) (sql.Result, error)
+	// 新建模板。`status` 恒为 draft；`is_platform` 恒为 0（平台模板由迁移/运营写入）。
+	//
+	// `variables_json` 是创建时从正文解析出的变量名列表（写入路径唯一允许
+	// 重算它的地方；读路径只回已登记的值）。
+	InsertSmsTemplate(ctx context.Context, arg InsertSmsTemplateParams) (sql.Result, error)
 	// 新建供应商。:execresult 是为了拿 LastInsertId 回填给调用方。
 	// 调用方注意：
 	//   1. code 冲突由 uk_code 抛出 1062，映射为 409，**不要**先查后插做乐观判断
@@ -687,11 +2443,24 @@ type Querier interface {
 	//   2. 不写 created_at/updated_at：列有 DEFAULT CURRENT_TIMESTAMP(3)；
 	//   3. status 只接受 0/1（表上有 ck_supplier_status，非法值在 DB 层被拒）。
 	InsertSupplier(ctx context.Context, arg InsertSupplierParams) (sql.Result, error)
+	// 该租户还没有 0 档规则时插入一条（ck_price_scope_user 要求 tenant 必须带 user_id）。
+	//
+	// 参数：user_id, unit_price_cents。
+	InsertTenantSmsPricingRule(ctx context.Context, arg InsertTenantSmsPricingRuleParams) (sql.Result, error)
+	InsertThirdProductGroup(ctx context.Context, arg InsertThirdProductGroupParams) (sql.Result, error)
 	// 新建工单。status 不写入，由列默认值 0（开启）决定，避免调用方漏传或传错初始状态；
 	// close_reason 同理保持 NULL（未关闭的工单不应有关闭来源）。
 	// service_id / assignee_id 可为 NULL（非服务相关工单、尚未指派）。
 	// 返回 sql.Result：调用方用 LastInsertId() 拿新工单 ID 后再落首条回复/写事件。
 	InsertTicket(ctx context.Context, arg InsertTicketParams) (sql.Result, error)
+	// 领取写入口。撞 `uk_coupon_user`（1062）表示并发重复领取，
+	// 适配器翻译成 `billing.ErrCouponAlreadyClaimed`。
+	InsertUserCoupon(ctx context.Context, arg InsertUserCouponParams) (sql.Result, error)
+	// 站内通知（服务转移要给双方各发一条）。
+	//
+	// `data` 只放跳转所需的 ID 与动作，不放金额与账号：通知正文会展示在客户端，
+	// 任何不必要的字段都是一次泄露机会。
+	InsertUserNotification(ctx context.Context, arg InsertUserNotificationParams) (sql.Result, error)
 	// identity 域查询：实名认证会话
 	//
 	// 依据：
@@ -714,11 +2483,30 @@ type Querier interface {
 	// idempotency_key 允许 NULL（重启路径不落键）；唯一键 uk_verification_sessions_user_idem
 	// 只在非 NULL 时生效（MySQL 唯一索引对多个 NULL 不冲突）。
 	InsertVerificationSession(ctx context.Context, arg InsertVerificationSessionParams) (sql.Result, error)
+	// ---------------------------------------------------------------------------
+	// 调用记录
+	// ---------------------------------------------------------------------------
+	// 单个密钥的调用记录（分页，按 id DESC 与旧实现一致）。
+	//
+	// **双条件 user_id + api_key_id**：只有 api_key_id 时，拿别人的密钥 ID 就能
+	// 读到他人调用历史；只有 user_id 时又退化成「这个人的全部密钥」。
+	// idx_key_time(api_key_id, created_at) 覆盖本查询的过滤；排序用 id 而非
+	// created_at 是为了「同毫秒多条」时分页稳定（created_at 精度 DATETIME(3)）。
+	//
+	// 不选请求体 / query：表里根本没有这些列（见 000037 迁移的列清单），
+	// 开放 API 的 body 可能含实例密码。
+	ListAPICallLogsByKey(ctx context.Context, arg ListAPICallLogsByKeyParams) ([]IdentityApiCallLog, error)
 	// 为什么需要：会员控制台列出自己的 API 密钥（分页）。
 	// 调用方要注意：
 	//   · **不选 secret_ciphertext**：列表页只需名称与提示位，密文一律不出库；
 	//   · 排序带 id DESC 兜底，避免同毫秒创建的多条密钥分页跳行。
 	ListAPIKeysByUser(ctx context.Context, arg ListAPIKeysByUserParams) ([]ListAPIKeysByUserRow, error)
+	// 推荐账户流水分页（会员端 /client/referral/ledger_entries）。
+	//
+	// 四列快照是 `referral_accounts` 的同构投影（000021:88），**不是**本表自己算的余额；
+	// 上层只读取，不重算（重算会出现「列表与对账结果不一致」）。
+	// event_type 过滤可空：NULL = 不过滤。
+	ListAccountLogsByUser(ctx context.Context, arg ListAccountLogsByUserParams) ([]ReferralReferralAccountLog, error)
 	// 批量读账户（列表页避免 N+1）。不做分页：调用方传入的 user_id 集有限。
 	ListAccountsByUserIDs(ctx context.Context, userIds []uint64) ([]FinanceAccount, error)
 	// ---------------------------------------------------------------------------
@@ -728,6 +2516,33 @@ type Querier interface {
 	// 只取 status='ack_pending'——这是「资金已提交但终态未确认」的唯一可运营状态；
 	// processing 属于进行中，succeeded/failed 已终态，都不该出现在核销队列里。
 	ListAckPendingOperationsPage(ctx context.Context, arg ListAckPendingOperationsPageParams) ([]FinanceOperation, error)
+	// ---------------------------------------------------------------------------
+	// 验证码挑战（identity_verification_challenges，只存 HMAC 摘要）
+	// ---------------------------------------------------------------------------
+	// 按 (purpose, method, target_hash) 找出可校验的挑战。
+	//
+	// 为什么一次取多条（LIMIT 5）：同一号码在有效期内可能重发过验证码，
+	// 只有最近一条应命中；但多条并存时逐条比对 code_hash 仍能且仅能命中一条
+	// （code_hash = HMAC(challenge_id + ':' + code)，challenge_id 每行不同）。
+	// attempts 已达上限的行不参与校验（等同失效，但保留行供审计）。
+	// 排序 id DESC：最近的优先，命中概率最高。
+	ListActiveVerificationChallenges(ctx context.Context, arg ListActiveVerificationChallengesParams) ([]ListActiveVerificationChallengesRow, error)
+	// 管理端券列表。
+	//
+	// 列集与 GetCouponByID **逐字一致**（列表/详情不得分叉：少一列会让详情
+	// 与列表对同一张券给出不同结论）。
+	//
+	// status 是**四态派生筛**，`mode` 取 ''/active/paused/expired/draft：
+	//   paused  = status=0
+	//   draft   = status=1 且 starts_at 尚未到（**派生值**，无独立列）
+	//   active  = status=1 且时间窗内
+	//   expired = status=1 且 starts_at 已到、expires_at 已过
+	// 派生口径必须与 `billing.DeriveCouponStatus` 逐条一致（顺序也一致：
+	// 停用 → 未开始 → 已过期 → 生效中），否则「筛选 active 却看到 expired 的券」。
+	//
+	// 注：draft 不能被**写入**（adminUpdateCouponStatus 拒绝），但可以被派生出来
+	// ——运营把券的 starts_at 排在未来时，它在管理端就应当显示为 draft。
+	ListAdminCoupons(ctx context.Context, arg ListAdminCouponsParams) ([]ListAdminCouponsRow, error)
 	// 管理端账单列表。
 	//
 	// `requires_refund_state` 按**状态机**筛，不按布尔 flag 筛：
@@ -747,6 +2562,117 @@ type Querier interface {
 	// 用子查询而非 JOIN，避免同一用户多行时把订单结果翻倍。
 	// 转义由调用方完成（`!` 作转义符，LIKE 后跟 ESCAPE '!'）。
 	ListAdminOrders(ctx context.Context, arg ListAdminOrdersParams) ([]ListAdminOrdersRow, error)
+	// billing 域：充值记录（`/api/v1/admin/recharges`、`/api/v1/client/recharges/*`）
+	//
+	// # 与本文件对应的 Go 实现
+	//
+	// `cmd/adapter/billing_recharge.go` 同时实现两条读取语义：
+	//
+	//   - `BillingRechargeRepo` → 管理端列表与按单号查询（本文件前三条语句）；
+	//   - `PluginRechargeChannelRepo` → 渠道投影（本文件最后一条语句），
+	//     读 plugin 域的两张表，只做形状转换不做业务裁决。
+	//
+	// 两者在同一个文件、同一份列集与转换规则下：同一笔充值在管理端与客户端
+	// 不能出现两种状态，拆成两个文件会让这份规则复制两份。
+	//
+	// # 为什么适配器目前不依赖 sqlc 生成物
+	//
+	// 与 `admin_extra.sql` 同一条理由（见该文件头部）：sqlc 的产物
+	// `db/gen/querier.go` 与 `db/gen/models.go` 是**全局聚合文件**，只能由协调者
+	// 串行重生成（BATCH-PLAN.md「并行硬约束」）。本批次在并行窗口内提交，
+	// 因此把 SQL 声明登记在这里供 `sqlc generate` 产出，而适配器侧用手写常量
+	// SQL 表达同一语义——**两条路径的列集、WHERE 与参数顺序必须一致**，
+	// 由 `cmd/adapter/billing_recharge_test.go` 的 sqlmock 用例逐字钉死。
+	//
+	// # 「充值口径」的定义
+	//
+	// 只列**充值**的支付：
+	//
+	//   - 已挂账单且 `billing_invoices.type = 'recharge'`；或
+	//   - 尚未挂账单（`invoice_id IS NULL`，旧库充值下单先建 payments 的直达路径）。
+	//
+	// 这条口径来自旧库 `AdminFinanceQueryService::paginateRecharges`
+	// （old_backend/app/Services/Finance/AdminFinanceQueryService.php），
+	// 目的是**不让新购/续费/升级的支付额污染「本月充值额」**。
+	//
+	// 注意 LEFT JOIN 而不是 JOIN：`invoice_id IS NULL` 的行必须保留，
+	// 用 INNER JOIN 会把它们静默丢掉（充值单在挂账单之前就存在）。
+	//
+	// # 缺表核对（2026-11-21）
+	//
+	// 本域**不缺表**：`billing_payments` / `billing_invoices` /
+	// `plugin_integration_plugins` / `plugin_integration_plugin_bindings`
+	// 均已在 000010 / 000022 迁移中建好，本批次无 `needsMigration`。
+	// ─────────────────────────────────────────────────────────────
+	// 管理端：充值记录分页
+	// ─────────────────────────────────────────────────────────────
+	// 管理端充值列表（**不带状态过滤**）。
+	//
+	// # 为什么不在这里用 sqlc.narg + sqlc.slice
+	//
+	// MySQL 引擎的 sqlc 不支持 `sqlc.slice`（那是 Postgres 的数组语义），
+	// 会退化成 Postgres 的字符串数组类型并引入 Postgres 驱动——而本项目用
+	// MySQL 驱动，生成的代码无法编译。这与早前 `UTC_TIMESTAMP(3)`、
+	// `LIMIT sqlc.arg(...)` 是同一类解析器能力缺口。
+	//
+	// 因此拆成两条：不带状态过滤的（本条）与带状态过滤的（下一条）。
+	// 调用方按「状态集是否为空」二选一。两条的列集、JOIN、排序必须逐字一致，
+	// 否则分页与计数会漂移（有 sqlmock 用例钉住）。
+	ListAdminRecharges(ctx context.Context, arg ListAdminRechargesParams) ([]ListAdminRechargesRow, error)
+	// 推荐提现（管理端审批队列）查询
+	//
+	// # 对应端点与 Go 实现
+	//
+	//   GET /api/v1/admin/referral_withdrawals  → ListAdminReferralWithdrawals
+	//                                           + CountAdminReferralWithdrawals
+	//                                             实现：internal/finance/referral_withdrawal.go
+	//                                             适配器：cmd/adapter/finance_referral_withdrawal.go
+	//
+	// 同契约下的 4 个写端点（approve / reject / payment_confirmations /
+	// payment_failures）**本文件不提供**：它们的资金动作要改
+	// `referral_referral_accounts` 的四列，而该表在 db/migrations 全目录
+	// grep "CREATE TABLE referral" 零命中（000021_referral.up.sql:38-42 已记录缺口）。
+	// 没有真源表就没有行锁与 version，写端点会退化成「提现单状态变了、余额没动」，
+	// 比不实现危险得多。缺口已随任务报告登记（needsMigration）。
+	//
+	// # 为什么这里只管「管理端全站」，不管会员端
+	//
+	// 会员端 `GET /client/referral/withdrawals` 已在 `db/queries/referral/referral.sql`
+	// （ListWithdrawalsByUser）落地，按 user_id 过滤且不取 operator/paid_at。
+	// 两个端点的列集与排序**不同**（管理端要「待审优先 + 全站」），
+	// 合并成一条查询会让「会员端看不到他人单据」这条归属约束只能靠调用方自觉，
+	// 因此保持两条独立语句，各自的 WHERE 把自己需要的那条约束写死。
+	//
+	// # 口径
+	//
+	//   1. **amount_cents 是分**（BIGINT），不做任何换算。
+	//   2. **status 是 TINYINT 0..4**：0 待处理 / 1 已通过 / 2 已拒绝 / 3 已打款 /
+	//      4 打款失败（app/Models/ReferralWithdrawal.php:10-28）。
+	//      契约枚举（pending/approved/paid/rejected/failed）**顺序不同**，
+	//      0/1 一致，2/3 互换 —— 契约值只能在 Go 侧按名字映射后传 DB 序号，
+	//      禁止把契约枚举的序号当 DB 值用（见 internal/finance/referral_withdrawal.go）。
+	//   3. **不取 account_name**：完整收款人姓名是 PII，契约也无该字段
+	//      （ReferralWithdrawal 只有 alipay_account_masked）。与会员端查询同一裁剪口径。
+	//   4. **不取 user_id 以外的归属列**：契约无 user 对象，不做 identity 桥接。
+	//   5. 表无 deleted_at，不加软删条件。
+	//
+	// # sqlc 约束（实测）
+	//
+	// MySQL 引擎的 sqlc 支持 `status = COALESCE(sqlc.narg('status'), status)`
+	// （`sms_signatures` 的先例，见 db/queries/sms/sms.sql 文件头），但前提是
+	// **语句里不出现同名表的别名**。本文件因此不写 `FROM ... AS w` 之类的别名，
+	// 一旦引入别名，裸列名会被判成 `column reference is ambiguous`，
+	// 而 sqlc 的失败是**整个仓库**级的（不只本文件）。
+	// 管理端提现分页。status 传 NULL 表示不过滤。
+	//
+	// 排序与旧库 `ReferralService::adminWithdrawalList`（ReferralService.php:895-898）
+	// 逐字对齐：**待审（status=0）优先**，其余按创建时间倒序。
+	// 「待审优先」不是审美选择：运营的日常动作是清空待审队列，按纯时间倒序会让
+	// 积压的老单据沉到第二页之后。
+	//
+	// 追加 id DESC 作为二级键：同一毫秒创建的两行若只按 created_at 排序，
+	// 翻页时顺序不稳定，会出现「同一条记录在两页都出现 / 都不出现」。
+	ListAdminReferralWithdrawals(ctx context.Context, arg ListAdminReferralWithdrawalsParams) ([]ListAdminReferralWithdrawalsRow, error)
 	// 管理员的**全部**角色：主角色（admin_users.role_id）与关联表绑定两处都要取
 	// （admin.go RolesByAdmin 契约）。旧库两种绑定方式并存：只读关联表会漏掉主角色，
 	// 只读主角色会漏掉多角色授权，两种漏法都会让权限判定失真。
@@ -755,6 +2681,227 @@ type Querier interface {
 	// 管理员不存在时返回空集而非报错：调用方应先用 GetAdminByUsername/Get 判定存在性。
 	// 角色是权限真源，读一次即可签发令牌，禁止每个请求都查（审计与权限页除外）。
 	ListAdminRoles(ctx context.Context, arg ListAdminRolesParams) ([]IdentityRole, error)
+	// 按 ID 批量读角色（新建/改角色前验证 role_ids 是否都存在）。
+	// 缺任何一个由调用方判错（**不得静默跳过**：静默跳过会让「保存成功但权限
+	// 少了一项」成为权限系统里最难查的故障）。
+	ListAdminRolesByIDs(ctx context.Context, roleIds []uint64) ([]IdentityRole, error)
+	// 批量读取一批员工的**全部**角色（主角色 + 关联表绑定），避免列表页 N+1。
+	//
+	// 双轨绑定用 JOIN 的 OR 条件一次取全；`DISTINCT` 消除「主角色同时也在关联表」
+	// 造成的重复行（旧库 syncPrimaryRole 会把主角色也插进关联表，所以重复是常态）。
+	// 排序把主角色排到最前，其余按角色 id 升序 —— 与 admin.go RolesByAdmin 的
+	// 「主角色优先」契约一致，调用方不必再重排。
+	ListAdminRolesForStaff(ctx context.Context, adminIds []uint64) ([]ListAdminRolesForStaffRow, error)
+	// sms 域：管理端只读查询（第一批 10 个端点）
+	//
+	// 对应端点（api/openapi.yaml）：
+	//   GET  /api/v1/admin/sms/accounts                        adminListSmsAccounts
+	//   GET  /api/v1/admin/sms/accounts/{user_id}              adminGetSmsAccount
+	//   GET  /api/v1/admin/sms/templates                       adminListSmsTemplates
+	//   GET  /api/v1/admin/sms/monitor/overview                adminGetSmsMonitorOverview
+	//   GET  /api/v1/admin/sms/monitor/events                  adminListSmsMonitorEvents
+	//   GET  /api/v1/admin/sms/channels                        adminListSmsChannels
+	//   GET  /api/v1/admin/sms/channels/{id}                   adminGetSmsChannel
+	//   GET  /api/v1/admin/sms/channel_routes                  adminListSmsChannelRoutes
+	//   POST /api/v1/admin/sms/channel_routes/resolve_preview  adminPreviewSmsChannelResolution
+	//   GET  /api/v1/admin/sms/pricing                         adminGetSmsPricing
+	//
+	// 适配器：`cmd/adapter/sms_admin_read.go`（`SmsAdminReadRepo`）。
+	//
+	// # 与生成物的关系
+	//
+	// 本文件登记全部语句供协调者统一 `sqlc generate`；当前适配器使用**逐字等价**
+	// 的手写参数化 SQL（先例见 `db/queries/sms/sms_message.sql` 与
+	// `cmd/adapter/sms_message.go`：本批硬约束不允许改 `db/gen/**`）。
+	// 生成后可按 `TODO(sqlc)` 逐条替换，列集与参数顺序不变。
+	//
+	// # 可选过滤只走 `(? = '' OR col = ?)`，不用 sqlc.narg
+	//
+	// `db/queries/sms/sms.sql` 的文件头记录过实测结论：MySQL 引擎的 sqlc 对
+	// `col = COALESCE(narg, col)` 的推断取决于语句里有没有同名列的其它引用，
+	// 一旦判成 `column reference is ambiguous`，会让**整个仓库**的
+	// `sqlc generate` 失败。本文件因此统一用「占位符重复 + 空串短路」的写法
+	// （与 `templateListWhere` 同一形态），既避开歧义，又让适配器只需按顺序
+	// 传同一个值。
+	//
+	// # 两套量纲（硬约束）
+	//
+	// `total_count` / `success_count` / `failed_count` / `blocked_count` /
+	// `billable_count` / `remaining_count` / `quantity` 都是**条数**；
+	// `balance_cost_cents` / `unit_price_cents` / `available_cents` 是**金额（分）**。
+	// 本文件任何语句都不得把两者相加、相比或互相换算——
+	// 「全额 ÷ 单价 = 条数」的折算是领域层（`paygAvailableMessages`）的事。
+	//
+	// # 列裁剪（管理端同样适用）
+	//
+	// 管理端能看到运营字段，但**凭据与密文永远不出 SQL**：
+	//   · `platform_secrets.ciphertext` / `key_id` 不选，只选 `id` 用于
+	//     判定「是否已配置」（`ps.id IS NOT NULL`）；
+	//   · `sms_message_recipients.recipient` / `recipient_hash` 不出现在任何语句；
+	//   · `sms_accounts.notify_email`（PII）与 `sms_channels.price_cents_per_segment`
+	//     （成本口径）不在本批列集里；
+	//   · `sms_signatures.remark` 之外的上游密钥字段（provider_*）不选。
+	// ─────────────────────────────────────────────────────────────
+	// 1. 租户短信账户（adminListSmsAccounts）
+	// ─────────────────────────────────────────────────────────────
+	//
+	// 列表需要 SmsAccount 的全部字段，而其中四个是**读时聚合**：
+	//   · package_messages        资源包可用余量（条）
+	//   · used_messages_this_month 本月按量扣费条数（条）
+	//   · price_per_message_cents 对 1 条生效的单价（分/条）
+	//   · balance_cents           现金余额（分）
+	// 旧库为避免 N+1 用 bulkMetrics 一次聚合；这里改成**相关子查询**：一条语句、
+	// 代价上界为「本页行数 × 索引点查」（LIMIT 最大 100），比每行 4 次往返好。
+	//
+	// 单价两级的优先级（租户专属 > 全局阶梯）在 SQL 里各取一条，Go 侧再选：
+	// 与 `GetTenantSmsUnitPriceCents` / `GetGlobalSmsUnitPriceCents` 的口径一致
+	// （同 `min_count` 取 id 最大）。**不能**写成 COALESCE 套两层子查询——
+	// 迁移文件头记录过它会触发 sqlc 的歧义判定。
+	//
+	// 参数顺序（严格按出现顺序）：
+	//   1  now（资源包未过期判据）
+	//   2  month_start（本月按量起点）
+	//   3  now, 4 now（租户单价生效窗口）
+	//   5  now, 6 now（全局单价生效窗口）
+	//   7-9  status_mode（'' / 'active' / 'other'）
+	//   10 q（空串=不过滤）, 11-12 LIKE 模式串, 13 q（精确 user_id）
+	//   14 limit, 15 offset
+	//
+	ListAdminSmsAccounts(ctx context.Context, arg ListAdminSmsAccountsParams) ([]ListAdminSmsAccountsRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 6. 通道路由（adminListSmsChannelRoutes / 解析预览的数据来源）
+	// ─────────────────────────────────────────────────────────────
+	//
+	// 列表**不分页**（契约无 page/page_size 参数）：路由是「最小配置集」，
+	// 一个平台通常只有个位数到几十条，分页反而让运营看不到全貌。
+	//
+	// `scope` 由 `user_id IS NULL` 推导（000042 的「不加列」判定）：
+	//   user_id IS NULL → global；否则 tenant。
+	//
+	// 通道名走 LEFT JOIN（通道删除受外键 RESTRICT 保护，理论上不会有孤儿，
+	// 但 LEFT JOIN 让「真有孤儿」时仍能列出该路由，而不是凭一条配置把整页打没）。
+	//
+	// 参数：scope（'' 不过滤）、scope、user_id（0 不过滤）、user_id、
+	//      channel_id（0 不过滤）、channel_id。
+	//
+	ListAdminSmsChannelRoutes(ctx context.Context, arg ListAdminSmsChannelRoutesParams) ([]ListAdminSmsChannelRoutesRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 5. 通道（adminListSmsChannels / adminGetSmsChannel）
+	// ─────────────────────────────────────────────────────────────
+	//
+	// 凭据在 `platform_secrets`（owner_kind='sms_channel'，secret_name='credentials'）。
+	// 这里只做 **EXISTS 判定** `secrets_configured`：不选 ciphertext、不选 key_id。
+	// 「无行 = 未配置」是该表的核心语义（000030 的表注释），所以这里用 EXISTS
+	// 而不是 LEFT JOIN —— LEFT JOIN 在唯一键上虽然等价，但 EXISTS 少了
+	// 「同一个 id 的多列被扫进同一行」的阅读负担，也天然去重。
+	//
+	// `driver` 就是 `provider_key`（迁移 000042 的判定：可用现有列等价推导，
+	// 不加列）；`enabled` 由 `status` 推导。两者都在 DTO 层映射，SQL 里不改名——
+	// 一旦 SQL 里起别名，生成物的字段名就会与领域模型分叉。
+	//
+	// 参数：enabled（'' 不过滤）、enabled、enabled、driver（'' 不过滤）、driver。
+	//
+	ListAdminSmsChannels(ctx context.Context, arg ListAdminSmsChannelsParams) ([]ListAdminSmsChannelsRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 2. 模板审核列表（adminListSmsTemplates）
+	// ─────────────────────────────────────────────────────────────
+	//
+	// 排序与旧库 `SmsTemplateController::index` 一致：待审（pending）排最前，
+	// 其余 id 倒序——审核员第一眼就该看到待处理队列。
+	//
+	// `signature_name` 来自 LEFT JOIN：迁移 000042 新增 `sms_templates.signature_id`，
+	// 模板绑定签名后详情页要显示签名原文；签名被删（跨域不建 FK）时为空。
+	// 计数语句保留同一个 LEFT JOIN：JOIN 在 PK 上不改变行数，
+	// 但能让两条语句的 WHERE 文本**逐字一致**（可被测试直接比对）。
+	//
+	// 参数：status（'' 不过滤）、status、is_platform_mode ×3。
+	//
+	ListAdminSmsTemplates(ctx context.Context, arg ListAdminSmsTemplatesParams) ([]ListAdminSmsTemplatesRow, error)
+	// 管理端员工账号（管理员 + RBAC）的读写查询。
+	//
+	// 依据：
+	//   - 表结构：db/migrations/000014_identity.up.sql
+	//     （identity_admin_users / identity_roles / identity_admin_user_roles）
+	//   - 域契约：internal/identity/admin_staff.go 的 AdminStaffRepository
+	//
+	// 与 identity.sql 的分工：那个文件服务**登录**（GetAdminByUsername /
+	// GetAdminForUpdate / ListAdminRoles / InsertAdminLoginLog），本文件服务
+	// **管理端员工管理**（列表 / 增删改 / 启停 / 改密 / 最后超管计数）。
+	// 拆开而不是往 identity.sql 里加，是为了让「登录读路径」的改动面保持最小：
+	// 登录是全站唯一身份入口，任何一次查询变动都值得独立评审。
+	//
+	// 约束（与 identity.sql 同口径）：
+	//   - identity_admin_users 无 deleted_at（管理员是硬删，审计靠快照列保真），
+	//     不要凭空加软删条件
+	//   - 角色绑定是双轨：identity_admin_users.role_id（主角色）+
+	//     identity_admin_user_roles（多角色）。读权限时两者都要取，写时保持两处一致
+	//       （主角色 = role_ids 的第一个）
+	//   - 口令只写哈希，本文件不出现明文；更新口令不 CAS（管理端重置是他人的口令，
+	//     调用方没有旧哈希可比），但**必须**与「吊销全部会话」配对使用
+	//   - 时间列 DATETIME(3)，驱动按 UTC 解析，SQL 里不做时区转换
+	//   - 超管判据沿用旧库 AdminPermissions::ALL：角色权限数组含字面量 "*"
+	//     （JSON_CONTAINS(permissions, '"*"')）。换一种表示会让存量超管在切换瞬间失权
+	//
+	// 命名：`-- name: <GoMethod> :one|:many|:exec|:execresult|:execrows`
+	// ---------------------------------------------------------------------------
+	// 列表与详情
+	// ---------------------------------------------------------------------------
+	// 员工列表（status / role_id / 关键字三条件都可选）。
+	//
+	// 过滤用 `sqlc.narg(...) IS NULL OR ...` 而不是动态拼 SQL：动态 SQL 会让
+	// 「某个条件忘了拼」变成静默返回全集，而分页的 total 与 items 用的是**同一段
+	// WHERE**（见 CountAdminStaff），两处一旦分叉就会出现「有 total 无数据」的空尾页。
+	//
+	// 关键字同时匹配 username / nickname / email（旧库 list 的三个字段），
+	// 且 `role_id` 过滤匹配**主角色或关联表任一绑定**（旧库只比主角色，
+	// 多角色员工会在按非主角色筛选时消失；差异在 admin_staff.go 里显式记录）。
+	// 调用方传**已转义**的 `%kw%` 模式并用 `ESCAPE '!'`：不用反斜杠是因为
+	// `NO_BACKSLASH_ESCAPES` 会话模式下反斜杠不是转义符（见 adapter 的 escapeLike）。
+	//
+	// 排序 id DESC：与会员列表同口径（新员工在前），id 唯一保证分页稳定。
+	ListAdminStaff(ctx context.Context, arg ListAdminStaffParams) ([]ListAdminStaffRow, error)
+	// 平台告警（platform_alerts）的读写。
+	//
+	// 对应端点（相对 /api/v1，全部要求管理端令牌）：
+	//
+	//   GET  /admin/alerts                      adminListAlerts
+	//   POST /admin/alerts/{id}/acknowledge     adminAcknowledgeAlert
+	//   POST /admin/alerts/{id}/resolve         adminResolveAlert
+	//
+	// # 表：platform_alerts（000044）
+	//
+	// 状态机与两条 CHECK 约束的完整说明见 `internal/platform/alerts/model.go`
+	// 文件头——那里是唯一完整来源，本文件只重复必要的一条：
+	//
+	//   ck_alert_ack_consistency
+	//     (status IN ('acknowledged','resolved')) = (acknowledged_at IS NOT NULL)
+	//
+	// 所以 **ResolveAlert 必须写 `acknowledged_at = COALESCE(acknowledged_at, ?)`**：
+	// 从 open 直接关闭时该列仍是 NULL，不补齐会让 UPDATE 被 CHECK 拒绝，
+	// 表现为「关闭未确认的告警」稳定 500。
+	//
+	// # 列裁剪
+	//
+	// 读语句**只选** `alerts.Record` 声明的列，刻意不选：
+	//
+	//   dedupe_key     内部巡检口径拼接（`reconciliation_diffs_open:invoice:123`），
+	//                  对外暴露等于公开巡检项命名与资源编号规则
+	//   dedupe_active  生成列，仅供唯一键使用
+	//   updated_at     契约未声明；只反映最后一次写库时刻，对运营无信息量
+	//
+	// # 列表与计数的 WHERE
+	//
+	// 两条语句的可选条件写法不同（`:many` 用 `sqlc.narg`，计数同理），
+	// 但**语义必须逐字等价**：适配器 `cmd/adapter/alerts.go` 的
+	// `alertWhere` 用动态片段构造同一条 WHERE（参数化，值全部走 `?`），
+	// 由 `cmd/adapter/alerts_test.go` 的 sqlmock 用例钉死「片段与参数顺序」。
+	// 这里用 `OR` 常量而不是拆四条语句：告警表是低量级（巡检每小时最多几十条），
+	// 全表扫描的代价远低于让两处 WHERE 各自漂移的风险——与
+	// `db/queries/platform/database.sql` 的取舍同一口径。
+	//
+	// 排序固定 `created_at DESC, id DESC`：同毫秒创建的两条必须有稳定次序，
+	// 否则翻页会重复或漏行（created_at 不是唯一键）。
+	ListAlerts(ctx context.Context, arg ListAlertsParams) ([]ListAlertsRow, error)
 	// catalog 域：管理端目录补全 + 站点补全查询
 	//
 	// # 对应端点
@@ -801,6 +2948,14 @@ type Querier interface {
 	ListAllSecondProductGroups(ctx context.Context) ([]CatalogSecondProductGroup, error)
 	// 三级分组全量（含隐藏行）。catalog_products.product_group_id 指向本表。
 	ListAllThirdProductGroups(ctx context.Context) ([]CatalogThirdProductGroup, error)
+	// 平台预置且已通过的模板（spec：平台模板免审核，可直接用于发送）。
+	//
+	// 调用方传 `limit = 上限 + 1` 以检测越界：多点一条就能区分「恰好等于上限」
+	// 与「超过上限」，避免静默截断。
+	// 也按 `user_id = 0` 兜底：`is_platform = 1` 与 `user_id = 0` 在写入路径上
+	// 同步维护（迁移 2026_11_15_000003 与平台模板种子），两个条件同时成立才算
+	// 平台模板——只靠一个标志位时，脏数据会把某租户的模板误当成平台模板下发。
+	ListApprovedPlatformSmsTemplates(ctx context.Context, limit int32) ([]ListApprovedPlatformSmsTemplatesRow, error)
 	// 分类下的已发布文章（用户端分类浏览页）。
 	// 过滤与 ListPublishedArticles 对齐：status = 1 且未软删；
 	// 管理端要看草稿/已下线文章请不要复用本查询（它没有 status 参数，
@@ -841,6 +2996,49 @@ type Querier interface {
 	//     idx_service_action_time，不要在这个查询上叠可选条件（会让执行计划退化）。
 	//   · service_id 可空（旧 FK 为 SET NULL），等值匹配天然不返回 NULL 行。
 	ListAttemptsByService(ctx context.Context, arg ListAttemptsByServiceParams) ([]ListAttemptsByServiceRow, error)
+	// catalog 域：品类属性 Schema 与体验模板（购买页/控制台）的查询与写入
+	//
+	// # 对应端点
+	//
+	//   GET  /api/v1/admin/catalog/attribute_schemas → adminListAttributeSchemas
+	//   POST /api/v1/admin/catalog/attribute_schemas → adminCreateAttributeSchema
+	//   GET  /api/v1/admin/catalog/console_templates → adminListConsoleTemplates
+	//   POST /api/v1/admin/catalog/console_templates → adminCreateConsoleTemplate
+	//
+	// # 对应 Go 实现
+	//
+	// `cmd/adapter/catalog_attribute.go`（`CatalogAttributeRepo`）与
+	// `cmd/adapter/catalog_template.go`（`CatalogTemplateRepo`）。
+	// 两个文件目前**手写 SQL**（与 `catalog_admin_extra.go` 同一先例：本批硬约束
+	// 不允许执行 `sqlc generate`）。本文件登记语句供协调者统一生成；生成后适配器
+	// 可逐条迁到生成函数，迁移时**列集与参数顺序不得变化**。
+	//
+	// # 两张表的关键约束
+	//
+	//   · catalog_attribute_schemas 只有 uk_type_version(product_type_code, version)
+	//     与 idx_type_active，**没有**「同一 type 至多一行 is_active=1」的唯一约束。
+	//     切换生效版本必须靠事务内先 `DeactivateAttributeSchemasOfType` 再插入，
+	//     否则并发两次「新建并激活」会留下两行 is_active=1，读路径无从判断。
+	//   · catalog_experience_templates 有 uk_kind_key(kind, template_key)：模板重复
+	//     注册会撞 1062，适配器须翻译成 409 而不是 500。
+	//
+	// # 契约收敛说明（本批的显式裁决，详见 internal/catalog/template.go 文件头）
+	//
+	// spec 的 `ConsoleTemplate{id, code, product_type_code, allowed_actions[]}` 在库里
+	// **没有对应表**：真实的「模板 → 产品类型」映射是反向的（catalog_product_types.
+	// console_template_key / catalog_products.console_template），而 allowed_actions
+	// 在旧库按客户分群存在 serviceconsole_customer_menu_profiles.action_whitelist_json。
+	// 本批取「体验模板注册表」语义复用 catalog_experience_templates（kind='console'），
+	// 对外 DTO 以真实列集为准（kind / template_key / name / version / schema /
+	// component_whitelist / is_builtin / is_enabled），spec 侧同步改写。
+	// ─────────────────────────────────────────────────────────────
+	// 品类属性 Schema
+	// ─────────────────────────────────────────────────────────────
+	// 某产品类型的全部 Schema 版本，**版本倒序**（与旧实现 orderByDesc('version') 一致）。
+	// 不过滤 is_active：管理端要看完整版本历史，包括已停用版本。
+	ListAttributeSchemasByType(ctx context.Context, productTypeCode string) ([]CatalogAttributeSchema, error)
+	// 「我的任务」列表。按创建时间倒序，分页。
+	ListBackgroundTasksByCreator(ctx context.Context, arg ListBackgroundTasksByCreatorParams) ([]ListBackgroundTasksByCreatorRow, error)
 	// 某供应商下的全部绑定（含停用），管理端供应商详情页「插件接入」区块。
 	// 调用方注意：
 	//   1. 不分页：同供应商 × 插件的绑定数量是人工维护量级（<百级），
@@ -857,6 +3055,33 @@ type Querier interface {
 	// 所以这里是两层结构而非任意树；若将来引入父子分类，必须先改迁移，再在此返回 parent_id。
 	// 不过滤 status：管理端需要看到被禁用的分类；用户端调用方自行丢弃 status = 0 的行。
 	ListCategories(ctx context.Context) ([]ContentCategory, error)
+	// worker 取候选任务。
+	//
+	// **`FOR UPDATE SKIP LOCKED` 不可省**：多个 worker 并发轮询时，
+	// 不加它会让它们取到同一批 id，然后逐个 `Claim` 失败重试——浪费一整轮。
+	// 加上之后，第一个 worker 锁住的行对其它 worker 直接跳过。
+	//
+	// 调用方应在同一事务里：先本查询取 id（加锁），再 `ClaimPendingBackgroundTask`，
+	// 然后提交。事务边界覆盖「取候选 + 认领」两步，锁才会生效到认领完成。
+	ListClaimableBackgroundTaskIDs(ctx context.Context, limit int32) ([]uint64, error)
+	// ─────────────────────────────────────────────────────────────
+	// 消息流（feed）与站内信已读（第 2 批）
+	// ─────────────────────────────────────────────────────────────
+	// 客户端消息流：公告与站内信归并为一条时间线（GET /client/notifications/feed）。
+	//
+	// 必须在 SQL 内 UNION ALL 后统一排序分页：若两类来源各取 offset+limit 再在
+	// Go 里合并，深翻页会退化成 O(offset) 行扫描，且无法给出正确 total。
+	//
+	// 列集（下标与 cmd/adapter/notification_notice.go 的 Scan 顺序一致）：
+	//   source / item_id / scene / title / body / link / is_read / read_at / sort_at
+	//
+	// is_read 的公告分支含**强制复读**判定（已读行早于 require_reread_at 视为未读），
+	// 与 CountClientUnreadNotices 同源；两处漂移会出现「列表说已读、角标还在加一」。
+	//
+	// 排序 `sort_at DESC, source ASC, item_id DESC`：时间相同是常态（同事务批量写入），
+	// source + item_id 作决胜键保证翻页稳定。
+	// 公告分支的可见性谓词与 ListClientNotices **逐字一致**。
+	ListClientFeed(ctx context.Context, arg ListClientFeedParams) ([]ListClientFeedRow, error)
 	// ─────────────────────────────────────────────────────────────
 	// 帮助文章
 	// ─────────────────────────────────────────────────────────────
@@ -937,6 +3162,34 @@ type Querier interface {
 	// 排序 `created_at DESC, id DESC`：最新在前；同毫秒用 id 兜底保证分页稳定。
 	// 走 idx_user_read / idx_user_created（migration 000014）。
 	ListClientNotifications(ctx context.Context, arg ListClientNotificationsParams) ([]ListClientNotificationsRow, error)
+	// billing 域：客户端支付记录列表 / 详情（只读）
+	//
+	// # 与 Go 实现的对应关系
+	//
+	// `cmd/adapter/billing_client_payments.go` 实现本文件登记的全部语义
+	// （适配器走参数化常量 SQL，原因同 `client_ops.sql` 的说明）。
+	//
+	// # 生成说明（协调者执行）
+	//
+	// `sqlc generate` 后应在 `db/gen/` 产出：
+	//
+	//   ListClientPaymentsByUser  → :many（userID, limit, offset）
+	//   CountClientPaymentsByUser → :one（userID）
+	//   GetClientPaymentOwned     → :one（paymentID, userID）
+	//
+	// 适配器**不依赖**生成物（`db/gen/**` 只能由协调者串行重生成）。
+	//
+	// # 两条不可放宽的条件
+	//
+	// 1. 列表与详情都以 `user_id = ?` 为条件：归属判断在 SQL 层完成，
+	//    不存在与不属于该用户返回同一个结果，服务层无从分叉（也就不可能分叉错）。
+	// 2. 列表固定 `ORDER BY id DESC`（与 `created_at` 同向）：分页必须有稳定全序，
+	//    否则同一 offset 在不同请求里可能命中不同的行。
+	//
+	// 说明：`billing_payments` 只记**真实第三方资金流入**（C-BIL-003），
+	// 余额支付不产生本表记录，因此客户端「支付记录」不含余额扣款——那不是缺陷，
+	// 是支付边界的定义。余额流水在 finance 的 `GET /client/finance/ledger`。
+	ListClientPaymentsByUser(ctx context.Context, arg ListClientPaymentsByUserParams) ([]ListClientPaymentsByUserRow, error)
 	// content 域：管理端内容补全 + 站点补全查询
 	//
 	// # 对应端点
@@ -978,6 +3231,106 @@ type Querier interface {
 	// article_count 用相关子查询：分类数是个位数，按分类各扫一次
 	// idx_type_status 的成本可忽略；换成 JOIN + GROUP BY 会把没有文章的分类漏掉。
 	ListContentCategoriesForAdmin(ctx context.Context) ([]ListContentCategoriesForAdminRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 发券活动
+	// ─────────────────────────────────────────────────────────────
+	//
+	// 派生列（放在最后，与适配器 scanCouponCampaign 的扫描顺序一致）：
+	//   last_coupon_template_id  从该活动已生成的券反推「活动要发哪一种券」
+	//                            （活动表没有 coupon_id 列，见域层文件头错配 3）
+	//   dispatched_total         已生成券张数
+	// 两个子查询都过滤 deleted_at：软删的券不属于「发过」的券，计入会让统计虚高。
+	// 排序固定 `sort_order DESC, id DESC`（旧系统 adminList 口径）：新配的活动在前，
+	// 同 sort_order 用 id 兜底保证分页稳定。
+	ListCouponCampaigns(ctx context.Context, arg ListCouponCampaignsParams) ([]ListCouponCampaignsRow, error)
+	// catalog 域：CPU 型号目录（迁移 000044 的 `catalog_cpu_models`）
+	//
+	// # 对应端点
+	//
+	//   GET    /api/v1/admin/cpu_models       → adminListCpuModels
+	//   POST   /api/v1/admin/cpu_models       → adminCreateCpuModel
+	//   PATCH  /api/v1/admin/cpu_models/{id}  → adminUpdateCpuModel
+	//   DELETE /api/v1/admin/cpu_models/{id}  → adminDeleteCpuModel
+	//
+	// # 对应 Go 实现
+	//
+	// `cmd/adapter/catalog_cpu_model.go`（`CatalogCpuModelRepo`）。该文件目前
+	// **手写 SQL**（与 `catalog_admin_extra.go` / `catalog_write.go` /
+	// `catalog_group_write.go` 同一先例）：本批硬约束不允许执行 `sqlc generate`，
+	// 而适配器若引用尚未生成的函数会直接编译失败。本文件登记语句供协调者统一
+	// 生成；生成后适配器可按 `TODO(sqlc)` 逐条迁到生成函数，迁移时**列集与
+	// 参数顺序不得变化**。
+	//
+	// # 列集与顺序（生成后不得改动）
+	//
+	//   id, code, vendor, model_name, cores, threads,
+	//   base_clock_mhz, boost_clock_mhz, is_enabled, sort_order, remark,
+	//   created_at, updated_at
+	//
+	// 与 `db/gen/models.go` 的 `CatalogCpuModel` 字段顺序一致：扫描目标漂移
+	// （`cores` 被读进 `threads`）不会报错，只会让所有型号的核数悄悄错位。
+	//
+	// # 不变量
+	//
+	//   · **列表不分页**：型号目录是配置型小表，spec 的该端点也无分页参数；
+	//     ORDER BY (sort_order, id) 是管理端展示顺序的唯一口径；
+	//   · 列表**不过滤 is_enabled**：管理端要能看到已下架型号并重新启用
+	//     （与 `ListProductTypesForAdmin` 同一口径）；
+	//   · `code` 撞 `uk_code` 走 1062 → 适配器翻译成 `ErrCpuModelCodeConflict`
+	//     （409），**不得**透出驱动原文（原文含 `Duplicate entry '...'`）；
+	//   · UPDATE 的跨字段不变量 `threads >= cores` 必须在**持有行锁之后**用
+	//     合并后的值判定（只改 cores 也可能违反），因此写路径先 `LockCpuModel`；
+	//   · 删除前置：型号可能被商品 `config_options` 引用（JSON 内的选项子项
+	//     `value` 存 code）。旧库没有这张表也没有"型号引用"外键，因此用
+	//     `JSON_SEARCH` 在**同一事务**内扫描 `catalog_products.config_options`；
+	//     命中即 409，不做级联清理（打断在售商品的配置项是资损级动作）。
+	//     `JSON_SEARCH` 的 `one_or_all` 用 `'all'` 只为拿到全部命中做计数，
+	//     判定只关心「非 NULL」。
+	// ─────────────────────────────────────────────────────────────
+	// 读取
+	// ─────────────────────────────────────────────────────────────
+	ListCpuModels(ctx context.Context) ([]CatalogCpuModel, error)
+	// 管理端 database 域的后台任务查询（platform_background_tasks）。
+	//
+	// 设计依据：000043_platform_background_tasks.up.sql；任务状态机与
+	// 去重语义见 `internal/platform/background/task.go` 与 `service.go`。
+	//
+	// # 为什么用 payload_json 里的 op 区分「备份 / 优化 / 演练」
+	//
+	// 表上的 kind 是**平台级闭集**（plugin_scan / plugin_upgrade / db_backup /
+	// log_cleanup / media_migration），而 `background.Create` 会拒绝未登记的
+	// kind；未登记的 kind 又永远没有 worker 认领（task.go：「新增类型必须同时
+	// ①在此登记 ②让对应域的 worker 按该 kind 轮询」）。
+	//
+	// 本批的边界不允许改 `internal/platform/background` 包，因此数据库域的
+	// 三类任务都落在 `kind = 'db_backup'` 上，用 payload 的 `op` 区分：
+	//
+	//   op = 'backup'        全量备份
+	//   op = 'optimize'      OPTIMIZE TABLE
+	//   op = 'restore_drill' 恢复演练
+	//
+	// 代价是**每一条「这是不是备份」的判断都必须带 op 条件**：
+	// `JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.op')) = 'backup'`。
+	// 少写一次，一次 OPTIMIZE 就会出现在备份列表里，甚至可以被「校验 / 下载」。
+	// 新增 `db_optimize` / `db_restore_drill` kind 需要改 background 包
+	// （每类一个常量 + 一个 Valid 分支），已记入交付回执的 coordinatorTodo。
+	//
+	// # 为什么 WHERE 里允许 `(? = '' OR status = ?)` 这种 OR
+	//
+	// 与 `db/queries/platform/archive.sql` 刻意拆成两条语句不同：那里 channel
+	// 是**索引前缀**，OR 会让索引失效；这里索引前缀是常量 `kind = 'db_backup'`
+	// （命中 idx_kind_created），status 只是回表后的残余过滤，行数在万级以内，
+	// OR 常量不会带来可见代价。拆成四条语句反而让「列表与计数的 WHERE 必须
+	// 逐字一致」多出两处可以漂移的地方。
+	//
+	// # 时间为什么统一存 RFC 3339 字符串
+	//
+	// 校验 / 演练时刻写在 `result_json` 里（表上没有对应列）。JSON 数字与布尔
+	// 在不同 MySQL 版本、不同驱动参数类型下会落成 `1/0` 或 `true/false`，读侧
+	// 一旦按错形状解析就会静默丢字段。字符串没有这个歧义，Go 侧只做一次
+	// `time.Parse(time.RFC3339, ...)`。
+	// 备份列表：只含 op='backup' 的任务（优化与演练不会出现在这里）。
+	ListDatabaseBackupTasks(ctx context.Context, arg ListDatabaseBackupTasksParams) ([]ListDatabaseBackupTasksRow, error)
 	// 管理端投递记录列表（排障）：返回整行，**含 payload_encrypted**——重试路径要
 	// 原样回放该密文。适配器必须把它搬进域对象，但 handler 的 DTO 绝不输出它
 	// （本域红线：密文不进任何响应，见 internal/notification/http.go 文件头）。
@@ -997,6 +3350,28 @@ type Querier interface {
 	// 站点概览/导航：只取启用分类（禁用分类在前端没有可达路径）。
 	// 排序 (content_type, sort_order, id)，调用方按 content_type 分组。
 	ListEnabledContentCategories(ctx context.Context) ([]ContentCategory, error)
+	// ─────────────────────────────────────────────────────────────
+	// 客户端：可用充值渠道（plugin 域只读投影）
+	// ─────────────────────────────────────────────────────────────
+	// 已启用的支付插件（domain='payment' 且 status=1）。
+	//
+	// 要求存在启用的 payment 绑定：没有绑定的插件等于「装了但没配」，
+	// 此时展示给用户只会得到一个点了就失败的渠道（旧库
+	// `PaymentGatewayManager::availableThirdPartyGateways` 也是按
+	// 「网关自己报告 isEnabled()」过滤，未配置的插件直接缺席）。
+	//
+	// 用 EXISTS 而不是 JOIN：同一插件可能有多条 payment 绑定
+	// （不同 bindable 对象），JOIN 会把同一插件翻成多行、用户端渠道列表出现重复项。
+	//
+	// 不选 `config_schema_json` / `secret_json`：渠道列表只需要标识与名称，
+	// 凭据与表单 schema 不属于本端点的信息面（少一列就少一份泄露面）。
+	ListEnabledPaymentChannelPlugins(ctx context.Context) ([]ListEnabledPaymentChannelPluginsRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 体验模板（kind='console' 即「控制台模板」）
+	// ─────────────────────────────────────────────────────────────
+	// 某 kind 的全部模板，含停用项：运营必须能看到并重新启用停用模板，
+	// 否则停用一个模板后它会在后台消失。排序 (id) 稳定，全表个位数行不分页。
+	ListExperienceTemplatesByKind(ctx context.Context, kind string) ([]CatalogExperienceTemplate, error)
 	// 回收第一步：列出租约已过期、仍停在 processing 的行（worker 崩溃/被杀）。
 	// 走 idx_due 的前缀（status），LIMIT 防止一次回收过多拖长事务。
 	// 调用方注意：必须逐行调用 RecoverExpiredLease（带 status/lease_key 再校验一次），
@@ -1024,6 +3399,12 @@ type Querier interface {
 	// **不过滤 deleted_at**：管理端要能在历史订单/账单上看到已注销账号的归属；
 	// 过滤掉会让这些行显示成"没有用户"（`user: null`），运营无法判断原始归属。
 	ListIdentityUserBriefs(ctx context.Context, ids []uint64) ([]ListIdentityUserBriefsRow, error)
+	// 管理端签名列表的会员摘要（批量，禁止 N+1）。
+	//
+	// **只查 phone_masked，不查 phone**：完整手机号没有任何管理端列表展示需求，
+	// 多回一列就多一份泄露面（与 cmd/adapter/billing_admin_extra.go 的同一口径）。
+	// 空集时适配器不发 SQL（直接返回空 map）。
+	ListIdentityUserBriefsByIDs(ctx context.Context, ids []uint64) ([]ListIdentityUserBriefsByIDsRow, error)
 	// 账单下的退款单（只读投影 finance_refunds）。
 	// **不按 status 过滤**：详情页要让运营看到失败的退款尝试。
 	ListInvoiceRefunds(ctx context.Context, invoiceID sql.NullInt64) ([]ListInvoiceRefundsRow, error)
@@ -1057,6 +3438,58 @@ type Querier interface {
 	//
 	// 分页 LIMIT/OFFSET；总数由 CountLedgerEntries 单独查出，WHERE 必须与这里逐字一致。
 	ListLedgerEntries(ctx context.Context, arg ListLedgerEntriesParams) ([]FinanceLedgerEntry, error)
+	// 运行日志清理（复用 platform_background_tasks，kind='log_cleanup'）的读写。
+	//
+	// 对应端点（相对 /api/v1，全部要求管理端令牌）：
+	//
+	//   GET  /admin/log_cleanups   adminListLogCleanups
+	//   POST /admin/log_cleanups   adminCreateLogCleanup
+	//
+	// # 为什么没有独立表
+	//
+	// 契约 `LogCleanup` 是 `allOf: [BackgroundTask, {channel, before,
+	// deleted_rows, capacity_guard_passed}]`——它是「后台任务 + 4 个字段」。
+	// 任务的生命周期与其它异步任务完全一致，建专表会让「我的异步任务」查询
+	// 变成 UNION，而各域 worker 也要学两套状态机。因此 channel / before 存
+	// `payload_json`，两个结果字段存 `result_json`。
+	//
+	// # 为什么读查询要带 op 条件
+	//
+	// `kind='log_cleanup'` 目前只有本域写入。但同一个 kind 被多个域共用时
+	// （database 域的 db_backup 就是三类 op 共用一个 kind），没有 op 条件的
+	// 列表会把别的子类型混进来。`payload_json.op = 'log_cleanup'` 是第二道
+	// 过滤，与 `internal/platform/logcleanup/model.go` 的 payloadOp 常量对应。
+	//
+	// # 为什么 COUNT 不带 op
+	//
+	// `Count` 的 WHERE 必须与 `List` **逐字一致**，否则会出现「最后一页为空」
+	// 或「total 与 list 条数不符」。历史行若缺 op 键（例如手工插入），
+	// 两边都不计入——一致比「尽量多算」重要。
+	// 清理任务列表（ID 倒序，含 payload / result 供域层解码）。
+	ListLogCleanupTasks(ctx context.Context, arg ListLogCleanupTasksParams) ([]ListLogCleanupTasksRow, error)
+	// 批量取多个营销组的成员商品 ID，避免「一个组查一次」的 N+1。
+	//
+	// 用 `IN (sqlc.slice('group_ids'))` 而不是逐组查询：组数量不定，
+	// 而列表端点必须一次返回全部组的 product_ids。
+	// 调用方注意：group_ids 为空时**不要调用**（sqlc.slice 展开成 `IN ()` 是语法错误）；
+	// 适配器在列表为空时直接跳过本条查询。
+	ListMarketingGroupItemsByGroupIDs(ctx context.Context, groupIds []uint64) ([]ListMarketingGroupItemsByGroupIDsRow, error)
+	// 回读一个营销组的全部商品 ID（创建响应要回显 product_ids）。
+	//
+	// 与 `ListMarketingGroupItemsByGroupIDs` 的差别：那条批量服务列表，
+	// 这条单组回读，列集相同但**不带 GROUP BY**——单组的排序稳定
+	// （product_id 升序），批量那条按 (group, product) 排序便于调用方归组。
+	ListMarketingGroupProducts(ctx context.Context, marketingProductGroupID uint64) ([]uint64, error)
+	// ─────────────────────────────────────────────────────────────
+	// 营销组（读）
+	// ─────────────────────────────────────────────────────────────
+	// 全部营销组，按 (sort_order, id) 升序——与旧实现 `MarketingProductGroup::ordered()`
+	// 一致，也是 `idx_sort_id` 的列序。
+	//
+	// **不分页**：契约的响应是 `{data: [...]}` 而非分页信封，与
+	// `adminListMemberLevels` / `adminListProductTypes` 同类。营销组是低频配置数据，
+	// 全量返回比让前端猜 page_size 更实际。
+	ListMarketingGroups(ctx context.Context) ([]CatalogProductGroup, error)
 	// ─────────────────────────────────────────────────────────────
 	// 媒体库
 	// ─────────────────────────────────────────────────────────────
@@ -1101,6 +3534,33 @@ type Querier interface {
 	// 这里保证的是「两次请求之间顺序稳定」，不承担业务排序职责。
 	// 调用方注意：不返回空集 = nil（生成物开了 emit_empty_slices，返回空切片）。
 	ListMenuProfiles(ctx context.Context) ([]ServiceconsoleCustomerMenuProfile, error)
+	// 营销与场景配置的查询（`notification.SceneStore` / `CouponCampaignStore` /
+	// `AmbassadorStore` / `ReceiptStore` 的 SQL 真源）。
+	//
+	// 适配器 `cmd/adapter/notification_marketing.go` 用**逐字等价**的参数化手写 SQL
+	// 实现同一批语句（本批禁止改 `db/gen/**`，`sqlc generate` 由协调者统一跑）。
+	// 因此两处必须保持同步：本文件是**语义真源**，改这里就必须改适配器。
+	//
+	// 表归属（三张表分属三个迁移文件，但都是本子域的存储）：
+	//   notification_message_configurations   000015 通知
+	//   notification_message_scene_templates  000015 通知
+	//   billing_coupon_campaigns             000010 计费
+	//   marketing_promotion_ambassadors      000020 营销
+	//
+	// 跨域只读投影（**只读不写**）：
+	//   billing_coupons.id / discount_*      创建活动时复制面额
+	//   identity_users.promotion_ambassador_id / 脱敏摘要列  大使档位的指派关系
+	// ─────────────────────────────────────────────────────────────
+	// 消息场景
+	// ─────────────────────────────────────────────────────────────
+	//
+	// 库里**没有场景表**（见 internal/notification/marketing.go 文件头错配 1）：
+	// 场景全集 = 配置行的 (audience, message_type) ∪ 关联行的 (audience, scene_code)。
+	// 用 INNER JOIN 会丢掉「只配了模板、尚未建配置」的场景（旧库确实存在）。
+	//
+	// GROUP_CONCAT 忽略 NULL，因此配置分支贡献的 NULL channel 不会污染渠道集合。
+	// 排序固定 `audience, scene_code`：无 ORDER BY 时 InnoDB 顺序不可依赖，分页会漏行。
+	ListMessageScenes(ctx context.Context, arg ListMessageScenesParams) ([]ListMessageScenesRow, error)
 	// 客户端的公告已读列表。**只按 user_id 定位**：user_id 必须由鉴权 claims 得出，
 	// 绝不接受请求参数（否则任何登录用户都能枚举他人的阅读记录）。
 	// 走 uk_user_article 的最左前缀 user_id。
@@ -1109,6 +3569,32 @@ type Querier interface {
 	// 按用户列出订单，主键倒序（最新在前）。
 	// 分页用 LIMIT/OFFSET；总数由 CountOrdersByUser 单独查（避免 SQL_CALC_FOUND_ROWS）。
 	ListOrdersByUser(ctx context.Context, arg ListOrdersByUserParams) ([]ListOrdersByUserRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 3. 客户端：持券与公开可领
+	// ─────────────────────────────────────────────────────────────
+	// 我的优惠券（user_coupons JOIN coupons 取展示字段）。
+	//
+	// **必须 JOIN 并过滤 `c.deleted_at IS NULL`**：原生 JOIN 不享受软删作用域，
+	// 漏掉会让已删除券的持券记录继续出现在会员列表里。
+	//
+	// `mode` 取 ''/available/used/expired。三态**互斥且完备**（每条持券恰好落在
+	// 一个分组里，分组之和 = total）：
+	//   available : uc.status=1 且券启用且在时间窗内
+	//   used      : uc.status=2
+	//   expired   : uc.status=3，或 uc.status=1 但券已停用/未开始/已过期
+	// 与 `billing.DeriveUserCouponStatus` 逐条一致。
+	ListOwnedCoupons(ctx context.Context, arg ListOwnedCouponsParams) ([]ListOwnedCouponsRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 资源包流水（只增，会员端）
+	// ─────────────────────────────────────────────────────────────
+	// 单包流水分页，按主键倒序（流水只增，id 序即时间序且无时钟回拨风险）。
+	//
+	// **也带 user_id**：即使 handler 已用 GetResourcePackOwned 校验过归属，
+	// SQL 也不依赖「调用方记得先校验」这一约定——漏校验时最坏是多查一行，
+	// 而不是把他人流水下发出去。
+	//
+	// `message_id` 对非发送类流水为 NULL，Go 侧扫进 sql.NullInt64。
+	ListPackTransactions(ctx context.Context, arg ListPackTransactionsParams) ([]ListPackTransactionsRow, error)
 	// 为什么需要：管理端「滞留支付」列表（admin/finance/stuck_payments）。
 	//
 	// 调用方要注意：
@@ -1116,6 +3602,46 @@ type Querier interface {
 	//   · 按 created_at 升序（先进先出）：运营应优先处理积压最久的钱；
 	//   · 不选 ref：它是回补凭据，进客户端属信息泄露；重放只需 id。
 	ListPendingRestores(ctx context.Context, arg ListPendingRestoresParams) ([]ListPendingRestoresRow, error)
+	// 平台设置（platform_settings）读写。
+	//
+	// 设计依据：000041_platform_and_schedule.up.sql 的建表注释。
+	//
+	// 为什么不给「全表导出」提供查询：
+	// `settings` 里可能存有密钥类配置（支付密钥、短信网关凭据）。管理端
+	// 只能按 `group_key` 分组读取，服务层还要再过一层白名单——全表导出
+	// 会让一次接口调用就能拉走所有密钥。
+	ListPlatformSettingsByGroup(ctx context.Context, groupKey string) ([]PlatformSetting, error)
+	// plugin 域查询：插件注册表 + 插件配置 + 运行时日志
+	//
+	// 结构真源：db/migrations/000022_plugin.up.sql（列名、类型、唯一键均以它为准）。
+	// 本文件只覆盖 `admin/integration_plugins` 这一批端点用到的读写路径：
+	//   - 注册表读取（列表 / 单条 / 按域取已启用条数）
+	//   - 配置读取与写入（config_json 非敏感部分 + has_secret_json 投影）
+	//   - 运行时日志分页（按插件 + 可选 status）
+	//
+	// 本域约束（写查询时逐条遵守）：
+	//   - 本域**无金额列**（迁移 000022 建模裁决 1），无可搬运的 `*_cents`。
+	//   - 两张表（plugins / configs）**均无 deleted_at**：不是软删域，停用用 status=0。
+	//     因此本文件所有查询都不带 `deleted_at IS NULL`——不是遗漏。
+	//   - `secret_json` 是**整块密文**（LONGTEXT）。**任何查询都不选它**：
+	//     本文件只读 `has_secret_json` 布尔投影（"配没配"），不读密钥内容。
+	//     写入侧本批也只写 config_json，见 UpsertPluginConfigNonSecret 的注释。
+	//   - 时间列 DATETIME(3)，UTC 存储；驱动按 UTC 解析，SQL 内不做时区换算。
+	//   - 唯一键冲突（uk_domain_slug / uk_domain_key）一律不吞：
+	//     本文件不含 INSERT 注册表，故无 1062 翻译义务。
+	// 管理端插件列表（**不分页**：契约 adminListIntegrationPlugins 的响应是
+	// `{data: IntegrationPlugin[]}`，没有 total/page；插件总量是人工维护量级）。
+	//
+	// 排序 (domain ASC, slug ASC) 与 uk_domain_slug 一致：同一份数据在两端
+	// 呈现同样次序，管理端「按域分组」的折叠顺序也可复现。
+	//
+	// 调用方注意：
+	//   1. **不选** `config_schema_json`（体积大，列表不渲染表单）与 `secret_json`；
+	//      详情页的表单 schema 走 GetPluginConfigSchema。
+	//   2. `manifest_hash` 可空（旧库未扫描过），调用方按「空 = 未登记指纹」处理。
+	//   3. domain 用 sqlc.arg + 空串哨兵表达「不过滤」：`domain = ''` 不是合法取值
+	//      （表上有 ck_plugin_domain），因此可以安全地做「空串即全部」。
+	ListPlugins(ctx context.Context, arg ListPluginsParams) ([]ListPluginsRow, error)
 	// 商品的全部发布包（含 draft/offline/superseded，审计与回滚需要看到历史）。
 	// 按 version 倒序；version 在商品维度唯一（uk_product_version），分页稳定。
 	// 调用方注意：manifest_json 内的金额键是整数分，读取时不得产生小数。
@@ -1177,6 +3703,34 @@ type Querier interface {
 	// 或走分组树查询；总数用 CountProductsOnSale。
 	ListProductsOnSale(ctx context.Context, arg ListProductsOnSaleParams) ([]ListProductsOnSaleRow, error)
 	// ─────────────────────────────────────────────────────────────
+	// 引用检查（删除前置）
+	// ─────────────────────────────────────────────────────────────
+	// 取出全部「有配置项」的商品原文，供删除前置的引用检查在 Go 里精确遍历。
+	//
+	// **为什么不用 JSON_SEARCH 直接在 SQL 里判**：`JSON_SEARCH` 的
+	// `search_str` 是 LIKE 语义，`_` 与 `%` 是通配符。型号 code 允许 `_`
+	// （如 `epyc_9654`），搜它会把 `epycX9654` 也算命中 → 没引用的型号被判成
+	// 「被引用」，删除被无理由拒绝。我们要的是字符串**精确相等**，这是
+	// `JSON_SEARCH` 表达不了的语义。
+	// 因此 SQL 只负责「把候选行取回来」，精确比较（任意字符串值 == code 或
+	// == 十进制 id）在 `cmd/adapter/catalog_cpu_model.go` 的
+	// `jsonReferencesValue` 里做。
+	//
+	// 只取两列：`id` 用于错误信息指认商品，`config_options` 是待比较的原文。
+	// 已软删商品也包含：恢复后引用依旧生效，漏计会让删除在恢复后变悬空。
+	ListProductsWithConfigOptions(ctx context.Context) ([]ListProductsWithConfigOptionsRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 推广大使
+	// ─────────────────────────────────────────────────────────────
+	//
+	// 指派关系（会员 → 档位）存在 identity 域：identity_users.promotion_ambassador_id。
+	// 本域只读，**不写**（写权属于身份域批次）。
+	//
+	// `u.id = (SELECT MIN(...))` 而不是直接 JOIN 条件：同一档位若被多名会员共享，
+	// 直接 JOIN 会让一个档位在列表里重复出现（分页 total 与实际行数不符）。
+	// 只取脱敏列 phone_masked，**不取 phone**（多查一列就多一个泄露面）。
+	ListPromotionAmbassadors(ctx context.Context, arg ListPromotionAmbassadorsParams) ([]ListPromotionAmbassadorsRow, error)
+	// ─────────────────────────────────────────────────────────────
 	// 跨域只读投影
 	// ─────────────────────────────────────────────────────────────
 	// 服务实例的最近一次开通尝试结果（只读投影 provisioning 域）。
@@ -1184,6 +3738,16 @@ type Querier interface {
 	// 每个 service_id 只取第一条（ORDER BY 已把最近的排在最前），
 	// 因此这里不写 LIMIT 之外的分组逻辑，由调用方按 service_id 首次出现去重。
 	ListProvisionAttemptsForServices(ctx context.Context, serviceIds []sql.NullInt64) ([]ListProvisionAttemptsForServicesRow, error)
+	// 公开展示的可领券：启用 + 时间窗内 + 未超总量 + **该用户尚未领过**。
+	//
+	// 「已领过」用 NOT EXISTS 而不是 LEFT JOIN + IS NULL：同一用户对同一券
+	// 至多一条（`uk_coupon_user`），NOT EXISTS 语义更直白且能走
+	// `idx_coupon_status`。
+	//
+	// `total_usage_limit = 0` 视为不限量（旧库历史行有 0；NULL 与 0 都表示不限）。
+	// LIMIT 是硬上限：契约 clientListPublicCoupons **没有分页参数**，
+	// 全量返回在券量增长后会失控；这里封顶 200 并在 handler 注释里写明。
+	ListPublicClaimableCoupons(ctx context.Context, arg ListPublicClaimableCouponsParams) ([]ListPublicClaimableCouponsRow, error)
 	// ─────────────────────────────────────────────────────────────
 	// 文章：用户端已发布列表
 	// ─────────────────────────────────────────────────────────────
@@ -1221,6 +3785,16 @@ type Querier interface {
 	// 公开端点不查它，由客户端端点单独提供。
 	// 站点公告列表（分页）。不返回正文。
 	ListPublishedNoticesForSite(ctx context.Context, arg ListPublishedNoticesForSiteParams) ([]ListPublishedNoticesForSiteRow, error)
+	// 按 ID 倒序取最近完成的备份（含 result_json）。
+	//
+	// 「最近一次完成 / 校验 / 演练」由 Go 侧在这批行上聚合，而不是三条
+	// `MAX(JSON_EXTRACT(...))`：MySQL 对 JSON 提取列的聚合，sqlc 只能推导出
+	// `interface{}`，读侧还得做一次脆弱的类型断言；而这里返回的列类型是确定的。
+	//
+	// LIMIT 由服务层给出（当前 500）：保留策略把备份收敛到 10 份左右，
+	// 500 行远超实际需要；即使历史行更多，「按 ID 倒序的前 N 行」也已覆盖
+	// 最新状态——本查询回答的是「最近一次」，不是「全量统计」。
+	ListRecentCompletedDatabaseBackups(ctx context.Context, limit int32) ([]ListRecentCompletedDatabaseBackupsRow, error)
 	// 管理端财务运营补充端点（internal/finance/admin_extra.go）的查询声明。
 	//
 	// 覆盖六条端点：
@@ -1257,11 +3831,110 @@ type Querier interface {
 	// `(narg IS NULL OR col = narg)` 与 accounts.sql:ListLedgerEntries 同一写法：
 	// 让 sqlc 生成 `sql.NullString` 而不是让它猜 COALESCE 的类型。
 	ListReconciliationDiffsPage(ctx context.Context, arg ListReconciliationDiffsPageParams) ([]FinanceReconciliationDiff, error)
+	// 批量取被推荐人邮箱，供 adapter 做脱敏展示（`referee_masked`）。
+	//
+	// **这是跨域只读投影**：query 属 referral 域（本文件），但读的是 identity 表。
+	// 与 db/queries/finance/admin_extra.sql:200 / db/queries/billing/admin_extra.sql:229
+	// 的既有先例同口径——只读、不 JOIN 到本域查询里、不在本域持久化。
+	// 若将来 identity 域提供正式的「用户摘要」能力接口，应改为经 cmd/adapter 注入。
+	//
+	// 只取 email，**不取 phone / real_name / 密码哈希**：展示只需要一个脱敏标识。
+	ListReferredEmailsByUserIDs(ctx context.Context, userIds []uint64) ([]ListReferredEmailsByUserIDsRow, error)
 	// 工单会话流，按写入顺序（created_at 升序）读取；id 作为同毫秒写入的次级排序键，
 	// 保证翻页/重放时顺序稳定。
 	// 已召回的回复**照样返回**（recalled_at 非空），由前端/服务层决定是否只展示「已撤回」占位 ——
 	// SQL 层过滤会让总数变化、历史位置错乱，且审计需要看到撤回痕迹。
 	ListRepliesByTicket(ctx context.Context, ticketID uint64) ([]TicketReply, error)
+	// 会话流的分页版本（`GET /client/tickets/{id}/replies`）。
+	// 列清单、过滤条件与排序必须与 ListRepliesByTicket **逐字一致**：
+	//   - 列清单不一致 → 详情页与回复列表对同一条回复的解读会漂移到两个版本；
+	//   - 排序不一致 → 翻页会漏行或重行（created_at 同毫秒是常态，id 必须做次级键）；
+	//   - 过滤条件不一致 → items 与 CountRepliesByTicket 对不上，出现「列表有 3 页、总数 1 页」。
+	// 已召回的回复照样返回（理由同上：总数与历史位置必须稳定）。
+	ListRepliesByTicketPage(ctx context.Context, arg ListRepliesByTicketPageParams) ([]TicketReply, error)
+	// sms 域：资源包 / 资源包流水 / 资源包货架 查询（只读）
+	//
+	// # 对应端点与 Go 实现
+	//
+	//   GET /api/v1/client/sms/packages                       → ListResourcePacksByUser
+	//                                                         + CountResourcePacksByUser
+	//   GET /api/v1/client/sms/packages/{id}/transactions     → GetResourcePackOwned
+	//                                                         + ListPackTransactions
+	//                                                         + CountPackTransactions
+	//   GET /api/v1/client/sms/packages/catalog               → ListSmsPackageSkusOnSale
+	//
+	// 实现：`cmd/adapter/sms_package.go`（`SmsPackageRepo` → `sms.ResourcePackRepository`）。
+	// 该适配器当前**手写 SQL**（与 `cmd/adapter/content.go`、`billing_admin_extra.go`
+	// 同一先例）：本批硬约束不允许执行 `sqlc generate`，而适配器若引用尚未生成的
+	// 函数会直接编译失败。本文件登记语句供协调者统一生成；生成后适配器可逐条迁到
+	// 生成函数，迁移时**列集与参数顺序不得变化**。
+	//
+	// # 口径（与 000019_sms.up.sql 的注释一致）
+	//
+	// 1. **条数不是金额**：total_count / used_count / remaining_count / delta_count /
+	//    count_after 全是整数「条数」，与 finance 域的 *_cents 是两套量纲，
+	//    禁止在 SQL 里做任何相加或换算。
+	// 2. 本域唯二的金额列是 `sms_resource_packs.unit_price_cents`（购买折算单价）
+	//    与 `sms_package_skus.price_cents`（售价），一律整数分。
+	//    **unit_price_cents 绝不出现在对会员端的查询列集里**——它能反推平台毛利。
+	// 3. 可用性以 `expires_at` 为准，**不看 status**（FEFO，契约
+	//    clientListSmsPackages 的描述明写「可用性以过期时间为准，不看状态」）。
+	//    因此列表与计数都**不过滤 status、不过滤 remaining_count**：
+	//    条数为 0 的包是用户的历史资产，隐藏它会让用户无法解释「买过的包去哪了」。
+	// 4. 所有租户侧查询都带 `user_id = ?`（越权行在 SQL 层就不可见，
+	//    handler 统一映射 404，不泄露主键存在性）。
+	// 5. 本域 13 张表**均无 deleted_at**（迁移头部原则 5），不要加软删条件。
+	//
+	// # 关于 sqlc.arg
+	//
+	// 需要按「可选」出现的过滤条件用 `sqlc.arg(...)` 命名参数（同一参数在
+	// WHERE 出现两次时只生成一个字段）。本文件的过滤条件都是必填，故用裸 `?`；
+	// 仅 `GetResourcePackOwned` 的 (user_id, id) 同时出现在两条查询里，各写各的。
+	// ─────────────────────────────────────────────────────────────
+	// 资源包列表（会员端）
+	// ─────────────────────────────────────────────────────────────
+	// 会员资源包分页。
+	//
+	// 排序口径（契约要求「可用性以过期时间」）：
+	//   1. 未过期的排在过期之前 —— `expires_at > ?` 是 CASE 判据，**不是** WHERE；
+	//      过期包仍在结果里，只是排在后面；
+	//   2. 同组内按 expires_at 升序（先到期先用，FEFO 的展示顺序）；
+	//   3. id 兜底：expires_at 可重复，只按它分页会漏行/重行。
+	//
+	// `LIMIT ? OFFSET ?` 参数化；总数由 CountResourcePacksByUser 单独出，
+	// 两者 WHERE 必须逐字一致（本查询的 WHERE 只有 user_id，计数同理）。
+	ListResourcePacksByUser(ctx context.Context, arg ListResourcePacksByUserParams) ([]ListResourcePacksByUserRow, error)
+	// referral 域查询（推荐奖励 / 推荐账户流水 / 推荐提现）
+	//
+	// 约束（与 db/queries/finance/accounts.sql 同口径）：
+	//   - 金额一律 BIGINT 分（*_cents），禁止 float
+	//   - 本文件只放读查询；写业务表（奖励/提现）由 service 层事务编排，
+	//     referral_accounts（余额真源）的读与写都属 finance 域，不在本文件
+	//   - 分页 LIMIT/OFFSET 一律参数化
+	//   - **Count 的 WHERE 必须与对应 List 逐字一致**：两边一旦漂移，
+	//     就会表现成「最后一页之后仍显示有数据」这类只能靠翻页发现的错乱。
+	//     先例与修复理由见 db/queries/finance/accounts.sql:56-80。
+	//
+	// 三条硬规则在本文件的具体落实：
+	//   ① **不 SELECT 敏感列**。`referral_referral_withdrawals.account_no` /
+	//      `account_name` 是明文 PII（000021_referral.up.sql 第 ⑥ 条）。
+	//      本文件只取 account_no，**只用于上层脱敏**（`alipay_account_masked`），
+	//      且不取 account_name：完整姓名不进入 Go 内存、不进入响应。
+	//      列裁剪由 cmd/adapter/referral_read.go 的守卫测试断言。
+	//   ② **时间统一由表默认值生成**，本文件无写入语句。
+	//   ③ 排序固定 `(created_at DESC, id DESC)`：三表都有 `created_at` 可能
+	//      同毫秒的并发写入（同一事务里批量插 account_log），只按 created_at
+	//      排序会在翻页时出现行漂移/重复；加 id 作为决胜键后顺序稳定。
+	//
+	// 跨域列（referred_user_id → 邮箱）**不在此 JOIN**：
+	// 域隔离规则要求 identity 表只能经 identity 域的查询或 cmd/adapter 桥接访问，
+	// 脱敏展示值由 adapter 在 referral 域内单独组织（见 cmd/adapter/referral_read.go）。
+	// 推荐人视角的奖励分页（会员端 /client/referral/rewards）。
+	//
+	// status 过滤可空：NULL = 不过滤（sqlc.narg 生成 sql.NullInt64）。
+	// `referee_masked`（被推荐人脱敏邮箱）不在此列：referral 域不持有 identity 表，
+	// 由 adapter 用 ListReferredEmails 批量补齐；**禁止**在本查询里 JOIN identity_users。
+	ListRewardsByReferrer(ctx context.Context, arg ListRewardsByReferrerParams) ([]ListRewardsByReferrerRow, error)
 	// 角色的权限码数组。迁移阶段权限仍是 identity_roles.permissions 这一个 JSON 列
 	// （P3 才可能拆 role_permissions 表），所以这里是整列读取，解析放 Go 侧。
 	// 调用方注意：
@@ -1269,17 +3942,465 @@ type Querier interface {
 	//   - 解析失败或类型不符时**按无权限处理并报错**（fail-closed），不得当成空数组放行；
 	//   - 不存在的 role_id 返回 sql.ErrNoRows，按 IDN_ROLE_NOT_FOUND 处理。
 	ListRolePermissions(ctx context.Context, id uint64) (json.RawMessage, error)
+	// roles：管理端角色的增删改查（identity_roles / identity_admin_users /
+	// identity_admin_user_roles）。
+	//
+	// # 为什么单独一个文件
+	//
+	// identity.sql 承载的是登录与鉴权路径（读角色权限码签发令牌），本文件承载的是
+	// 管理端的**写路径**（角色 CRUD）。两者错开可以让「登录路径不动」成为显式事实：
+	// 本批新增的语句不会被 GetAdminByUsername / ListAdminRoles 之类复用。
+	//
+	// # 契约 → 列的映射（差异见 domain 层 role.go 的文件头）
+	//
+	//   RoleInput.name            → identity_roles.name      VARCHAR(50)
+	//   RoleInput.description     → identity_roles.label     VARCHAR(100)
+	//   RoleInput.permission_codes→ identity_roles.permissions JSON 数组
+	//
+	// description 没有独立列：本批不得改迁移，见 role.go 文件头的差异登记。
+	//
+	// # staff_count 的口径
+	//
+	// 旧库的角色人数是 max(主角色数, 关联表数)，**低估**：同一个管理员既可能是
+	// 某角色的主角色持有者、又可能经关联表绑定同一角色，也可能只经其中一种绑定。
+	// 这里一律用「两处绑定的 distinct admin_user_id 并集」：
+	//   COUNT(DISTINCT u.id) WHERE u.role_id = ? OR u.id IN (关联表里该角色)
+	// 条件里的 OR 把两个集合合并后去重，正是并集的定义；写 COUNT(*) 才会重复计数。
+	//
+	// ---------------------------------------------------------------------------
+	// 角色读路径
+	// ---------------------------------------------------------------------------
+	// 管理端角色列表（真分页）。总数由 CountRoles 单独查，两条语句的过滤条件必须
+	// **逐字一致**（本批无过滤条件，故两者都是全表）。
+	// staff_count 用相关子查询而不是 JOIN + GROUP BY：JOIN 两个绑定来源会产生
+	// 笛卡尔积（一个管理员两种绑定都命中时被计两次），去重又要再套一层 DISTINCT，
+	// 可读性与正确性都不如子查询。
+	// 排序按 id 升序：与旧库一致，且角色量极小（内置 3 + 自定义），排序稳定即可。
+	ListRoles(ctx context.Context, arg ListRolesParams) ([]ListRolesRow, error)
+	// 运行日志分页列表（按 created_at DESC, id DESC）。
+	//
+	// id 兜底排序：created_at 是毫秒精度，同一毫秒内的多条日志
+	// 若只按时间排序，LIMIT/OFFSET 翻页会重复或漏出行。
+	//
+	// **不选** request_meta_json / response_meta_json：契约的 PluginRuntimeLog
+	// 只需要 request_digest（派生摘要），原文体量大且可能含业务数据。
+	ListRuntimeLogsByPlugin(ctx context.Context, arg ListRuntimeLogsByPluginParams) ([]ListRuntimeLogsByPluginRow, error)
+	// 与 ListRuntimeLogsByPlugin 同形，但额外取 request_meta_json。
+	//
+	// 单独一条查询的理由：request_digest 是**派生字段**（对入参摘要求 sha256），
+	// 而摘要只能由 Go 侧计算。把 request_meta_json 塞进主列表查询会让
+	// 「不需要摘要」的调用方也要搬运可能很大的 JSON 列；分开两条，
+	// 由 handler 按契约需要决定用哪条——本批固定用这条（契约要求 request_digest
+	// 是 required 之外的可选字段，但前端展示它，故必须算）。
+	//
+	// 与 ListRuntimeLogsByPlugin 的 WHERE / ORDER / LIMIT 必须**逐字一致**，
+	// 否则「摘要列表」与「总数」会来自不同结果集。
+	ListRuntimeLogsWithRequestMetaByPlugin(ctx context.Context, arg ListRuntimeLogsWithRequestMetaByPluginParams) ([]ListRuntimeLogsWithRequestMetaByPluginRow, error)
+	// 每个任务「末尾连续失败」的次数。
+	//
+	// 判定：id 大于「该任务最近一条非 failed 记录」的 failed 行数。
+	// 从未成功过的任务（子查询命中 0 行 → COALESCE 到 0）会把全部 failed 都算进来，
+	// 这正是期望语义：一个从来没成功过的任务当然处于连续失败中。
+	//
+	// 用 id 而不是时间排序：id 单调且无时区问题；台账写入时刻可能因批量补录
+	// 而乱序，按时间排序会把补录行算到错误的位置。
+	ListScheduleConsecutiveFailures(ctx context.Context) ([]ListScheduleConsecutiveFailuresRow, error)
+	// 定时任务（automation）运行台账的读写。
+	//
+	// 对应端点（相对 /api/v1，全部要求管理端令牌）：
+	//
+	//   GET  /admin/schedules                  adminListSchedules
+	//   POST /admin/schedules/{id}/trigger     adminTriggerSchedule
+	//   GET  /admin/schedules/{id}/runs        adminListScheduleRuns
+	//
+	// # 表：platform_schedule_task_runs（000041）
+	//
+	// 每次执行一行。契约的 `ScheduleRun` 只暴露 8 个字段，本文件的读语句
+	// **只选这 8 个字段对应的列**，刻意不选：
+	//
+	//   summary        可能含任务内部参数（旧系统里甚至有去重哨兵键）
+	//   rule_description / source / queue / manual_retry_* / updated_at
+	//                  排障用，契约未声明，多回一列就多一份泄露面
+	//
+	// # 任务清单不在这张表
+	//
+	// 任务「有哪些、叫什么、按什么周期跑」在代码注册表（internal/platform/schedule
+	// 的 registry.go），与旧系统一致——两库都没有任务定义表。
+	// 因此本文件只管**运行历史**，不为「任务列表」建查询。
+	//
+	// # 状态两套口径
+	//
+	// 台账是六态（queued/running/success/failed/skipped/cancelled），契约是四态
+	// （running/succeeded/failed/skipped）。归一化在 Go 侧（NormalizeRunStatus）；
+	// 筛选时由调用方把归一状态展开成台账状态集合（DBRunStatusesFor）传进来，
+	// 例如 `?status=running` → `('queued','running')`。
+	//
+	// # 「最近一次」与「连续失败」为什么用两步查询
+	//
+	// 各任务的最近一条记录用 `MAX(id) GROUP BY task_key` 一次取回（19 个任务一次
+	// 往返，而不是 19 次单行查询），再按 id 批量回读。连续失败用相关子查询：
+	// 「最近一条非 failed 记录之后有多少条 failed」。
+	//
+	// 这两条都是**全表聚合**且没有 task_key 过滤，走 idx_task_status 的前缀；
+	// 台账在真实环境里增长很慢（每个任务每天十几到几十行），全量聚合的成本
+	// 远低于「每任务两次查询」的往返。若将来台账达到千万行，应改成
+	// 「维护一张每任务汇总表」而不是给这里加索引——聚合语义决定了它无法只靠
+	// 索引避免扫描。
+	// ─────────────────────────────────────────────────────────────
+	// 1. 任务列表用：各任务最近一次运行
+	// ─────────────────────────────────────────────────────────────
+	// 每个任务最近一条运行记录的 id（无记录的任务不出现在结果里）。
+	ListScheduleLastRunIDs(ctx context.Context) ([]ListScheduleLastRunIDsRow, error)
+	// 按台账状态集合筛选（调用方保证 statuses 非空）。
+	//
+	// 空 slice 会被 sqlc 生成为 `IN (NULL)`，结果恒为空集——这是**安全**的
+	// 降级（不会误返回全部）；调用方应走 AllStatuses 那条。
+	ListScheduleQueueJobs(ctx context.Context, arg ListScheduleQueueJobsParams) ([]ListScheduleQueueJobsRow, error)
+	// 调度队列作业（platform_outbox）的管理端只读查询与重试。
+	//
+	// 对应端点（相对 /api/v1，全部要求管理端令牌）：
+	//
+	//   GET  /admin/schedule_queue_jobs                adminListScheduleQueueJobs
+	//   POST /admin/schedule_queue_jobs/{id}/retry     adminRetryScheduleQueueJob
+	//
+	// # 为什么数据源是 platform_outbox 而不是 Laravel 的 jobs 表
+	//
+	// 旧系统读 Laravel 队列的 `jobs` / `failed_jobs`。新库没有这两张表——
+	// 它们由 Laravel 队列驱动维护，Go 侧不存在同一个消费进程。
+	// 新库的等价物是 `platform_outbox`（000031）：事务性发件箱，
+	// 与业务同事务写入、异步投递、失败退避、可转 dead。
+	//
+	// 字段映射与状态映射见 `internal/platform/schedulequeue/model.go` 文件头。
+	//
+	// # 列裁剪
+	//
+	// 读语句**只选** model.go 的 Record 声明的列，绝不选：
+	//
+	//   payload         事件内容（可能含用户 ID、金额），契约未声明
+	//   claim_token     claim 内部凭据
+	//   trace_id        排障用，契约未声明
+	//   updated_at      同上
+	//
+	// 多回一列不会报错，只会让「响应里有而契约没写」的字段悄悄出现——
+	// 这类漂移在审查里最难发现，所以用列清单钉死。
+	//
+	// # status 筛选为什么用 `IN (sqlc.slice(...))`
+	//
+	// 契约的 `failed` 必须展开成 `('failed','dead')`（dead 是「重试耗尽的
+	// 失败」，折叠显示成 failed）。展开在 Go 侧完成（`Status.DBStatuses()`），
+	// SQL 只接一个状态集合——把「哪些台账状态属于 failed」这条知识留在域层。
+	//
+	// # queue 为什么映射到 aggregate_type
+	//
+	// 契约的 `?queue=` 是粗粒度过滤（「看所有账单相关作业」）。
+	// `event_type` 太细（`invoice.paid` / `invoice.refunded` 各算一个），
+	// `aggregate_type` 恰好是那个分组维度。
+	// 不筛状态（statuses 为空时走这条）。
+	ListScheduleQueueJobsAllStatuses(ctx context.Context, arg ListScheduleQueueJobsAllStatusesParams) ([]ListScheduleQueueJobsAllStatusesRow, error)
+	// 按 id 批量取运行记录（用于补全「最近一次」的 status / 时间）。
+	//
+	// 列裁剪与 ListScheduleRunsForTask 逐字一致：同一个 RunRecord 结构
+	// 由两条查询填充，列清单一旦分叉，scan 目标就会静默错位。
+	ListScheduleRunsByIDs(ctx context.Context, ids []uint64) ([]ListScheduleRunsByIDsRow, error)
+	// 按台账状态集合筛选的运行记录（id 倒序）。
+	//
+	// 调用方保证 statuses 非空（空集合应走 AllStatuses 那条），
+	// 但仍写成 slice：sqlc 对空 slice 生成 `IN (NULL)`，结果恒为空集——
+	// 这是**安全**的降级（不会误返回全部），比手写拼接更稳。
+	ListScheduleRunsForTask(ctx context.Context, arg ListScheduleRunsForTaskParams) ([]ListScheduleRunsForTaskRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 2. 运行记录分页（两个变体：不筛状态 / 按状态集合筛）
+	// ─────────────────────────────────────────────────────────────
+	//
+	// 为什么不用 `(? = '' OR status IN (...))` 一条顶两条：sqlc 的 MySQL 引擎
+	// 对「可选 IN 列表」的类型推断不稳（`sqlc.slice` 在 OR 常量表达式里会被
+	// 推成不可比较的类型），而且列表与计数必须**逐字同 WHERE**——两条独立的
+	// 语句更容易保持一一对应（各自由测试钉死）。
+	// 不筛状态的运行记录（id 倒序）。
+	ListScheduleRunsForTaskAllStatuses(ctx context.Context, arg ListScheduleRunsForTaskAllStatusesParams) ([]ListScheduleRunsForTaskAllStatusesRow, error)
 	// 二级分组：按一级分组取子节点。
 	// 调用方注意：first_product_group_id 必须来自同一棵树，缺失时返回空切片（不是错误）。
 	ListSecondProductGroups(ctx context.Context, firstProductGroupID uint64) ([]CatalogSecondProductGroup, error)
 	ListServiceLedger(ctx context.Context, arg ListServiceLedgerParams) ([]ListServiceLedgerRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 履约证据链（服务级操作日志的数据源）
+	// ─────────────────────────────────────────────────────────────
+	// 按服务分页列出履约尝试。主键倒序：最新的尝试在最前，id 唯一保证分页稳定。
+	//
+	// `COUNT(*)` 与列表必须用**逐字相同**的 WHERE，否则会出现空尾页
+	// （两处各写一遍条件时最常见的漂移）。
+	ListServiceOperationAttemptsForAdmin(ctx context.Context, arg ListServiceOperationAttemptsForAdminParams) ([]ListServiceOperationAttemptsForAdminRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 服务跟踪备注
+	// ─────────────────────────────────────────────────────────────
+	// 排序 `tracked_at DESC, id DESC`：tracked_at 可能相同（批量补录），
+	// 此时靠 id 兜底稳定分页。
+	ListServiceTrackingRecordsForAdmin(ctx context.Context, arg ListServiceTrackingRecordsForAdminParams) ([]ListServiceTrackingRecordsForAdminRow, error)
 	// 用户的服务列表（控制台首屏），按主键倒序（新开通在前）。
 	// 不选 provision_data / locked_pricing 等大 JSON，列表页不需要。
 	// 分页用 LIMIT/OFFSET，总数由 CountServicesByUser 单独查。
 	ListServicesByUser(ctx context.Context, arg ListServicesByUserParams) ([]ListServicesByUserRow, error)
+	// 站点货架的短信资源包规格（`GET /site/sms_packages` → siteListSmsPackages）。
+	//
+	// 表属于 sms 域（迁移 000019_sms.up.sql 的 `sms_package_skus`），content 域
+	// 只做只读投影（经 `cmd/adapter` 桥接，域之间不互相 import）。
+	//
+	// 列集只有六个：契约 `SmsPackageSku` 声明 id/name/messages/price_cents，
+	// 加可选的 validity_days / enabled（enabled 由 `status = 1` 推出）。
+	// **不查** `description` / `sort_order` / `code`：排序在 SQL 里完成，
+	// 文案不经本端点下发。**也绝不查** `sms_resource_packs.unit_price_cents`
+	// ——按条折算的单价能反推平台毛利，而本端点是 `security: []` 匿名可读。
+	//
+	// `count` 是 MySQL 关键字，必须用反引号；Go 侧字段名是 Messages（条数不是金额）。
+	ListSiteSmsPackageSkusOnSale(ctx context.Context) ([]ListSiteSmsPackageSkusOnSaleRow, error)
 	// 某个（已通过可见性校验的）二级分组下的可见三级分组。
 	// 排序 (sort_order, id)：sort_order 可重复，id 兜底保证前端两次刷新顺序一致。
 	ListSiteThirdGroupsBySecond(ctx context.Context, secondProductGroupID uint64) ([]CatalogThirdProductGroup, error)
+	// ─────────────────────────────────────────────────────────────
+	// 2. 智能检查触发事件（sms_anomaly_events，只读）
+	// ─────────────────────────────────────────────────────────────
+	// 按租户列出智能检查触发（created_at 倒序）。
+	//
+	// 参数：user_id, limit, offset。
+	ListSmsAnomalyEventsForUser(ctx context.Context, arg ListSmsAnomalyEventsForUserParams) ([]ListSmsAnomalyEventsForUserRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 7. 定价（adminGetSmsPricing）
+	// ─────────────────────────────────────────────────────────────
+	//
+	// 契约 `SmsPricing` 的形状是「一个默认价 + 若干类目价 + 观察期天数」，
+	// 而库里的 `sms_pricing_rules` 是**按 min_count 的阶梯 + 按 scope 的两级**。
+	// 两者的对应关系（显式记录，不静默编造）：
+	//
+	//   default_price_cents ← 全局规则中 `min_count = 0` 那条的单价（旧库
+	//                         `SmsSettingsController::pricing` 的同一口径：
+	//                         没有 0 档时给 0 而不是猜一个阶梯价）；
+	//   rules[]             ← 全局规则按 min_count 升序，`category` 由 SQL 固定
+	//                         填 'verification' 之外的 NULL 处理见下；
+	//   observation_days    ← `sms_settings` 的平台默认行（user_id IS NULL，
+	//                         setting_key = 'observation_days'）。
+	//
+	// TODO(contract): 库里的定价规则**没有类目维度**（`sms_pricing_rules` 只有
+	// scope/user_id/min_count/unit_price_cents），契约的 `rules[].category` 因此
+	// 无从取值。本批的处理是：**不填 rules**（返回空数组）+ 在 coordinatorTodo
+	// 里登记，而不是把阶梯价硬塞进类目枚举（那会让前端以为存在类目差价）。
+	//
+	ListSmsGlobalPricingRules(ctx context.Context) ([]ListSmsGlobalPricingRulesRow, error)
+	// sms 域租户设置的查询（第三批 6 个端点）
+	//
+	// 对应端点（相对 /api/v1，全部要求会员端令牌）：
+	//
+	//   GET    /client/sms/settings/anti_abuse         clientGetSmsAntiAbuseSettings
+	//   PATCH  /client/sms/settings/anti_abuse         clientUpdateSmsAntiAbuseSettings
+	//   GET    /client/sms/settings/anti_abuse/events  clientListSmsAntiAbuseEvents
+	//   GET    /client/sms/settings/smart_check        clientGetSmsSmartCheckSettings
+	//   PATCH  /client/sms/settings/smart_check        clientUpdateSmsSmartCheckSettings
+	//   GET    /client/sms/settings/smart_check/events clientListSmsSmartCheckEvents
+	//
+	// # 为什么不重复登记设置表本身的读写语句
+	//
+	// `sms_write.sql` §7 已经登记了本批要用的全部 `sms_settings` / `sms_accounts`
+	// 语句（`GetSmsAccountSettings` / `GetSmsTenantSetting` / `GetSmsEffectiveSetting` /
+	// `UpsertSmsTenantSetting` / `UpdateSmsAntiAbuseColumns` / `UpdateSmsSmartCheckColumns`）。
+	// 再在本文件复制一份同样的 SQL 只会产生两个名字、一份语义——两份迟早会分叉，
+	// 而分叉的表现是「同一个键在两条路径上读到不同的值」。
+	//
+	// 因此本文件只登记**确实新增**的语句：
+	//
+	//   · 事件列表（§1、§2）：`sms_guard_events` / `sms_anomaly_events` 的
+	//     租户级分页查询。此前这两张表只在 `admin_read.sql` 里被读（管理端视角），
+	//     会员端视角的列裁剪与时间筛选条件不同，必须单独登记。
+	//   · 删除租户覆盖行（§3）：当前 6 个端点不使用（PATCH 传空列表写 `[]`
+	//     而不是删行——「显式清空」与「从未配置」在 `source` 上有区别），
+	//     保留给「恢复平台默认」这个后续动作。
+	//
+	// # 事件列表的时间范围（与列表/计数逐字同 WHERE）
+	//
+	// `sms_guard_events.hit_at` 用「>= 零值 AND <= 极大值」表达「不限」：
+	// 一条 SQL 同时服务「不限时间」与「限定区间」，避免拆成两条 WHERE 不同的
+	// 语句——列表与计数一旦分叉，分页总数就与实际条数不符。
+	//
+	// `sms_anomaly_events` 的契约端点**没有** from/to 参数，因此不加时间条件：
+	// 加了却没人传，就是一段永远不会执行的死代码。
+	//
+	// # 列裁剪（硬约束）
+	//
+	// 响应不得含完整手机号、完整邮箱、渠道凭据与上游密钥：
+	//
+	//   sms_guard_events      不取 recipient_hash（可用于关联的伪标识）/ batch_id（内部主键）
+	//   sms_anomaly_events    不取 window_start / window_end / baseline_value（判定细节）
+	//                         与 detail_json（含窗口内批次样本，可能间接暴露号码）
+	// ─────────────────────────────────────────────────────────────
+	// 1. 防刷命中事件（sms_guard_events，只读）
+	// ─────────────────────────────────────────────────────────────
+	// 按租户列出防刷命中（hit_at 倒序）。
+	//
+	// 参数：user_id, from, to, limit, offset。
+	ListSmsGuardEventsForUser(ctx context.Context, arg ListSmsGuardEventsForUserParams) ([]ListSmsGuardEventsForUserRow, error)
+	// 号码级明细（按 seq 升序保持发送顺序）。
+	//
+	// **只读 recipient_masked**：`recipient` 是完整号码（密文或明文），
+	// 本查询内的列集不允许出现它，`recipient_hash` 同理（HMAC 可用于关联
+	// 同一号码的跨批次行为，属内部风控维度）。
+	// 归属判定由调用方先经 GetSmsMessageForUser 完成（batch_id 由该行主键给出），
+	// 本查询不再带 user_id（sms_message_recipients 没有该列）。
+	ListSmsMessageRecipientsByBatch(ctx context.Context, arg ListSmsMessageRecipientsByBatchParams) ([]ListSmsMessageRecipientsByBatchRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 发送批次
+	// ─────────────────────────────────────────────────────────────
+	// 租户发送批次列表。
+	//
+	// 过滤：
+	//   · status_csv 是落库状态的逗号串，交给 FIND_IN_SET 表达「spec 一个状态
+	//     对应落库多个状态」（failed 覆盖 failed/blocked/unknown）。空串表示不过滤。
+	//     不做逐行过滤：那会破坏分页（本页条数与配对总数对不上）。
+	//   · from / to 为闭区间；`? IS NULL` 表达「未传」。
+	//
+	// 模板名称走 LEFT JOIN：sms_messages 只存 template_id，没有名称快照；
+	// 模板被删除后名称为 NULL（spec 中 template_name 可选）。
+	// 排序 `created_at DESC, id DESC`：最新在前；同毫秒用 id 兜底保证分页稳定。
+	ListSmsMessagesForUser(ctx context.Context, arg ListSmsMessagesForUserParams) ([]ListSmsMessagesForUserRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 4. 异常事件（adminListSmsMonitorEvents）
+	// ─────────────────────────────────────────────────────────────
+	//
+	// 四个 kind 各自对应一个真实来源，**同一条源行只出现在一个 kind 下**：
+	//
+	//   guard            ← sms_guard_events（逐次命中，hit_at）
+	//   anomaly          ← sms_anomaly_events（rule_code <> 'quota_blocked'）
+	//   quota_exhausted  ← sms_anomaly_events（rule_code = 'quota_blocked'）
+	//   upstream_blocked ← sms_messages（status = 'blocked'，整批被上游拦截）
+	//
+	// `anomaly` 与 `quota_exhausted` 因此**不重叠**：同一条事件不会在两个筛选
+	// 下都出现，列表条数与配对总数才不会互相对不上。
+	//
+	// # 单条 UNION ALL 同时服务「不筛 kind」与「筛某个 kind」
+	//
+	// 每个分支自带 `(? = '' OR ? = '<kind>')`：kind 为空时四个分支全开
+	// （跨来源合并，按时间倒序），否则只留一个分支。计数语句用**逐字相同**
+	// 的分支与谓词，所以「列表条数」与「配对总数」永远一致。
+	//
+	// 实测约束：sqlc 的 MySQL 引擎**不支持「派生表 + 外层 WHERE」**
+	// （会把外层别名判成 `table alias "ev" does not exist`，让整个仓库
+	// `sqlc compile` 失败）；顶层 `UNION ALL ... ORDER BY ... LIMIT` 则可以。
+	// 所以这里写成顶层 UNION，而不是 `SELECT ... FROM ( ... ) AS ev WHERE ...`。
+	//
+	// 事件 ID 加来源前缀（`guard:12`）：跨来源裸 id 会撞车，前端把它当 key 时
+	// 会出现重复行。排序用 (created_at DESC, event_id DESC)：同一毫秒内的顺序
+	// 也确定，翻页不会重复也不会漏。
+	//
+	// detail 只写规则与计数，**不含号码**（`recipient_masked` 也不选）。
+	//
+	// 参数顺序（严格按出现顺序）：kind ×2、kind ×2、kind ×2、kind ×2、
+	// 然后 limit、offset。
+	//
+	ListSmsMonitorEvents(ctx context.Context, arg ListSmsMonitorEventsParams) ([]ListSmsMonitorEventsRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 资源包货架（会员端可售规格）
+	// ─────────────────────────────────────────────────────────────
+	// 上架规格全量（货架规模是个位数到几十，不分页）。
+	//
+	// 只出 `status = 1`（上架）；排序 (sort_order, id) 命中 idx_status_sort，
+	// id 兜底保证顺序稳定。
+	// **不查** description / created_at / updated_at：契约的 SmsPackageSku
+	// 只有 id/name/messages/price_cents/validity_days/enabled 六个字段。
+	// `count` 是 MySQL 关键字，用反引号；Go 侧字段名是 Messages。
+	ListSmsPackageSkusOnSale(ctx context.Context) ([]ListSmsPackageSkusOnSaleRow, error)
+	// 解析预览的候选集：该租户的路由 + 全局路由，且路由与通道都已启用。
+	//
+	// **不是**「按租户过滤后全量扫」：`user_id = ? OR user_id IS NULL` 让候选集
+	// 上界为「该租户规则数 + 全局规则数」。排序在 Go 侧完成（`priority` 升序、
+	// 租户优先），因为「同优先级下租户优先」是解析链语义的一部分，
+	// 放在 SQL 里会让领域规则散落到两个地方。
+	//
+	// 旧的 `match_type` / `match_value`（all / signature / phone_prefix）
+	// 与 000042 新增的 `signature_id` / `template_id` / `category` 一起选中：
+	// 前者是历史判定维度，后者是新判定维度，两者并存（见领域层 matchesRoute）。
+	//
+	ListSmsRoutesForResolve(ctx context.Context, userID sql.NullInt64) ([]ListSmsRoutesForResolveRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 3. 签名（管理端）
+	// ─────────────────────────────────────────────────────────────
+	// 管理端签名审核列表（**不过滤租户**，全站）。
+	//
+	// 排序：待审（pending）排最前，其余按 id 倒序——审核员打开页面第一眼
+	// 就该是待处理队列（与旧库 SmsSignatureController::index 一致）。
+	// 平台预留签名（is_platform=1）**出现在管理端列表里**：管理员维护它们，
+	// 但它们不属于任何租户，user 摘要为空。
+	//
+	// status 传 NULL = 全部状态（COALESCE 的 null 分支写在本语句里）。
+	ListSmsSignaturesForAdmin(ctx context.Context, arg ListSmsSignaturesForAdminParams) ([]ListSmsSignaturesForAdminRow, error)
+	// 管理端按租户过滤的签名列表。
+	//
+	// **不能**用 `WHERE user_id = COALESCE(narg, user_id)` 的写法：MySQL 引擎的
+	// sqlc 会把它判成 `column reference "user_id" is ambiguous`（同值占位符与
+	// 同名列在同一表达式里），导致整个仓库 `sqlc generate` 失败。
+	// 本项目既定做法是**拆成两条查询**（带过滤 / 不带过滤），见本文件头的说明。
+	//
+	// 该语句刻意**不带** `is_platform = 0`：管理员按租户号查时不存在
+	// 「平台行混入」的问题（平台行的 user_id 是 0），而管理员需要看到
+	// 挂在某个租户下的全部行。会员端列表另有 `is_platform = 0`（见上）。
+	ListSmsSignaturesForAdminByUser(ctx context.Context, arg ListSmsSignaturesForAdminByUserParams) ([]ListSmsSignaturesForAdminByUserRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 2. 签名（会员端）
+	// ─────────────────────────────────────────────────────────────
+	// 会员端签名分页，id 倒序（最新在前，与旧库 orderByDesc('id') 一致）。
+	// status 传 NULL 表示不过滤（COALESCE 写法避免为「无过滤」再造一条查询）。
+	// 列表与计数（CountSmsSignaturesForUser）的 WHERE 必须逐字一致，
+	// 否则会出现「列表有 3 页、总数只有 1 页」的分页错位。
+	// is_platform = 0：平台预留签名不属于任何租户。
+	ListSmsSignaturesForUser(ctx context.Context, arg ListSmsSignaturesForUserParams) ([]ListSmsSignaturesForUserRow, error)
+	// sms 域：模板与发送批次（客户端只读）
+	//
+	// 对应端点（api/openapi.yaml）：
+	//   GET  /api/v1/client/sms/templates                  clientListSmsTemplates
+	//   GET  /api/v1/client/sms/templates/platform         clientListPlatformSmsTemplates
+	//   GET  /api/v1/client/sms/templates/{id}             clientGetSmsTemplate
+	//   GET  /api/v1/client/sms/messages                   clientListSmsMessages
+	//   GET  /api/v1/client/sms/messages/{id}              clientGetSmsMessage
+	//   GET  /api/v1/client/sms/messages/{id}/recipients   clientListSmsMessageRecipients
+	//   GET  /api/v1/client/sms/messages/aggregates        clientGetSmsMessageAggregates
+	//
+	// 数据来源：sms_templates / sms_messages / sms_message_recipients（迁移 000019、000039）。
+	//
+	// ── 列裁剪（硬约束）──────────────────────────────────────────────────────
+	//
+	// `sms_messages` 有 34 列，客户端只允许看到 spec `SmsMessage` 声明的字段。
+	// **任何查询都不得 SELECT**：
+	//   · request_snapshot_json   请求原文快照（可能含号码明文与客户参数）
+	//   · provider_message_id     上游内部批次号
+	//   · content_rendered        渲染后正文（可能含验证码）
+	//   · idempotency_key / request_hash
+	//   · api_key_id / ip_address / trace_id
+	//   · error_code / error_message / settlement_status
+	//   · unit_price_cents / consumed_count / package_consumed（成本口径）
+	//
+	// `sms_message_recipients.recipient` 是**完整号码**，客户端只允许看到
+	// `recipient_masked`。下面的查询**逐字不出现** `recipient` / `recipient_hash`
+	// 两列（`cmd/adapter/sms_message_test.go` 的 SQL 守卫测试会断言这一点）。
+	//
+	// ── 时间与聚合 ───────────────────────────────────────────────────────────
+	//
+	// DATETIME(3) 按 UTC 存储（DSN 固定 +00:00），SQL 里不做时区转换；
+	// `DATE(created_at)` 因此就是 UTC 自然日。
+	//
+	// `SUM(INT UNSIGNED)` 在 MySQL 里是 DECIMAL：一律 `CAST(COALESCE(SUM(...),0)
+	// AS SIGNED)` 后扫进 int64，禁止经 float64（与 finance/admin_extra.sql 同做法）。
+	//
+	// ── 说明 ─────────────────────────────────────────────────────────────────
+	//
+	// 本文件登记查询供 sqlc 生成；适配器当前使用等价的手写参数化 SQL
+	// （先例：db/queries/billing/admin_extra.sql 与 cmd/adapter/catalog_admin_extra.go）。
+	// 原因是 sqlc 对「动态 IN 列表 + 可选时间区间 + 三选一 GROUP BY 表达式」三类
+	// 形态的类型推断不稳（GROUP BY 的表达式别名在 MySQL 引擎下会被推成
+	// `interface{}`）。协调者统一 `sqlc generate` 后可迁移到生成函数。
+	// ─────────────────────────────────────────────────────────────
+	// 模板
+	// ─────────────────────────────────────────────────────────────
+	// 租户自建模板列表（**不含**平台模板：平台模板走 ListApprovedPlatformSmsTemplates）。
+	//
+	// 状态映射：spec 的 `pending_review` 对应落库值 `pending`，由服务层翻译后
+	// 传入；`status` 为空串表示不过滤。排序 `id DESC`：最新创建的在前。
+	ListSmsTemplatesForUser(ctx context.Context, arg ListSmsTemplatesForUserParams) ([]ListSmsTemplatesForUserRow, error)
 	// 管理端供应商列表：分页 + 可选 status 过滤（NULL = 不过滤）。
 	// 排序 sort_order ASC, id ASC：sort_order 不是唯一值，必须加 id 兜底，
 	// 否则同一 sort_order 的行在 LIMIT/OFFSET 翻页时可能重复或漏出。
@@ -1368,12 +4489,206 @@ type Querier interface {
 	// 值全部走参数（不是字符串拼接）。`ListVisibleProductsByGroups` 在 Go 侧
 	// 用等价的 `IN (?, ?, ...)` 拼接实现，**列集与 WHERE 的其余部分必须逐字一致**。
 	ListVisibleProductsByGroups(ctx context.Context, arg ListVisibleProductsByGroupsParams) ([]ListVisibleProductsByGroupsRow, error)
+	// 站点首页的一级分组（只取前台可见）。
+	// 排序 (sort_order, id)：与 catalog 域 ListFirstProductGroups 一致。
+	ListVisibleRootProductGroups(ctx context.Context) ([]ListVisibleRootProductGroupsRow, error)
+	// 提现记录分页（会员端 /client/referral/withdrawals）。
+	//
+	// **不取 account_name**：它是完整姓名快照（PII），列表只展示 account_no 的脱敏值，
+	// 且脱敏只能由 adapter 的 MaskAccount 做一份（读路径重算会与写入路径分叉）。
+	// 需要「收款人首字」时由上层按需另加查询，不要为此放宽本查询的列裁剪。
+	//
+	// status 过滤可空：**按名字映射后**传 DB 序号（见 internal/referral/model.go 的
+	// withdrawalStatusToDB），禁止把契约枚举序号直接当 DB 值用——两套序号含义不同。
+	ListWithdrawalsByUser(ctx context.Context, arg ListWithdrawalsByUserParams) ([]ListWithdrawalsByUserRow, error)
+	// 恢复码消费的**行锁读**。必须在事务内调用，否则锁在语句结束时立即释放，
+	// 「读数组 → 比对 → 写回」不再串行化，同一个恢复码可被并发消费两次。
+	LockAdminMFAState(ctx context.Context, id uint64) (*json.RawMessage, error)
+	// catalog 域：商品发布审批决策 + 营销组（读/写）
+	//
+	// # 对应端点
+	//
+	//   POST /api/v1/admin/product_approvals/{id}/approve → adminApproveProductRelease
+	//   POST /api/v1/admin/product_approvals/{id}/reject  → adminRejectProductRelease
+	//   GET  /api/v1/admin/marketing_groups               → adminListMarketingGroups
+	//   POST /api/v1/admin/marketing_groups               → adminCreateMarketingGroup
+	//
+	// # 对应 Go 实现
+	//
+	//   `cmd/adapter/catalog_product_approval.go`（`CatalogProductApprovalRepo`）
+	//   `cmd/adapter/catalog_marketing_group.go` （`CatalogMarketingGroupRepo`）
+	//
+	// 两个文件目前**手写 SQL**（与 `catalog_write.go` / `catalog_release_write.go`
+	// 同一先例：本批硬约束不允许执行 `sqlc generate`，适配器引用未生成的函数会
+	// 直接编译失败）。本文件登记语句供协调者统一生成；生成后适配器可逐条迁到
+	// 生成函数，迁移时**列集与参数顺序不得变化**。
+	//
+	// # 表的选择（重要）
+	//
+	// 营销组本体是 `catalog_product_groups`（000011 建，旧库 `marketing_product_groups`
+	// 按 TABLE-MAP.md 一对一改名带域前缀），逐字段一致：
+	//   id / name VARCHAR(50) / sort_order / created_at / updated_at，
+	//   唯一键 uk_name、索引 idx_sort_id 也一一对应。
+	// 成员表是 `catalog_product_group_items`（旧库 `marketing_product_group_items`）。
+	//
+	// **000037 又建了一张 `marketing_product_groups`，与 `catalog_product_groups`
+	// 结构几乎相同**（只多了 updated_at 的 NOT NULL 与索引名差异），并且
+	// 000041 建了第三张 `marketing_product_group_items`。这三张「营销组」表里，
+	// 只有 `catalog_product_groups` + `catalog_product_group_items` 有域内外键
+	// （fk_mpgi_group / fk_mpgi_product），即**引用完整性由它承担**。
+	// 本文件按它写；另外两张的取舍见 coordinatorTodo（需要一次迁移裁决，
+	// 不属于本批的文件边界）。
+	//
+	// # 不变量
+	//
+	//   · 审批表 append-only：本文件没有任何改 subject_type / subject_id / action /
+	//     payload_hash / requested_by 的语句。允许的写只有 pending → approved/rejected
+	//     的状态推进 + decided_by / decided_at / reason 三列；
+	//   · **只能决策一次**：状态推进的 WHERE 带 `status = 'pending'`，靠
+	//     affected rows == 1 来保证「并发两次点击只有一个生效」；
+	//   · **审批人与发布包都行锁**：先锁审批、再锁发布包（固定顺序，避免与发布
+	//     写路径的加锁顺序相反而死锁）；发布路径的加锁顺序是「发布包 → 商品」，
+	//     本文件的顺序是「审批 → 发布包」，两组不共享首把锁时可并发、
+	//     共享时也不会成环；
+	//   · 营销组创建的商品圈品与建组同事务：只建组不圈品会让运营在界面上看到
+	//     「创建成功」但组是空的。
+	// ─────────────────────────────────────────────────────────────
+	// 审批决策
+	// ─────────────────────────────────────────────────────────────
+	// 行锁读一条审批请求。决策路径的第一步。
+	//
+	// 取全部决策需要的列：对象与动作（校验是否是发布审批）、状态（是否已处理）、
+	// requested_by（禁止自审）、payload_hash（校验内容未篡改）。
+	// 必须在事务内调用——锁立即释放会让「并发两次决策」都读到 pending，
+	// 而状态推进的 WHERE 兜底只能挡住第二次写入，挡不住第二次的副作用
+	// （发布包被标两次 approved 会刷新 approved_by，让审计看到最后一个人）。
+	LockApprovalRequestByID(ctx context.Context, id uint64) (LockApprovalRequestByIDRow, error)
+	// ---------------------------------------------------------------------------
+	// 改绑手机 / 邮箱、注册
+	// ---------------------------------------------------------------------------
+	// 改绑前的加锁读：**必须在事务内**，与随后的查重 + UPDATE 同事务提交，
+	// 否则行锁在语句结束时立即释放，两个并发改绑可以同时通过查重。
+	// 只取 id：调用方已持有域模型，这里要的只是「行存在 + 持有行锁」。
+	LockClientUser(ctx context.Context, id uint64) (uint64, error)
+	// ─────────────────────────────────────────────────────────────
+	// 2. 管理端写入（调用方负责事务与行锁）
+	// ─────────────────────────────────────────────────────────────
+	// 行锁读取（`SELECT ... FOR UPDATE`）。
+	//
+	// **必须在事务内调用**：`billing.TxRunner` 把事务挂在 ctx 上，适配器经
+	// `billingConn` 取连接，锁才持有到提交。非事务调用时行锁在语句结束即释放，
+	// 「锁 → 判 → 写」的保护形同虚设。
+	//
+	// 只取判定所需列（不取聚合计数）：行锁期间做 `COUNT(*)` 会引入额外锁等待。
+	LockCouponByID(ctx context.Context, id uint64) (LockCouponByIDRow, error)
+	// 写前置：确认存在并持有行锁。调用方必须在事务内调用，否则锁立即释放，
+	// 合并校验（threads >= cores）与唯一键检查都会失去串行化保证。
+	LockCpuModel(ctx context.Context, id uint64) (CatalogCpuModel, error)
+	// 三级分组的探测复用 `product_write.sql` 的 `ExistsThirdProductGroup`
+	// （同一条 SQL，sqlc 全局单包生成，重复声明会报重名）。
+	// 语义略有不同但判定完全相同：那边问「能否把商品挂到该分组下」，
+	// 这边问「该 ID 是否为三级分组」——两者都是 `SELECT EXISTS(... WHERE id = ?)`。
+	// ─────────────────────────────────────────────────────────────
+	// 行锁读（写路径串行化）
+	// ─────────────────────────────────────────────────────────────
+	// 写前置：确认存在并持有行锁。调用方必须在事务内调用，否则锁立即释放。
+	LockFirstProductGroup(ctx context.Context, id uint64) (uint64, error)
+	// 删除一级分组时同时取 is_system：系统内置分组不可删（旧实现同样拒绝）。
+	LockFirstProductGroupSystem(ctx context.Context, id uint64) (uint8, error)
 	// ─────────────────────────────────────────────────────────────
 	// 红字冲正（写）
 	// ─────────────────────────────────────────────────────────────
 	// 冲正前锁原单。**必须在事务内调用**：FOR UPDATE 的行锁在自动提交下
 	// 语句结束即释放，「复查 → 写入」之间会出现并发窗口。
 	LockInvoiceForReversal(ctx context.Context, id uint64) (LockInvoiceForReversalRow, error)
+	// 清除退款标记前的行锁读（只取状态一列）。
+	// **必须在事务内调用**：与 LockInvoiceForReversal 同一理由——行锁在自动提交下
+	// 语句结束即释放，「复核前置状态 → CAS 写入」之间会出现并发窗口。
+	LockInvoiceRefundState(ctx context.Context, id uint64) (string, error)
+	// catalog 域：发布包写路径（创建草稿 / 发布 / 回滚）
+	//
+	// # 对应端点
+	//
+	//   POST /api/v1/admin/product_releases              → adminCreateProductRelease
+	//   POST /api/v1/admin/product_releases/{id}/publish → adminPublishProductRelease
+	//   POST /api/v1/admin/product_releases/{id}/rollback → adminRollbackProductRelease
+	//
+	// # 对应 Go 实现
+	//
+	// `cmd/adapter/catalog_release_write.go`（`CatalogReleaseWriteRepo`）。该文件目前
+	// **手写 SQL**（与 `catalog_write.go` / `catalog_admin_extra.go` 同一先例：本批
+	// 硬约束不允许执行 `sqlc generate`，适配器引用未生成的函数会直接编译失败）。
+	// 本文件登记语句供协调者统一生成；生成后适配器可逐条迁到生成函数，
+	// 迁移时**列集与参数顺序不得变化**。
+	//
+	// # 不变量（每条语句下面的注释逐条对应）
+	//
+	//   · **不可变**：本文件没有任何改 manifest_json / checksum 的 UPDATE。
+	//     允许的写只有状态推进（→ published、→ superseded）与指针切换；
+	//   · **一个商品最多一个 published**：发布/回滚必须在同一事务里
+	//     「标其它 published 为 superseded → 标目标为 published →
+	//     切 products.active_release_id」。少做一步，读路径
+	//     `ReleaseService.GetCurrent` 就会报「多个当前发布包」（500）——
+	//     那是它刻意的行为（把半完成的发布暴露出来，而不是随机挑一个）；
+	//   · **版本号商品维度递增**：取 `MAX(version)+1` 必须在持有商品行锁
+	//     （LockProductForRelease）之后，否则并发两次创建会撞 uk_product_version；
+	//   · 金额键不在这里出现：manifest_json 是调用方提交的原文，本域不解析；
+	//   · 跨域写：`marketing_release_rollouts` 与 `marketing_release_events`
+	//     属 marketing 域，但发布/回滚与它们**必须同事务**（灰度规则与事件账本
+	//     落空会让「已发布」的版本没有可解释的灰度与举证）。因此由
+	//     `cmd/adapter` 在同一事务内直接写这两张表，不在运行时跨域调用。
+	// ─────────────────────────────────────────────────────────────
+	// 创建草稿
+	// ─────────────────────────────────────────────────────────────
+	// 发布包写路径的商品行锁读。**含已软删**：软删商品不得再生成发布包
+	// （它已从售卖与站点路径消失，新版本没有任何读路径会用到）。
+	// 只取三列：`id` 用于确认命中、`deleted_at` 用于拒绝、`active_release_id`
+	// 用于判定「目标已是当前版本」与生成事件的 before 快照。商品名不取——
+	// 发布事件的身份由 product_id 承担，商品改名不应让历史事件看起来像另一件商品。
+	// 调用方注意：无行返回 sql.ErrNoRows → 404/422；`deleted_at` 非 NULL → 拒绝。
+	// 必须在事务内调用，否则锁立即释放，版本号自增失去串行化保证。
+	LockProductForRelease(ctx context.Context, id uint64) (LockProductForReleaseRow, error)
+	// 发布 / 回滚的行锁读：同一发布包并发「发布 + 回滚」时，后到者必须看到
+	// 先到者已提交的状态，才能正确判定 `ErrReleaseAlreadyCurrent`。
+	// 列集与 GetProductReleaseByID 完全一致（复用同一扫描函数）。
+	LockProductReleaseByID(ctx context.Context, id uint64) (CatalogProductRelease, error)
+	// 行锁读审批指向的发布包（决策路径的第二步）。
+	//
+	// 只取决策需要的四列：checksum（与 payload_hash 比对）、status（必须 reviewing）、
+	// product_id（写发布事件用）、id（确认命中）。
+	// 与 `release_write.go` 的 `LockProductReleaseByID` 刻意分开：那一条取全列
+	// （含 manifest_json），审批路径不需要读 manifest 正文——读它会白白把一份
+	// 可能数百 KiB 的 JSON 搬进内存，而审批只校验哈希。
+	LockProductReleaseForApproval(ctx context.Context, id uint64) (LockProductReleaseForApprovalRow, error)
+	LockSecondProductGroup(ctx context.Context, id uint64) (uint64, error)
+	LockThirdProductGroup(ctx context.Context, id uint64) (uint64, error)
+	// 开放 API 鉴权：按 api_id 查密钥 + 更新用量。
+	//
+	// # 为什么单独建文件
+	//
+	// `identity.sql` 里的 ListAPIKeysByUser 是**控制台视图**（不含密文），
+	// 本文件的 LookupAPIKeyByApiID 是**鉴权视图**（必须含密文）。
+	// 两者用途相反，混在一起容易让人误以为「列表查询顺手就能鉴权」。
+	//
+	// # 为什么要 JOIN 用户表
+	//
+	// 中间件需要判断「密钥归属用户是否可用」。分两次查会让每个开放 API 请求
+	// 多一次往返；JOIN 一次取出，代价是查询稍长（users 走主键，可忽略）。
+	// 用户可用性投影为布尔列，避免 Go 侧再判断 NULL/is_deleted/status 组合。
+	//   · users.deleted_at IS NULL  且  status = 1  → 1
+	//   · 其余（NULL deleted_at 但 status≠1、或已软删）→ 0
+	LookupAPIKeyByApiID(ctx context.Context, apiID string) (LookupAPIKeyByApiIDRow, error)
+	// 打款确认的 CAS 更新：已通过(1) → 已打款(3)。
+	//
+	// **WHERE 里的 status = 1 是核心**：
+	//   · 返回 0 行 = 单据已被别人处理（或状态已不是「已通过」）→ 调用方 409；
+	//   · 去掉它会让并发确认互相覆盖，且第二次调用会「成功」掩盖第一次的结论。
+	//
+	// **不更新 trace_id**（见文件头第 2 条）。
+	// `processed_at` 与 `paid_at` 由调用方显式传入（UTC），不用 NOW()：
+	// 一次写操作的两个时间戳必须来自同一个时钟，否则跨毫秒时会自相矛盾，
+	// 而测试也无法钉住。
+	MarkAdminReferralWithdrawalPaid(ctx context.Context, arg MarkAdminReferralWithdrawalPaidParams) (int64, error)
 	// 全部公告已读（POST /client/notices/read_all），两步：
 	//   1. 本语句为「尚无已读行」的可见公告补行；
 	//   2. TouchRereadNotices 刷新「已读行早于 require_reread_at」的强制复读公告。
@@ -1397,12 +4712,50 @@ type Querier interface {
 	//     error_code / error_message 传 NULL 清掉旧错误，避免「成功却带错误码」。
 	//   · updated_at 恒写 CURRENT_TIMESTAMP(3)，审计时可据此判断最后一次落定时间。
 	MarkAttemptStatus(ctx context.Context, arg MarkAttemptStatusParams) (sql.Result, error)
+	// 标记一条站内信已读（PUT /client/notifications/{id}/read_state）。
+	//
+	// **幂等且保留首次阅读时间**：`COALESCE(read_at, ...)` 让重复标记成为 no-op。
+	// 覆盖 read_at 会抹掉审计事实（客户端的首次阅读时间）。
+	// 不新增行：消息行由投递链路写入，读侧凭空造行等于伪造数据。
+	MarkClientNotificationRead(ctx context.Context, arg MarkClientNotificationReadParams) (sql.Result, error)
+	// 把一次演练的结果写回**被演练的备份**。
+	//
+	// 三个值都是字符串，原因见文件头「时间为什么统一存 RFC 3339 字符串」：
+	// `last_restore_drill_ok` 存 "true"/"false"，读出后 `strconv.ParseBool`。
+	MarkDatabaseBackupRestoredDrill(ctx context.Context, arg MarkDatabaseBackupRestoredDrillParams) (int64, error)
+	// 记录「该备份的 sha256 已重新计算并通过」。
+	//
+	// 同时写两个键：
+	//   `$.verified_at`    最近一次**通过**的时刻（DatabaseStatus 用它）
+	//   `$.last_verify_at` / `$.last_verify_ok`  最近一次**尝试**的结果
+	//
+	// 失败走 `MarkDatabaseBackupVerifyFailed`（不写 verified_at）：
+	// 把失败也写成 verified_at 会让运维把一次坏备份误读成「刚校验过、没问题」。
+	//
+	// 条件 `status = 'completed'`：未完成的备份没有文件，不该有校验时刻。
+	MarkDatabaseBackupVerified(ctx context.Context, arg MarkDatabaseBackupVerifiedParams) (int64, error)
+	// 记录「该备份最近一次校验**未通过**」。
+	//
+	// 不写 `verified_at`（见上一条），只写最近一次尝试的时刻与原因。
+	// `reason` 由适配器截断到 300 字符：它是给人看的摘要，不是完整日志。
+	MarkDatabaseBackupVerifyFailed(ctx context.Context, arg MarkDatabaseBackupVerifyFailedParams) (int64, error)
 	// 领取裁决：pending → processing，写入租约令牌与截止时间。**必须与 ClaimDeliveries 同事务**。
 	// lease_until 由调用方按「显著大于单次发送超时」的时长计算后传入（旧实现 300s
 	// 对应 job timeout 120s：两者相等时回收会把仍在发送的任务误判终态）。
 	// WHERE 里的状态与到期条件必须保留：这是防重复领取的唯一闸门。
 	// 返回 0 行 = 已被他人领取，调用方立即放弃，不得重试。
 	MarkDeliveryClaimed(ctx context.Context, arg MarkDeliveryClaimedParams) (sql.Result, error)
+	// delivered 是**可覆盖其它状态**的更强事实（渠道确认送达能修正我们侧超时误判的
+	// failed/unknown），但重复上报不重复写（status <> 'delivered'）。
+	// 清空租约字段：任务已落定，残留租约会让 worker 的回收扫描把它当成「可回收」。
+	//
+	// **归属条件必须在这条 UPDATE 里**：回执端点由任意一把开放 API 密钥调用，
+	// 只按 id 更新等于让任何密钥改他人的投递状态（越权写）。写成 UPDATE ... JOIN
+	// 而不是「前置 SELECT 校验 + 裸 UPDATE」：后者在两条语句之间留了窗口，
+	// 且一旦有人去掉前置读，写路径就完全失去归属保护。
+	//
+	// 占位符顺序：d.id, r.account_id。
+	MarkDeliveryDelivered(ctx context.Context, arg MarkDeliveryDeliveredParams) (sql.Result, error)
 	// 投递失败：终态 failed/unknown，或可重试时回到 pending。
 	// 状态由调用方传入：
 	//   - 可重试（transient 且未达上限）传 'pending'，并给出指数退避后的 next_attempt_at；
@@ -1414,6 +4767,17 @@ type Querier interface {
 	// lease_key / 租约判断同 MarkDeliverySucceeded：过期 worker 的结果必须丢弃。
 	// attempts 自增语义见 MarkDeliverySucceeded。
 	MarkDeliveryFailed(ctx context.Context, arg MarkDeliveryFailedParams) (sql.Result, error)
+	// 失败回执只允许从**非终态**（pending / processing / accepted）迁入：
+	//   · 已 delivered 的任务不能被迟到的失败回执推翻（那会让「其实收到了」变成「没收到」）；
+	//   · unknown 是「不可判定」终态，失败回执不能把它变成确定失败（会误导人工重试）。
+	// 两种情况下 0 行都表示「已忽略」，调用方据此返回 204（外部系统的尽力回执
+	// 报错只会让它无限重试同一批无效回执）。
+	//
+	// error_code 写固定安全码（provider_reported_failure），不写渠道原文：
+	// 该列语义是「不含厂商响应正文的安全编码」，且会进排障列表与告警聚合。
+	//
+	// 归属条件与 delivered 同理写进 UPDATE。占位符顺序：error_code, d.id, r.account_id。
+	MarkDeliveryFailedByReceipt(ctx context.Context, arg MarkDeliveryFailedByReceiptParams) (sql.Result, error)
 	// 投递成功：processing → accepted / delivered（status 由调用方传入，异步网关用 accepted）。
 	// 调用方注意：
 	//   1. WHERE 同时校验 lease_key 与租约未过期——租约已过期的 worker 必须被拒绝
@@ -1430,11 +4794,55 @@ type Querier interface {
 	MarkNoticeRead(ctx context.Context, arg MarkNoticeReadParams) (sql.Result, error)
 	// 闭环：只有**尚未闭环**的记录才能被标记，CAS 语义防止并发重放重复确认。
 	MarkPendingRestoreReplayed(ctx context.Context, id uint64) (sql.Result, error)
+	// 状态推进：目标版本 → published，写实际生效时间，并**清空 superseded_by**。
+	//
+	// 为什么必须清空 superseded_by：回滚的目标通常是一个 previously superseded
+	// 的版本，它的 superseded_by 还指着「当时替换它的那一版」。回滚后这一版
+	// 重新生效，若不清空，版本链里会出现「11 被 17 替代」与「17 被 11 替代」
+	// 并存的环——审计与「上一版是谁」的推导都会失效。
+	//
+	// `WHERE id = ?` 不带状态条件：状态判定在 Go 侧（CanPublish）已完成，
+	// 且行锁已持有；在 SQL 里再写一份状态白名单会让两处判定漂移。
+	MarkProductReleasePublished(ctx context.Context, arg MarkProductReleasePublishedParams) (sql.Result, error)
+	// 某产品类型的下一个版本号。**必须**单语句取：先查后加会让并发两次创建撞
+	// uk_type_version。
+	//
+	// CAST 成 SIGNED：理由同 product_write.sql 的 MaxProductReleaseVersion
+	// （裸 COALESCE(MAX(...),0) 会被 sqlc 推导成 interface{}）。
+	MaxAttributeSchemaVersion(ctx context.Context, productTypeCode string) (int64, error)
+	// ─────────────────────────────────────────────────────────────
+	// 发布包快照（C-CAT-007：不可变，只追加）
+	// ─────────────────────────────────────────────────────────────
+	// 商品维度的下一个版本号。**必须**用单语句取（而不是先 SELECT 再 +1）：
+	// 两次并发保存若各自读到同一个 max，会撞 uk_product_version 让其中一次失败。
+	// 行锁（GetProductForUpdate）已把同一商品的写串行化，本表达式是第二道保险。
+	//
+	// CAST 成 SIGNED：裸 `COALESCE(MAX(version), 0)` 会被 sqlc 推导成 `interface{}`
+	// （version 是 INT UNSIGNED，COALESCE 的类型推断在 sqlc 的 MySQL 引擎里不稳定），
+	// 那样调用方每次都要做一次类型断言，而断言失败会把版本号静默当成 0。
+	MaxProductReleaseVersion(ctx context.Context, productID uint64) (int64, error)
+	// 标记已读前的归属判定（只回主键）。
+	// 命中 0 行时「不存在」与「不属于该用户」不可区分——这正是反枚举想要的效果，
+	// 由适配器统一映射为 ErrNoticeNotFound（对外 404）。
+	NotificationExistsForUser(ctx context.Context, arg NotificationExistsForUserParams) (uint64, error)
+	// 会员下线自己的签名：approved → offline。
+	// 只允许 approved（draft/pending/rejected 没有「下线」语义，
+	// 它们该走删除）；CAS 的 expected 由服务层固定为 'approved'。
+	OfflineSmsSignatureByClient(ctx context.Context, arg OfflineSmsSignatureByClientParams) (sql.Result, error)
 	// 软撤回本人回复：recalled_at 非空即视为已召回，正文保留供审计。
 	// 双重校验 id + user_id：防止越权撤回他人回复（管理端也不应借这条语句代客撤回）。
 	// `recalled_at IS NULL` 让重复撤回变成 0 行而非刷新时间戳，保证幂等。
 	// 返回受影响行数：0=不是本人回复 / 已撤回 / 不存在；服务层统一按「不可撤回」返回即可。
 	RecallReply(ctx context.Context, arg RecallReplyParams) (sql.Result, error)
+	// 把租约超时仍未结束的记录收敛为 failed，返回影响行数。
+	//
+	// 判据与旧系统 `reclaimStaleRunsForTask` 一致：
+	//   COALESCE(updated_at, queued_at, created_at) <= 截止时刻
+	// **不自动重跑**：进程是否已经产生业务副作用无法仅凭数据库判断。
+	//
+	// 只回收 queued / running：终态行（success/failed/skipped/cancelled）不该
+	// 因为「很久没动」被改写——它们是历史结论。
+	ReclaimStaleScheduleRuns(ctx context.Context, arg ReclaimStaleScheduleRunsParams) (int64, error)
 	// 记录一次连通性检查结果（last_checked_at + last_check_status + 错误摘要）。
 	// 调用方注意：
 	//   1. 时间由调用方传入 UTC（不用 NOW()，避免 DB 会话时区影响）；
@@ -1449,6 +4857,20 @@ type Querier interface {
 	RecordBindingCheck(ctx context.Context, arg RecordBindingCheckParams) error
 	// 记录最近一次重放失败原因；不影响 replayed_at。
 	RecordPendingRestoreError(ctx context.Context, arg RecordPendingRestoreErrorParams) (sql.Result, error)
+	// ─────────────────────────────────────────────────────────────
+	// 回滚
+	// ─────────────────────────────────────────────────────────────
+	// 回滚时把原因写进目标版本（**只动 reason 列**）。
+	//
+	// 为什么可以改 reason：它是「最近一次操作的说明」，不是发布内容。
+	// manifest_json / checksum / version 一律不动——那三项才是不可变的部分。
+	//
+	// 为什么是覆盖而不是 CONCAT 追加：列宽只有 255，域层已把本次原因限制在
+	// 255 字符内；再追加历史原因必然溢出，而溢出会以 1406 让整个回滚事务失败
+	// （表现为「回滚偶尔失败」）。历史原因并不会丢——每次回滚都往
+	// marketing_release_events 追加一条 rolled_back 事件，事件里的 reason
+	// 与 before/after 才是完整的举证链。
+	RecordProductReleaseRollbackReason(ctx context.Context, arg RecordProductReleaseRollbackReasonParams) (sql.Result, error)
 	// 回收第二步：把过期租约判为终态。**不自动重发**——发送可能已产生副作用，
 	// 重发会造成重复通知；站内消息（channel = 'message'）可安全记 failed，
 	// 外部渠道（email/sms 等）结果不确定，必须记 unknown。
@@ -1461,6 +4883,34 @@ type Querier interface {
 	//      status = 'failed'/'unknown', error_code = 'worker_lease_expired') 收口；
 	//      漏掉会留下 status='processing' 的悬挂日志行（ListAttemptsByDelivery 会暴露它）。
 	RecoverExpiredLease(ctx context.Context, arg RecoverExpiredLeaseParams) (sql.Result, error)
+	// 审批驳回：发布包 reviewing → draft（退回可编辑）。
+	//
+	// 退回 draft 而不是 offline：驳回的目的是让提交人改完重新提交，
+	// 而 offline 会让版本从「可编辑」变成「已下线」，改完还得先恢复。
+	// 与旧实现 `ProductReleaseService::reject` 一致。
+	RejectProductRelease(ctx context.Context, id uint64) (sql.Result, error)
+	// 管理端驳回：pending → rejected，必须带原因。
+	// 参数：reject_reason, reviewed_by, reviewed_at, id, expected_status。
+	RejectSmsSignature(ctx context.Context, arg RejectSmsSignatureParams) (sql.Result, error)
+	// 管理端驳回：pending → rejected。
+	// 参数：reject_reason, reviewed_by, reviewed_at, id, expected_status。
+	RejectSmsTemplate(ctx context.Context, arg RejectSmsTemplateParams) (sql.Result, error)
+	// CAS 重开：只有**已关闭**的工单能回到 open（closed→open 的唯一实现）。
+	//
+	// 调用方注意：
+	//   1. **必须同时清空 close_reason**：域模型 `Ticket.Validate` 拒绝「未关闭却带
+	//      关闭原因」，而且留着它会让按 close_reason 的统计把一张 open 工单算成已关闭。
+	//      close_reason 描述的是**最后一次关闭动作**，重开后该动作已被撤销。
+	//   2. 目标状态固定 0（open），不由调用方传：关闭前的中间状态没有保存，
+	//      猜一个（例如 resolved）会让「谁在处理」凭空出现。
+	//   3. `WHERE … AND status = 3` 是 CAS：0 行 = 状态已被并发改过（别人先重开、
+	//      或工单从未关闭）。调用方必须先读再调，0 行时禁止盲重试。
+	//   4. 本语句**不**解除指派（assignee_id 保持）：客服是谁仍然有参考价值，
+	//      是否需要改派由运营在重开后自行决定。
+	//   5. 本语句不恢复历史附件：新表 ticket_replies 没有「已删除附件」标记
+	//      （旧库的 attachments[].deleted 在迁移 DTO 层被忽略，见 cmd/adapter/ticket.go），
+	//      因此没有可恢复的状态。
+	ReopenTicket(ctx context.Context, id uint64) (sql.Result, error)
 	// 人工重试的唯一写入口：failed → pending。
 	// **CAS 语义**：`WHERE id = ? AND status = 'failed'` 是这条语句的全部保护——
 	// 只有失败终态能被拉回队列。processing（正在投递）、accepted/delivered（已送达）、
@@ -1492,18 +4942,159 @@ type Querier interface {
 	// **条件 `status='ack_pending'`**：返回 0 行 = 已被别人核销，服务层据此 409。
 	// 去掉该条件会让两个管理员并发核销互相覆盖对方的处理意见。
 	ResolveAckPendingByOutcome(ctx context.Context, arg ResolveAckPendingByOutcomeParams) (int64, error)
+	// open / acknowledged → resolved。影响 0 行表示已闭环，调用方据此返回 409。
+	//
+	// `acknowledged_at = COALESCE(acknowledged_at, ?)`：见文件头关于
+	// ck_alert_ack_consistency 的说明。保留原有的确认时刻（若已确认过），
+	// 只对「跳过确认直接关闭」的记录补一个。
+	// `acknowledged_by` **不补**：它是「谁点了确认」的记录，补当前管理员会让
+	// 审计误以为有人确认过（CHECK 只约束 acknowledged_at，不约束该列）。
+	ResolveAlert(ctx context.Context, arg ResolveAlertParams) (int64, error)
+	// 恢复软删。`deleted_at IS NOT NULL` 条件让「恢复未删除商品」变成 0 行受影响。
+	RestoreProduct(ctx context.Context, id uint64) (sql.Result, error)
+	// 把 failed / dead 的记录重置为 pending。
+	//
+	// 四个列必须同时写：
+	//   status          → pending
+	//   attempts        → 0    保留会让下一次失败立刻撞上重试上限
+	//   next_attempt_at → 现在  否则要等退避到期才会被取走
+	//   last_error      → NULL 上一次的失败原因不再是这条记录的当前状态
+	//
+	// `claimed_at` / `claim_token` 也必须清空：租约痕迹留着会让
+	// 「processing 但 claimed_at 是旧的」这类判断产生歧义。
+	//
+	// 条件 `status IN ('failed','dead')` 是唯一的安全边界：
+	// 对 pending / processing 重试会与正在投递的实例竞争；
+	// 对 delivered 重试是重投一条已成功的事件（纯粹的风险）。
+	RetryScheduleQueueJob(ctx context.Context, arg RetryScheduleQueueJobParams) (int64, error)
+	// 写入绑定结果，以 `mfa_enabled_at IS NULL` 为 CAS 条件。
+	//
+	// CAS 的理由：两次并发 enable（同一管理员开了两个标签页）都读到了「未启用」，
+	// 若不用 CAS，后写者会覆盖前者的密钥与恢复码——管理员手上那份恢复码就失效了。
+	// 返回 0 行 = 已被并发绑定（或行已不存在），调用方报「已启用」。
+	SaveAdminMFAEnrollment(ctx context.Context, arg SaveAdminMFAEnrollmentParams) (sql.Result, error)
+	// ─────────────────────────────────────────────────────────────
+	// 2. 签名提审写回
+	// ─────────────────────────────────────────────────────────────
+	// 提交 / 同步共用的写回语句。
+	//
+	// 参数顺序（16 个）：
+	//
+	//   1  provider_key            9  status（NULL = 不改本地状态）
+	//   2  provider_sign_id       10  reject_reason（NULL = 不改；'' = 清空）
+	//   3  provider_sign_name     11  reset_is_default（1 = is_default 置 0）
+	//   4  provider_status        12  clear_reviewed_by（1 = reviewed_by 置 NULL）
+	//   5  provider_status_text   13  reviewed_at（NULL = 不改）
+	//   6  provider_reason        14  id
+	//   7  provider_submitted_at  15  user_id
+	//   8  provider_synced_at     16  expected_status（CAS）
+	//
+	// `COALESCE(?, 列)` 是「NULL 表示保持不变」的唯一写法：MySQL 的
+	// `CASE WHEN ? IS NULL` 在部分驱动下参数类型推断不稳，而 COALESCE 对
+	// sql.NullString / sql.NullTime 都按原生 NULL 处理。
+	SaveSmsSignatureProviderState(ctx context.Context, arg SaveSmsSignatureProviderStateParams) (sql.Result, error)
+	// ─────────────────────────────────────────────────────────────
+	// 4. 模板提审写回
+	// ─────────────────────────────────────────────────────────────
+	// 提交 / 同步共用的写回语句（与签名同构，去掉 is_default —— 模板表无该列）。
+	//
+	// 参数顺序（14 个）：
+	//
+	//   1  provider_key                6  provider_submitted_at（NULL = 不改）
+	//   2  provider_template_id        7  provider_synced_at
+	//   3  provider_status             8  status（NULL = 不改）
+	//   4  provider_status_text        9  reject_reason（NULL = 不改；'' = 清空）
+	//   5  provider_reason            10  clear_reviewed_by（1 = reviewed_by 置 NULL）
+	//                                 11  reviewed_at（NULL = 不改）
+	//                                 12  id
+	//                                 13  user_id
+	//                                 14  expected_status（CAS）
+	//
+	// 注意：模板表**没有** `provider_sign_name` 这类冗余列，模板名本身就是
+	// 上游展示名，故 `provider_template_id` 之后直接是 `provider_status`。
+	SaveSmsTemplateProviderState(ctx context.Context, arg SaveSmsTemplateProviderStateParams) (sql.Result, error)
 	// SUM(BIGINT) is DECIMAL in MySQL. Preserve it until Go checks the int64 boundary.
 	//
 	// refund 按 **source_type='refund'** 统计，不按 event_type='refund_credit'：
 	// 混付失败回补（source_type='billing_payment_restore'）也写 refund_credit 事件，
 	// 若按事件类型统计，一次预扣+回补会被显示成「退款 400」。
 	ServiceLedgerTotals(ctx context.Context, arg ServiceLedgerTotalsParams) (ServiceLedgerTotalsRow, error)
+	// 切换读路径真源（catalog_products.active_release_id 是唯一真源，
+	// 不要改成「取最新 published」——灰度/回滚后最新 published 未必生效）。
+	SetProductActiveRelease(ctx context.Context, arg SetProductActiveReleaseParams) (sql.Result, error)
+	// 写入自定义主机名（运营批量维护，adminBatchUpdateServiceHostnames）。
+	//
+	// 三个审计伴随键与旧系统 `ServiceHostname::writeCustomHostname` 一致
+	// （custom_hostname_updated_at / _by_admin_id / _by_admin_name），
+	// 便于旧前端与排障脚本按同一套键读。
+	//
+	// `hostname` 可以是空串吗？**不可以**——清空走 DeleteServiceCustomHostname。
+	// 空串写进 JSON 会让「有 custom_hostname 键但为空」被 `hasCustom()` 判成 false
+	// 却又在 `JSON_EXTRACT IS NOT NULL` 判成 true，两种判据打架。
+	SetServiceCustomHostname(ctx context.Context, arg SetServiceCustomHostnameParams) (int64, error)
 	// 禁用/启用。返回受影响行数 0 有两种含义：行不存在（含已软删），或状态本来就是这个值
 	// （MySQL 默认返回「变更行数」而不是「匹配行数」）。**不要把 0 当成成功**；
 	// 需要区分时先在事务内用 GetUserForUpdate 确认存在性。
 	// 禁用成功后调用方必须吊销该用户的**全部**会话（SessionRevoker）：本查询只改状态位，
 	// 不会让任何已签发令牌失效（红队 H-3）。
 	SetUserStatus(ctx context.Context, arg SetUserStatusParams) (sql.Result, error)
+	// content 域：站点（site）端点与管理端写端点的 SQL 登记。
+	//
+	// 表真源：db/migrations/000018_content.up.sql（content_articles /
+	// content_categories）、000041_platform_and_schedule.up.sql（platform_settings）、
+	// 000011_catalog.up.sql（catalog_products / catalog_*_product_groups /
+	// catalog_attribute_schemas）。
+	//
+	// 现状：本文件的语句**尚未执行 sqlc generate**（本批硬规则禁止改 db/gen/**）。
+	// `cmd/adapter/site.go` 与 `cmd/adapter/content_write.go` 里的手写常量与本文件
+	// 逐字等价，两处由 `TestContentSiteSQLSourceGuard` 的源文件守卫比对，
+	// 协调者执行 generate 后可按 `TODO(sqlc)` 注释逐条替换。
+	// ─────────────────────────────────────────────────────────────
+	// 管理端：软删文章
+	// ─────────────────────────────────────────────────────────────
+	// 软删文章：只写 deleted_at / updated_by，**不改 slug**。
+	//
+	// 与旧实现（Laravel deleting 钩子把 slug 改成 {slug}_deleted_{id}）的有意差异：
+	// 改写 slug 是不可逆的数据变更，且会让历史外链全部失效；新 schema 明确接受
+	// 「已删行仍占用 slug」（见 content.sql 的 GetArticleBySlug 注释）。
+	//
+	// `deleted_at IS NULL` 让重复删除变成 0 行受影响，上层据此报 409。
+	// 已软删文章不允许重复删除：软删是内容可见性开关，「又删了一次」不能被当成成功。
+	SoftDeleteArticle(ctx context.Context, arg SoftDeleteArticleParams) (sql.Result, error)
+	// 软删。`deleted_at IS NULL` 条件让重复删除变成 0 行受影响（上层据此报 409），
+	// 而不是把删除时间改成「最后一次点删除的时刻」。
+	SoftDeleteProduct(ctx context.Context, arg SoftDeleteProductParams) (sql.Result, error)
+	// 会员提交审核：draft / rejected / offline → pending。
+	//
+	// offline 是「终态，只能新建」——但契约的 submit 响应里 409 只描述冲突；
+	// 领域层对 offline 拒绝提交（见 write.go 的迁移表），SQL 侧仍按 CAS
+	// 只认 draft / rejected，避免调用方绕过领域层时静默放开终态。
+	//
+	// 参数：submitted_at, id, user_id, expected_status。
+	SubmitSmsSignature(ctx context.Context, arg SubmitSmsSignatureParams) (sql.Result, error)
+	// 会员提交模板审核：draft / rejected → pending。
+	// 参数：submitted_at, id, user_id, expected_status。
+	SubmitSmsTemplate(ctx context.Context, arg SubmitSmsTemplateParams) (sql.Result, error)
+	// ── 7. 今日收入（分） ──
+	// 见文件头「金额口径」。`type` 的四个排除值：recharge / deduction /
+	// referral_credit / refund。
+	SumDashboardTodayIncomeCents(ctx context.Context, arg SumDashboardTodayIncomeCentsParams) (interface{}, error)
+	// ── 8. 今日充值（分） ──
+	// 只算 direction='in'（见文件头）。amount_cents 在 000010 里是 BIGINT，
+	// 非负（出账由 direction 表达，不靠负数）。
+	SumDashboardTodayRechargeCents(ctx context.Context, arg SumDashboardTodayRechargeCentsParams) (interface{}, error)
+	// Σ 批次剩余 = 账务恒等式的左侧（C-FIN-010）。
+	//
+	// 两条口径必须同时成立：
+	//   1. **不加 `remaining_cents > 0` 过滤**：负数校准批次（迁移差额）必须计入，
+	//      用 FIFO 列表（带 > 0 条件）求和会让带校准的账户恒不相等（FIN-LOT-2）；
+	//   2. **`SUM(BIGINT)` 是 DECIMAL**：直接扫进 int64 会走驱动的小数转换路径，
+	//      大额时丢精度。先 `CAST(... AS CHAR)` 再在 Go 里解析
+	//      （`finance_admin_extra.go` 的既有防线）。
+	// sqlc 对 `CAST(... AS CHAR)` 生成 `interface{}` 扫描目标，适配器按 string/[]byte
+	// 两态解析并在溢出时返回错误（与服务流水 `aggregateCents` 同一防线；此处允许
+	// 负值，因为校准批次的 `remaining_cents` 本身可为负）。
+	SumFundingLotRemainingByAccount(ctx context.Context, accountID uint64) (interface{}, error)
 	// 当日付费会员数（去重）与实收。口径与商品收入报表一致（new/renew/upgrade）。
 	// `COUNT(DISTINCT user_id)`：同一天付两张账单的会员只算一个「付费会员」。
 	SumPaidInvoicesByDay(ctx context.Context, arg SumPaidInvoicesByDayParams) ([]SumPaidInvoicesByDayRow, error)
@@ -1531,15 +5122,104 @@ type Querier interface {
 	// 与收入行 JOIN 会放大收入（fan-out）。
 	// label 必须与收入侧同源（同一个 LEFT JOIN），否则两侧合并时键对不上。
 	SumProductRefundsByProduct(ctx context.Context, arg SumProductRefundsByProductParams) ([]SumProductRefundsByProductRow, error)
+	// 按通道分组的条数。`channel_id` 可空（历史批次的「渠道默认」）；
+	// 名称取批次里的快照列——通道被改名/删除后仍能解释历史数据。
+	//
+	// name 用 MAX() 满足 ONLY_FULL_GROUP_BY（同组快照理论上相同）。
+	SumSmsMonitorByChannel(ctx context.Context, arg SumSmsMonitorByChannelParams) ([]SumSmsMonitorByChannelRow, error)
+	// ─────────────────────────────────────────────────────────────
+	// 3. 全局监控（adminGetSmsMonitorOverview）
+	// ─────────────────────────────────────────────────────────────
+	//
+	// **条数与金额两套量纲**：前 5 列是条数，只有 `charge_cents` 是金额（分）。
+	// 不得把任何一个计数列与金额相加。
+	//
+	// SUM(INT UNSIGNED) 在 MySQL 里是 DECIMAL：先 CAST 成 SIGNED 再扫 int64，
+	// 禁止经 float64（与 sms.sql 的口径一致）。
+	//
+	SumSmsMonitorOverview(ctx context.Context, arg SumSmsMonitorOverviewParams) (SumSmsMonitorOverviewRow, error)
+	// 本月按量扣费条数：charged（已扣）+ waived（免收）。
+	// refunded 已冲销、failed 未扣钱，都不计入「本月用了多少」。
+	SumSmsMonthPaygUsage(ctx context.Context, arg SumSmsMonthPaygUsageParams) (int64, error)
+	// 资源包可用余量（条数）：未过期 + 有效 + 仍有剩余。
+	// SUM 返回 DECIMAL，CAST 成 SIGNED 让生成物直接是 int64（禁止经 float64）。
+	SumSmsPackageAvailable(ctx context.Context, arg SumSmsPackageAvailableParams) (int64, error)
+	// 把同一商品下除目标外的全部 published 标 superseded 并记录替代者。
+	// **不删除**历史行：回滚与审计都依赖完整版本链。
+	// 参数顺序：superseded_by、product_id、目标 id。
+	SupersedeOtherPublishedReleases(ctx context.Context, arg SupersedeOtherPublishedReleasesParams) (sql.Result, error)
+	// 把同一商品下除新版本外的全部 published 置为 superseded 并记录替代者。
+	// **不删除**历史行：回滚与审计都依赖完整版本链。
+	SupersedePublishedReleases(ctx context.Context, arg SupersedePublishedReleasesParams) (sql.Result, error)
+	// 只更 last_used_at / last_used_ip，**不动 updated_at**：
+	// 调用频率高，让 updated_at 被调用刷屏会掩盖「真正改了配置」的时间点
+	// （旧实现刻意用 query builder 绕开 Eloquent 也是这个原因）。
+	TouchAPIKeyUsage(ctx context.Context, arg TouchAPIKeyUsageParams) error
 	// 强制复读：公告设置了 require_reread_at 且用户的已读时间早于它时，
 	// 刷新为当前时间。MarkAllClientNoticesRead 的第二步（见上）。
 	TouchRereadNotices(ctx context.Context, userID uint64) (sql.Result, error)
+	// 归属变更：`user_id` 改新主，`auto_renew` 一并清零。
+	//
+	// 为什么必须清零 auto_renew：自动续费按「服务当前持有人的账户」预览并扣款，
+	// 只换 user_id 会让新持有人在自己没有同意的情况下被扣费。
+	//
+	// WHERE 里带原持有人（`sqlc.arg(owner_id)`）是第二道并发闸：即使行锁实现有
+	// 缺陷，也不会把别人的服务改走。返回 0 行 = 归属已被并发变更。
+	TransferServiceOwner(ctx context.Context, arg TransferServiceOwnerParams) (int64, error)
+	// 管理端解绑实名：把 identity_users.verification_status CAS 回 0。
+	//
+	// 这是 `identity_users` 的写，放在本文件而不是 identity.sql：它只服务
+	// adminUnbindVerification 一个端点，与实名会话生命周期同属一块业务。
+	//
+	// 四条不变量（缺一条都会留下可被利用的窗口）：
+	//   1. **CAS**：`WHERE verification_status = ?`。先读后无条件 UPDATE 会把
+	//      一条刚到的「认证通过」回调覆盖掉，而日志里完全看不出来；
+	//   2. **清空 verification_certify_id**：残留的渠道会话 ID 会让迟到的回调
+	//      把已解绑用户写回「已认证」；
+	//   3. **清空 verified_at**：残留的通过时间会让报表把已解绑用户继续算进
+	//      已认证；
+	//   4. **软删行不可解绑**：`deleted_at IS NULL` 与其它 identity 写路径同口径。
+	//
+	// 参数顺序（与 adapter 的 ExecContext 逐个对应）：
+	//   verification_message, updated_at, id, verification_status(CAS)
+	UnbindUserVerification(ctx context.Context, arg UnbindUserVerificationParams) (int64, error)
+	// 局部更新。**每一列都由「是否提交」决定**，未提交的列保持原值。
+	//
+	//   · name / scopes / rate_limit_per_minute：`COALESCE(narg, 原值)`，
+	//     传 NULL 表示「本次不改」。这三列非空，不存在「清空」语义。
+	//   · allowed_ips / expires_at：可清空，因此需要独立的 set 标志位——
+	//     `COALESCE` 分不清「不传」与「显式传 NULL 清空」。
+	//     标志位用 `CAST(... AS UNSIGNED)` 让 sqlc 推导成整数而非 interface{}
+	//     （裸 `sqlc.arg(...) = 1` 会生成 interface{}，调用方只能传任意类型）。
+	//
+	// 条件同时带 id 与 user_id：0 行 = 不存在或不是本人的（handler 统一 404）。
+	// updated_at 显式写：MySQL 的 ON UPDATE 只在**列值实际变化**时生效，
+	// 而本语句在「值未变」时也会走 SET 分支，靠 ON UPDATE 会让 updated_at 停在旧值。
+	UpdateAPIKey(ctx context.Context, arg UpdateAPIKeyParams) (sql.Result, error)
 	// 乐观锁更新余额：仅当 version 等于**期望值**时才写入，并自增 version。
 	//
 	// 参数 sqlc.narg('expected_version') 是「调用方读到的**旧** version」；
 	// 域模型里自增后是 new，所以这里传 new-1。
 	// 返回受影响行数：0 表示被别人改过，调用方必须整笔重试。
 	UpdateAccountWithVersion(ctx context.Context, arg UpdateAccountWithVersionParams) (sql.Result, error)
+	// 写回剩余的恢复码哈希数组（仅当消费命中时调用）。
+	//
+	// 为什么是整数组覆盖写而不是「删一条」：JSON 列无法按元素删除，旧库也是
+	// 整数组覆盖；并发正确性由上面的 FOR UPDATE 保证。
+	UpdateAdminRecoveryCodes(ctx context.Context, arg UpdateAdminRecoveryCodesParams) error
+	// 全量覆盖可写列（display_name / email / role_id）。
+	//
+	// **列全量覆盖而不是动态 UPDATE**：动态 SET 会让「某个字段忘了传」变成
+	// 「静默保留原值」，而调用方以为已经写入。NULL 的 email 由调用方显式传
+	// sql.NullString{Valid:false}。
+	// username 不在可写列里：本批契约的 PATCH 不接受它（改登录账号需要单独裁决）。
+	UpdateAdminStaff(ctx context.Context, arg UpdateAdminStaffParams) error
+	// 写新口令哈希。**必须**与「吊销该管理员全部会话」配对（域服务保证顺序：
+	// 先落库、再吊销）。
+	UpdateAdminStaffPassword(ctx context.Context, arg UpdateAdminStaffPasswordParams) error
+	// 只改状态位。返回受影响行数：0 表示行已不存在（调用方据此报 404，
+	// 而不是把「禁用一个不存在的管理员」报成成功）。
+	UpdateAdminStaffStatus(ctx context.Context, arg UpdateAdminStaffStatusParams) (int64, error)
 	// 管理端修改文章：**全量替换**可编辑字段，并以当前状态为 CAS 前置条件。
 	//
 	// 为什么带 status 前置：管理端「改内容」与「发布/下线」是两条并发路径。
@@ -1571,6 +5251,8 @@ type Querier interface {
 	// 另行补写（last_published_at 是发布审计时间，不能由本 CAS 猜）。
 	// updated_at 显式赋值，避免依赖列上的 ON UPDATE 语义在批量场景下产生歧义。
 	UpdateArticleStatus(ctx context.Context, arg UpdateArticleStatusParams) (sql.Result, error)
+	// 更新进度。只在 running 状态可更新——已失败的任务不该被 worker 写回进度。
+	UpdateBackgroundTaskProgress(ctx context.Context, arg UpdateBackgroundTaskProgressParams) (int64, error)
 	// 启用/停用单条绑定（管理端开关；供应商停用时由 service 层批量调用）。
 	// 调用方注意：
 	//   1. 显式写 updated_at，语义同 UpdateSupplierStatus：0 行 = 绑定不存在；
@@ -1578,7 +5260,171 @@ type Querier interface {
 	//   2. 只改 status，不动 last_check_*（历史检查结论保留，便于排障）；
 	//   3. 供应商停用与绑定停用必须同一事务，避免中途失败留下「供应商停用但绑定仍启用」。
 	UpdateBindingStatus(ctx context.Context, arg UpdateBindingStatusParams) (sql.Result, error)
-	// 启用/停用供应商（不做整行更新；改名等编辑走后续批次）。
+	// 只改收款账号。收款人姓名不随本端点修改（请求体里只有脱敏值，
+	// 把脱敏值写回姓名等于用 `张*` 覆盖真实姓名，属于数据损坏）。
+	UpdateClientAlipayAccount(ctx context.Context, arg UpdateClientAlipayAccountParams) error
+	// 改绑邮箱。identity_users 没有 email_masked 列，故只写 email。
+	UpdateClientEmail(ctx context.Context, arg UpdateClientEmailParams) error
+	// 全量写 7 个开关（调用方先把「只改一个」合并成完整快照再写）。
+	// 为什么全量而不是字段级：7 列都是布尔、无 NULL 语义，全量写只有一次往返，
+	// 也不会出现「只写其中几个」导致其余列被误读成未修改。
+	// updated_at 由调用方时钟给定（与 UpdateUserProfile 口径一致）。
+	UpdateClientNotificationPreferences(ctx context.Context, arg UpdateClientNotificationPreferencesParams) error
+	// ---------------------------------------------------------------------------
+	// 重置密码（无当前口令，凭验证码）
+	// ---------------------------------------------------------------------------
+	// 以**读取到的旧哈希**为 CAS 条件写新哈希，返回受影响行数。
+	// 0 行 = 期间被并发改密或行已软删，调用方必须放弃并报「请重新发起」，
+	// **不得**重试覆盖（重试等于把并发方的修改抹掉）。
+	UpdateClientPasswordReset(ctx context.Context, arg UpdateClientPasswordResetParams) (sql.Result, error)
+	// 改绑手机。phone_masked 由调用方按同一口径计算后写入，保证列表接口不读明文。
+	UpdateClientPhone(ctx context.Context, arg UpdateClientPhoneParams) error
+	// 全量更新（契约 adminUpdateCoupon 的请求体是完整 CouponInput，不是部分更新）。
+	//
+	// **不写 code**：契约没有编码字段，改码会让已发出去的券码失效。
+	// **不写 distribution_type**：新建恒为 public，定向发放不在本批契约内。
+	// **不写 status**：契约 `CouponInput` 没有 status 字段，改状态走
+	//   `UpdateCouponStatus`（PUT /admin/coupons/{id}/status）。若在这里顺手写
+	//   status，一次 PATCH 会把运营刚停用的券悄悄重新启用。
+	// 返回受影响行数，0 行 = 券不存在或已软删（由调用方转 404）。
+	UpdateCoupon(ctx context.Context, arg UpdateCouponParams) (int64, error)
+	// 启停/置为过期：只改 status 与 expires_at（置 expired 时把 expires_at
+	// 压到当前时刻，否则 status=1 的券会被派生回 active）。
+	UpdateCouponStatus(ctx context.Context, arg UpdateCouponStatusParams) (int64, error)
+	// 全字段覆盖而不是逐字段 SET：调用方（适配器）已在行锁内合并出完整的新行，
+	// 逐字段拼接会让「这次改了哪几列」成为第二个真源，与合并逻辑必然漂移。
+	UpdateCpuModel(ctx context.Context, arg UpdateCpuModelParams) error
+	// ─────────────────────────────────────────────────────────────
+	// 8. 定价写入（adminUpdateSmsPricing）
+	// ─────────────────────────────────────────────────────────────
+	//
+	// TODO(contract)：契约 `SmsPricing.rules[]` 是按类目的单价
+	// （verification/notification/marketing），而 `sms_pricing_rules` 是
+	// 按 min_count 的阶梯 + 按 scope 的两级，**没有类目维度**。
+	//
+	// 本批的处理：
+	//   · `default_price_cents` → 全局规则中 min_count=0 的那条（读路径同一口径）；
+	//   · `rules[]` → **422 拒绝**（写入会伪造类目差价，coordinatorTodo 已登记）；
+	//   · `observation_days` → sms_settings(user_id IS NULL, 'observation_days')。
+	//
+	// 因此本批只实现「改全局默认单价」与「改观察期天数」。
+	// 改全局 0 档规则的单价。
+	// 参数：unit_price_cents。
+	UpdateGlobalSmsPricingRule(ctx context.Context, unitPriceCents int64) (sql.Result, error)
+	// 启用/停用插件。
+	//
+	// 三个时间/操作人列用 COALESCE(narg, 原值) 表达「本次不设置则保持原值」：
+	// 启用时只传 enabled_at + actor_id，停用时只传 disabled_at。
+	// 这样停用**不会清空** enabled_at（迁移列注释：「最近启用时间」是历史痕迹），
+	// 也避免把「状态判断」写进 SQL（状态机归域服务，SQL 只落值）。
+	//
+	// 参数全部用 sqlc.arg 命名：同一参数在 SET 里出现多次时，裸 `?` 会让
+	// sqlc 生成无意义的 `Column2/Column4/Column6`，调用方只能靠位置硬记。
+	//
+	// 调用方注意：
+	//   1. 显式写 updated_at：ON UPDATE 只在列值实际变化时生效。
+	//   2. 不同步 plugin_integration_plugin_bindings.status：旧系统停用会级联置 0
+	//      （IntegrationPluginService.php:352-363），但本批端点范围不含绑定写，
+	//      级联策略属产品裁决，登记为已知差异（见任务卡）。
+	UpdatePluginStatus(ctx context.Context, arg UpdatePluginStatusParams) (sql.Result, error)
+	// 修改商品主表字段。**不含** active_release_id（由发布包流程单独切换）
+	// 与 deleted_at（软删/恢复各有专用语句）。
+	UpdateProduct(ctx context.Context, arg UpdateProductParams) (sql.Result, error)
+	// 整行更新（name / label / permissions 三个可写列）。
+	// updated_at 交给列的 ON UPDATE 维护：本语句不参与 CAS（并发判定由
+	// GetRoleForUpdate 的行锁承担），显式赋值只会造出第二个时间来源。
+	// 返回受影响行数；MySQL 默认返回「变更行数」而不是「匹配行数」，
+	// 所以 0 可能表示「行不存在」或「新值与旧值完全相同」——调用方不得据此判 404，
+	// 存在性由事务内的 GetRoleForUpdate 判定。
+	UpdateRole(ctx context.Context, arg UpdateRoleParams) (sql.Result, error)
+	// 开关自动续费（客户端 PATCH /client/services/{id}/auto_renew）。
+	//
+	// 只改 auto_renew 与 updated_at：不动 expires_at、不动 status。
+	// 「开启自动续费」只是登记意愿，真正的扣费由调度器按余额充足度执行；
+	// 在开关时顺手改到期时间会让「开关成功但没扣到钱」变成一台白嫖的机器。
+	UpdateServiceAutoRenew(ctx context.Context, arg UpdateServiceAutoRenewParams) (int64, error)
+	// services 域：服务动作的写路径（改名/备注、自动续费、批量自定义主机名）
+	//
+	// 结构真源：db/migrations/000011_catalog.up.sql 的 catalog_services。
+	//   本文件不建表、不改表；只对既有列做窄口子 UPDATE。
+	//
+	// 为什么单独一个查询文件而不是并进 db/queries/catalog/：
+	//   读模型（列表/详情/到期扫描）归 catalog 域，写动作（改名、自动续费开关、
+	//   运营批量改主机名）归 services 域。两边的调用方与测试口径不同，混在一个
+	//   文件里会让「这条 UPDATE 谁在调」需要翻全仓才能回答。
+	//
+	// 不变量（改动前必读）：
+	//   · `catalog_services` 属交易四表，**无 deleted_at**，不要给它加软删条件。
+	//   · 金额列 amount_cents 是 BIGINT 分，本文件不碰金额，任何换算都属账务规则。
+	//   · 时间列 DATETIME(3)，由驱动按 UTC 解析；`updated_at` 一律由调用方传入，
+	//     不用 UTC_TIMESTAMP()——sqlc 的 MySQL 解析器不认这个函数（全仓已有先例：
+	//     billing/client_ops.sql 的同类写法会直接让 generate 失败）。
+	//   · `provision_data` 是 JSON NULL；JSON_SET 遇 NULL 会返回 NULL，因此必须
+	//     COALESCE 成空对象再写，否则「给没有开通数据的服务设主机名」会把整块
+	//     provision_data 悄悄清成 NULL（凭据一起没了）。
+	//   · 批量主机名是**整键替换**：只动 `$.custom_hostname` 及其三个审计伴随键，
+	//     其余键原样保留（上游实例 id、加密凭据引用等都在里面）。
+	// 改服务名称/备注（客户端 PATCH /client/services/{id}）。
+	//
+	// 调用方要注意：
+	//   · 归属校验**不在 SQL 里做**（`AND user_id = ?` 看似更安全，但管理端与
+	//     调度器也要复用同一条语句，把归属写死会逼出第二份 UPDATE）。归属由
+	//     服务层先读后判，读与写在同一个事务外也可接受：多改一次名字不是资金风险。
+	//   · `name` 传空串表示**不改**，由调用方在进 SQL 前把「不可空列」的语义收敛好；
+	//     本查询不做 COALESCE，避免「想清空却清不掉」与「不想改却被清空」的歧义。
+	//   · 受影响行数 0 有两义（不存在 / 值未变化），调用方必须先用 GetByID 判存在性，
+	//     不能拿 rows==0 当 404。
+	UpdateServiceBasic(ctx context.Context, arg UpdateServiceBasicParams) (int64, error)
+	// 调整按量开关。`status` 不在本语句里（停用/启用属另一条契约语义）。
+	//
+	// 参数：payg_enabled, user_id, expected_payg_enabled（CAS）。
+	UpdateSmsAccountPayg(ctx context.Context, arg UpdateSmsAccountPaygParams) (sql.Result, error)
+	// 更新 sms_accounts 上能承载的三个防刷字段。
+	//
+	// 参数：enabled, interval_seconds, phone_day_limit, user_id。
+	UpdateSmsAntiAbuseColumns(ctx context.Context, arg UpdateSmsAntiAbuseColumnsParams) (sql.Result, error)
+	// 修改通道。`status` 由契约的 `enabled` 推导（enabled=true → 1）。
+	//
+	// 参数：code, name, provider_key, status, priority, endpoint, id。
+	UpdateSmsChannel(ctx context.Context, arg UpdateSmsChannelParams) (sql.Result, error)
+	// 修改路由（同样把 match_type/match_value 归一到 'all'/''：
+	// 新维度已在 000042 列上，继续保留历史维度会让两套规则互相覆盖）。
+	//
+	// 参数：user_id, channel_id, priority, signature_id, template_id, category,
+	//       status, id。
+	UpdateSmsChannelRoute(ctx context.Context, arg UpdateSmsChannelRouteParams) (sql.Result, error)
+	// 会员端改签名内容：**内容变更必须把状态重置回 pending 并清空审核记录**
+	// （C-SMS-004）。这里把状态直接写成 pending（而不是 draft），因为修改
+	// 后必须重新提交审核才可用，pending 与「已重新提交」是同一意图，
+	// 避免「改完还是 draft，用户忘了点 submit 却以为能发」。
+	//
+	// CAS：`status = ?` 是期望旧状态，0 行表示被并发改过 → 409。
+	//
+	// 参数：name, normalized_name, channel_type, sign_type, remark, source_proof,
+	//       submitted_at, id, user_id, expected_status。
+	UpdateSmsSignatureContent(ctx context.Context, arg UpdateSmsSignatureContentParams) (sql.Result, error)
+	// 更新智能检查开关与阈值覆盖 JSON。
+	//
+	// 参数：enabled, overrides_json, user_id。
+	UpdateSmsSmartCheckColumns(ctx context.Context, arg UpdateSmsSmartCheckColumnsParams) (sql.Result, error)
+	// 会员改模板：与签名同构，内容变更重置为 pending 并清空审核记录。
+	//
+	// 参数：name, scene, content, variables_json, remark, signature_id,
+	//       submitted_at, id, user_id, expected_status。
+	UpdateSmsTemplateContent(ctx context.Context, arg UpdateSmsTemplateContentParams) (sql.Result, error)
+	// 修改供应商的整行可编辑字段（PATCH /admin/upstream/suppliers/{id}）。
+	// 调用方注意：
+	//   1. **不含 code**：编码是上游侧的稳定标识（legacy_supplier_code、插件回指、
+	//      历史订单快照都按它对齐），服务层已在写入前拒绝任何改动，SQL 层再少一列
+	//      做双保险——即使将来有人绕过服务层直接调仓储，也改不到编码；
+	//   2. 可空列传 NULL 表示清空（PATCH 的显式 null 语义），空串由服务层拒绝
+	//      （「未配置」与「配置为空」必须可区分）；
+	//   3. updated_at 由调用方传入非空 UTC 时间（列可空，传 NULL 会清空时间）；
+	//      created_at 不动；
+	//   4. 0 行 = 行不存在（服务层映射 404）；值未变化时 MySQL 可能返回 0 行
+	//      （默认 changed-rows 语义），适配器需回查主键区分，见 cmd/adapter。
+	UpdateSupplier(ctx context.Context, arg UpdateSupplierParams) (sql.Result, error)
+	// 启用/停用供应商（不做整行更新；改名等编辑走 UpdateSupplier）。
 	// 调用方注意：
 	//   1. 显式写 updated_at，避免 MySQL「值未变化 → affected rows=0」与「行不存在」
 	//      无法区分；返回 0 行即可判为不存在（404）；
@@ -1587,6 +5433,10 @@ type Querier interface {
 	//   3. 停用供应商**不会**级联停用绑定（无 DB 触发器，迁移裁决 4）；
 	//      需要一并停用由 service 层在同一事务里调 UpdateBindingStatus。
 	UpdateSupplierStatus(ctx context.Context, arg UpdateSupplierStatusParams) (sql.Result, error)
+	// 更新该租户现行 0 档单价规则。
+	//
+	// 参数：unit_price_cents, user_id。
+	UpdateTenantSmsPricingRule(ctx context.Context, arg UpdateTenantSmsPricingRuleParams) (sql.Result, error)
 	// 改密与惰性 rehash 共用的 CAS 写。
 	// 为什么 CAS 哈希而不是 version / updated_at：
 	//   1. identity_users 没有 version 列；
@@ -1679,6 +5529,44 @@ type Querier interface {
 	//   6. 约束冲突不吞：JSON 非数组触发 ck_*_array（3819），customer_type 超 16 字符
 	//      在 STRICT 模式下触发 1406——都原样冒到 service 层映射为 400，不要在这里截断。
 	UpsertMenuProfile(ctx context.Context, arg UpsertMenuProfileParams) (sql.Result, error)
+	// 唯一键是 (group_key, item_key)，用 ON DUPLICATE KEY 保证「读-改-写」的原子性：
+	// 先 SELECT 再 INSERT/UPDATE 会在并发下产生两条或丢更新。
+	UpsertPlatformSetting(ctx context.Context, arg UpsertPlatformSettingParams) error
+	// 保存**非敏感**配置项。
+	//
+	// 语义边界（本批最重要的一条）：
+	//   - 只写 config_json，**不触碰 secret_json**：
+	//     Go 侧当前没有任何加密实现（只有 apauth 的 Decrypt），
+	//     把明文凭据写进 secret_json 是明确禁止的（迁移列注释「禁止明文」）。
+	//   - 因此本方法的调用方必须**先拒绝**任何含敏感字段的提交（422），
+	//     而不是静默丢弃——静默丢弃会让管理员以为凭据已保存。
+	//
+	// # 为什么 ON DUPLICATE KEY UPDATE **不**碰 has_secret_json
+	//
+	// 这是本查询唯一的防损坏设计。`has_secret_json` 是「密文键存在性」的派生投影，
+	// 只有**写凭据的一方**（当前不存在，未来是凭据加密写入路径）有资格重算它。
+	// 本批既不读密文也不写密文，若在这里顺手覆盖投影，会把旧库里
+	// `has_secret_json IS NULL 但 secret_json 非空` 的行（旧系统某些路径没写投影）
+	// 永久改成 `{}` —— 从此「配过凭据」这个事实再也没人知道，
+	// 管理员会看到空表单并重新录入，而旧密文仍指向已轮换的密钥。
+	//
+	// 代价：新建行必须显式给 `has_secret_json`（INSERT 分支的列里保留它，
+	// 传 `{}` 表示「确实没有任何凭据」）。这是准确的，因为新建配置行时
+	// 不可能同时存在密文（本批无法写密文）。
+	//
+	// 唯一键 uk_plugin(plugin_id) 用 ON DUPLICATE KEY 保证「不存在则建、存在则改」
+	// 的原子性：先查后插在并发下仍会撞键（两个管理员同时首次保存）。
+	//
+	// 用 `VALUES(col)` 而不是 MySQL 8.0.19+ 的别名行（`AS new` + `new.col`）：
+	// sqlc v1.31.1 的 MySQL 解析器不接受别名行语法（实测报
+	// `syntax error near "AS new"`），而 `VALUES()` 在该解析器下正常。
+	// `VALUES()` 在 8.0.20 起被标记为 deprecated（仍可用），
+	// 升级 sqlc 解析器后应换成别名行——本文件其余查询风格仍是 VALUES()，
+	// 与 db/queries/platform/settings.sql:26 保持一致。
+	//
+	// 调用方注意：updated_at 显式写：ON UPDATE 只在列值实际变化时生效，
+	// 而 JSON 列比较在 MySQL 里是按值比较的，同值写入不会触发自动更新。
+	UpsertPluginConfigNonSecret(ctx context.Context, arg UpsertPluginConfigNonSecretParams) error
 	// 为什么需要：运行态同步以 service_id 为幂等键（uk_service）覆盖写，每服务仅一行，
 	// 避免状态同步写出重复行（迁移头 §2）。
 	//
@@ -1691,6 +5579,84 @@ type Querier interface {
 	//     否则旧的 synced_at 会被覆盖成失败时刻，掩盖真实超期状态。
 	//   · 同样不用 VALUES()/行别名，原因见 UpsertConnectionSnapshot。
 	UpsertRuntimeSnapshot(ctx context.Context, arg UpsertRuntimeSnapshotParams) (sql.Result, error)
+	// sms 域**管理端写状态机（第二批）**的查询登记。
+	//
+	// # 本文件的范围
+	//
+	// 第二批交付的 14 个 admin 写端点，其**业务表**读写在 `sms_write.sql`
+	// （第一批已经落地并由适配器使用）。本文件只登记第二批真正新增的一类
+	// 读写：**通道凭据 → `platform_secrets`**。
+	//
+	// 为什么单独一个文件而不是追加到 `sms_write.sql`：
+	//   · `sms_write.sql` 里每一句都只碰 `sms_*` 表，而这里碰的是**跨域共用**
+	//     的机密表。「哪些查询能碰密文」应当能由一个文件名回答；
+	//   · 权限面不同：凭据读写需要 keyring 能力，而通道/路由维护不需要。
+	//     组装时（`SmsWriteRepo` vs `SmsChannelSecretRepo`）本就要分开。
+	//
+	// # 凭据的处置（与迁移 000042 一致）
+	//
+	//   · `sms_channels` **没有**密文列，凭据只落 `platform_secrets`；
+	//   · `owner_kind = 'sms_channel'`、`owner_id = sms_channels.id`、
+	//     `secret_name = 'credentials'`（三处硬编码必须一致：本文件、
+	//     `db/queries/sms/sms_write.sql` 的 EXISTS 判定、`admin_read.sql`）；
+	//   · `scope` 必须与前三列表达同一事实（`sms.channel.<id>.credentials`）：
+	//     唯一键是 `(scope, owner_kind, owner_id, secret_name)`，两者不一致
+	//     会让同一通道出现两行，而 EXISTS 与覆盖写各看一行，表现为
+	//     「明明配了却显示未配置」；
+	//   · **读取侧只做 EXISTS**（`secrets_configured`），全仓没有任何
+	//     `SELECT ciphertext` —— 不实现读方法，就没有误用的读方法。
+	//
+	// # 参数顺序
+	//
+	// 与 `cmd/adapter/sms_admin_write.go` 的手写 SQL 逐字一致，
+	// `sqlc generate` 产出后可直接替换、参数顺序不变。
+	// ─────────────────────────────────────────────────────────────
+	// 1. 覆盖写通道凭据（adminCreateSmsChannel / adminUpdateSmsChannel）
+	// ─────────────────────────────────────────────────────────────
+	// 整体覆盖某通道的凭据。
+	//
+	// # 为什么 `version = version + 1` 而不是写常量
+	//
+	// 这一行被改过几次，是轮换与排障时唯一能回答「当前密文是不是我以为的
+	// 那一次写入」的依据。写常量会让版本永远等于 1，等于放弃这个信息。
+	//
+	// # 为什么要刷新 `configured_at` / `configured_by`
+	//
+	// 它们回答「这份凭据什么时候、被谁配的」。覆盖写而不刷新会让时间戳
+	// 停留在首次配置，事故复盘时指向错误的操作。
+	//
+	// # `ciphertext` 的类型
+	//
+	// VARBINARY(8192) 且有 CHECK（OCTET_LENGTH >= 40）：空串不可能表示
+	// 「已配置」。适配器在调用前已拦空密文，这里不填充也不截断。
+	//
+	// 参数：scope, owner_kind, owner_id, secret_name, ciphertext, key_id,
+	//       configured_at, configured_by。
+	UpsertSmsChannelCredentials(ctx context.Context, arg UpsertSmsChannelCredentialsParams) error
+	// 写平台默认设置（user_id IS NULL → default_scope_key = 0）。
+	// 参数：setting_key, value_json。
+	UpsertSmsPlatformSetting(ctx context.Context, arg UpsertSmsPlatformSettingParams) error
+	// 写租户覆盖值。唯一键 `(default_scope_key, setting_key)` 保证不重复插入
+	// （default_scope_key = COALESCE(user_id, 0)）。
+	//
+	// 参数：user_id, setting_key, value_json。
+	UpsertSmsTenantSetting(ctx context.Context, arg UpsertSmsTenantSettingParams) error
+	// ─────────────────────────────────────────────────────────────
+	// 4. 领取资格事实（只读投影）
+	// ─────────────────────────────────────────────────────────────
+	// 「仅老客」判定：用户名下是否存在已成交的购买账单。
+	//
+	// 口径逐条对齐旧系统 `CouponOwnershipService::hasUserPlacedOrder`：
+	//   - type ∈ (new, renew)：真实购买（充值 recharge / 扣款 deduction 等不算）
+	//   - status ∈ (paid, refunded)：已成交；unpaid 不算，避免资格随未付账单翻转
+	// 旧库的 `normal` 已由 000010 归一为 `new`（见迁移文件头），故此处不含 normal。
+	UserHasPaidInvoice(ctx context.Context, userID uint64) (bool, error)
+	// 「需持有指定产品」判定：读 catalog 域 `catalog_services` 的只读投影。
+	//
+	// status = 1 是「运行中」（000011 ck_services_status 的 1）。
+	// 跨域只读投影放在适配器里（与 admin_extra 读 identity_users 同口径），
+	// 域包不 import catalog。
+	UserHoldsAnyProduct(ctx context.Context, arg UserHoldsAnyProductParams) (bool, error)
 }
 
 var _ Querier = (*Queries)(nil)

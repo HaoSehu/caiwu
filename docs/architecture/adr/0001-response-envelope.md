@@ -1,3 +1,9 @@
+---
+status: current
+updated: 2026-11-22
+owner: backend-platform
+---
+
 # ADR-0001: 成功响应信封化，错误保留 RFC 9457
 
 **状态**：已采纳

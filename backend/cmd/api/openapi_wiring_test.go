@@ -1,0 +1,208 @@
+package main
+
+// 开放 API 装配的静态校验。
+//
+// 这些测试不发起请求，只验证「映射表与路由表是否一致」——
+// 它们便宜、快速，能挡住以后加端点时最容易犯的两类错：
+//   - 加了 open 路由但忘了配 scope；
+//   - 配了 scope 但拼错了 scope 名（拼错的 scope 会让所有密钥都被 403）。
+
+import (
+	"context"
+	"sort"
+	"testing"
+
+	"caiwu/reconstruction/internal/billing"
+)
+
+// TestOpenScopeMapCoversAllOpenRoutes 每条 open 路由都必须有 scope 映射。
+//
+// 漏配会在装配期 panic（见 mountOpenRoutes），本测试让它在 `go test`
+// 就暴露，而不必等到启动进程。
+func TestOpenScopeMapCoversAllOpenRoutes(t *testing.T) {
+	openRoutes := map[string]bool{}
+	for _, rt := range apiRoutes {
+		if rt.auth != authOpen {
+			continue
+		}
+		openRoutes[rt.key()] = true
+		if _, ok := openScopeMap[rt.key()]; !ok {
+			t.Errorf("路由 %s 缺 scope 映射（会导致装配期 panic）", rt.key())
+		}
+	}
+	if len(openRoutes) == 0 {
+		t.Fatal("路由表里没有任何 open 路由（可疑）")
+	}
+}
+
+// TestOpenScopeMapHasNoOrphans scope 映射里不得有路由表之外的路由。
+//
+// 孤儿条目通常意味着「端点被删了但映射没删」——它不会造成安全问题，
+// 但会让人误以为该端点还存在，浪费排查时间。
+func TestOpenScopeMapHasNoOrphans(t *testing.T) {
+	openRoutes := map[string]bool{}
+	for _, rt := range apiRoutes {
+		if rt.auth == authOpen {
+			openRoutes[rt.key()] = true
+		}
+	}
+	for key := range openScopeMap {
+		if !openRoutes[key] {
+			t.Errorf("scope 映射里的 %q 不在路由表中（孤儿条目）", key)
+		}
+	}
+}
+
+// TestOpenScopesAreKnown 所有 scope 必须来自 openapi.yaml 声明的 8 个值。
+//
+// 列出的 8 个来自 spec 的 `需要 scope \`xxx\`` 汇总。出现新值时：
+// 要么是拼写错误（会让所有密钥被 403），要么是 spec 新增了 scope
+// （那就该同步更新本清单与 spec，而不是在这里悄悄放行）。
+func TestOpenScopesAreKnown(t *testing.T) {
+	known := map[string]bool{
+		"service:read":  true,
+		"service:operate": true,
+		"network:read":  true,
+		"network:write": true,
+		"billing:read":  true,
+		"sms:read":      true,
+		"sms:send":      true,
+		"key:read":      true,
+	}
+	var unknown []string
+	for key, scopes := range openScopeMap {
+		for _, s := range scopes {
+			if !known[s] {
+				unknown = append(unknown, key+" → "+s)
+			}
+		}
+	}
+	sort.Strings(unknown)
+	for _, u := range unknown {
+		t.Errorf("未声明的 scope：%s", u)
+	}
+}
+
+// TestOpenRoutesRequireScopes 每条 open 路由都必须至少要求一个 scope。
+//
+// 空 scope 意味着「只要密钥有效就能访问」。逐条确认没有这种口子：
+// 万一将来有人为了「先跑通」把某条写成空切片，本测试会立刻变红。
+func TestOpenRoutesRequireScopes(t *testing.T) {
+	for key, scopes := range openScopeMap {
+		if len(scopes) == 0 {
+			t.Errorf("%s 未要求任何 scope（等于对全部密钥开放）", key)
+		}
+	}
+}
+
+// TestOpenWriteScopesMatchWriteMethods 写操作必须要求「非只读」scope。
+//
+// 反向保护：`POST/DELETE` 若只要求 `*:read`，一把只读密钥就能改数据。
+// 非只读的 scope 有三个（spec 的定义）：
+//   - `network:write` —— 安全组 / NAT
+//   - `sms:send`      —— 发短信（语义上是「写」，但 spec 用 send）
+//   - `service:operate` —— 电源 / 密码 / 重装（服务操作，非数据写入）
+func TestOpenWriteScopesMatchWriteMethods(t *testing.T) {
+	writeMethods := map[string]bool{"POST": true, "PUT": true, "PATCH": true, "DELETE": true}
+	for key, scopes := range openScopeMap {
+		if !writeMethods[methodOf(key)] {
+			continue
+		}
+		if !containsAny(scopes, "network:write", "sms:send", "service:operate") {
+			t.Errorf("%s 是写操作，却只要求读 scope %v", key, scopes)
+		}
+	}
+}
+
+// methodOf 从 "GET /open/x" 里取方法。
+func methodOf(key string) string {
+	for i := 0; i < len(key); i++ {
+		if key[i] == ' ' {
+			return key[:i]
+		}
+	}
+	return key
+}
+
+// containsAny 报告 scopes 是否含 candidates 中任意一项。
+func containsAny(scopes []string, candidates ...string) bool {
+	for _, s := range scopes {
+		for _, c := range candidates {
+			if s == c {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TestOpenWiredRoutesGetRealHandlers `wired=true` 的 open 路由必须拿到真实 handler。
+//
+// # 为什么需要这条（红队 M-3 / T-1）
+//
+// `mountOpenRoutes` 用 `openBillingRoutes` 的 `chi.Walk` 键去匹配
+// `apiRoute.key()`。两者格式若漂移（chi 升级改 Walk 输出、MountOpen 里
+// 路径改名），`wired=true` 的路由会静默退回 503 桩，而此时：
+// spec 说 x-implemented:true、路由表说 wired=true、启动日志说已接线、
+// 实际返回 503——四重矛盾且无测试发现。
+//
+// 实现已改为「键失配即返回 error 拒绝启动」，本测试是这个行为的下游保证：
+// 真正用 OpenBillingHandler 走一遍装配，确认它能产出预期的键。
+func TestOpenWiredRoutesGetRealHandlers(t *testing.T) {
+	// 构造一个 nil 依赖的 handler 会失败（fail-closed），
+	// 因此这里只验证映射键的格式——用真实的 NewOpenBillingHandler
+	// 需要 InvoiceService，而它的构造只要求非 nil 接口。
+	h, err := buildingOpenBillingHandlerForTest()
+	if err != nil {
+		t.Fatalf("构造 OpenBillingHandler 失败: %v", err)
+	}
+	m := openBillingRoutes(h)
+	if len(m) == 0 {
+		t.Fatal("openBillingRoutes 返回空映射（MountOpen 未注册任何路由？）")
+	}
+
+	// 每条 wired=true 的 open 路由都必须能在映射里找到
+	for _, rt := range apiRoutes {
+		if rt.auth != authOpen || !rt.wired {
+			continue
+		}
+		if _, ok := m[rt.key()]; !ok {
+			keys := make([]string, 0, len(m))
+			for k := range m {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			t.Errorf("wired=true 的 %s 在 handler 映射里找不到；映射键为 %v", rt.key(), keys)
+		}
+	}
+}
+
+// buildingOpenBillingHandlerForTest 构造一个只有最小非 nil 依赖的
+// OpenBillingHandler。
+//
+// 本测试只验证「映射键的格式与 apiRoutes 口径一致」，不发起任何请求，
+// 因此依赖可以是空实现——真正的业务行为由 billing 包的测试覆盖。
+func buildingOpenBillingHandlerForTest() (*billing.OpenBillingHandler, error) {
+	svc, err := billing.NewInvoiceService(noopInvoiceRepo{})
+	if err != nil {
+		return nil, err
+	}
+	return billing.NewOpenBillingHandler(svc)
+}
+
+// noopInvoiceRepo 是一个不实现任何查询逻辑的 InvoiceRepository。
+type noopInvoiceRepo struct{}
+
+func (noopInvoiceRepo) Get(context.Context, uint64) (*billing.Invoice, error) {
+	return nil, billing.ErrInvoiceNotFound
+}
+func (noopInvoiceRepo) ListByUser(context.Context, uint64, int32, int32) ([]billing.Invoice, error) {
+	return nil, nil
+}
+func (noopInvoiceRepo) CountByUser(context.Context, uint64) (int64, error) { return 0, nil }
+func (noopInvoiceRepo) ListByOrder(context.Context, uint64) ([]billing.Invoice, error) {
+	return nil, nil
+}
+func (noopInvoiceRepo) ListRequiringRefund(context.Context, int32) ([]billing.Invoice, error) {
+	return nil, nil
+}

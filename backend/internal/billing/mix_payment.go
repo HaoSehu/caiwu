@@ -162,7 +162,13 @@ type MixReplayResult struct {
 // 放进事务会出现「网关已建单、本地回滚」的对账黑洞。事务只覆盖
 // 「读账单 + 扣余额」这两个必须原子的数据库动作；网关失败走回补。
 type MixPaymentService struct {
-	invoices InvoiceRepository
+	// locked 是事务内行锁读账单能力（`SELECT ... FOR UPDATE`），由 `invoices`
+	// 构造期断言得来。
+	//
+	// **为什么不能直接用普通读**：`LockManager` 在多实例（进程内实现）
+	// 或 Redis 租约丢失时失去互斥；行锁把「读到 unpaid」与「扣余额」之间的
+	// 窗口关死。混付还会在事务提交后创建网关单，CAS 兜不住。
+	locked   InvoiceLockedReader
 	balance  BalanceOperator
 	gateway  MixGateway
 	pending  PendingRestoreRepository
@@ -196,6 +202,15 @@ func NewMixPaymentService(
 	if invoices == nil {
 		return nil, errors.New("billing: InvoiceRepository 不能为 nil")
 	}
+	// `invoices` **必须同时实现 `InvoiceLockedReader`**（行锁读）。
+	// 混付在事务提交后还要创建网关单，CAS 兜不住并发：两个请求都通过预检时
+	// 会各扣一次余额、各建一张可支付的网关单。构造期断言把这类装配错误
+	// 变成启动失败，而不是运行期偶发的重复扣款。
+	locked, ok := invoices.(InvoiceLockedReader)
+	if !ok {
+		return nil, errors.New(
+			"billing: InvoiceRepository 必须同时实现 InvoiceLockedReader（混付必须在 SELECT ... FOR UPDATE 内重读账单）")
+	}
 	if balance == nil {
 		return nil, errors.New("billing: BalanceOperator 不能为 nil")
 	}
@@ -218,7 +233,7 @@ func NewMixPaymentService(
 		return nil, errors.New("billing: TxRunner 不能为 nil（余额预扣必须与滞留记录同事务）")
 	}
 	return &MixPaymentService{
-		invoices: invoices,
+		locked:   locked,
 		balance:  balance,
 		gateway:  gateway,
 		pending:  pending,
@@ -294,7 +309,9 @@ func (s *MixPaymentService) Pay(ctx context.Context, req *MixPayRequest) (*MixPa
 			payment      *Payment
 		)
 		txErr := s.tx.RunInTx(lockedCtx, func(txCtx context.Context) error {
-			inv, err := s.invoices.Get(txCtx, req.InvoiceID)
+			// **行锁读**：混付的临界区包含「读账单 → 预扣余额」，两者之间
+			// 任何并发推进（另一笔混付、余额支付、取消）都必须被行锁挡住。
+			inv, err := s.locked.GetForUpdate(txCtx, req.InvoiceID)
 			if err != nil {
 				return err
 			}

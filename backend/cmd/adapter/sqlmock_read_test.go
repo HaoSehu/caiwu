@@ -353,7 +353,7 @@ func TestSQLBillingInvoiceListVariants(t *testing.T) {
 	mustMet(t, mock)
 }
 
-// TestSQLBillingPaymentListAndSum 支付列表（11 列扫描）与成功金额聚合。
+// TestSQLBillingPaymentListAndSum 支付列表（12 列扫描，含 payment_no）与成功金额聚合。
 func TestSQLBillingPaymentListAndSum(t *testing.T) {
 	db, mock := newMockDB(t)
 	repo := newBillingPaymentRepoMust(t, db)
@@ -361,12 +361,12 @@ func TestSQLBillingPaymentListAndSum(t *testing.T) {
 	mock.ExpectQuery("FROM billing_payments WHERE invoice_id = ? ORDER BY id").
 		WithArgs(uint64(5)).
 		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "user_id", "invoice_id", "gateway_key", "payment_type", "amount_cents",
+			"id", "payment_no", "user_id", "invoice_id", "gateway_key", "payment_type", "amount_cents",
 			"currency", "status", "gateway_trade_no", "paid_at", "created_at",
 		}).
-			AddRow(uint64(12), uint64(508), int64(5), "alipay", "alipay",
+			AddRow(uint64(12), "PY-A", uint64(508), int64(5), "alipay", "alipay",
 				int64(4000), "CNY", "succeeded", "GW-1", testTime, testTime).
-			AddRow(uint64(13), uint64(508), int64(5), "wechat", "wechat",
+			AddRow(uint64(13), "PY-B", uint64(508), int64(5), "wechat", "wechat",
 				int64(6000), "CNY", "cancelled", nil, nil, testTime))
 	mock.ExpectQuery("SELECT COALESCE(SUM(amount_cents), 0) FROM billing_payments WHERE invoice_id = ? AND status = 'succeeded'").
 		WithArgs(uint64(5)).

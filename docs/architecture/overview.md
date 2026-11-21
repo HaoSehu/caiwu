@@ -1,3 +1,9 @@
+---
+status: current
+updated: 2026-11-22
+owner: backend-platform
+---
+
 # 系统架构
 
 ## 总览

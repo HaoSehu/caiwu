@@ -99,6 +99,16 @@ type HandlerDeps struct {
 	Stuck *StuckPaymentService
 	// NewCustomers 新客户日报；**可为 nil**，同上。
 	NewCustomers *NewCustomerReportService
+	// ReferralWithdrawals 推荐提现审批队列；**可为 nil**，同上——
+	// 未接线时列表端点返回 404（明确的「还没接」），而不是 200 空列表。
+	ReferralWithdrawals *ReferralWithdrawalService
+	// ReferralWithdrawalActions 推荐提现写动作（当前只有打款确认）；**可为 nil**，
+	// 未接线时对应端点返回 404。三个需要改推荐账户余额的动作（approve/reject/
+	// payment_failures）因缺 `referral_accounts` 表未实现，见该端点文件头。
+	ReferralWithdrawalActions *ReferralWithdrawalActionService
+	// StuckReplay 滞留回补的按 id 重放；**可为 nil**，未接线时该端点保持
+	// 「路径不存在」（见 MountAdminFinanceWrites）。
+	StuckReplay *StuckReplayService
 	// Accounts 提供余额读取（finance.AccountReader）。
 	Accounts AccountReader
 	// Ledger 提供流水查询（本文件定义的 LedgerQueryReader）。
@@ -118,6 +128,12 @@ type Handler struct {
 	stuck *StuckPaymentService
 	// newCustomers 是新客户日报；nil 时端点返回 404。
 	newCustomers *NewCustomerReportService
+	// referralWithdrawals 是推荐提现审批队列；nil 时端点返回 404。
+	referralWithdrawals *ReferralWithdrawalService
+	// referralWithdrawalActions 是推荐提现写动作；nil 时端点返回 404。
+	referralWithdrawalActions *ReferralWithdrawalActionService
+	// stuckReplay 是滞留回补的按 id 重放；nil 时路由不挂载（见 MountAdminFinanceWrites）。
+	stuckReplay *StuckReplayService
 }
 
 // NewHandler 构造 Handler；任一依赖为 nil 即拒绝（fail-closed）。
@@ -133,11 +149,14 @@ func NewHandler(deps HandlerDeps) (*Handler, error) {
 		return nil, errors.New("finance: HandlerDeps.ClaimsFrom 不能为 nil（否则无法取当前用户）")
 	}
 	return &Handler{
-		accounts:   deps.Accounts,
-		ledger:     deps.Ledger,
-		claimsFrom: deps.ClaimsFrom,
-		stuck:        deps.Stuck,
-		newCustomers: deps.NewCustomers,
+		accounts:                  deps.Accounts,
+		ledger:                    deps.Ledger,
+		claimsFrom:                deps.ClaimsFrom,
+		stuck:                     deps.Stuck,
+		newCustomers:              deps.NewCustomers,
+		referralWithdrawals:       deps.ReferralWithdrawals,
+		referralWithdrawalActions: deps.ReferralWithdrawalActions,
+		stuckReplay:               deps.StuckReplay,
 	}, nil
 }
 
@@ -159,6 +178,44 @@ func (h *Handler) MountAdmin(r chi.Router) {
 	// 日报始终注册：未接线时返回明确的「尚未接线」，而不是 404——
 	// 后者会让调用方以为路径写错。
 	r.Get("/admin/finance/reports/new_customer_daily", h.handleAdminNewCustomerDaily)
+}
+
+// MountAdminReferralWithdrawals 注册推荐提现审批队列（`/admin/referral_withdrawals`）。
+//
+// **刻意不并入 MountAdmin**：`cmd/api` 的 `verifyRouteTable` 会双向核对
+// 「chi 注册的路由」与 `apiRoutes` 表，**任一方向不匹配都会在启动期 panic**。
+// 本批不得修改 `cmd/api/routes.go`，因此路由表里还没有这一条；若现在就在
+// MountAdmin 里注册，整台服务起不来。
+//
+// 协调者收口时三处一起改（缺任一处都会失败，这是有意的）：
+//  1. `cmd/api/routes.go` 的 `apiRoutes` 增加**两条**（不是一条）：
+//     `{http.MethodGet, "/admin/referral_withdrawals", authAdmin, "finance", true, ""}`
+//     `{http.MethodPost, "/admin/referral_withdrawals/{id}/payment_confirmations", authAdmin, "finance", true, ""}`
+//     且 `buildHandlers` 里 `finance.NewHandler(HandlerDeps{...})` 注入
+//     `ReferralWithdrawals: <只读列表服务>` 与
+//     `ReferralWithdrawalActions: <打款确认服务>`（两者都**不校验 nil**，
+//     漏注入不会启动失败，只在请求时 404——必须靠路由表与测试兜住）。
+//  2. `mountAPIRoutes` 的管理端分组里调用 `handlers.finance.MountAdminReferralWithdrawals(r)`
+//  3. `probeCovered` 里同样调用一次（否则路由会被 `registerLeftovers` 兜成 503）
+//
+// ⚠️ **两条路由必须同批进表**：`referralWithdrawalActions` 非 nil 时本方法会
+// 注册 POST 那条，而 `apiRoutes` 少了它 `verifyRouteTable` 会 panic
+// 「已注册但不在 apiRoutes 表中」。装配了服务却没加表行 = 服务起不来。
+//
+// 装配层负责套 `requireAuth(manager, authz.TypAdmin)`；本方法只挂路径。
+//
+// 打款确认注册条件：`referralWithdrawalActions` 非 nil 才挂——未装配时保持
+// 「路径不存在」，避免一个永远 404「尚未接线」的写端点被写进路由表。
+//
+// approve / reject / payment_failures 因缺 `referral_accounts` 表未实现
+// （见 `referral_withdrawal_action.go` 文件头），在表落地前不得挂载——
+// 挂了就只能返回 501/500，比不挂更难排查。
+func (h *Handler) MountAdminReferralWithdrawals(r chi.Router) {
+	r.Get("/admin/referral_withdrawals", h.handleAdminListReferralWithdrawals)
+	if h.referralWithdrawalActions != nil {
+		r.Post("/admin/referral_withdrawals/{id}/payment_confirmations",
+			h.handleAdminConfirmReferralWithdrawalPayment)
+	}
 }
 
 // Routes 返回包含本域全部路由的子路由器。
@@ -330,6 +387,22 @@ func (h *Handler) requireAdmin(ctx context.Context) error {
 	return authz.RequireType(c, authz.TypAdmin)
 }
 
+// claimsSubjectID 返回管理端当前管理员 ID（写操作的审计主体）。
+//
+// 与 `clientUserID` 的区别只在令牌端：这里要求 admin。校验顺序同样是
+// 「先令牌端、再解析 subject」——装配层漏套中间件时 client 令牌混入必须
+// 被挡住，而不是被当成一个合法的管理员 ID（那等于提权）。
+func (h *Handler) claimsSubjectID(ctx context.Context) (uint64, error) {
+	c, err := h.claims(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if terr := authz.RequireType(c, authz.TypAdmin); terr != nil {
+		return 0, terr
+	}
+	return subjectID(c)
+}
+
 // subjectID 把 claims.sub 解析为 uint64 用户 ID。
 func subjectID(c *authz.Claims) (uint64, error) {
 	id, err := strconv.ParseUint(strings.TrimSpace(c.Subject), 10, 64)
@@ -466,7 +539,9 @@ func pageTotal(total int64) int {
 // 顺序：
 //  1. 业务错误（errs.As 命中）按其错误码原样输出；
 //  2. 域哨兵「账户不存在」→ 404（错误码表暂无专属 FIN 码，用通用 PLT_NOT_FOUND）；
-//  3. 其余一律交给 errs.From 归一为 PLT_INTERNAL（detail 不对外泄露）。
+//  3. 域哨兵「推荐提现单不存在」→ 404（同理；管理端全站视图下「不存在」与
+//     「不是你的」同形，不区分才能避免把提现单 ID 变成可枚举资源）；
+//  4. 其余一律交给 errs.From 归一为 PLT_INTERNAL（detail 不对外泄露）。
 //
 // 手写错误 JSON 是禁止的——所有出口都经 errs.WriteProblem。
 func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) {
@@ -476,6 +551,21 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 	}
 	if errors.Is(err, ErrAccountNotFound) {
 		errs.WriteProblem(w, r, errs.New(errs.CodePLTNotFound, "资金账户不存在（可能尚未初始化）"))
+		return
+	}
+	if errors.Is(err, ErrReferralWithdrawalNotFound) {
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTNotFound, "推荐提现单不存在"))
+		return
+	}
+	// 滞留记录不存在 → 404。重放接口按 id 定位，路径 ID 写错必须与
+	// 「已闭环（409）」区分：前者让调用方去核对 ID，后者让它去刷新状态。
+	if errors.Is(err, ErrPendingRestoreNotFound) {
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTNotFound, "滞留回补记录不存在"))
+		return
+	}
+	if errors.Is(err, ErrPendingRestoreAlreadyReplayed) {
+		errs.WriteProblem(w, r, errs.New(errs.CodeFINConcurrentModified,
+			"该滞留记录已闭环（可能已被其他管理员重放），请刷新后核对回补结果"))
 		return
 	}
 	errs.WriteProblem(w, r, errs.From(err))

@@ -197,6 +197,25 @@ func newPayFixture(t *testing.T, inv *Invoice) *payFixture {
 	return &payFixture{svc: svc, balance: b, updater: u, locks: l, auditor: a, tx: tx, invoice: inv}
 }
 
+// setRepos 同时替换「只读仓储」与「行锁读取」两个入口。
+//
+// 生产里二者是同一个适配器实例（`BillingInvoiceRepo` 同时实现
+// `InvoiceRepository` 与 `InvoiceLockedReader`）；测试里替换时若只改一个，
+// 支付主路径仍走旧仓储，用例就变成了「改了但没生效」。
+//
+// locked 为 nil 时复用 repo（要求它已实现 `InvoiceLockedReader`）。
+func (s *InvoicePaymentService) setRepos(repo InvoiceRepository, locked InvoiceLockedReader) {
+	s.repo = repo
+	if locked == nil {
+		l, ok := repo.(InvoiceLockedReader)
+		if !ok {
+			panic("setRepos: repo 未实现 InvoiceLockedReader，请显式传入 locked")
+		}
+		locked = l
+	}
+	s.locked = locked
+}
+
 // TestPayWithBalanceHappyPath 全额余额支付推进账单状态。
 func TestPayWithBalanceHappyPath(t *testing.T) {
 	f := newPayFixture(t, unpaidInvoice())
@@ -298,6 +317,49 @@ func TestPayWithBalanceRejectsForeignInvoice(t *testing.T) {
 	}
 }
 
+// lockSpyRepo 记录**行锁读**被调用的次数，同时保留普通读。
+//
+// 它把 `GetForUpdate` 与 `Get` 区分开来：只看「有没有读过账单」无法证明
+// 走的是行锁，而支付铁律要求的正是行锁本身。
+type lockSpyRepo struct {
+	*memInvoices
+	lockedCalls int
+	plainCalls  int
+}
+
+func (r *lockSpyRepo) Get(ctx context.Context, id uint64) (*Invoice, error) {
+	r.plainCalls++
+	return r.memInvoices.Get(ctx, id)
+}
+
+func (r *lockSpyRepo) GetForUpdate(ctx context.Context, id uint64) (*Invoice, error) {
+	r.lockedCalls++
+	return r.memInvoices.Get(ctx, id)
+}
+
+// TestPayWithBalanceReadsInvoiceForUpdate **行锁铁律回归**：
+// 支付主路径必须在事务内以 `SELECT ... FOR UPDATE` 重读账单。
+//
+// 为什么不能只靠 `LockManager`：它是进程内/Redis 租约锁，多实例用进程内实现
+// 时等于没锁，Redis 租约丢失时同样失效。行锁是数据库层的强串行化，
+// 也是「同一账单并发支付只扣一次钱」的最后一道防线。
+func TestPayWithBalanceReadsInvoiceForUpdate(t *testing.T) {
+	inv := unpaidInvoice()
+	spy := &lockSpyRepo{memInvoices: newMemInvoices(inv)}
+	f := newPayFixture(t, inv)
+	f.svc.setRepos(spy, spy)
+
+	if _, err := f.svc.PayWithBalance(context.Background(), 1, testUserID, "idem-for-update"); err != nil {
+		t.Fatalf("支付失败: %v", err)
+	}
+	if spy.lockedCalls != 1 {
+		t.Fatalf("支付必须在事务内以行锁读账单一次，实际 locked=%d", spy.lockedCalls)
+	}
+	if spy.plainCalls != 0 {
+		t.Fatalf("支付主路径不得用普通读（无行锁），实际 plain=%d 次", spy.plainCalls)
+	}
+}
+
 // TestPayWithBalanceRejectsZeroIDs 参数为 0 直接拒绝，不进入锁。
 func TestPayWithBalanceRejectsZeroIDs(t *testing.T) {
 	f := newPayFixture(t, unpaidInvoice())
@@ -378,7 +440,7 @@ func TestPayWithBalanceDeductUsesLockedInvoiceID(t *testing.T) {
 	inv.ID = 77 // 仓储返回的权威主键
 	f := newPayFixture(t, inv)
 	// 请求用另一个 ID 也能查到同一张账单（模拟仓储/调用链路里的号段替换）。
-	f.svc.repo = &shiftedInvoiceRepo{inner: newMemInvoices(inv), requestedID: 1, actualID: 77}
+	f.svc.setRepos(&shiftedInvoiceRepo{inner: newMemInvoices(inv), requestedID: 1, actualID: 77}, nil)
 
 	if _, err := f.svc.PayWithBalance(context.Background(), 1, testUserID, "idem-locked-id"); err != nil {
 		t.Fatalf("支付失败: %v", err)
@@ -413,6 +475,12 @@ func (r *shiftedInvoiceRepo) Get(ctx context.Context, id uint64) (*Invoice, erro
 	return r.inner.Get(ctx, id)
 }
 
+// GetForUpdate 保持与 Get 相同的号段替换语义：本替身要验证「扣款血缘取自
+// 锁内读到的 inv.ID」，行锁读必须走同一条路径，否则用例失去回归价值。
+func (r *shiftedInvoiceRepo) GetForUpdate(ctx context.Context, id uint64) (*Invoice, error) {
+	return r.Get(ctx, id)
+}
+
 func (r *shiftedInvoiceRepo) ListByUser(ctx context.Context, userID uint64, limit, offset int32) ([]Invoice, error) {
 	return r.inner.ListByUser(ctx, userID, limit, offset)
 }
@@ -443,7 +511,7 @@ func TestPayWithBalancePassesInvoiceIDPerInvoice(t *testing.T) {
 	second.InvoiceNo = "INV-UNPAID-2"
 
 	f := newPayFixture(t, first)
-	f.svc.repo = newMemInvoices(first, second)
+	f.svc.setRepos(newMemInvoices(first, second), nil)
 
 	const sharedKey = "idem-shared-across-invoices"
 	if _, err := f.svc.PayWithBalance(context.Background(), 1, testUserID, sharedKey); err != nil {
@@ -475,7 +543,7 @@ func TestPayWithBalanceRejectsSnapshottedZeroInvoiceID(t *testing.T) {
 	inv.ID = 0
 	f := newPayFixture(t, unpaidInvoice())
 	// 请求号 1 能查到该账单，但仓储返回的对象本身没有主键。
-	f.svc.repo = &shiftedInvoiceRepo{inner: &memInvoices{items: map[uint64]*Invoice{77: inv}}, requestedID: 1, actualID: 77}
+	f.svc.setRepos(&shiftedInvoiceRepo{inner: &memInvoices{items: map[uint64]*Invoice{77: inv}}, requestedID: 1, actualID: 77}, nil)
 
 	if _, err := f.svc.PayWithBalance(context.Background(), 1, testUserID, "idem-zero-id"); err == nil {
 		t.Fatal("快照缺主键必须拒绝支付")
@@ -658,6 +726,15 @@ func TestPartiallyPaid(t *testing.T) {
 	}
 }
 
+// plainInvoices 是**只实现 InvoiceRepository** 的包装：用于验证
+// 「仓储缺行锁读取能力时构造必须失败」。
+//
+// 嵌入的是**接口**而不是具体类型：方法集由静态类型决定，因此只提升
+// `InvoiceRepository` 的五个方法，`GetForUpdate` 不会被带上——
+// 这正是要复现的「装配层传了一个普通读仓储」的情形。
+// （嵌入 `*memInvoices` 时 `GetForUpdate` 会被一并提升，断言就恒真了。）
+type plainInvoices struct{ InvoiceRepository }
+
 // TestNewInvoicePaymentServiceRejectsNil 任一依赖为 nil 都必须构造失败。
 func TestNewInvoicePaymentServiceRejectsNil(t *testing.T) {
 	repo := newMemInvoices()
@@ -673,6 +750,11 @@ func TestNewInvoicePaymentServiceRejectsNil(t *testing.T) {
 	}{
 		{"repo", func() (*InvoicePaymentService, error) {
 			return NewInvoicePaymentService(nil, b, u, l, a, tx)
+		}},
+		{"locked", func() (*InvoicePaymentService, error) {
+			// 仓储不实现 InvoiceLockedReader = 支付会退化成无行锁的普通读，
+			// 并发时可能双扣余额，必须装配期拒绝。
+			return NewInvoicePaymentService(plainInvoices{repo}, b, u, l, a, tx)
 		}},
 		{"balance", func() (*InvoicePaymentService, error) {
 			return NewInvoicePaymentService(repo, nil, u, l, a, tx)

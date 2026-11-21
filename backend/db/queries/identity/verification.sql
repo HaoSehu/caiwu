@@ -50,6 +50,31 @@ SET status       = ?,
     updated_at   = ?
 WHERE id = ? AND user_id = ? AND status = ?;
 
+-- name: UnbindUserVerification :execrows
+-- 管理端解绑实名：把 identity_users.verification_status CAS 回 0。
+--
+-- 这是 `identity_users` 的写，放在本文件而不是 identity.sql：它只服务
+-- adminUnbindVerification 一个端点，与实名会话生命周期同属一块业务。
+--
+-- 四条不变量（缺一条都会留下可被利用的窗口）：
+--   1. **CAS**：`WHERE verification_status = ?`。先读后无条件 UPDATE 会把
+--      一条刚到的「认证通过」回调覆盖掉，而日志里完全看不出来；
+--   2. **清空 verification_certify_id**：残留的渠道会话 ID 会让迟到的回调
+--      把已解绑用户写回「已认证」；
+--   3. **清空 verified_at**：残留的通过时间会让报表把已解绑用户继续算进
+--      已认证；
+--   4. **软删行不可解绑**：`deleted_at IS NULL` 与其它 identity 写路径同口径。
+--
+-- 参数顺序（与 adapter 的 ExecContext 逐个对应）：
+--   verification_message, updated_at, id, verification_status(CAS)
+UPDATE identity_users
+SET verification_status    = 0,
+    verification_message   = ?,
+    verification_certify_id = NULL,
+    verified_at            = NULL,
+    updated_at             = ?
+WHERE id = ? AND verification_status = ? AND deleted_at IS NULL;
+
 -- ---------------------------------------------------------------------------
 -- 读
 -- ---------------------------------------------------------------------------

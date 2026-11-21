@@ -30,15 +30,24 @@ import (
 // 启动失败的错误来自 cache.Open（连接/认证），而不是 newAuthManager 的
 // 「RedisRevoker 为 nil」分支：后者是装配漏接的信号，前者才是运维该修的配置。
 //
-// local / staging 返回 (nil, nil, nil)，由 newAuthManager 落到进程内实现：
-// 本地开发不该被一个后台 Redis 拖住（此时 /readyz 也不检查 Redis）。
+// local / staging **不连也照样返回 nil revoker**（由 newAuthManager 落到进程内
+// 实现）：本地开发不该被一个后台 Redis 拖住。但**若显式配了 REDIS_ADDR 就连接**，
+// 把 client 交出去——MFA 绑定草稿、登录挑战、开放 API 的 nonce 去重、
+// 分布式限流都只能落在 Redis 上，缺了它们对应路由会整体降级为不挂载/503。
+// 曾经这里在非 prod 无条件返回 nil，于是「本地配了 Redis 却仍然是"未连接 Redis"」
+// 成为一个无法从日志判断的谜题。
 func newRevoker(ctx context.Context, cfg *config.Config) (authz.Revoker, *redis.Client, error) {
-	if cfg.Env != "prod" {
+	needRedis := cfg.Env == "prod" || strings.TrimSpace(cfg.Redis.Addr) != ""
+	if !needRedis {
 		return nil, nil, nil
 	}
 	client, err := cache.Open(ctx, &cfg.Redis)
 	if err != nil {
 		return nil, nil, err
+	}
+	if cfg.Env != "prod" {
+		// 非 prod：连接成功即返回 client，revoker 仍留给进程内实现。
+		return nil, client, nil
 	}
 	adapter, err := cache.NewRevokerAdapter(client)
 	if err != nil {
@@ -58,24 +67,35 @@ func newRevoker(ctx context.Context, cfg *config.Config) (authz.Revoker, *redis.
 //
 // local / staging 允许进程内实现（便于本地跑通，无需 Redis）；
 // prod **强制**要求 Redis 实现注入——传 nil 直接返回错误，不静默放行。
-func newAuthManager(cfg *config.Config, redisRevoker authz.Revoker) (*authz.Manager, error) {
+//
+// 返回的第二个值是**该 Manager 实际使用的 revoker**。
+// 刷新令牌服务需要它（按 jti 吊销、按主体查水位），而这套能力
+// 在 Manager 上是未导出的——不复用同一个 revoker 实例的话，
+// 「登录时吊销的 jti」与「刷新时查询的 jti」会落在两个互不相通的存储里，
+// 表现为「改完密码后，刷新令牌仍能换出新 access token」。
+func newAuthManager(cfg *config.Config, redisRevoker authz.Revoker) (*authz.Manager, authz.Revoker, error) {
+	used := authz.Revoker(redisRevoker)
 	if cfg.Env == "prod" {
 		if redisRevoker == nil {
-			return nil, errors.New("authz: prod 必须先注入 RedisRevoker；进程内吊销列表在多实例下不一致，禁止用于生产")
+			return nil, nil, errors.New("authz: prod 必须先注入 RedisRevoker；进程内吊销列表在多实例下不一致，禁止用于生产")
 		}
 		// **类型检查而不只是 nil 检查**（第一道 N-1）：
 		// 只拒 nil 时，装配方误传 MemoryRevoker 仍会启动成功，
 		// 生产带着「各实例吊销状态互不相通」跑起来——禁用用户在某些实例不生效。
 		if _, isMem := redisRevoker.(*authz.MemoryRevoker); isMem {
-			return nil, errors.New("authz: prod 禁止使用 MemoryRevoker（各实例吊销状态互不相通）；请注入 Redis 实现")
+			return nil, nil, errors.New("authz: prod 禁止使用 MemoryRevoker（各实例吊销状态互不相通）；请注入 Redis 实现")
 		}
-		return authz.New(cfg.JWT, redisRevoker)
+		m, err := authz.New(cfg.JWT, redisRevoker, authz.WithCredentialTTL(cfg.JWT.RefreshTTL))
+		return m, redisRevoker, err
 	}
 	if redisRevoker != nil {
-		return authz.New(cfg.JWT, redisRevoker)
+		m, err := authz.New(cfg.JWT, redisRevoker, authz.WithCredentialTTL(cfg.JWT.RefreshTTL))
+		return m, used, err
 	}
 	// 非 prod 且未注入 Redis：用进程内实现，并在启动日志里明确提示
-	return authz.New(cfg.JWT, authz.NewMemoryRevoker(nil))
+	mem := authz.NewMemoryRevoker(nil)
+	m, err := authz.New(cfg.JWT, mem, authz.WithCredentialTTL(cfg.JWT.RefreshTTL))
+	return m, mem, err
 }
 
 // bearerToken 从 Authorization 头提取 Bearer 令牌。

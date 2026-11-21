@@ -64,7 +64,7 @@ INSERT INTO upstream_suppliers (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: UpdateSupplierStatus :execresult
--- 启用/停用供应商（不做整行更新；改名等编辑走后续批次）。
+-- 启用/停用供应商（不做整行更新；改名等编辑走 UpdateSupplier）。
 -- 调用方注意：
 --   1. 显式写 updated_at，避免 MySQL「值未变化 → affected rows=0」与「行不存在」
 --      无法区分；返回 0 行即可判为不存在（404）；
@@ -74,6 +74,30 @@ INSERT INTO upstream_suppliers (
 --      需要一并停用由 service 层在同一事务里调 UpdateBindingStatus。
 UPDATE upstream_suppliers
 SET status = ?, updated_at = ?
+WHERE id = ?;
+
+-- name: UpdateSupplier :execresult
+-- 修改供应商的整行可编辑字段（PATCH /admin/upstream/suppliers/{id}）。
+-- 调用方注意：
+--   1. **不含 code**：编码是上游侧的稳定标识（legacy_supplier_code、插件回指、
+--      历史订单快照都按它对齐），服务层已在写入前拒绝任何改动，SQL 层再少一列
+--      做双保险——即使将来有人绕过服务层直接调仓储，也改不到编码；
+--   2. 可空列传 NULL 表示清空（PATCH 的显式 null 语义），空串由服务层拒绝
+--      （「未配置」与「配置为空」必须可区分）；
+--   3. updated_at 由调用方传入非空 UTC 时间（列可空，传 NULL 会清空时间）；
+--      created_at 不动；
+--   4. 0 行 = 行不存在（服务层映射 404）；值未变化时 MySQL 可能返回 0 行
+--      （默认 changed-rows 语义），适配器需回查主键区分，见 cmd/adapter。
+UPDATE upstream_suppliers
+SET name = ?,
+    contact_name = ?,
+    contact_phone = ?,
+    contact_email = ?,
+    website = ?,
+    status = ?,
+    sort_order = ?,
+    notes = ?,
+    updated_at = ?
 WHERE id = ?;
 
 -- name: GetBindingByID :one

@@ -194,4 +194,3 @@ func (s *FinancePendingRestoreStore) RecordError(ctx context.Context, id uint64,
 	}
 	return nil
 }
-

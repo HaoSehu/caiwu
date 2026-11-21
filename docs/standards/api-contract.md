@@ -1,3 +1,9 @@
+---
+status: current
+updated: 2026-11-22
+owner: docs-governance
+---
+
 # API 契约规范
 
 单一真源：`backend/api/openapi.yaml`（OpenAPI 3.1）。

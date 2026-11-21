@@ -1,0 +1,71 @@
+-- identity 域：管理端手工录单 / 手工建账单（补录）
+--
+-- 对应端点（operationId）：
+--   POST /api/v1/admin/identity/users/{id}/manual_orders     adminCreateManualOrder
+--   POST /api/v1/admin/identity/users/{id}/manual_invoices   adminCreateManualInvoice
+--
+-- 对应 Go 实现：
+--   internal/identity/manual_entry.go       用例层与入参校验（已实现）
+--   internal/identity/manual_entry_http.go  传输层（已实现）
+--   cmd/adapter/                            写能力（**尚未实现**，见文末）
+--
+-- # 本文件刻意不含可执行的 sqlc 查询
+--
+-- 本文件只登记「接线时必须满足的口径」，**没有** `name:` 声明：写路径依赖
+-- 三处尚未裁定的语义（见下），任何一条先落地的 SQL 都会有一半口径是错的，
+-- 而 sqlc 生成的函数一旦被调用，错误的口径就会被固化。
+--
+-- # 写入口径的既成事实（接线时必须遵守）
+--
+--   金额一律 BIGINT 分。`ck_invoice_amounts` 要求
+--   payable_cents = amount_cents - discount_cents - member_discount_cents，
+--   且非 refund 类型必须 payable_cents >= 0 且 paid_cents BETWEEN 0 AND payable_cents。
+--   `ck_origin_invoice` 要求 type='refund' 必须挂 origin_invoice_id——本组端点
+--   因此**拒绝** refund 类型（红字账单走 `adminManualReversal`）。
+--
+--   订单 / 账单 / 明细必须同一事务（DOMAIN-MODEL §2.2）；
+--   幂等记录必须在业务事务**之外**占用（§2.1.3）。
+--
+-- # 三处未裁定的语义冲突（接线前必须先有结论）
+--
+--   1. **manual 支付是否进 billing_payments**
+--      旧库 `AdminManualEntryV2Service::createManualInvoice` 经
+--      `InvoiceService::markPaidManually` 会写 `Payment(gateway=manual)`；
+--      新库 `internal/billing/payment_model.go` 明确「balance / free / manual
+--      不得进 payments —— 它们由 finance 台账记录」。两者直接矛盾。
+--
+--   2. **手工单的金额从哪来**
+--      `adminCreateManualOrder` 的请求体只有 `{items[{product_id, quantity, config}],
+--      reason}`，**没有金额字段**：必须服务端按 catalog 定价。定价只有 billing 侧的
+--      `ProductPricer`（`cmd/adapter/billing_create_bridges.go`）能做，
+--      而 identity 不得 import catalog/billing。
+--
+--   3. **补录是否记 finance 台账**
+--      旧库手工补录刻意「不动余额、无台账、无充值记录」；新库账单的唯一资金真源
+--      是 finance 台账，`SUM(台账) == 账单已付` 是不变量。补一张 paid 账单但不记
+--      台账会让该不变量当场破掉。
+--
+-- 在裁定之前，`internal/identity/manual_entry.go` 的 `ManualEntryWriter` 保持
+-- 未装配，端点解挂载后返回 422 + 「尚未接入」说明，而不是伪造 201。
+--
+-- # 接线时需要的写入形状（草案，供裁定后落地为 sqlc 查询）
+--
+--   ① 订单：billing_orders(order_no, user_id, product_id, type, status, currency,
+--      amount_cents, discount_cents, member_discount_cents, billing_cycle, quantity,
+--      product_snapshot, remark, created_at)
+--      · product_snapshot 是 NOT NULL JSON，无快照时写 '{}'
+--      · remark 列宽 VARCHAR(255)，而 reason 上限 500 **字符**：超长时不可直接
+--        写入该列，必须截断或另存（待裁定）
+--
+--   ② 账单：billing_invoices(invoice_no, user_id, order_id, product_id, type, status,
+--      currency, billing_cycle, quantity, amount_cents, discount_cents,
+--      member_discount_cents, payable_cents, paid_cents, requires_refund,
+--      requires_refund_state, remark, created_at, updated_at)
+--      · requires_refund 与 requires_refund_state 必须同向（ck_refund_state）：
+--        新建补录账单 = (0, 'none')
+--
+--   ③ 明细：billing_invoice_items(invoice_id, item_name, item_type, quantity,
+--      unit_price_cents, discount_amount_cents, line_amount_cents, meta_json)
+--      · 必须先插账单再插明细（fk_item_invoice）
+--
+-- 写入前必须复核：目标会员存在且 deleted_at IS NULL（Go 侧已用 GetUserByID 校验）。

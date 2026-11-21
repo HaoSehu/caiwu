@@ -721,14 +721,19 @@ func TestSQLAdminManualReversalRequiresOrigin(t *testing.T) {
 
 // ── 标记清除 ───────────────────────────────────────────────────────────
 
-// TestSQLAdminClearRefundRequirement 参数顺序：note、id、然后前置状态列表。
+// TestSQLAdminClearRefundRequirement 事务内「行锁重读 → CAS」，参数顺序：note、id、前置状态列表。
 func TestSQLAdminClearRefundRequirement(t *testing.T) {
 	db, mock := newMockDB(t)
 	repo := newAdminExtraInvoiceRepo(t, db)
 
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT requires_refund_state FROM billing_invoices WHERE id = ? FOR UPDATE").
+		WithArgs(uint64(11)).
+		WillReturnRows(sqlmock.NewRows([]string{"requires_refund_state"}).AddRow("flagged"))
 	mock.ExpectExec("UPDATE billing_invoices SET requires_refund_state = 'cleared', requires_refund_note = COALESCE(NULLIF(?, ''), requires_refund_note), requires_refund_cleared_at = UTC_TIMESTAMP(3), updated_at = UTC_TIMESTAMP(3) WHERE id = ? AND requires_refund_state IN (?,?)").
 		WithArgs("written_off: 审批单 AP-1（operator 9）", uint64(11), "flagged", "in_progress").
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
 
 	n, err := repo.ClearRefundRequirement(context.Background(), 11,
 		[]billing.RequiresRefundState{billing.RefundStateFlagged, billing.RefundStateInProgress},
@@ -747,9 +752,14 @@ func TestSQLAdminClearRefundRequirementCASMiss(t *testing.T) {
 	db, mock := newMockDB(t)
 	repo := newAdminExtraInvoiceRepo(t, db)
 
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT requires_refund_state FROM billing_invoices WHERE id = ? FOR UPDATE").
+		WithArgs(uint64(11)).
+		WillReturnRows(sqlmock.NewRows([]string{"requires_refund_state"}).AddRow("flagged"))
 	mock.ExpectExec("UPDATE billing_invoices SET requires_refund_state = 'cleared'").
 		WithArgs("note", uint64(11), "flagged").
 		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
 
 	n, err := repo.ClearRefundRequirement(context.Background(), 11,
 		[]billing.RequiresRefundState{billing.RefundStateFlagged}, "note")
@@ -758,6 +768,49 @@ func TestSQLAdminClearRefundRequirementCASMiss(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatalf("受影响行数 = %d，期望 0（不可当成成功）", n)
+	}
+	mustMet(t, mock)
+}
+
+// TestSQLAdminClearRefundRequirementLockedStateChanged 锁内发现状态已不在白名单：
+// 必须 0 行返回且**不发 UPDATE**（否则 CAS 只是白跑一趟，还会把「状态已变」
+// 与「本来就不允许」混在一起）。
+func TestSQLAdminClearRefundRequirementLockedStateChanged(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo := newAdminExtraInvoiceRepo(t, db)
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT requires_refund_state FROM billing_invoices WHERE id = ? FOR UPDATE").
+		WithArgs(uint64(11)).
+		WillReturnRows(sqlmock.NewRows([]string{"requires_refund_state"}).AddRow("cleared"))
+	mock.ExpectCommit()
+
+	n, err := repo.ClearRefundRequirement(context.Background(), 11,
+		[]billing.RequiresRefundState{billing.RefundStateFlagged}, "note")
+	if err != nil {
+		t.Fatalf("ClearRefundRequirement: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("受影响行数 = %d，期望 0", n)
+	}
+	mustMet(t, mock) // 没有 UPDATE 期望被消费
+}
+
+// TestSQLAdminClearRefundRequirementNotFound 行锁读不到账单 → ErrInvoiceNotFound（handler → 404）。
+func TestSQLAdminClearRefundRequirementNotFound(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo := newAdminExtraInvoiceRepo(t, db)
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT requires_refund_state FROM billing_invoices WHERE id = ? FOR UPDATE").
+		WithArgs(uint64(11)).
+		WillReturnRows(sqlmock.NewRows([]string{"requires_refund_state"}))
+	mock.ExpectRollback()
+
+	_, err := repo.ClearRefundRequirement(context.Background(), 11,
+		[]billing.RequiresRefundState{billing.RefundStateFlagged}, "note")
+	if !errors.Is(err, billing.ErrInvoiceNotFound) {
+		t.Fatalf("应返回 ErrInvoiceNotFound，实际 %v", err)
 	}
 	mustMet(t, mock)
 }

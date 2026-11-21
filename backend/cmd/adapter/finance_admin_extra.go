@@ -65,9 +65,9 @@ func NewFinanceAdminExtraRepo(db *sql.DB) (*FinanceAdminExtraRepo, error) {
 
 // 编译期断言：接口签名漂移在编译期暴露。
 var (
-	_ finance.DiffLister          = (*FinanceAdminExtraRepo)(nil)
-	_ finance.AckAdminRepository  = (*FinanceAdminExtraRepo)(nil)
-	_ finance.ReportRepository    = (*FinanceAdminExtraRepo)(nil)
+	_ finance.DiffLister         = (*FinanceAdminExtraRepo)(nil)
+	_ finance.AckAdminRepository = (*FinanceAdminExtraRepo)(nil)
+	_ finance.ReportRepository   = (*FinanceAdminExtraRepo)(nil)
 )
 
 // errFinanceAdminExtraNotReady 是零值适配器被调用时的错误。

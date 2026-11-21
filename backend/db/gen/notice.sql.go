@@ -31,6 +31,29 @@ func (q *Queries) ClientNoticeExists(ctx context.Context, id uint64) (uint64, er
 	return id_2, err
 }
 
+const countClientFeed = `-- name: CountClientFeed :one
+SELECT
+  (SELECT COUNT(*)
+   FROM content_articles a
+   WHERE a.content_type = 'notice'
+     AND a.status = 1
+     AND a.deleted_at IS NULL
+     AND (a.publish_at IS NULL OR a.publish_at <= CURRENT_TIMESTAMP(3)))
+  +
+  (SELECT COUNT(*)
+   FROM identity_user_notifications n
+   WHERE n.user_id = ?)
+`
+
+// ListClientFeed 的配对数：两类来源各自计数后相加。
+// 两个子查询的 WHERE 必须与 ListClientFeed 的两个分支**逐字一致**。
+func (q *Queries) CountClientFeed(ctx context.Context, userID uint64) (int32, error) {
+	row := q.db.QueryRowContext(ctx, countClientFeed, userID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countClientHelpArticles = `-- name: CountClientHelpArticles :one
 SELECT COUNT(*)
 FROM content_articles a
@@ -203,6 +226,111 @@ func (q *Queries) GetClientNotice(ctx context.Context, arg GetClientNoticeParams
 		&i.ReadAt,
 	)
 	return i, err
+}
+
+const listClientFeed = `-- name: ListClientFeed :many
+
+SELECT 'notice' AS source, a.id AS item_id, 'notice' AS scene,
+       a.title AS title, COALESCE(a.summary, a.excerpt, '') AS body,
+       CONCAT('/client/notices/', a.id) AS link,
+       (r.id IS NOT NULL
+        AND (a.require_reread_at IS NULL OR r.read_at >= a.require_reread_at)) AS is_read,
+       CASE WHEN r.id IS NOT NULL
+             AND (a.require_reread_at IS NULL OR r.read_at >= a.require_reread_at)
+            THEN r.read_at ELSE NULL END AS read_at,
+       COALESCE(a.publish_at, a.created_at) AS sort_at
+FROM content_articles a
+LEFT JOIN notification_notice_reads r
+  ON r.article_id = a.id AND r.user_id = ?
+WHERE a.content_type = 'notice'
+  AND a.status = 1
+  AND a.deleted_at IS NULL
+  AND (a.publish_at IS NULL OR a.publish_at <= CURRENT_TIMESTAMP(3))
+UNION ALL
+SELECT 'message' AS source, n.id AS item_id, n.type AS scene,
+       n.title AS title, COALESCE(n.content, '') AS body,
+       n.link AS link,
+       (n.read_at IS NOT NULL) AS is_read,
+       n.read_at AS read_at,
+       n.created_at AS sort_at
+FROM identity_user_notifications n
+WHERE n.user_id = ?
+ORDER BY sort_at DESC, source ASC, item_id DESC
+LIMIT ? OFFSET ?
+`
+
+type ListClientFeedParams struct {
+	UserID uint64 `db:"user_id" json:"user_id"`
+	Limit  int32  `db:"limit" json:"limit"`
+	Offset int32  `db:"offset" json:"offset"`
+}
+
+type ListClientFeedRow struct {
+	Source string       `db:"source" json:"source"`
+	ItemID uint64       `db:"item_id" json:"item_id"`
+	Scene  string       `db:"scene" json:"scene"`
+	Title  string       `db:"title" json:"title"`
+	Body   string       `db:"body" json:"body"`
+	Link   string       `db:"link" json:"link"`
+	IsRead sql.NullBool `db:"is_read" json:"is_read"`
+	ReadAt string       `db:"read_at" json:"read_at"`
+	SortAt time.Time    `db:"sort_at" json:"sort_at"`
+}
+
+// ─────────────────────────────────────────────────────────────
+// 消息流（feed）与站内信已读（第 2 批）
+// ─────────────────────────────────────────────────────────────
+// 客户端消息流：公告与站内信归并为一条时间线（GET /client/notifications/feed）。
+//
+// 必须在 SQL 内 UNION ALL 后统一排序分页：若两类来源各取 offset+limit 再在
+// Go 里合并，深翻页会退化成 O(offset) 行扫描，且无法给出正确 total。
+//
+// 列集（下标与 cmd/adapter/notification_notice.go 的 Scan 顺序一致）：
+//
+//	source / item_id / scene / title / body / link / is_read / read_at / sort_at
+//
+// is_read 的公告分支含**强制复读**判定（已读行早于 require_reread_at 视为未读），
+// 与 CountClientUnreadNotices 同源；两处漂移会出现「列表说已读、角标还在加一」。
+//
+// 排序 `sort_at DESC, source ASC, item_id DESC`：时间相同是常态（同事务批量写入），
+// source + item_id 作决胜键保证翻页稳定。
+// 公告分支的可见性谓词与 ListClientNotices **逐字一致**。
+func (q *Queries) ListClientFeed(ctx context.Context, arg ListClientFeedParams) ([]ListClientFeedRow, error) {
+	rows, err := q.db.QueryContext(ctx, listClientFeed,
+		arg.UserID,
+		arg.UserID,
+		arg.Limit,
+		arg.Offset,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListClientFeedRow{}
+	for rows.Next() {
+		var i ListClientFeedRow
+		if err := rows.Scan(
+			&i.Source,
+			&i.ItemID,
+			&i.Scene,
+			&i.Title,
+			&i.Body,
+			&i.Link,
+			&i.IsRead,
+			&i.ReadAt,
+			&i.SortAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listClientHelpArticles = `-- name: ListClientHelpArticles :many
@@ -534,6 +662,49 @@ type MarkAllClientNoticesReadParams struct {
 // 本语句只插入缺失行；并发下已有人插入时走 ON DUPLICATE 的 no-op 分支。
 func (q *Queries) MarkAllClientNoticesRead(ctx context.Context, arg MarkAllClientNoticesReadParams) (sql.Result, error) {
 	return q.db.ExecContext(ctx, markAllClientNoticesRead, arg.UserID, arg.UserID)
+}
+
+const markClientNotificationRead = `-- name: MarkClientNotificationRead :execresult
+UPDATE identity_user_notifications
+SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP(3))
+WHERE id = ?
+  AND user_id = ?
+`
+
+type MarkClientNotificationReadParams struct {
+	ID     uint64 `db:"id" json:"id"`
+	UserID uint64 `db:"user_id" json:"user_id"`
+}
+
+// 标记一条站内信已读（PUT /client/notifications/{id}/read_state）。
+//
+// **幂等且保留首次阅读时间**：`COALESCE(read_at, ...)` 让重复标记成为 no-op。
+// 覆盖 read_at 会抹掉审计事实（客户端的首次阅读时间）。
+// 不新增行：消息行由投递链路写入，读侧凭空造行等于伪造数据。
+func (q *Queries) MarkClientNotificationRead(ctx context.Context, arg MarkClientNotificationReadParams) (sql.Result, error) {
+	return q.db.ExecContext(ctx, markClientNotificationRead, arg.ID, arg.UserID)
+}
+
+const notificationExistsForUser = `-- name: NotificationExistsForUser :one
+SELECT id
+FROM identity_user_notifications
+WHERE id = ?
+  AND user_id = ?
+`
+
+type NotificationExistsForUserParams struct {
+	ID     uint64 `db:"id" json:"id"`
+	UserID uint64 `db:"user_id" json:"user_id"`
+}
+
+// 标记已读前的归属判定（只回主键）。
+// 命中 0 行时「不存在」与「不属于该用户」不可区分——这正是反枚举想要的效果，
+// 由适配器统一映射为 ErrNoticeNotFound（对外 404）。
+func (q *Queries) NotificationExistsForUser(ctx context.Context, arg NotificationExistsForUserParams) (uint64, error) {
+	row := q.db.QueryRowContext(ctx, notificationExistsForUser, arg.ID, arg.UserID)
+	var id uint64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const touchRereadNotices = `-- name: TouchRereadNotices :execresult

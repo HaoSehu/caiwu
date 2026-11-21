@@ -19,6 +19,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"caiwu/reconstruction/internal/platform/errs"
@@ -92,7 +93,9 @@ func (s *StuckPaymentService) Detail(ctx context.Context, id uint64) (*PendingRe
 		return nil, err
 	}
 	if d.ReplayedAt != nil {
-		return nil, errs.Newf(errs.CodeFINAmountInvalid,
+		// **409 而不是 422**（审查 N3）：记录 ID 是对的、参数也没错，
+		// 只是这条记录的状态不允许重放。422 会让调用方去改参数。
+		return nil, errs.Newf(errs.CodeFINConcurrentModified,
 			"滞留记录 %d 已于 %s 闭环，不可重复重放",
 			id, d.ReplayedAt.UTC().Format(time.RFC3339))
 	}
@@ -105,13 +108,25 @@ func (s *StuckPaymentService) Detail(ctx context.Context, id uint64) (*PendingRe
 //
 // **不含 ref**：它能证明「哪次扣款」，同时也是回补凭据；列在响应里
 // 等于把加钱凭据交给任何有管理端读权限的人。
+//
+// `LastReplayError` 字段名与契约 `StuckPayment.last_replay_error` 逐字一致
+// （此前叫 `last_error`，`gen:api-types` 生成的前端类型会读到 undefined）。
+//
+// `Status` 是**派生值**：表里只有 `replayed_at`（未闭环的记录才会出现在列表里），
+// 因此 `status` 由 `last_error` 是否存在推出（`restore_failed` / `pending`）。
+// 契约里的 `restore_pending` 在本表没有数据源，故不产出——伪造它比缺字段更糟。
 type stuckPaymentDTO struct {
-	ID          string  `json:"id"`
-	InvoiceID   string  `json:"invoice_id"`
-	UserID      string  `json:"user_id"`
-	AmountCents int64   `json:"amount_cents"`
-	LastError   string  `json:"last_error"`
-	CreatedAt   string  `json:"created_at"`
+	ID              string  `json:"id"`
+	InvoiceID       string  `json:"invoice_id"`
+	UserID          string  `json:"user_id"`
+	AmountCents     int64   `json:"amount_cents"`
+	Status          string  `json:"status"`
+	LastReplayError *string `json:"last_replay_error"`
+	// ReplayAttempts 恒为 0：表里没有尝试次数列（每次失败只覆盖 last_error）。
+	// 契约要求该字段存在，给 0 而不是省略——省略会让前端拿到 undefined 后
+	// 显示成 NaN。
+	ReplayAttempts int    `json:"replay_attempts"`
+	CreatedAt      string `json:"created_at"`
 }
 
 // handleAdminListStuckPayments 处理 GET /admin/finance/stuck_payments。
@@ -137,13 +152,25 @@ func (h *Handler) handleAdminListStuckPayments(w http.ResponseWriter, r *http.Re
 	out := make([]stuckPaymentDTO, 0, len(items))
 	for i := range items {
 		p := &items[i]
+		// last_error 会原样进响应，必须在出口再脱敏一次（第三道 choke point）。
+		// 前两道在 stuck_replay.go（写库前、写成功后审计前），但历史行可能由
+		// 旧代码或人工 SQL 写入，读侧兜底是唯一能覆盖它们的层。
+		safeErr := redactRefs(p.LastError)
+		status := "pending"
+		var lastErr *string
+		if strings.TrimSpace(safeErr) != "" {
+			status = "restore_failed"
+			lastErr = &safeErr
+		}
 		out = append(out, stuckPaymentDTO{
-			ID:          strconv.FormatUint(p.ID, 10),
-			InvoiceID:   strconv.FormatUint(p.InvoiceID, 10),
-			UserID:      strconv.FormatUint(p.UserID, 10),
-			AmountCents: p.AmountCents,
-			LastError:   p.LastError,
-			CreatedAt:   p.CreatedAt.UTC().Format(time.RFC3339),
+			ID:              strconv.FormatUint(p.ID, 10),
+			InvoiceID:       strconv.FormatUint(p.InvoiceID, 10),
+			UserID:          strconv.FormatUint(p.UserID, 10),
+			AmountCents:     p.AmountCents,
+			Status:          status,
+			LastReplayError: lastErr,
+			ReplayAttempts:  0,
+			CreatedAt:       p.CreatedAt.UTC().Format(time.RFC3339),
 		})
 	}
 	httpx.WriteJSON(w, http.StatusOK, httpx.NewPage(page, pageTotal(total), out, r))

@@ -1,6 +1,12 @@
+---
+status: current
+updated: 2026-11-22
+owner: backend-platform
+---
+
 # 数据库表结构
 
-**真源**：[`backend/db/migrations/`](../../backend/db/migrations/)（33 个迁移文件）
+**真源**：[`backend/db/README.md`](../../backend/db/README.md)（迁移文件在 `backend/db/migrations/`，共 29 个 up 迁移、版本号到 44）
 
 MySQL 8.0 · **92 张表**
 
@@ -36,9 +42,22 @@ MySQL 8.0 · **92 张表**
 
 **关键字段**：`billing_invoices.service_id`（关联服务，用于服务流水）、`payable_cents`、`paid_cents`
 
-### identity（10 张）
+### identity（14 张）
 
-`identity_users`、`identity_user_accounts`、`identity_admin_users`、`identity_roles`、`identity_admin_user_roles`、`identity_member_levels`、`identity_member_level_group_discounts`、`identity_verification_histories`、`identity_admin_login_logs`、`identity_user_notifications`
+`identity_users`、`identity_user_accounts`、`identity_admin_users`、`identity_roles`、`identity_admin_user_roles`、`identity_member_levels`、`identity_member_level_group_discounts`、`identity_verification_histories`、`identity_admin_login_logs`、`identity_user_notifications`、`identity_api_keys`（000034）、`identity_verification_challenges`（000035）、`identity_verification_sessions`（000035）、`identity_api_call_logs`（000037）
+
+**双因素相关列（`identity_admin_users`，000014 建表，**无需新迁移**）**
+
+| 列 | 类型 | 语义 |
+| --- | --- | --- |
+| `mfa_secret_encrypted` | `VARCHAR(512) NULL` | TOTP 密钥的 **Laravel `Crypt` 信封密文**（`adapter.LaravelCryptCipher` 加密，`apauth.CryptDecrypter` 同口径可解）。NULL = 未绑定 |
+| `mfa_enabled_at` | `DATETIME(3) NULL` | 启用时刻。**NULL 是「未启用」的唯一判据**（`MFAEnabled` 由它派生）；绑定写库时以 `mfa_enabled_at IS NULL` 作 CAS 条件 |
+| `mfa_recovery_codes` | `JSON NULL` | 8 条 bcrypt 哈希的字符串数组；明文只在 enable 响应里出现一次。消费必须「事务 + `SELECT … FOR UPDATE` + 锁内重读数组」 |
+
+**审计落点**：MFA 绑定/解绑与代登录的签发/兑换写 `platform_activity_logs`
+（000041），`module='identity'`，`description` 过 `platform/audit.Redact`。
+`identity_admin_login_logs.failure_reason` 新增取值 `mfa_invalid`
+（列宽 `VARCHAR(32)`，无需迁移）。
 
 ### catalog（14 张）
 
@@ -68,7 +87,7 @@ MySQL 8.0 · **92 张表**
 | provisioning | `provisioning_service_provision_attempts`、`*_runtime_snapshots`、`*_connection_snapshots` |
 | serviceconsole | `serviceconsole_customer_menu_profiles` |
 | upstream | `upstream_suppliers`、`upstream_supplier_plugin_bindings` |
-| referral | `referral_referral_rewards`、`referral_referral_withdrawals`、`referral_referral_account_logs` |
+| referral | `referral_referral_rewards`、`referral_referral_withdrawals`、`referral_referral_account_logs`（**缺 `referral_accounts`**，见下） |
 | marketing | `marketing_promotion_ambassadors`、`marketing_release_events`、`marketing_release_rollouts` |
 | plugin | `plugin_integration_plugins`、`*_configs`、`*_bindings`、`*_runtime_logs` |
 
@@ -107,8 +126,39 @@ MySQL 8.0 · **92 张表**
 
 - `sms_*`（13 张）
 - `marketing_*`（3 张）
-- `referral_*`（3 张）
 - `plugin_*`（4 张）
+
+`referral_*` 三张表已由 `internal/referral` 提供**只读**仓储
+（`cmd/adapter/referral_read.go`，覆盖奖励/流水/提现列表与 admin 全站概览）。
+写路径（提现申请、管理端审核）仍未实现。
+
+### referral 域的缺失表（阻塞两个端点）
+
+`referral_accounts`（推荐账户余额真源：frozen/available/pending_withdrawal/withdrawn
+四列 + version）在 `db/migrations/` **全目录零命中**。
+`000021_referral.up.sql:38-42` 的文件头已明确记录该缺口待裁决后单独补迁移。
+
+影响：
+
+| 端点 | 状态 |
+| --- | --- |
+| `GET /client/referral/overview` | 未实现（四个必填余额字段无真源） |
+| `POST /client/referral/withdrawals` | 未实现（需行锁记账） |
+| `GET /admin/referral/overview` | **已实现**（全站聚合不依赖该表，见下） |
+| `GET /admin/referral_withdrawals` | **已实现（只读）**：`db/queries/finance/referral_withdrawals.sql` + `internal/finance/referral_withdrawal.go`。路由由 `finance.Handler.MountAdminReferralWithdrawals` 提供，尚待协调者并入 `cmd/api/routes.go` |
+| `POST /admin/referral_withdrawals/{id}/payment_confirmations` | **已实现（不动余额）**：`db/queries/finance/referral_withdrawal_actions.sql` + `internal/finance/referral_withdrawal_action.go`。审核通过时资金已从 `pending_withdrawal` 记入 `withdrawn`，确认动作只回填凭证并把状态 approved → paid，因此不依赖本表 |
+| `POST /admin/referral_withdrawals/{id}/{approve,reject,payment_failures}` | 未实现（三者都要改本表四列，缺表即无行锁/version，会产出「单状态变了、余额没动」的资金事故） |
+
+`admin` 概览的四个余额字段用等价推导，不依赖 `referral_accounts`：
+
+```
+frozen_cents        = Σ 奖励(status=0)
+pending_withdrawal  = Σ 提现(status ∈ {0,1})
+withdrawn_cents     = Σ 提现(status=3)
+available_cents     = max(0, Σ 奖励(status=1) − pending_withdrawal − withdrawn)
+```
+
+补 `000043_referral_accounts` 后，会员概览与提现写入可直接解阻。
 
 <!-- TODO: 待人工确认：各表的索引设计是否需要单独文档 -->
 

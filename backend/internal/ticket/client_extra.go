@@ -12,11 +12,12 @@
 // # 刻意不实现的两条 spec 端点
 //
 //   - `POST /client/tickets/{id}/reopen` 与 `POST /admin/tickets/{id}/reopen`：
-//     域模型**明确不提供重开**（model.go 不变量 1：状态单向不可逆，回流边会让
-//     自动闭单扫描、待处理队列、解决时长等一切按 status 的统计失真；客户对已
-//     解决工单有异议时新建工单并引用原单）。实现它必须改状态机，「返回 204 但
-//     状态不变」或「返回 409 假装状态冲突」都是假实现，因此这里不挂路由，
-//     由协调者与契约负责人决定是删除该 operation 还是修订产品口径。
+//     **已实现**（见本文件末尾的 handleClientReopen / handleAdminReopen 与
+//     service.go 的 `Service.Reopen`）。此处保留标题是为了让读者知道这一节曾
+//     长期存在「不提供重开」的裁决——它已被契约与旧系统行为推翻：
+//     `api/openapi.yaml` 两条 operation 一直存在，旧 Laravel v2 的
+//     `TicketService::reopen` 也一直可用（仅已关闭可重开、清空 close_reason）。
+//     重开作为**独立受控入口**实现，通用状态图仍是单向的（见 model.go 不变量 1）。
 //   - 旧 Laravel v2 的 `GET /client/tickets/service-options`、
 //     `POST /client/tickets/{id}/replies/{reply}/recalls`、
 //     `POST /admin/tickets/{id}/replies/{replyId}/recalls` 在**新契约里没有
@@ -65,11 +66,16 @@
 //     POST /admin/tickets/{id}/replies
 //     POST /admin/tickets/{id}/close
 //
-//  4. 把 spec 中对应的六个 operation 的 `x-implemented` 改为 true
+//  4. 把 spec 中对应的 operation 的 `x-implemented` 改为 true
 //     （否则 `cmd/spectest` 会判出双向漂移）。
 //
-//  5. `reopen` 两条不在本清单内：域模型不提供重开（见上方说明），
-//     需产品/契约侧先决定删除还是修订。
+//  5. `reopen` 两条**已实现**（本批新增），但**不在本条清单里**：它们由
+//     独立的 `MountClientReopen` / `MountAdminReopen` 注册（见那两个方法的
+//     说明）。接线时 `apiRoutes` 必须**同批**追加
+//     `POST /client/tickets/{id}/reopen` 与 `POST /admin/tickets/{id}/reopen`
+//     （domain 一律 `"ticket"`、wired=true），再挂载、再把 spec 两条 operation
+//     的 `x-implemented` 改为 true。服务层与仓储见 `Service.Reopen` /
+//     `Repository.Reopen`；迁移口径详见 model.go 不变量 1。
 //
 // # 已实现但**契约缺失**、因此暂不挂载的旧系统能力
 //
@@ -128,14 +134,26 @@ const (
 	ticketUploadFormSlack = 1 << 20
 )
 
-// allowedTicketImageTypes 是 spec 允许的图片类型（jpg/png/webp），按**嗅探结果**匹配。
+// ticketImageExtByType 是「嗅探出的 MIME 类型 → 扩展名」的**唯一真源**。
+//
+// 它同时承担两个职责：白名单（表里没有的类型一律拒绝）与扩展名推导
+// （上传文件名为空/危险时用它兜底）。合成一张表的理由是两者必须同步：
+// 若分成「允许集合」与「扩展名 switch」两份，新增一种类型时只改一处，
+// 用户上传成功却拿到一个没有扩展名的文件——这种缺陷在测试里很难发现，
+// 因为上传本身确实成功了。
+var ticketImageExtByType = map[string]string{
+	"image/jpeg": ".jpg",
+	"image/png":  ".png",
+	"image/webp": ".webp",
+}
+
+// allowedTicketImageType 报告嗅探出的类型是否在允许列表内。
 //
 // 不信客户端声明的 Content-Type：它只是一个可任意填写的表单字段。按前 512
 // 字节的真实魔数嗅探，`evil.html` 改名成 `.png` 会得到 text/html 而被拒绝。
-var allowedTicketImageTypes = map[string]bool{
-	"image/jpeg": true,
-	"image/png":  true,
-	"image/webp": true,
+func allowedTicketImageType(contentType string) bool {
+	_, ok := ticketImageExtByType[contentType]
+	return ok
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -167,10 +185,18 @@ type ReplyFetcher interface {
 //
 // 不携带 email / phone 明文：详情页只需要「是谁、叫什么、什么类型」；
 // 手机号只取 migration 保证的 phone_masked 列。
+//
+// **Account 由适配器脱敏后再填入**：`identity_users.account` 是「手机号 / 邮箱 /
+// 用户名」三合一（见 000014_identity.up.sql 的列注释），原样输出就等于把完整
+// 手机号或邮箱放进了响应体，违反本批次的 PII 红线。用户名形态（不含 `@`、
+// 不含连续数字）保持原样，因为脱敏它只会让客服认不出是谁；需要完整账号时走
+// `GET /admin/identity/users/{id}`（identity 域的显式授权入口）。
 type MemberBrief struct {
-	ID           uint64
-	Account      string
-	DisplayName  string
+	ID      uint64
+	Account string
+	// DisplayName 展示名
+	DisplayName string
+	// PhoneMasked 只来自 DB 的 phone_masked 列，永不回填明文
 	PhoneMasked  *string
 	CustomerType string
 }
@@ -291,9 +317,54 @@ func NewExtraHandler(deps ExtraDeps) (*ExtraHandler, error) {
 // MountClientExtra 注册客户端剩余路由（装配层负责套 requireAuth(client)）。
 //
 // 路径相对 `/api/v1`，与既有 `MountClient` 的路径不重叠，可在同一 router 上追加。
+//
+// # 为什么上传路由按能力条件注册（与 summary 的处理**相反**）
+//
+// `/client/tickets/attachments` 是**静态段**，与既有 `/client/tickets/{id}`
+// 在同一个 router 上共存：不注册它时，chi 会把 `attachments` 当成 `{id}` 解析，
+// 用户收到的是「id 必须是正整数」——这虽然不理想，但**不会**让人以为上传已可用。
+//
+// 反过来，无条件注册一条没有存储实现的 POST 路由是真正的假绿：
+//   - `cmd/spectest` 只核对「路由存在 + spec 标了 x-implemented」，
+//     不核对「这个路由背后有没有真实能力」；
+//   - 上线后每个请求都是 422「尚未实现」，但所有自动化检查全绿。
+//
+// 因此只有在注入了 `AttachmentUploader` 时才注册；未注入时该路径落回
+// `{id}` 路由（或由装配层统一挂 503），能力缺口对运维可见。接入存储后
+// 只需在装配层注入实现，handler 侧零改动。
 func (h *ExtraHandler) MountClientExtra(r chi.Router) {
 	r.Get("/client/tickets/{id}/replies", h.handleClientListReplies)
-	r.Post("/client/tickets/attachments", h.handleClientUploadAttachment)
+	if h.uploader != nil {
+		r.Post("/client/tickets/attachments", h.handleClientUploadAttachment)
+	}
+}
+
+// MountClientReopen 注册客户端重开路由（`POST /client/tickets/{id}/reopen`）。
+//
+// # 为什么单独一个 Mount，而不是塞进 MountClientExtra
+//
+// 与 notification 的 `MountClientNoticeFeed` 同一先例：路由的「注册」与它在
+// `cmd/api/routes.go` 的 `apiRoutes` 表条目必须**同批**出现，否则
+// `verifyRouteTable` 会在装配期 panic「已注册但不在 apiRoutes 表中」。
+//
+// 而本批的硬规则不允许改 `cmd/api/routes.go`。若把 reopen 直接写进
+// `MountClientExtra`，协调者接线时只要还没加表条目，**整个服务启动即 panic**
+// ——包括与 reopen 无关的所有端点。拆开之后，协调者可以「先加表、再挂载」
+// 两步落地，中间不会出现起不来的窗口。
+//
+// 接线顺序（协调者）：
+//
+//  1. `apiRoutes` 追加两条（domain=`ticket`、wired=true）：
+//     `POST /client/tickets/{id}/reopen`、
+//     `POST /admin/tickets/{id}/reopen`
+//  2. client / admin 路由组各追加一次 `MountClientReopen` / `MountAdminReopen`
+//     （`probeCovered` 也要同步）；
+//  3. spec 两条 operation 的 `x-implemented` 改为 true。
+//
+// 三步缺任何一步都会被现有机制发现：少 1 → 启动 panic；少 2 → spectest 报
+// 「spec 说已实现、运行期没有路由」；少 3 → spectest 报双向漂移。
+func (h *ExtraHandler) MountClientReopen(r chi.Router) {
+	r.Post("/client/tickets/{id}/reopen", h.handleClientReopen)
 }
 
 // MountAdminExtra 注册管理端剩余路由（装配层负责套 requireAuth(admin)）。
@@ -308,6 +379,14 @@ func (h *ExtraHandler) MountAdminExtra(r chi.Router) {
 	r.Get("/admin/tickets/{id}", h.handleAdminGet)
 	r.Post("/admin/tickets/{id}/replies", h.handleAdminReply)
 	r.Post("/admin/tickets/{id}/close", h.handleAdminClose)
+}
+
+// MountAdminReopen 注册管理端重开路由（`POST /admin/tickets/{id}/reopen`）。
+//
+// 拆分理由与接线顺序见 `MountClientReopen`：路由注册必须与 `apiRoutes` 表条目
+// 同批出现，否则 `verifyRouteTable` 在装配期 panic，而本批不允许改该文件。
+func (h *ExtraHandler) MountAdminReopen(r chi.Router) {
+	r.Post("/admin/tickets/{id}/reopen", h.handleAdminReopen)
 }
 
 // ── 客户端 ──────────────────────────────────────────────────────────────
@@ -394,7 +473,41 @@ func sliceReplies(all []Reply, offset, limit int64) []Reply {
 	return out
 }
 
+// handleClientReopen 处理 POST /client/tickets/{id}/reopen（重开自己的已关闭工单）。
+//
+// 返回 204（契约 `clientReopenTicket` 的成功响应）。归属由 `Service.Reopen` 内的
+// `loadVisible` 判定：他人工单与不存在的工单返回**同一个** 404 TKT_NOT_FOUND，
+// 不给「工单 ID 是否存在」留探测信号。
+//
+// 不用 `httpx.Created`：重开不是创建资源，Location 与 201 都会让客户端误以为
+// 生成了新工单。
+func (h *ExtraHandler) handleClientReopen(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	actor, err := h.base.clientActor(ctx)
+	if err != nil {
+		h.base.writeError(w, r, err)
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		h.base.writeError(w, r, err)
+		return
+	}
+	if rerr := h.base.svc.Reopen(ctx, actor, id); rerr != nil {
+		h.base.writeError(w, r, rerr)
+		return
+	}
+	httpx.NoContent(w)
+}
+
 // handleClientUploadAttachment 处理 POST /client/tickets/attachments（multipart 上传）。
+//
+// # 路由注册与能力检查是两道独立的闸
+//
+// `MountClientExtra` 只在注入了 `AttachmentUploader` 时才注册本路由（见那里的
+// 说明：无条件注册一条永远 422 的路由是 spectest 看不见的假绿）。下面这段
+// `h.uploader == nil` 检查是第二道闸，用于「绕过 Mount 直接调用 handler」
+// 的场景（单测、将来的网关转发），保证它不会因为缺存储而 nil 解引用。
 //
 // # 为什么没有存储实现时返回 422 而不是 500/501
 //
@@ -446,7 +559,7 @@ func (h *ExtraHandler) handleClientUploadAttachment(w http.ResponseWriter, r *ht
 	}
 
 	contentType := http.DetectContentType(data)
-	if !allowedTicketImageTypes[contentType] {
+	if !allowedTicketImageType(contentType) {
 		h.base.writeError(w, r, invalidField(ticketUploadFormField,
 			fmt.Sprintf("只支持 jpg/png/webp（嗅探到的类型是 %s）", contentType)))
 		return
@@ -510,18 +623,13 @@ func sanitizeUploadFilename(raw, contentType string) string {
 	return base
 }
 
-// extensionForContentType 返回嗅探类型对应的扩展名（只覆盖允许的三种）。
+// extensionForContentType 返回嗅探类型对应的扩展名。
+//
+// 查表而不是 switch：扩展名与白名单必须来自同一张表（见 ticketImageExtByType
+// 的说明）。未知类型返回空串——调用方（sanitizeUploadFilename）只在类型已通过
+// 白名单后才会走到这里，返回空串意味着「表里没登记」，不应编造一个扩展名。
 func extensionForContentType(contentType string) string {
-	switch contentType {
-	case "image/jpeg":
-		return ".jpg"
-	case "image/png":
-		return ".png"
-	case "image/webp":
-		return ".webp"
-	default:
-		return ""
-	}
+	return ticketImageExtByType[contentType]
 }
 
 // ── 管理端 ──────────────────────────────────────────────────────────────
@@ -707,6 +815,33 @@ func (h *ExtraHandler) handleAdminClose(w http.ResponseWriter, r *http.Request) 
 	}
 	if cerr := h.base.svc.Close(ctx, actor, id); cerr != nil {
 		h.base.writeError(w, r, cerr)
+		return
+	}
+	httpx.NoContent(w)
+}
+
+// handleAdminReopen 处理 POST /admin/tickets/{id}/reopen（员工重开任意已关闭工单）。
+//
+// 与客户端重开的唯一差别是身份：员工不受归属限制（`Ticket.VisibleTo` 对
+// RoleStaff 恒真），其余判定（只有 closed 可重开、并发 CAS、清空 close_reason）
+// 完全共用 `Service.Reopen`——两份实现迟早在「谁能重开、重开后是什么状态」
+// 上分叉，而这类分叉就是审计事故。
+//
+// 返回 204（契约 `adminReopenTicket` 的成功响应）。
+func (h *ExtraHandler) handleAdminReopen(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	actor, err := h.base.staffActor(ctx)
+	if err != nil {
+		h.base.writeError(w, r, err)
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		h.base.writeError(w, r, err)
+		return
+	}
+	if rerr := h.base.svc.Reopen(ctx, actor, id); rerr != nil {
+		h.base.writeError(w, r, rerr)
 		return
 	}
 	httpx.NoContent(w)

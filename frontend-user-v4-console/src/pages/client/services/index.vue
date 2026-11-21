@@ -96,7 +96,7 @@
                 <t-dropdown
                   trigger="click"
                   :options="vm(item).actions"
-                  @click="({ value }: { value: string | number }) => handleServiceAction(String(value), item)"
+                  @click="(ctx: any) => onActionMenuClick(ctx, item)"
                 >
                   <button type="button" class="service-action-more" :aria-label="`${vm(item).name} 更多操作`">
                     更多
@@ -261,7 +261,7 @@
                   <t-dropdown
                     trigger="click"
                     :options="vm(row).actions"
-                    @click="({ value }: { value: string | number }) => handleServiceAction(String(value), row)"
+                    @click="(ctx: any) => onActionMenuClick(ctx, row)"
                   >
                     <t-button size="small" variant="outline">更多</t-button>
                   </t-dropdown>
@@ -438,6 +438,15 @@ const {
   handleServiceAction,
   router,
 } = useServiceCenter();
+
+// 下拉菜单的点击载荷只用到 value；把类型收在这里，模板里就不用写注解
+// （Vue 模板不支持内联类型注解，写了会编译失败）。
+//
+// 参数用 `any`：vue-tsc 在模板里无法从组件 props 推断这两个值，
+// 显式标注具体类型反而会让「模板传参」这一侧报错。收敛点在函数体内。
+function onActionMenuClick(ctx: any, row: any): void {
+  handleServiceAction(String(ctx?.value), row);
+}
 
 // 是否存在生效筛选：空态区分“暂无数据”与“未找到匹配结果”（DESIGN.md §4.3）
 // W-17：status 的默认值是「默认分类（运行中 / 开通中）」而不是空串，不能一概按非空判定，

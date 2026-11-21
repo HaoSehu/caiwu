@@ -141,17 +141,20 @@ func NewRedisRevoker(client RedisClient) (*RedisRevoker, error) {
 // **即使 expireAt 已过也照常写入**：过期由存储侧时钟判定，
 // 本机时钟是否偏移不再影响结果；写一条即刻过期的条目是无害的代价，
 // 而「因为本机认为已过期就跳过」会在时钟偏移时造成静默漏吊销。
-func (r *RedisRevoker) Revoke(ctx context.Context, jti string, expireAt time.Time) error {
+func (r *RedisRevoker) Revoke(ctx context.Context, jti string, expireAt time.Time) (bool, error) {
 	if !validJTI(jti) {
-		return errInvalidJTI(jti)
+		return false, errInvalidJTI(jti)
 	}
 	if expireAt.IsZero() {
-		return errors.New("authz: 吊销需要明确的过期时刻")
+		return false, errors.New("authz: 吊销需要明确的过期时刻")
 	}
-	if _, err := r.client.SetNXAt(ctx, revokeJTIKey(jti), "1", expireAt); err != nil {
-		return fmt.Errorf("authz: 写入吊销列表失败: %w", err)
+	// SetNXAt 返回「是否写入成功」——false 表示该 jti 的条目已存在。
+	// 这正是「是否首次吊销」的答案，直接透传，无需额外查询。
+	first, err := r.client.SetNXAt(ctx, revokeJTIKey(jti), "1", expireAt)
+	if err != nil {
+		return false, fmt.Errorf("authz: 写入吊销列表失败: %w", err)
 	}
-	return nil
+	return first, nil
 }
 
 // Revoked 查询令牌是否被吊销：命中单令牌条目，或签发时间早于主体水位。
@@ -278,17 +281,22 @@ func NewMemoryRevoker(clock func() time.Time) *MemoryRevoker {
 // Revoke 写入单令牌条目，过期时刻即 token 的 exp。
 //
 // 与 Redis 实现一致：过期由条目自带的时刻判定，不看本机时钟。
-func (r *MemoryRevoker) Revoke(_ context.Context, jti string, expireAt time.Time) error {
+func (r *MemoryRevoker) Revoke(_ context.Context, jti string, expireAt time.Time) (bool, error) {
 	if !validJTI(jti) {
-		return errInvalidJTI(jti)
+		return false, errInvalidJTI(jti)
 	}
 	if expireAt.IsZero() {
-		return errors.New("authz: 吊销需要明确的过期时刻")
+		return false, errors.New("authz: 吊销需要明确的过期时刻")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// 与 Redis 实现语义一致：已存在（且未过期）即不是首次。
+	// 已过期的条目视为不存在——它下面的凭据早已自然失效。
+	if exp, ok := r.jtis[jti]; ok && r.clock().Before(exp) {
+		return false, nil
+	}
 	r.jtis[jti] = expireAt
-	return nil
+	return true, nil
 }
 
 // Revoked 查询令牌是否被吊销；过期条目会被惰性清理。

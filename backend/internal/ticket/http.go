@@ -561,18 +561,20 @@ func parseRequiredStatus(raw, field string) (*Status, error) {
 
 // parsePriority 把优先级名解析为 Priority；空串表示未指定（服务层归一为 low）。
 //
-// 不接受数字编码：外部契约用可读名字，避免调用方猜测 1..4 的方向。
+// 只认 spec 枚举里的四个名字 [low, normal, high, urgent]（api/openapi.yaml 三处
+// 一致）。**刻意不接受旧名 `medium`**：接受它等于让同一状态有两个外部名字，
+// 之后每处入参校验与前端映射都要多写一个分支，而契约侧永远不会承认它。
 func parsePriority(raw string) (Priority, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return 0, nil
 	}
-	for _, p := range []Priority{PriorityLow, PriorityMedium, PriorityHigh, PriorityUrgent} {
+	for _, p := range []Priority{PriorityLow, PriorityNormal, PriorityHigh, PriorityUrgent} {
 		if p.String() == raw {
 			return p, nil
 		}
 	}
-	return 0, invalidField(fieldPriority, "只允许 low / medium / high / urgent")
+	return 0, invalidField(fieldPriority, "只允许 low / normal / high / urgent")
 }
 
 // pathID 解析路径里的 `{id}`。

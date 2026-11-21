@@ -62,10 +62,21 @@ func (s *stubIssuer) Issue(subject, principal string, scopes []string) (*authz.I
 type stubRevoker struct {
 	revoked *authz.Claims
 	err     error
+	// subjectPrincipal / subject 记录 RevokeAllForSubject 的入参，
+	// 用于断言「登出会写主体水位」（红队「严重-1」）。
+	subjectPrincipal string
+	subject          string
 }
 
 func (s *stubRevoker) Revoke(_ context.Context, c *authz.Claims) error {
 	s.revoked = c
+	return s.err
+}
+
+// RevokeAllForSubject 记录主体水位写入（登出时会调用，见 TokenRevoker）。
+func (s *stubRevoker) RevokeAllForSubject(_ context.Context, principal, subject string) error {
+	s.subjectPrincipal = principal
+	s.subject = subject
 	return s.err
 }
 
@@ -108,9 +119,12 @@ type stubVerificationDirectory struct {
 	total int64
 	err   error
 	got   VerificationListQuery
+	// calls 记录被调用次数：用于断言「校验失败/越权时根本没查库」。
+	calls int
 }
 
 func (s *stubVerificationDirectory) ListVerifications(_ context.Context, q VerificationListQuery) ([]VerificationSummary, int64, error) {
+	s.calls++
 	s.got = q
 	if s.err != nil {
 		return nil, 0, s.err
@@ -1195,5 +1209,43 @@ func TestWriteErrorMapsSentinels(t *testing.T) {
 	f.handler.writeError(w, r, errors.New("boom"))
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("未知错误应为 500，得到 %d", w.Code)
+	}
+}
+
+// TestClientLogoutRevokesRefreshTokens 登出必须同时写主体水位（红队「严重-1」）。
+//
+// # 为什么只按 jti 吊销不够
+//
+// 刷新令牌靠**自己的 jti 与主体水位**校验。只吊销 access token 的 jti 时，
+// 两者都没变，于是一把被偷的 refresh token 在用户「退出登录」后仍能续期到
+// 它的自然到期日（7 天）——登出形同虚设。
+//
+// 本用例断言两件事：
+//  1. 按 jti 吊销了当前 access token；
+//  2. **写入了主体水位**（`RevokeAllForSubject` 被调用且参数正确）。
+func TestClientLogoutRevokesRefreshTokens(t *testing.T) {
+	f := newHTTPFixture(t, "$2y$10$validhash")
+	f.asClient("508")
+
+	// 用非空 claims（带 jti）才能走通登出。
+	f.claims.ID = "jti-to-revoke"
+	if w := f.do(t, http.MethodPost, "/client/auth/logout", ""); w.Code != http.StatusNoContent {
+		t.Fatalf("登出应 204，实际 %d：%s", w.Code, w.Body.String())
+	}
+
+	// 1. 按 jti 吊销
+	if f.revoker.revoked == nil {
+		t.Fatal("未按 jti 吊销当前 access token")
+	}
+	if f.revoker.revoked.ID != "jti-to-revoke" {
+		t.Fatalf("吊销了错误的 jti: %q", f.revoker.revoked.ID)
+	}
+
+	// 2. 写主体水位——这是覆盖刷新令牌的唯一手段
+	if f.revoker.subjectPrincipal != authz.TypClient {
+		t.Fatalf("水位主体类型错误: %q", f.revoker.subjectPrincipal)
+	}
+	if f.revoker.subject != "508" {
+		t.Fatalf("水位 subject 错误: %q（应为当前用户）", f.revoker.subject)
 	}
 }

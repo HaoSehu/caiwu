@@ -238,3 +238,85 @@ WHERE a.content_type = 'help'
        OR a.keywords LIKE sqlc.narg('keyword') ESCAPE '!'
        OR a.category_name LIKE sqlc.narg('keyword') ESCAPE '!'
        OR a.content LIKE sqlc.narg('keyword') ESCAPE '!');
+
+-- ─────────────────────────────────────────────────────────────
+-- 消息流（feed）与站内信已读（第 2 批）
+-- ─────────────────────────────────────────────────────────────
+
+-- name: ListClientFeed :many
+-- 客户端消息流：公告与站内信归并为一条时间线（GET /client/notifications/feed）。
+--
+-- 必须在 SQL 内 UNION ALL 后统一排序分页：若两类来源各取 offset+limit 再在
+-- Go 里合并，深翻页会退化成 O(offset) 行扫描，且无法给出正确 total。
+--
+-- 列集（下标与 cmd/adapter/notification_notice.go 的 Scan 顺序一致）：
+--   source / item_id / scene / title / body / link / is_read / read_at / sort_at
+--
+-- is_read 的公告分支含**强制复读**判定（已读行早于 require_reread_at 视为未读），
+-- 与 CountClientUnreadNotices 同源；两处漂移会出现「列表说已读、角标还在加一」。
+--
+-- 排序 `sort_at DESC, source ASC, item_id DESC`：时间相同是常态（同事务批量写入），
+-- source + item_id 作决胜键保证翻页稳定。
+-- 公告分支的可见性谓词与 ListClientNotices **逐字一致**。
+SELECT 'notice' AS source, a.id AS item_id, 'notice' AS scene,
+       a.title AS title, COALESCE(a.summary, a.excerpt, '') AS body,
+       CONCAT('/client/notices/', a.id) AS link,
+       (r.id IS NOT NULL
+        AND (a.require_reread_at IS NULL OR r.read_at >= a.require_reread_at)) AS is_read,
+       CASE WHEN r.id IS NOT NULL
+             AND (a.require_reread_at IS NULL OR r.read_at >= a.require_reread_at)
+            THEN r.read_at ELSE NULL END AS read_at,
+       COALESCE(a.publish_at, a.created_at) AS sort_at
+FROM content_articles a
+LEFT JOIN notification_notice_reads r
+  ON r.article_id = a.id AND r.user_id = sqlc.arg('user_id')
+WHERE a.content_type = 'notice'
+  AND a.status = 1
+  AND a.deleted_at IS NULL
+  AND (a.publish_at IS NULL OR a.publish_at <= CURRENT_TIMESTAMP(3))
+UNION ALL
+SELECT 'message' AS source, n.id AS item_id, n.type AS scene,
+       n.title AS title, COALESCE(n.content, '') AS body,
+       n.link AS link,
+       (n.read_at IS NOT NULL) AS is_read,
+       n.read_at AS read_at,
+       n.created_at AS sort_at
+FROM identity_user_notifications n
+WHERE n.user_id = sqlc.arg('user_id')
+ORDER BY sort_at DESC, source ASC, item_id DESC
+LIMIT ? OFFSET ?;
+
+-- name: CountClientFeed :one
+-- ListClientFeed 的配对数：两类来源各自计数后相加。
+-- 两个子查询的 WHERE 必须与 ListClientFeed 的两个分支**逐字一致**。
+SELECT
+  (SELECT COUNT(*)
+   FROM content_articles a
+   WHERE a.content_type = 'notice'
+     AND a.status = 1
+     AND a.deleted_at IS NULL
+     AND (a.publish_at IS NULL OR a.publish_at <= CURRENT_TIMESTAMP(3)))
+  +
+  (SELECT COUNT(*)
+   FROM identity_user_notifications n
+   WHERE n.user_id = sqlc.arg('user_id'));
+
+-- name: NotificationExistsForUser :one
+-- 标记已读前的归属判定（只回主键）。
+-- 命中 0 行时「不存在」与「不属于该用户」不可区分——这正是反枚举想要的效果，
+-- 由适配器统一映射为 ErrNoticeNotFound（对外 404）。
+SELECT id
+FROM identity_user_notifications
+WHERE id = sqlc.arg('id')
+  AND user_id = sqlc.arg('user_id');
+
+-- name: MarkClientNotificationRead :execresult
+-- 标记一条站内信已读（PUT /client/notifications/{id}/read_state）。
+--
+-- **幂等且保留首次阅读时间**：`COALESCE(read_at, ...)` 让重复标记成为 no-op。
+-- 覆盖 read_at 会抹掉审计事实（客户端的首次阅读时间）。
+-- 不新增行：消息行由投递链路写入，读侧凭空造行等于伪造数据。
+UPDATE identity_user_notifications
+SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP(3))
+WHERE id = sqlc.arg('id')
+  AND user_id = sqlc.arg('user_id');

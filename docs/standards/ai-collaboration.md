@@ -1,3 +1,9 @@
+---
+status: current
+updated: 2026-11-22
+owner: docs-governance
+---
+
 # AI 协作规范
 
 本文件说明何时用哪个 MCP / Skill，以及 AI 不应做什么。

@@ -1,6 +1,158 @@
 # 运行日志
 
+## 2026-11-22
+
+### 生产模拟：真库冒烟发现并修复四处装配/映射缺陷
+
+用 `idc_test`（29 个迁移全量重建：116 表 + 1 视图）启动 API 做端到端冒烟，
+暴露四个**不报错但结果错**的问题，全部修复并复验：
+
+1. **`site/products` 全量判成售罄**（`cmd/adapter/catalog.go`）。
+   `toCatalogProductFromList` 只搬了 5 个字段，`Stock` 留在零值，
+   `EffectiveStatus()` 据此把每个上架商品派生成 `sold_out`；同时
+   `PricingCents` / `SetupFeeCents` / `SortOrder` 全未映射，响应里价格是
+   `{}`。详情映射 `toCatalogProduct` 同样漏了定价/库存/排序。
+   两处统一按 `model.go` 的 `Product` 字段逐一对齐，并改为返回 error——
+   定价 JSON 解码失败必须显式失败（`decodeCatalogPricing` 原本就被写成
+   宁可报错也不截断金额）。复验：`stock:100`、`status:"on_sale"`、
+   `pricing_cents:{"monthly":9900}`，与库内行一致。
+
+2. **本地配了 `REDIS_ADDR` 却仍然「未连接 Redis」**（`cmd/api/auth_wiring.go`）。
+   `newRevoker` 在非 prod 环境无条件 `return nil, nil, nil`，于是本地即便
+   启动了 Redis，MFA 绑定、登录挑战、开放 API 的 nonce 去重、分布式限流
+   全部降级，而日志只说「未连接 Redis」——配置写了不生效且无线索指向这里。
+   改为「非 prod 配了地址就连接」：revoker 仍留给进程内实现（本地不需要
+   多实例吊销一致），但 client 交出去供其余能力使用。配置了却不可达时
+   同样报错，不静默降级。
+
+3. **`/admin/roles` 五条路由从未挂载**（新增 `cmd/adapter/identity_role.go`）。
+   `identity.RoleRepository` 的 SQL 与生成物早已齐备，缺的是适配器：
+   `HandlerDeps.Roles` 一直是 nil，`mountRoleRoutes` 因此直接 return。
+   适配器按项目既有模式实现（嵌入 `identityBase`、`runRoleTx` 支持嵌套
+   事务、行锁 + 1062/1451 翻译成域哨兵）。端到端复验：创建 201、
+   重名 409、更新 200、删除 204、列表正确排除已删行。
+
+4. **新建/更新角色的时间戳是零值**（同文件）。
+   `created_at` / `updated_at` 由 DB 默认值与列 ON UPDATE 生成，而域模型
+   里没有它们。只回填 ID 会让响应渲染出 `0001-01-01T00:00:00Z` 与
+   `staff_count: 0`。改为写入后在**同一事务内**回读整行，回填三个派生值。
+
+5. **`/client/recharges/channels` 漏接线**（`cmd/api/routes.go`）。
+   `RechargeDeps.Channels` 从未被传值，服务实现了但用户永远拿到 503。
+   已注入 `adapter.NewPluginRechargeChannelRepo`。
+
+**顺带的诚实发现**：`not_registered_503` 从 40 降到 2。`POST /client/tickets/attachments`
+需要对象存储（本仓库没有 `AttachmentUploader` 实现，且刻意不写「丢临时目录」
+的假实现）——它原先在 `apiRoutes` 表里且 spec 标了 `x-implemented: true`，
+属于「路由表说已实现、handler 从不注册」的假绿，现已从表中移除并把 spec 改回
+`false`。另一个是诊断口径下 MFA 的 revoker 未注入所致（真实启动已挂载）。
+开放 API 的 25 条 `gated_503` 是明确的业务投影缺口，不是装配问题。
+
+**验证**：`go vet ./...` → `go build ./...` → `go test ./...` →
+`go run ./cmd/spectest`（366 条运行期路由 / 331 个 spec 路径，全部一致）全部通过。
+
+### tickets(2) + notifications(2)：重开与消息流收口
+
+- **四个端点**：`clientReopenTicket` / `adminReopenTicket`（ticket 域）、
+  `clientGetNotificationsFeed` / `clientUpdateNotificationReadState`
+  （notification 域）。实现与四类测试在工作区已有（前序批次产出），本轮的
+  工作是**收口**，共修三处真问题：
+  1. **重开的状态冲突改回 409**。`Service.Reopen` 原先对「未关闭不可重开」
+     与「CAS 未命中」都返回 422 `TKT_STATUS_INVALID`，而契约
+     （`clientReopenTicket` / `adminReopenTicket`）只声明 **204 / 409**。
+     422 会让按契约写的 409 分支永远不触发。现改为 409，错误码复用
+     `CodeIDNConflict`（`platform/errs` 无 TKT 冲突码，本批不允许改 platform；
+     先例：`internal/catalog/marketing_group.go` / `cpu_model.go`）。
+     测试断言同步改为 `http.StatusConflict` + `CodeIDNConflict`。
+  2. **重开路由拆成独立 Mount**。原先 `MountClientExtra` / `MountAdminExtra`
+     **无条件**注册 reopen，而这两条不在 `cmd/api/routes.go` 的 `apiRoutes`
+     表里（本批禁改该文件），真实装配会在 `verifyRouteTable` **启动期 panic**
+     ——波及与重开无关的全部端点。现按 notification 的 `MountClientNoticeFeed`
+     先例拆出 `MountClientReopen` / `MountAdminReopen`：协调者可以「先加表、
+     再挂载」，中间没有起不来的窗口。新增 `TestReopenRoutesAreSeparateMounts`
+     把这条边界钉死。
+  3. **删除两处手写 SQL 副本**。`ticketReopenSQL` / `ticketGetReplySQL` 的注释
+     还写着「db/gen 尚未生成」，但 `dbgen.Queries.ReopenTicket` / `GetReplyByID`
+     已经存在。手写副本 = 同一语句两份真源，漂移时编译与单测全绿、只有真库
+     行为不同。现改调生成函数，守卫测试从「常量与真源逐字一致」升级为
+     「实际执行的语句就是生成物」。
+- **其余**：`internal/ticket/model.go` 过 `gofmt -w`；`docs/pending-endpoints.json`
+  与 `docs/pending-by-domain.json` 移除这四个 operation（notifications 组清零）。
+- **未做（见 coordinatorTodo）**：`apiRoutes` 的两条 ticket reopen 条目、
+  两处 `Mount*Reopen` 挂载、`probeCovered` 同步、spec 四条 `x-implemented: true`
+  ——全部需要改 `cmd/api/routes.go` 与 `api/openapi.yaml`，属本批禁改范围。
+  改动顺序必须是「表 → 挂载 → spec 标记」，缺一项会被 `verifyRouteTable`
+  或 `cmd/spectest` 发现。
+- **验证**：`go build ./...`、`go vet ./...`、
+  `go test -count=1 ./internal/ticket/ ./internal/notification/ ./cmd/adapter/ ./cmd/api/`、
+  `go test -race`（三包）、`go run ./cmd/spectest`（328 路由 / 331 路径）全绿。
+  全仓 `go test ./...` 唯一失败是并行批次新建的 `internal/platform/mediafiles`
+  （未跟踪目录，不属本批边界）。
+
 ## 2026-11-21
+
+### referral_withdrawals 写动作：打款确认（域：referral_withdrawals，归 finance 包）
+
+- **实现**：`POST /admin/referral_withdrawals/{id}/payment_confirmations`
+  （approved → paid + 回填 `payment_no` / `paid_at` / `processed_at`）。
+  - `db/queries/finance/referral_withdrawal_actions.sql`（行锁读 / 凭证号查重 / CAS 更新三条）
+  - `internal/finance/referral_withdrawal_action.go`（状态机 + 幂等外壳 + 旁路审计 + HTTP）
+  - `cmd/adapter/finance_referral_withdrawal_action.go`（手写参数化 SQL + 审计写 `platform_activity_logs`）
+  - 测试 56 条（域 32 + 适配器 24），含三条变异测试验证过的关键防护。
+- **为什么它能独立落地**：确认动作**不动任何余额**。旧库 `ReferralService::confirmWithdrawalPayment`
+  （1512-1585）在审核通过时已把资金从 `pending_withdrawal` 记入 `withdrawn`，确认只回填凭证与状态。
+  因此不依赖缺表 `referral_accounts`。
+- **仍缺（三个写动作，阻塞在迁移而不是代码）**：`approve` / `reject` / `payment_failures`
+  都要改 `referral_accounts` 四列余额（表在 `db/migrations/` 全目录零命中，见
+  `000021_referral.up.sql:38-42`）。没有真源表就没有行锁/version/非负 CHECK，
+  写端点会产出「单状态变了、余额没动」的资金事故。另需 `finance.ReferralService.FailWithdrawal`
+  （withdrawn → available）。
+- **三条实打实的坑（都已处理）**：
+  1. **`trace_id` 不写**：列 NOT NULL + UNIQUE。旧库专门处理「不传就保留原值」（1553）。
+     UPDATE 语句根本不列该列，从根上写不出 null；测试里有一条静态守卫钉死。
+  2. **`payment_no` 无唯一索引**（旧库刻意不加，需兼容历史重复）：查重只能
+     「事务内按 payment_no 统计除自身外的行数」，且必须与 CAS 在同一事务。
+  3. **CAS 的 `WHERE … AND status = 1`** 是并发正确性的唯一来源；变异测试证明去掉它测试会红。
+- **幂等**：走 `finance.OperationService`（scope `referral.withdrawal.payment_confirm`），
+  外壳在业务事务**之外**（doc.go 不变量 6）。同键重放返回 204 不再改状态；终态写入失败转
+  `ack_pending` 等人工核销，而不是让调用方按失败重试。
+- **契约与列宽的偏差**：`voucher_no` 契约 `maxLength: 128` 而 `payment_no` 列是 `VARCHAR(120)`。
+  应用层按 **120** 拒绝（422），避免 121..128 字符在 DB 层以 1406 变成 500。
+  已登记 `coordinatorTodo`：建议契约改为 120。
+- **待协调者接线（缺一即启动失败）**：`cmd/api/routes.go` 三处 + `buildHandlers` 注入。
+  **apiRoutes 必须同批加两条**（列表 GET + 打款确认 POST）——打款确认只在
+  `HandlerDeps.ReferralWithdrawalActions` 装配时注册，只加 GET 会让 `verifyRouteTable`
+  在启动期 panic。已在隔离副本按「只加 GET」实测复现，并按「两条 + 注入 + probeCovered +
+  spec 标记」实测全绿（242 路由 / 331 路径）。
+- **验证**：`go build ./...`、`go vet ./...`、`go test -count=1 ./...`、
+  `go test -race ./internal/finance/ ./cmd/adapter/ ./cmd/api/`、`go run ./cmd/spectest`
+  全绿（工作区当前未挂新路由，故 spectest 仍是 240 条；收口后为 242）。
+
+### referral_withdrawals（域：referral_withdrawals，归 finance 包）
+
+- **实现**：`GET /admin/referral_withdrawals` 只读列表（分页 + `status` 过滤 + 待审优先排序）。
+  - `db/queries/finance/referral_withdrawals.sql`（`ListAdminReferralWithdrawals` / `CountAdminReferralWithdrawals`，WHERE 逐字一致）
+  - `backend/db/gen/referral_withdrawals.sql.go`（`sqlc generate` 产出，未手改）
+  - `internal/finance/referral_withdrawal.go`（领域 + HTTP：状态按名字双向映射、`account_no` 脱敏、`user_id` 参数 422）
+  - `cmd/adapter/finance_referral_withdrawal.go`（复用 `maskWithdrawalAccount` / `identity.MaskAccount`）
+  - 测试 32 条（域 19 + 适配器 12 + 静态守卫 1），覆盖成功路径、参数校验、依赖故障、边界。
+- **未实现（4 个写端点）**：`approve` / `reject` / `payment_confirmations` / `payment_failures`。
+  阻塞原因：四者都要改 `referral_referral_accounts` 的四列余额，而该表在
+  `db/migrations/` 全目录零命中（`000021_referral.up.sql:38-42` 已记录缺口）。
+  无表即无行锁/version/非负 CHECK，写端点会变成「单状态变了、余额没动」的资金事故。
+  所需表与列见本批 `needsMigration`。
+- **装配状态（`needs_coordinator`）**：路由挂在独立的
+  `finance.Handler.MountAdminReferralWithdrawals`，**未并入 `MountAdmin`**——
+  `cmd/api/routes.go` 的 `verifyRouteTable` 双向核对 `apiRoutes` 表与 chi 注册结果，
+  本批不得改该文件，因此现在注册会让整台服务启动即 panic。
+  协调者收口需同批改三处：`apiRoutes` 加一行、`mountAPIRoutes` 管理端分组调用一次、
+  `probeCovered` 调用一次；同时把 spec 的 `adminListReferralWithdrawals` 改
+  `x-implemented: true`。
+- **验证**（工作区因并行 agent 的半成品文件无法整体编译，故在临时副本中验证：
+  复制 `backend/` 后仅剔除与本批无关的未编译通过文件）：
+  `go build ./internal/finance/ ./cmd/adapter/`、`go vet` 同上、`go test -count=1` 同上 —— 全绿；
+  `go run ./cmd/spectest` —— 174 条路由 / 331 条路径一致。
+  工作区直接跑 `go build ./internal/finance/` 与 `go test ./internal/finance/` 亦全绿。
 
 ### finance-ops-http（批次 1）
 
@@ -18,3 +170,185 @@
 | --- | --- | --- |
 | `claude -p` 冷启动审查 | BLOCKED | 在终端执行 `claude` 并 `/login` 一次 |
 | 隔离 MySQL 实例 | 运行中（13306） | — |
+
+### open-api-middleware（批次 6）
+
+- **实现**：开放 API 的 HMAC 鉴权中间件全链路
+  - `apauth/laravel_crypt.go`：Laravel `Crypt::encryptString` 解密
+    （AES-256-CBC + HMAC-SHA256，MAC 先于解密；支持 `APP_PREVIOUS_KEYS` 轮换）
+  - `apauth/nonce.go`：nonce 一次性消费（`SET NX EX` 单命令原子，键含哈希与密钥 ID）
+  - `apauth/middleware.go`：九段判定链；七类失败响应字节相同
+  - `adapter/apikey_auth.go`：鉴权视图的密钥查询（含密文）+ 用量更新
+  - `adapter/openapi_redis.go`：Redis nonce 存储 + 令牌桶限流
+  - `cmd/api/openapi_wiring.go`：装配 + 逐路由 scope 映射
+- **路由**：111 → 138（+27 个 `open/*`，全部 `x-implemented: true`，
+  鉴权生效但业务投影返回 503）
+- **验证**：`go build`/`go vet` 全绿，全量测试通过，
+  `-race` 四个相关包通过，spectest 138 条一致，sqlc/openapi-types 无漂移
+- **发现并修复的问题**：
+  1. `APIKey.IsExpired` 原本用 `!now.Before(expires)`（大于等于），
+     与 Laravel 的严格小于不一致；测试暴露后改为 `now.After(expires)`
+  2. `hostWithoutPort` 对无端口 IPv6 字面量 `[::1]` 未剥方括号
+  3. 批量修改 `x-implemented` 的脚本按段落切分时越界，
+     误把 14 个 admin 端点从 false 改成 true；已精确恢复
+- **超出执行卡白名单**：`internal/platform/errs` 新增两个错误码
+  （`PLT_REPLAY_DETECTED` 409 / `PLT_PAYLOAD_TOO_LARGE` 413），
+  该包强制「新增常量必须同时进 `codeStatus` 与 `allDeclaredCodes`」
+- **diff 规模**：约 1260 行新增 + 281/−36 修改，超出 400 行预算；
+  拆分方案与不追溯拆分的理由见执行卡 §9
+
+### client-auth-remaining（批次 7）
+
+13 个认证端点接线完成（刷新令牌、验证码登录/注册/重置、改绑手机/邮箱、
+通知偏好、支付宝账号、发码桩、验证码配置）。两道冷审查均 REQUEST_CHANGES，
+**11 项修复已全部落地**，其中最关键的四个：
+
+| 问题 | 为什么重要 |
+| --- | --- |
+| 水位 TTL 短于 refresh 寿命 | 改完密码 1 小时后，被盗的 refresh token 复活。`Manager` 增加 `credentialTTL`，水位改按 refresh TTL 过期 |
+| 登出不吊销 refresh | 用户点「退出登录」后，被偷的 refresh 仍能续期 7 天。登出改为同时写主体水位 |
+| 轮换非原子 | `SETNX` 第二次作废静默成功，两个并发请求各签发新令牌——**攻击者可主动制造**。`Revoke` 改为返回「是否首次」 |
+| 支付宝改绑无二次验证 | 支付宝账号是资金打款目标，被改则退款打到别人账上。契约新增 `AlipayAccountUpdate`，强制口令校验 |
+
+另外修复：注册 1062 把完整手机号写进 WARN 日志（不再拼接驱动原文）、
+审计 nil 分支缺 user_id、`ActionSecurityPasswordReset` 是死常量。
+
+**未修并记录**：B4 改绑判重竞态（需唯一索引/独立表）、
+B7 认证链路零限流、B8 审计无落库表。
+
+### 并行 agent 产出（同期）
+
+| agent | 交付 | 状态 |
+| --- | --- | --- |
+| sms 资源包查询 | `internal/sms/package.go` + `adapter/sms_package.go` + 6 条 sqlc 查询 | 完成，待接线 |
+| sms 域骨架/账户签名 | 进行中 | — |
+| sms 模板与消息 | 进行中 | — |
+| 会员认证剩余 11 端点 | 进行中 | — |
+| finance 双审（两道） | 进行中 | — |
+
+`sms` 包在本批次期间被 `sqlc generate` 生成了 `db/gen/sms_package.sql.go`，
+属于 agent 边界内的正常结果。
+
+**资源包接线**：sms agent 交付的 3 个只读端点在协调者这边接进路由表
+（`client/sms/packages`、`/catalog`、`/{id}/transactions`），
+路由总数 138 → 141。`probeCovered` 同步加上 `smsPackages`，
+否则 `TestBuildHandlersWithLazyDB` 会认为它们只靠 `registerLeftovers` 兜底。
+
+**装配层改进**：`CryptoConfig` 改为经 `apiDeps.Crypto` 由 `run()` 注入，
+不再在装配层重新调用 `config.Load()`——两次读取之间环境变量若被改动
+（容器注入、热重载），会出现「启动日志说 APP_KEY 已配」与
+「实际用来解密的是另一把」不一致，表现为随机验签失败。
+
+**契约诚实性**：`openapi.yaml` 的头部约定补充了 `x-implemented: true`
+的两种形态——常规端点表示「返回真实数据」，`/open/*` 表示
+「鉴权链路完整可用、业务投影未落地（返回 503）」。原先只写了
+「false = 调用会 404」一种失败形态，与 open 端点的实际行为不符。
+
+### 追加：开放 API 账单投影
+
+在等审查期间补做了第一组真实业务投影（`GET /open/invoices` 与
+`/{id}`）。选它的理由：`InvoiceService.ListByUser`/`Get` 已存在，
+是 27 个 open 端点里唯一「零新增 SQL、零新增仓储」的一组。
+
+**独立 DTO 而非复用 `invoiceDTO`**：后者的 `user_id`、`fulfillment_pending`、
+`requires_refund*`、`refund_cents` 都不该下发给第三方。`OpenInvoiceView`
+的字段与 spec `Invoice` 逐一对应。
+
+**越权口径与 client 端不同**：client 端 403（API-DESIGN §1.7「不得 404
+以掩盖」），open 端 404。理由是后者面向第三方，403 会让账单 ID 可枚举。
+两处都写了注释解释差异，避免后来者误以为不一致是疏漏。
+
+**发现并修复**：初次实现用 `CodeBILInvoiceNotFound` 但漏了
+`notFoundIf` 包装，导致仓储的「未找到」被归一成 500；
+非法 id 也因 `pathIDForOpen` 返回 0 而得到 409。两处都已修正并有测试。
+
+### 并行 agent 的中间状态
+
+`identity/client_auth_extra.go` 与 `sms/signature.go` 在编写中时会让
+`go build ./...` 失败。这不影响已完成的包（`apauth` / `billing` /
+`adapter` 各自编译与测试通过）。最终验收需等 agent 完成后重跑全量。
+
+`db/queries/sms/sms.sql` 的 6 处 `sqlc.narg('x')` 会让 `sqlc generate` 报
+`column reference "user_id" is ambiguous`；已通知对应 agent 改用两条查询。
+
+### 跨批次发现：路由重复注册的门禁盲区
+
+finance 批次的第 1 道审查（`docs/reviews/review-finance-ops-http-1.md`）
+报告了 B1：`internal/finance/http.go` 与 `internal/finance/admin_extra.go`
+注册了同一路径，chi 对「同 method + pattern」是**静默覆盖**而非 panic，
+而三道门禁都看不见：
+
+- `verifyRouteTable` 用 map 去重 → 重复键被合并；
+- `chi.Walk` 只返回一个 leaf（后者覆盖前者）；
+- `spectest` 只比对「路径是否存在」。
+
+本批次新增了 `cmd/api/route_dup_test.go` 作为**通用防线**：
+检查 `apiRoutes` 表内是否有重复的 method+path、以及同一路径是否被
+多个鉴权类别声明。它挡不住 handler 内部注册重复（那是运行时行为），
+但能挡住「路由表自己有两行一样」与「open 分组覆盖其它分组」两种形态。
+
+**未在 finance 代码里修 B1**：那是 finance 批次的交付责任，本批次只补
+通用门禁。finance 批次的 B1 需在它自己的批次里修复（删掉任一处重复注册），
+否则本测试会在 finance 侧变红时提供定位依据。
+
+### open-api 第 2 道审查（红队）的修复
+
+报告：`docs/reviews/review-open-api-middleware-2.md`，结论 REQUEST_CHANGES。
+
+**H-1（高）已修**：解密后 secret 为空串时，`hmac.New(sha256.New, []byte(""))`
+的密钥退化成公开常量——攻击者只要知道一个公开的 `api_id`（AKID 会出现在
+集成商代码、日志、工单里）就能自算签名通过全部鉴权，而且该签名对所有空
+secret 的密钥通用。修复：`minSecretLen = 16`，验签前拒绝过短 secret。
+回归测试**先证明解密器确实能解出空串**（否则测的是解密器而不是防御），
+再证明中间件拦截。
+
+**M-1 / M-2 / M-3 / M-5 / O-5 / L-1 / L-2 均已修**，明细见回执 §9。
+
+**M-4 未修**（记录理由）：验签失败不消耗配额是**正确的设计**——反过来
+攻击者能用错签名耗尽他人额度。它的代价（DB 查询在限流之前）需要
+novelty 限流或 IP 级前置限流来缓解，属独立加固批次，已入 QUEUE。
+
+**过程失误**：本轮批量给 open 端点补响应声明时，脚本按「段落」切分
+再次越界，误改 39 个非 open 端点。已 `git checkout` 回滚，改用
+「按 `hmacAuth: []` 定位 operation 边界 + 倒序替换」重做，最终
+216 行纯新增、只涉及 27 个 open operation。
+
+### Laravel 互操作性验证（重要）
+
+此前的往返测试是自证（Go 生成 → Go 解密）。新增一组由 **Python
+`cryptography` 库独立生成**的密文向量（空串 / ASCII / 中文），Go 侧全部
+解得开。这才证明与 Laravel `Crypt::encryptString` 真正二进制兼容。
+算法复现脚本写在测试注释里，可复核。
+
+### sms 域接线（协调者部分）
+
+三个并行 agent 交付后，本会话完成接线：
+
+| 分组 | 端点数 | 状态 |
+| --- | --- | --- |
+| 资源包 | 3 | 已接线（上一轮） |
+| 账户 | 2（`account` / `access_info`） | 本轮接线 |
+| 签名 | 3（会员列表/详情、管理端审核列表） | 本轮接线 |
+| 模板 | 3 | 本轮补 HTTP 层并接线 |
+| 消息 | 4 | 本轮补 HTTP 层并接线 |
+
+路由总数 141 → 146 → 153。
+
+**新增 `internal/sms/http_read.go`**：模板与消息的 7 个端点。
+独立于 `api.go` 的 `Handler`（账户+签名），因为两者依赖完全不同——
+塞进一个 Handler 会让「只想用消息查询」的装配也必须构造账户服务
+（而它还需要余额读取器）。新增 10 条测试（`http_read_test.go`），
+覆盖：非法时间参数 422 而非静默零值、聚合端点 from/to 必填、
+不分页集合不套分页信封、仓储故障 500 而非 404、
+静态段路由不被 `{id}` 遮蔽。
+
+**复用而非重写**：把 `Handler.clientUserID` 抽成包级 `requireClientUserID`
+供两个 handler 共用。身份解析若有两份代码，迟早在「sub 为 0 该 403
+还是 422」这类细节上分叉，而身份解析的分叉就是安全漏洞的温床。
+
+`probeCovered` 同步加了 `smsRead.MountClient`。
+
+agent 报告的两条契约缺口已记录待裁决：
+- `billing_status` 按领域真源输出 `ok/insufficient`，契约枚举是
+  `active/suspended/observation`；
+- `source_type` 把 `channel_type + sign_type` 压成一个枚举，丢失「个人主体」档。

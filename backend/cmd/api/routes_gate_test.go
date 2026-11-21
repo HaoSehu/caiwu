@@ -34,22 +34,27 @@ import (
 	"caiwu/reconstruction/internal/platform/errs"
 )
 
-// TestAllRoutesCurrentlyWired 当前路由表必须全部 wired=true 且无缺口说明。
+// TestRouteWiredFlagIsConsistent 路由的 wired 标记必须与 missing 说明一致。
 //
-// 这不是「为了跑绿」的断言：`wired=false` 意味着对外承诺 503，
-// 而 60 条路由都已由真实 handler 服务（见 routes_ticket_test 与
-// TestBuildHandlersWithLazyDB）。两边不一致时，本用例与那些用例会从相反方向变红。
-func TestAllRoutesCurrentlyWired(t *testing.T) {
+// 两条不变量：
+//   - `wired=true` 的路由**不得**带 `missing` 说明（不能既说已接线又说是缺口）；
+//   - `wired=false` 的路由**必须**带 `missing` 说明（否则运维看到 503
+//     却不知道缺什么；且它会进 unwiredSet，由网关拦成 503——没有说明的 503
+//     等于把装配缺口的排查成本转嫁给调用方）。
+//
+// 本用例**不**断言「全部 wired=true」：那样每新增一条尚未实现的端点
+// 都得先改这条测试，等于用测试逼着人把缺口标成已接线。
+func TestRouteWiredFlagIsConsistent(t *testing.T) {
 	if len(apiRoutes) == 0 {
 		t.Fatal("路由表为空（可疑）")
 	}
 	for _, rt := range apiRoutes {
-		if !rt.wired {
-			t.Errorf("%s 被标为未接线（missing=%q）：若确实缺依赖，请确认它由网关拦 503 而不是 500",
+		if rt.wired && rt.missing != "" {
+			t.Errorf("%s 已接线却仍带缺口说明 %q（列表与状态不一致）",
 				rt.key(), rt.missing)
 		}
-		if rt.missing != "" {
-			t.Errorf("%s 已接线却仍带缺口说明 %q（列表与状态不一致）", rt.key(), rt.missing)
+		if !rt.wired && rt.missing == "" {
+			t.Errorf("%s 被标为未接线却没有缺口说明（503 的 detail 会是空串）", rt.key())
 		}
 	}
 }

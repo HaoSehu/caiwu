@@ -191,12 +191,17 @@ func allDeclaredCodes() []Code {
 		CodeBILPaymentAmountOutOfRange, CodeBILPaymentAlreadySucceeded, CodeBILRefundRequiresEntitlement,
 
 		CodeIDNUnauthenticated, CodeIDNForbidden, CodeIDNAccountDisabled,
-		CodeIDNSignatureInvalid, CodeIDNTokenExpired,
+		CodeIDNSignatureInvalid, CodeIDNTokenExpired, CodeIDNConflict,
 
 		CodeSMSChannelUnavailable, CodeSMSSignatureNotApproved, CodeSMSQuotaInsufficient,
+		CodeSMSStateConflict, CodeSMSDuplicate, CodeSMSChannelReferenced,
+
+		CodeREFStatusInvalid, CodeREFUnsupportedFilter, CodeREFWithdrawalPending,
+		CodeREFInsufficientAvailable, CodeREFWithdrawalBelowMin, CodeREFAlipayNotBound,
 
 		CodePLTRateLimited, CodePLTIdempotencyKeyInvalid, CodePLTValidationFailed,
 		CodePLTInternal, CodePLTNotFound, CodePLTMethodNotAllowed,
+		CodePLTReplayDetected, CodePLTPayloadTooLarge, CodePLTNotImplemented,
 	}
 }
 

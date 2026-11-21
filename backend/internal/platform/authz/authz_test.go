@@ -78,14 +78,14 @@ func newRecordingRevoker() *recordingRevoker {
 	}
 }
 
-func (r *recordingRevoker) Revoke(_ context.Context, jti string, expireAt time.Time) error {
+func (r *recordingRevoker) Revoke(_ context.Context, jti string, expireAt time.Time) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.failWith != nil {
-		return r.failWith
+		return false, r.failWith
 	}
 	r.entries[jti] = expireAt
-	return nil
+	return true, nil
 }
 
 func (r *recordingRevoker) Revoked(_ context.Context, ref TokenRef) (bool, error) {
@@ -1151,7 +1151,7 @@ func TestMemoryRevoker(t *testing.T) {
 	if ok, err := rev.Revoked(ctx, ref); err != nil || ok {
 		t.Fatalf("初始状态应为未吊销: ok=%v err=%v", ok, err)
 	}
-	if err := rev.Revoke(ctx, jti, clock.Now().Add(time.Minute)); err != nil {
+	if _, err := rev.Revoke(ctx, jti, clock.Now().Add(time.Minute)); err != nil {
 		t.Fatalf("Revoke: %v", err)
 	}
 	if jtis, subs := rev.size(); jtis != 1 || subs != 0 {
@@ -1170,13 +1170,13 @@ func TestMemoryRevoker(t *testing.T) {
 	}
 
 	// 零值时刻必须报错（不能静默写成「已过期」）
-	if err := rev.Revoke(ctx, jti, time.Time{}); err == nil {
+	if _, err := rev.Revoke(ctx, jti, time.Time{}); err == nil {
 		t.Error("零值过期时刻应报错")
 	}
 	if jtis, _ := rev.size(); jtis != 0 {
 		t.Fatal("零值时刻不应写入条目")
 	}
-	if err := rev.Revoke(ctx, "bad jti", clock.Now().Add(time.Minute)); err == nil {
+	if _, err := rev.Revoke(ctx, "bad jti", clock.Now().Add(time.Minute)); err == nil {
 		t.Error("非法 jti 应报错")
 	}
 	if _, err := rev.Revoked(ctx, TokenRef{JTI: ""}); err == nil {
@@ -1342,7 +1342,7 @@ func TestNewMemoryRevokerNilClock(t *testing.T) {
 	if rev == nil {
 		t.Fatal("nil clock 应回退到 time.Now")
 	}
-	if err := rev.Revoke(context.Background(), strings.Repeat("d", 32), time.Now().Add(time.Minute)); err != nil {
+	if _, err := rev.Revoke(context.Background(), strings.Repeat("d", 32), time.Now().Add(time.Minute)); err != nil {
 		t.Fatalf("Revoke: %v", err)
 	}
 }
@@ -1440,7 +1440,7 @@ func TestRedisRevoker(t *testing.T) {
 		t.Fatalf("首次查询应只打一次 MGet，实际 %d 次", calls)
 	}
 	exp := time.Unix(1763268300, 0).UTC()
-	if rerr := rev.Revoke(ctx, jti, exp); rerr != nil {
+	if _, rerr := rev.Revoke(ctx, jti, exp); rerr != nil {
 		t.Fatalf("Revoke: %v", rerr)
 	}
 	if got, ok := client.ttl[revokeJTIKey(jti)]; !ok || !got.Equal(exp) {
@@ -1452,7 +1452,7 @@ func TestRedisRevoker(t *testing.T) {
 
 	// 重复吊销不得覆盖已有过期时刻（SET NX 语义）
 	later := exp.Add(time.Hour)
-	if rerr := rev.Revoke(ctx, jti, later); rerr != nil {
+	if _, rerr := rev.Revoke(ctx, jti, later); rerr != nil {
 		t.Fatalf("重复 Revoke: %v", rerr)
 	}
 	if got := client.ttl[revokeJTIKey(jti)]; !got.Equal(exp) {
@@ -1460,10 +1460,10 @@ func TestRedisRevoker(t *testing.T) {
 	}
 
 	// 零值时刻与非法 jti
-	if rerr := rev.Revoke(ctx, jti, time.Time{}); rerr == nil {
+	if _, rerr := rev.Revoke(ctx, jti, time.Time{}); rerr == nil {
 		t.Error("零值过期时刻应报错")
 	}
-	if rerr := rev.Revoke(ctx, "bad jti", exp); rerr == nil {
+	if _, rerr := rev.Revoke(ctx, "bad jti", exp); rerr == nil {
 		t.Error("非法 jti 应报错")
 	}
 	if _, rerr := rev.Revoked(ctx, TokenRef{JTI: "bad jti"}); rerr == nil {
@@ -1472,7 +1472,7 @@ func TestRedisRevoker(t *testing.T) {
 
 	// 存储故障须向上暴露，由 Manager fail-closed
 	client.failWith = errors.New("redis down")
-	if rerr := rev.Revoke(ctx, strings.Repeat("f", 32), exp); rerr == nil {
+	if _, rerr := rev.Revoke(ctx, strings.Repeat("f", 32), exp); rerr == nil {
 		t.Error("Revoke 应传播存储错误")
 	}
 	if _, rerr := rev.Revoked(ctx, ref); rerr == nil {
@@ -1920,5 +1920,89 @@ func TestLaggingInstanceWaterlineValueFloor(t *testing.T) {
 	}
 	if !revoked {
 		t.Fatal("禁用后 10 分钟前签发的令牌必须已吊销（否则禁用无效）")
+	}
+}
+
+// TestWaterlineTTLCoversLongerCredentials 主体水位必须覆盖最长凭据寿命。
+//
+// # 为什么这条是安全关键（红队审查「严重-2」）
+//
+// 水位默认按 accessTTL 过期（约 16 分钟，存储侧抬到 1 小时），
+// 而刷新令牌寿命 7 天。水位条目一旦被删，`iat < waterline` 就失去依据，
+// 所有「签发时刻早于水位」的凭据全部复活：
+//
+//	t0        用户改密码（写水位 now+1h）
+//	t0+1h     水位过期，条目消失
+//	t0+1h+ε   被盗的 refresh token（iat < 水位）重新通过校验 → 续期成功
+//
+// 这正好落入 openapi 在「重置密码」处批判的坑：「access/refresh 全部失效，
+// 而不是等 refresh 自然到期」。
+func TestWaterlineTTLCoversLongerCredentials(t *testing.T) {
+	const (
+		accessTTL  = 15 * time.Minute
+		refreshTTL = 7 * 24 * time.Hour
+	)
+	now := time.Unix(1700000000, 0).UTC()
+	// 时钟可变：模拟「水位写入之后时间流逝」。
+	clockNow := now
+	rev := NewMemoryRevoker(func() time.Time { return clockNow })
+
+	m, err := New(
+		config.JWTConfig{Secret: testSigningKey, Issuer: "t", AccessTTL: accessTTL},
+		rev,
+		WithClock(func() time.Time { return clockNow }),
+		WithCredentialTTL(refreshTTL),
+	)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	issuedAt := now.Add(-time.Minute).Unix()
+	if err := m.RevokeAllForSubject(context.Background(), TypClient, "508"); err != nil {
+		t.Fatalf("RevokeAllForSubject: %v", err)
+	}
+
+	// 推到 accessTTL 之后、refreshTTL 之前——此时若 TTL 用了 accessTTL，
+	// 水位已过期，刷新令牌会复活。
+	clockNow = now.Add(refreshTTL / 2)
+	revoked, err := rev.Revoked(context.Background(), TokenRef{
+		JTI: "some-old-jti", Type: TypClient, Subject: "508", IssuedAt: issuedAt,
+	})
+	if err != nil {
+		t.Fatalf("Revoked: %v", err)
+	}
+	if !revoked {
+		t.Fatal("refreshTTL/2 时刻水位应仍有效，否则刷新令牌在改密后会复活")
+	}
+}
+
+// TestWaterlineTTLDefaultIsAccessTTL 不传 WithCredentialTTL 时保持原行为。
+//
+// 反向保护：默认值若被意外改大，所有主体水位条目都会长期占内存。
+func TestWaterlineTTLDefaultIsAccessTTL(t *testing.T) {
+	const accessTTL = 15 * time.Minute
+	now := time.Unix(1700000000, 0).UTC()
+	clockNow := now
+	rev := NewMemoryRevoker(func() time.Time { return clockNow })
+
+	m, err := New(
+		config.JWTConfig{Secret: testSigningKey, Issuer: "t", AccessTTL: accessTTL},
+		rev,
+		WithClock(func() time.Time { return clockNow }),
+	)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	issuedAt := now.Add(-time.Minute).Unix()
+	if err := m.RevokeAllForSubject(context.Background(), TypClient, "1"); err != nil {
+		t.Fatalf("RevokeAllForSubject: %v", err)
+	}
+
+	// accessTTL + clockSkew 之后很久：凭据已自然到期，水位条目应被清掉。
+	clockNow = now.Add(accessTTL + 2*time.Hour)
+	revoked, _ := rev.Revoked(context.Background(), TokenRef{
+		JTI: "old", Type: TypClient, Subject: "1", IssuedAt: issuedAt,
+	})
+	if revoked {
+		t.Fatal("默认 TTL 下，accessTTL 已过很久后水位应已过期")
 	}
 }

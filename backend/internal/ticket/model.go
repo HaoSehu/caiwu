@@ -13,12 +13,27 @@
 //
 // # 不变量（model 校验 + service 写入路径共同保证）
 //
-//  1. **状态单向不可逆**：open → in_progress → resolved → closed。
+//  1. **通用状态图单向**：open → in_progress → resolved → closed。
 //     唯一允许的「跨步」迁移是直接关闭（任意未关闭态 → closed）——自动闭单
 //     （C-TKT-008）与客户主动关闭都是终态动作，跨步只会走向终点，不会让状态
-//     往返。**刻意不提供重开**：旧系统 C-TKT-003 的 reopen 会给状态机加回流边，
-//     任何基于 status 的单调统计（自动闭单扫描、待处理队列、解决时长）都会失效；
-//     客户对已解决工单有异议时，新建工单并引用原单。
+//     往返。
+//
+//     **重开（closed → open）是一条独立的、受控的回流边，不在通用状态图里**：
+//     契约（`clientReopenTicket` / `adminReopenTicket`，旧系统 C-TKT-003）要求
+//     它存在，而把它塞进 `CanTransitionTo` 会让「逐级前进」这条不变量对**所有**
+//     调用方（指派、流转、自动闭单）同时失效。因此：
+//     - `Status.CanTransitionTo` / `Service.Transition` 仍然拒绝 closed → 任意；
+//     - 只有 `Service.Reopen` 能走这条边，且只允许 closed → open；
+//     - 重开**不恢复**关闭前的中间状态（in_progress / resolved 已不在库里，
+//     猜一个会让解决时长与首次响应统计错位），固定回到 open。
+//
+//     # 统计口径必须显式处理重开（迁移差异，旧系统同样如此）
+//
+//     有了这条边，「按 status 单调」的统计不再天然成立：`GetTicketSummary`
+//     的 closed 计数会在重开后下降，解决时长若按「closed_at − created_at」
+//     计算，被重开过的工单会丢掉第一段处理时间。当前统计只数**当下**状态，
+//     因此口径自洽；将来做时长类指标时必须按「重开次数」或「最后一次关闭」
+//     取数，不能假设一张工单只关闭一次。
 //
 //  2. **已关闭的工单不可再回复**：否则「最后一条回复」永远晚于关闭时间，工单
 //     永远关不掉；自动闭单刚扫完也会被下一封回复立刻推翻。
@@ -54,9 +69,19 @@ import (
 // 客户端拿不到「哪个字段太长」的定位信息；非严格模式则会静默截断，用户看到
 // 的标题与提交的不同。
 const (
-	// MaxSubjectRunes 是工单标题上限（VARCHAR(200) 按字符计）
-	MaxSubjectRunes = 200
-	// MaxDepartmentRunes 是受理部门上限
+	// MaxSubjectRunes 是工单标题上限。
+	//
+	// **取 spec 的 128，而不是列的 VARCHAR(200)**：契约
+	// （clientCreateTicket.subject.maxLength）是唯一真源，实现比契约宽松会让
+	// 「150 字标题能提交成功」这种请求在通过服务端后被前端/客户端校验判成非法，
+	// 双方对同一份数据给出不同结论。列宽 200 是上限，不是许可——超出 128 的
+	// 输入在写库前就该被拒。
+	//
+	// 这里仍必须自己拦一次，不能指望 MySQL：严格模式下超长写入报 1406 被适配器
+	// 包成内部错误（500），客户端拿不到「哪个字段太长」的定位信息；非严格模式
+	// 则会静默截断，用户看到的标题与提交的不同。
+	MaxSubjectRunes = 128
+	// MaxDepartmentRunes 是受理部门上限（VARCHAR(30) 按字符计）
 	MaxDepartmentRunes = 30
 	// DefaultDepartment 是未指定部门时的默认值（与旧库 DEFAULT 'support' 一致）
 	DefaultDepartment = "support"
@@ -67,9 +92,15 @@ const (
 	MaxReplyContentRunes = 20000
 	// MaxAttachments 是单条回复的附件数上限。
 	//
+	// **取 spec 的 10，而不是旧 Laravel 的 9**：`clientCreateTicketReply.attachments`
+	// 与 `adminCreateTicketReply.attachment_ids` 两处都声明 `maxItems: 10`，契约是
+	// 唯一真源。实现若仍按 9 拦，传 10 个附件的请求会在通过前端校验后被服务端
+	// 拒绝，双方对同一份输入给出不同结论。旧系统 `TicketService::normalizeAttachments`
+	// 的 `> 9` 是历史口径，不构成新契约依据。
+	//
 	// 只限制条数、不限制总体积：总体积由存储层配额管，这里拦的是「一次塞几百个
 	// 附件」这种明显异常、且在 JSON 列里会直接撑爆行的形态。
-	MaxAttachments = 9
+	MaxAttachments = 10
 	// MaxAttachmentNameRunes 是附件显示名上限
 	MaxAttachmentNameRunes = 255
 	// MaxAttachmentURLRunes 是附件地址上限
@@ -136,6 +167,10 @@ func (s Status) Next() (Status, bool) {
 // 允许跨步就等于允许跳过 in_progress，解决时长与首次响应时长都会失去意义。
 // 关闭是唯一例外（任意未关闭态 → closed），见包注释不变量 1。
 //
+// **重开不在本方法里**：closed → open 只由 `CanReopen` + `Service.Reopen` 表达。
+// 把回流边混进这张图，任何调用 `Transition` 的代码路径（指派、流转、自动闭单）
+// 都会同时获得重开能力，而它们各自的角色判定并不覆盖这种语义。
+//
 // 角色限制（谁能做哪一步）不在类型里——它需要操作人身份，由 service 判定；
 // 本方法只回答「状态图上有没有这条边」。
 func (s Status) CanTransitionTo(to Status) bool {
@@ -148,6 +183,13 @@ func (s Status) CanTransitionTo(to Status) bool {
 	next, ok := s.Next()
 	return ok && next == to
 }
+
+// CanReopen 报告当前状态能否被重开（唯一来源：已关闭）。
+//
+// 只有终态可重开。未关闭的工单本来就在处理队列里，对它「重开」没有语义，
+// 放行只会让客户端以为发生了状态变化。重开后的目标状态固定为 `StatusOpen`，
+// 不由调用方指定——见包注释不变量 1。
+func (s Status) CanReopen() bool { return s.Closed() }
 
 // String 返回便于日志与错误文案的英文名。
 func (s Status) String() string {
@@ -170,29 +212,45 @@ func (s Status) String() string {
 // CHECK(priority BETWEEN 1 AND 4)，写 0 会被 MySQL 拒绝。Create 把 0 归一为
 // 低优先级（用户不选就是低），其余越界值一律拒绝——静默夹紧到 4 会让用户以为
 // 自己提交了「紧急」。
+//
+// # 对外名称以 spec 为准（`normal`，不是 `medium`）
+//
+// api/openapi.yaml 的三处 priority 枚举（clientCreateTicket 入参、Ticket.priority、
+// AdminTicket 继承的同一枚举）都写作 `[low, normal, high, urgent]`。契约是唯一
+// 真源，因此 String() 输出 `normal`：若继续输出 `medium`，客户端收到的响应值不在
+// 自己那份 enum 里（TypeScript 侧会判为越界）；若反过来接受 `medium` 入参，
+// 同一个状态就有了两个名字，之后每处比较都要多写一个分支。
+//
+// DB 编码 2 不变：这一列是 TINYINT，名称只活在传输层。
 type Priority uint8
 
 const (
 	// PriorityLow 低
 	PriorityLow Priority = 1
-	// PriorityMedium 中
-	PriorityMedium Priority = 2
+	// PriorityNormal 中（spec 名称 `normal`，DB 编码 2）
+	PriorityNormal Priority = 2
 	// PriorityHigh 高
 	PriorityHigh Priority = 3
 	// PriorityUrgent 紧急
 	PriorityUrgent Priority = 4
 )
 
+// PriorityMedium 是 PriorityNormal 的**旧名**，只保留给既有调用点。
+//
+// Deprecated: 用 PriorityNormal。名称 `medium` 与 spec 枚举不符，
+// 新代码不得再引用它。
+const PriorityMedium = PriorityNormal
+
 // Valid 报告优先级编码是否合法。
 func (p Priority) Valid() bool { return p >= PriorityLow && p <= PriorityUrgent }
 
-// String 返回优先级名。
+// String 返回优先级名（与 spec 枚举逐字一致）。
 func (p Priority) String() string {
 	switch p {
 	case PriorityLow:
 		return "low"
-	case PriorityMedium:
-		return "medium"
+	case PriorityNormal:
+		return "normal"
 	case PriorityHigh:
 		return "high"
 	case PriorityUrgent:

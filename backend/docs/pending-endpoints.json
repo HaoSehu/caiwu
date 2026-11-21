@@ -1,0 +1,664 @@
+[
+  {
+    "scope": "client",
+    "domain": "services",
+    "count": 25,
+    "ops": [
+      "clientUpdateService",
+      "clientCreateServicePowerAction",
+      "clientResetServicePassword",
+      "clientListServiceReinstallOptions",
+      "clientCreateServiceReinstallation",
+      "clientGetServiceVncTicket",
+      "clientGetServiceMetrics",
+      "clientGetServiceConnection",
+      "clientGetServiceModuleStatus",
+      "clientListServiceNatRules",
+      "clientCreateServiceNatRule",
+      "clientDeleteServiceNatRule",
+      "clientListServiceSecurityGroups",
+      "clientCreateServiceSecurityGroup",
+      "clientApplyServiceSecurityGroup",
+      "clientListSecurityGroupRules",
+      "clientCreateSecurityGroupRule",
+      "clientListServiceTrafficPackages",
+      "clientCreateServiceTrafficPackageOrder",
+      "clientQuoteServiceTrafficPackage",
+      "clientPreviewServiceRenewal",
+      "clientCreateServiceRenewal",
+      "clientUpdateServiceAutoRenew",
+      "clientPreviewServiceUpgrade",
+      "clientCreateServiceUpgrade"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "sms",
+    "count": 24,
+    "ops": [
+      "adminListSmsAccounts",
+      "adminGetSmsAccount",
+      "adminUpdateSmsAccount",
+      "adminGrantSmsPackage",
+      "adminApproveSmsSignature",
+      "adminRejectSmsSignature",
+      "adminOfflineSmsSignature",
+      "adminListSmsTemplates",
+      "adminApproveSmsTemplate",
+      "adminRejectSmsTemplate",
+      "adminGetSmsMonitorOverview",
+      "adminListSmsMonitorEvents",
+      "adminListSmsChannels",
+      "adminCreateSmsChannel",
+      "adminGetSmsChannel",
+      "adminUpdateSmsChannel",
+      "adminDeleteSmsChannel",
+      "adminListSmsChannelRoutes",
+      "adminCreateSmsChannelRoute",
+      "adminUpdateSmsChannelRoute",
+      "adminDeleteSmsChannelRoute",
+      "adminPreviewSmsChannelResolution",
+      "adminGetSmsPricing",
+      "adminUpdateSmsPricing"
+    ]
+  },
+  {
+    "scope": "client",
+    "domain": "sms",
+    "count": 19,
+    "ops": [
+      "clientCreateSmsTestSend",
+      "clientCreateSmsSignature",
+      "clientUpdateSmsSignature",
+      "clientDeleteSmsSignature",
+      "clientSubmitSmsSignature",
+      "clientSyncSmsSignature",
+      "clientOfflineSmsSignature",
+      "clientCreateSmsTemplate",
+      "clientUpdateSmsTemplate",
+      "clientDeleteSmsTemplate",
+      "clientSubmitSmsTemplate",
+      "clientSyncSmsTemplate",
+      "clientCreateSmsPackageOrder",
+      "clientGetSmsAntiAbuseSettings",
+      "clientUpdateSmsAntiAbuseSettings",
+      "clientListSmsAntiAbuseEvents",
+      "clientGetSmsSmartCheckSettings",
+      "clientUpdateSmsSmartCheckSettings",
+      "clientListSmsSmartCheckEvents"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "identity",
+    "count": 10,
+    "ops": [
+      "adminUpdateUserStatus",
+      "adminCreateLoginAs",
+      "adminCreateManualOrder",
+      "adminCreateManualInvoice",
+      "adminGetUserFinanceAccount",
+      "adminTransferUserService",
+      "adminListServiceTrackingRecords",
+      "adminCreateServiceTrackingRecord",
+      "adminListServiceOperationLogs",
+      "adminRefreshUserServiceStatuses"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "catalog",
+    "count": 8,
+    "ops": [
+      "adminCreateProduct",
+      "adminUpdateProduct",
+      "adminDeleteProduct",
+      "adminRestoreProduct",
+      "adminListAttributeSchemas",
+      "adminCreateAttributeSchema",
+      "adminListConsoleTemplates",
+      "adminCreateConsoleTemplate"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "integration_plugins",
+    "count": 7,
+    "ops": [
+      "adminListIntegrationPlugins",
+      "adminGetIntegrationPluginConfig",
+      "adminUpdateIntegrationPluginConfig",
+      "adminUpdateIntegrationPluginStatus",
+      "adminUpgradeIntegrationPlugin",
+      "adminScanIntegrationPlugin",
+      "adminListPluginRuntimeLogs"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "database",
+    "count": 7,
+    "ops": [
+      "adminGetDatabaseStatus",
+      "adminCreateDatabaseOptimization",
+      "adminListDatabaseBackups",
+      "adminCreateDatabaseBackup",
+      "adminVerifyDatabaseBackup",
+      "adminRestoreDrillDatabaseBackup",
+      "adminDownloadDatabaseBackup"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "staff",
+    "count": 6,
+    "ops": [
+      "adminListStaff",
+      "adminCreateStaff",
+      "adminUpdateStaff",
+      "adminDeleteStaff",
+      "adminUpdateStaffStatus",
+      "adminResetStaffPassword"
+    ]
+  },
+  {
+    "scope": "client",
+    "domain": "billing",
+    "count": 5,
+    "ops": [
+      "clientCreateInvoice",
+      "clientPayInvoice",
+      "clientCancelInvoice",
+      "clientGetInvoicePayment",
+      "clientCancelOrder"
+    ]
+  },
+  {
+    "scope": "client",
+    "domain": "referral",
+    "count": 5,
+    "ops": [
+      "clientGetReferralOverview",
+      "clientListReferralRewards",
+      "clientListReferralLedgerEntries",
+      "clientListReferralWithdrawals",
+      "clientCreateReferralWithdrawal"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "auth",
+    "count": 5,
+    "ops": [
+      "adminExchangeLoginAs",
+      "adminLoginMfa",
+      "adminMfaSetup",
+      "adminMfaEnable",
+      "adminMfaDisable"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "roles",
+    "count": 5,
+    "ops": [
+      "adminListRoles",
+      "adminCreateRole",
+      "adminUpdateRole",
+      "adminDeleteRole",
+      "adminCopyRole"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "tickets",
+    "count": 4,
+    "ops": [
+      "adminGetTicketSummary",
+      "adminGetTicket",
+      "adminCreateTicketReply",
+      "adminCloseTicket"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "referral_withdrawals",
+    "count": 5,
+    "ops": [
+      "adminListReferralWithdrawals",
+      "adminApproveReferralWithdrawal",
+      "adminRejectReferralWithdrawal",
+      "adminConfirmReferralWithdrawalPayment",
+      "adminFailReferralWithdrawalPayment"
+    ]
+  },
+  {
+    "scope": "client",
+    "domain": "api_keys",
+    "count": 4,
+    "ops": [
+      "clientCreateApiKey",
+      "clientUpdateApiKey",
+      "clientDeleteApiKey",
+      "clientListApiKeyCallLogs"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "coupons",
+    "count": 4,
+    "ops": [
+      "adminListCoupons",
+      "adminCreateCoupon",
+      "adminUpdateCoupon",
+      "adminUpdateCouponStatus"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "log_archives",
+    "count": 4,
+    "ops": [
+      "adminListLogArchives",
+      "adminCheckLogArchiveRestore",
+      "adminSampleLogArchive",
+      "adminRequestArchiveRestore"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "cpu_models",
+    "count": 4,
+    "ops": [
+      "adminListCpuModels",
+      "adminCreateCpuModel",
+      "adminUpdateCpuModel",
+      "adminDeleteCpuModel"
+    ]
+  },
+  {
+    "scope": "client",
+    "domain": "recharges",
+    "count": 3,
+    "ops": [
+      "clientListRechargeChannels",
+      "clientCreateRecharge",
+      "clientGetRecharge"
+    ]
+  },
+  {
+    "scope": "client",
+    "domain": "tickets",
+    "count": 2,
+    "ops": [
+      "clientListTicketReplies",
+      "clientUploadTicketAttachment"
+    ]
+  },
+  {
+    "scope": "client",
+    "domain": "coupons",
+    "count": 3,
+    "ops": [
+      "clientListCoupons",
+      "clientListPublicCoupons",
+      "clientClaimCoupon"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "product_groups",
+    "count": 3,
+    "ops": [
+      "adminCreateProductGroup",
+      "adminUpdateProductGroup",
+      "adminDeleteProductGroup"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "product_releases",
+    "count": 3,
+    "ops": [
+      "adminCreateProductRelease",
+      "adminPublishProductRelease",
+      "adminRollbackProductRelease"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "upstream",
+    "count": 3,
+    "ops": [
+      "adminUpdateSupplier",
+      "adminGetSupplierBalance",
+      "adminListSupplierProducts"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "settings",
+    "count": 3,
+    "ops": [
+      "adminListSettings",
+      "adminUpdateSettings",
+      "adminUpdateSettingSecret"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "schedules",
+    "count": 3,
+    "ops": [
+      "adminListSchedules",
+      "adminTriggerSchedule",
+      "adminListScheduleRuns"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "alerts",
+    "count": 3,
+    "ops": [
+      "adminListAlerts",
+      "adminAcknowledgeAlert",
+      "adminResolveAlert"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "verifications",
+    "count": 3,
+    "ops": [
+      "adminListVerifications",
+      "adminGetVerification",
+      "adminUnbindVerification"
+    ]
+  },
+  {
+    "scope": "client",
+    "domain": "payments",
+    "count": 2,
+    "ops": [
+      "clientListPayments",
+      "clientGetPayment"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "finance",
+    "count": 2,
+    "ops": [
+      "adminReplayStuckPayment",
+      "adminAdjustFinanceAccount"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "product_approvals",
+    "count": 2,
+    "ops": [
+      "adminApproveProductRelease",
+      "adminRejectProductRelease"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "member_levels",
+    "count": 2,
+    "ops": [
+      "adminListMemberLevels",
+      "adminCreateMemberLevel"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "marketing_groups",
+    "count": 2,
+    "ops": [
+      "adminListMarketingGroups",
+      "adminCreateMarketingGroup"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "content",
+    "count": 2,
+    "ops": [
+      "adminDeleteContentArticle",
+      "adminCreateContentCategory"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "media",
+    "count": 2,
+    "ops": [
+      "adminListMediaStorageDrivers",
+      "adminCreateMediaMigration"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "site",
+    "count": 2,
+    "ops": [
+      "adminGetSiteHero",
+      "adminUpdateSiteHero"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "message_scenes",
+    "count": 2,
+    "ops": [
+      "adminListMessageScenes",
+      "adminCreateMessageScene"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "coupon_campaigns",
+    "count": 2,
+    "ops": [
+      "adminListCouponCampaigns",
+      "adminCreateCouponCampaign"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "promotion_ambassadors",
+    "count": 2,
+    "ops": [
+      "adminListPromotionAmbassadors",
+      "adminCreatePromotionAmbassador"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "log_cleanups",
+    "count": 2,
+    "ops": [
+      "adminListLogCleanups",
+      "adminCreateLogCleanup"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "schedule_queue_jobs",
+    "count": 2,
+    "ops": [
+      "adminListScheduleQueueJobs",
+      "adminRetryScheduleQueueJob"
+    ]
+  },
+  {
+    "scope": "site",
+    "domain": "products",
+    "count": 2,
+    "ops": [
+      "siteGetProductStock",
+      "siteCreateProductQuote"
+    ]
+  },
+  {
+    "scope": "client",
+    "domain": "vnc_tickets",
+    "count": 1,
+    "ops": [
+      "clientRedeemVncTicket"
+    ]
+  },
+  {
+    "scope": "client",
+    "domain": "help_articles",
+    "count": 1,
+    "ops": [
+      "clientGetHelpArticle"
+    ]
+  },
+  {
+    "scope": "client",
+    "domain": "webhooks",
+    "count": 1,
+    "ops": [
+      "clientVerificationWebhook"
+    ]
+  },
+  {
+    "scope": "client",
+    "domain": "messages",
+    "count": 1,
+    "ops": [
+      "clientMessageReceipt"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "recharges",
+    "count": 1,
+    "ops": [
+      "adminListRecharges"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "services",
+    "count": 1,
+    "ops": [
+      "adminBatchUpdateServiceHostnames"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "permissions",
+    "count": 1,
+    "ops": [
+      "adminListPermissions"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "product_types",
+    "count": 1,
+    "ops": [
+      "adminCreateProductType"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "serviceconsole",
+    "count": 1,
+    "ops": [
+      "adminUpdateMenuProfiles"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "media_files",
+    "count": 1,
+    "ops": [
+      "adminUploadMediaFile"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "referral",
+    "count": 1,
+    "ops": [
+      "adminGetReferralOverview"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "logs",
+    "count": 1,
+    "ops": [
+      "adminListLogs"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "log_summaries",
+    "count": 1,
+    "ops": [
+      "adminGetLogSummary"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "dashboard",
+    "count": 1,
+    "ops": [
+      "adminGetDashboardSummary"
+    ]
+  },
+  {
+    "scope": "site",
+    "domain": "config",
+    "count": 1,
+    "ops": [
+      "siteGetConfig"
+    ]
+  },
+  {
+    "scope": "site",
+    "domain": "home",
+    "count": 1,
+    "ops": [
+      "siteGetHome"
+    ]
+  },
+  {
+    "scope": "site",
+    "domain": "purchase_context",
+    "count": 1,
+    "ops": [
+      "siteGetPurchaseContext"
+    ]
+  },
+  {
+    "scope": "site",
+    "domain": "sms_packages",
+    "count": 1,
+    "ops": [
+      "siteListSmsPackages"
+    ]
+  },
+  {
+    "scope": "site",
+    "domain": "seo",
+    "count": 1,
+    "ops": [
+      "siteGetSeoLandingPage"
+    ]
+  },
+  {
+    "scope": "admin",
+    "domain": "billing",
+    "count": 1,
+    "ops": [
+      "adminClearRefundRequirement"
+    ]
+  }
+]

@@ -16,7 +16,12 @@ const (
 	// PaymentSucceeded 支付成功（第三方确认到账）
 	PaymentSucceeded PaymentStatus = "succeeded"
 	// PaymentFailed 支付失败
+	//
+	// 库内没有 failed（`ck_payment_status` 只接受 pending/succeeded/cancelled/refunded），
+	// 适配器按 `failed ⇔ cancelled` 双向映射。
 	PaymentFailed PaymentStatus = "failed"
+	// PaymentCancelled 已取消（对外枚举值；库内状态读回时映射为 `PaymentFailed`）
+	PaymentCancelled PaymentStatus = "cancelled"
 	// PaymentRefunded 已退款
 	PaymentRefunded PaymentStatus = "refunded"
 )
@@ -24,7 +29,7 @@ const (
 // Valid 报告状态是否合法。
 func (s PaymentStatus) Valid() bool {
 	switch s {
-	case PaymentPending, PaymentSucceeded, PaymentFailed, PaymentRefunded:
+	case PaymentPending, PaymentSucceeded, PaymentFailed, PaymentCancelled, PaymentRefunded:
 		return true
 	}
 	return false
@@ -67,7 +72,13 @@ func (c PaymentChannel) IsRealGateway() bool {
 
 // Payment 是支付记录的对外视图——**只表示真实第三方资金流入**。
 type Payment struct {
-	ID        uint64
+	ID uint64
+	// PaymentNo 是对外可检索的支付单号（库内 `payment_no`，唯一键）。
+	//
+	// spec 的 `Payment.payment_no` 是必填字段：客户端要拿它对账与回查。
+	// 早期域模型没有这个字段，适配器只能生成后丢掉，查询端点因此无法
+	// 返回它（BIL-PAY-1）。现在随行读回，只读不参与业务判断。
+	PaymentNo string
 	InvoiceID uint64
 	UserID    uint64
 	Channel   PaymentChannel

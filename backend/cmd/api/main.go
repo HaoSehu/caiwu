@@ -101,7 +101,7 @@ func run() error {
 			}
 		}()
 	}
-	authMgr, aerr := newAuthManager(cfg, revoker)
+	authMgr, authRevoker, aerr := newAuthManager(cfg, revoker)
 	if aerr != nil {
 		return fmt.Errorf("鉴权装配失败: %w", aerr)
 	}
@@ -133,6 +133,9 @@ func run() error {
 		Redis:          redisClient,
 		TrustedProxies: trustedNets,
 		ClientIPHeader: cfg.Proxy.ClientIPHeader,
+		JWT:            cfg.JWT,
+		Crypto:         cfg.Crypto,
+		Revoker:        authRevoker,
 	})
 	if err != nil {
 		return fmt.Errorf("路由装配失败: %w", err)

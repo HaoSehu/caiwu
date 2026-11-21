@@ -41,6 +41,10 @@ type memRepo struct {
 	advanceErr      error
 	assignErr       error
 	recallErr       error
+	// reopenErr 注入重开失败
+	reopenErr error
+	// reopenCalls 记录 Reopen 的调用次数（断言「未关闭不写库」）
+	reopenCalls int
 	// forceCASMiss 让 CAS 操作返回 0 行，模拟并发修改
 	forceCASMiss bool
 	// advanceCalls 记录 AdvanceStatus 调用，用于断言「员工回复推进状态」
@@ -166,6 +170,26 @@ func (m *memRepo) RecallReply(_ context.Context, replyID, authorID uint64, at ti
 	return 1, nil
 }
 
+// Reopen 实现 closed → open 的 CAS 语义，与真实适配器契约一致：
+// 只有当前状态是 closed 才生效，且**必须同时清空 close_reason**
+// （否则 `Ticket.Validate` 会拒绝这张工单，测出来的保证就是假的）。
+func (m *memRepo) Reopen(_ context.Context, id uint64) (int64, error) {
+	if m.reopenErr != nil {
+		return 0, m.reopenErr
+	}
+	if m.forceCASMiss {
+		return 0, nil
+	}
+	t, ok := m.tickets[id]
+	if !ok || t.Status != StatusClosed {
+		return 0, nil
+	}
+	t.Status = StatusOpen
+	t.CloseReason = nil
+	m.reopenCalls++
+	return 1, nil
+}
+
 // mustService 构造被测服务，失败直接终止用例。
 func mustService(t *testing.T, repo Repository) *Service {
 	t.Helper()
@@ -198,7 +222,7 @@ func existingTicket(id, userID uint64, status Status) *Ticket {
 		UserID:     userID,
 		Department: DefaultDepartment,
 		Subject:    "服务器无法启动",
-		Priority:   PriorityMedium,
+		Priority:   PriorityNormal,
 		Status:     status,
 		CreatedAt:  testNow,
 		UpdatedAt:  testNow,
@@ -256,6 +280,11 @@ func TestZeroService_RejectedEverywhere(t *testing.T) {
 	}
 	if err := zero.RecallReply(context.Background(), staffActor(9), 1); err == nil {
 		t.Fatal("零值 Service 的 RecallReply 必须报错")
+	} else {
+		wantCode(t, err, errs.CodePLTInternal)
+	}
+	if err := zero.Reopen(context.Background(), staffActor(9), 1); err == nil {
+		t.Fatal("零值 Service 的 Reopen 必须报错")
 	} else {
 		wantCode(t, err, errs.CodePLTInternal)
 	}
@@ -333,13 +362,27 @@ func TestStatusHelpers(t *testing.T) {
 }
 
 func TestPriorityAndCloseReason(t *testing.T) {
-	for _, p := range []Priority{PriorityLow, PriorityMedium, PriorityHigh, PriorityUrgent} {
+	// 名称必须与 spec 枚举逐字一致：api/openapi.yaml 三处都写
+	// `[low, normal, high, urgent]`，实现吐出 `medium` 会让客户端拿到
+	// 自己那份 enum 之外的值。
+	wantNames := map[Priority]string{
+		PriorityLow: "low", PriorityNormal: "normal",
+		PriorityHigh: "high", PriorityUrgent: "urgent",
+	}
+	for _, p := range []Priority{PriorityLow, PriorityNormal, PriorityHigh, PriorityUrgent} {
 		if !p.Valid() {
 			t.Errorf("优先级 %d 应合法", uint8(p))
 		}
-		if p.String() == "" {
-			t.Errorf("优先级 %d 应有名称", uint8(p))
+		if got := p.String(); got != wantNames[p] {
+			t.Errorf("优先级 %d 的名称应为 %q，实际 %q", uint8(p), wantNames[p], got)
 		}
+	}
+	// DB 编码 2 仍是「中」：改名只发生在传输层，编码不动（历史行靠它读回）。
+	if uint8(PriorityNormal) != 2 {
+		t.Errorf("PriorityNormal 的 DB 编码必须仍是 2，实际 %d", uint8(PriorityNormal))
+	}
+	if PriorityMedium != PriorityNormal {
+		t.Error("PriorityMedium 是 PriorityNormal 的旧名，必须同值")
 	}
 	if Priority(0).Valid() || Priority(5).Valid() {
 		t.Error("0 与 5 都不是合法优先级")
@@ -524,6 +567,34 @@ func TestReplyValidate(t *testing.T) {
 				t.Fatalf("%s 必须被拒绝", c.name)
 			}
 		})
+	}
+}
+
+// TestReplyValidate_AttachmentLimitMatchesSpec 附件上限必须等于 spec 的 maxItems。
+//
+// spec 两处（clientCreateTicketReply.attachments 与 adminCreateTicketReply.
+// attachment_ids）都写 `maxItems: 10`。实现若比契约严格，传满 10 个附件的
+// 请求会「通过前端校验后被服务端拒绝」，双方对同一份输入给出不同结论；
+// 若比契约宽松，超出部分会被 DTO 层静默丢弃（JSON 列撑爆后整行写入失败）。
+// 这里同时钉住「恰好 10 个通过、11 个被拒」两侧边界。
+func TestReplyValidate_AttachmentLimitMatchesSpec(t *testing.T) {
+	if MaxAttachments != 10 {
+		t.Fatalf("MaxAttachments 必须等于 spec 的 maxItems: 10，实际 %d", MaxAttachments)
+	}
+	makeAtts := func(n int) []Attachment {
+		out := make([]Attachment, 0, n)
+		for i := 0; i < n; i++ {
+			out = append(out, Attachment{Name: "a.png", URL: "https://x/a.png", SizeBytes: 1})
+		}
+		return out
+	}
+	atLimit := &Reply{TicketID: 1, AuthorID: 1, Content: "x", Attachments: makeAtts(MaxAttachments)}
+	if err := atLimit.Validate(); err != nil {
+		t.Fatalf("恰好 %d 个附件必须通过（spec maxItems）: %v", MaxAttachments, err)
+	}
+	over := &Reply{TicketID: 1, AuthorID: 1, Content: "x", Attachments: makeAtts(MaxAttachments + 1)}
+	if err := over.Validate(); err == nil {
+		t.Fatalf("%d 个附件（超过 spec maxItems）必须被拒绝", MaxAttachments+1)
 	}
 }
 
@@ -1086,4 +1157,180 @@ func TestRecallReply(t *testing.T) {
 			t.Fatal("写库失败必须报错")
 		}
 	})
+}
+
+// ── 重开（closed → open）─────────────────────────────────────────────
+
+// TestReopen_HappyPathByRole 客户（本人工单）与员工都能重开已关闭工单。
+//
+// 断言四件事，缺一条都可能是「看着成功、实际没生效」的假实现：
+//  1. 返回 nil（契约 204）；
+//  2. 状态真的变成 open；
+//  3. **close_reason 被清空**——留着它会让 `Ticket.Validate` 拒绝该行，
+//     统计也会把一张 open 工单算成已关闭；
+//  4. 仓储被调用且只调一次（没有在读路径里偷偷写库）。
+func TestReopen_HappyPathByRole(t *testing.T) {
+	cases := []struct {
+		name  string
+		actor Actor
+		owner uint64
+	}{
+		{"客户重开本人工单", clientActor(5), 5},
+		{"员工重开任意工单", staffActor(9), 5},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			reason := CloseByClient
+			ticket := existingTicket(10, c.owner, StatusClosed)
+			ticket.CloseReason = &reason
+			repo := newMemRepo(ticket)
+			svc := mustService(t, repo)
+
+			if err := svc.Reopen(context.Background(), c.actor, 10); err != nil {
+				t.Fatalf("重开应成功，实际 %v", err)
+			}
+			got := repo.tickets[10]
+			if got.Status != StatusOpen {
+				t.Fatalf("状态应为 open，实际 %s", got.Status)
+			}
+			if got.CloseReason != nil {
+				t.Fatalf("close_reason 必须被清空，实际 %q", string(*got.CloseReason))
+			}
+			if repo.reopenCalls != 1 {
+				t.Fatalf("仓储 Reopen 应被调用 1 次，实际 %d", repo.reopenCalls)
+			}
+			// 重开后的行必须自洽：这是 Ticket.Validate 唯一会拒绝的组合。
+			if err := got.Validate(); err != nil {
+				t.Fatalf("重开后的工单必须通过域校验: %v", err)
+			}
+		})
+	}
+}
+
+// TestReopen_Rejections 覆盖全部拒绝路径。
+//
+// 「未关闭不可重开」这条**不得**落到仓储：它必须在服务层读状态后就被拒绝，
+// 否则一次误调用会在库里产生一条 status 未变的空 UPDATE（reopenCalls 断言）。
+func TestReopen_Rejections(t *testing.T) {
+	cases := []struct {
+		name    string
+		actor   Actor
+		status  Status
+		owner   uint64
+		ticket  uint64
+		code    errs.Code
+		noWrite bool
+		// absent 为 true 表示**不预置**该工单（测「不存在」路径）
+		absent bool
+	}{
+		{"系统不可重开", systemActor(), StatusClosed, 5, 10, errs.CodeTKTStatusInvalid, true, false},
+		// 未关闭的工单是**状态冲突**（409）：契约只声明 204/409，且客户端
+		// 的正确动作是「刷新后重试」而不是「改参数」。断言码必须是 409 族的
+		// `IDN_CONFLICT`——退回 422 会让按契约写的 409 分支永远不触发。
+		{"open 不可重开（409）", clientActor(5), StatusOpen, 5, 10, errs.CodeIDNConflict, true, false},
+		{"in_progress 不可重开（409）", staffActor(9), StatusInProgress, 5, 10, errs.CodeIDNConflict, true, false},
+		{"resolved 不可重开（409）", staffActor(9), StatusResolved, 5, 10, errs.CodeIDNConflict, true, false},
+		{"他人工单不可重开（404 而非 403）", clientActor(6), StatusClosed, 5, 10, errs.CodeTKTNotFound, true, false},
+		{"工单不存在", staffActor(9), StatusClosed, 5, 99, errs.CodeTKTNotFound, true, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var repo *memRepo
+			if c.absent {
+				// 空仓储：被测 ID 根本不存在。
+				repo = newMemRepo()
+			} else {
+				repo = newMemRepo(existingTicket(c.ticket, c.owner, c.status))
+			}
+			svc := mustService(t, repo)
+			wantCode(t, svc.Reopen(context.Background(), c.actor, c.ticket), c.code)
+			if c.noWrite && repo.reopenCalls != 0 {
+				t.Fatalf("拒绝路径不得写库，实际 Reopen 被调用 %d 次", repo.reopenCalls)
+			}
+		})
+	}
+}
+
+// TestReopen_FailClosedAndRepoErrors 零值服务、ID 为 0、读库/写库失败、CAS 未命中。
+func TestReopen_FailClosedAndRepoErrors(t *testing.T) {
+	t.Run("零值 Service", func(t *testing.T) {
+		var zero Service
+		wantCode(t, zero.Reopen(context.Background(), staffActor(9), 10), errs.CodePLTInternal)
+	})
+	t.Run("ID 为 0", func(t *testing.T) {
+		svc := mustService(t, newMemRepo())
+		wantCode(t, svc.Reopen(context.Background(), staffActor(9), 0), errs.CodePLTValidationFailed)
+	})
+	t.Run("读工单失败", func(t *testing.T) {
+		repo := newMemRepo()
+		repo.getTicketErr = errors.New("timeout")
+		svc := mustService(t, repo)
+		if err := svc.Reopen(context.Background(), staffActor(9), 10); err == nil {
+			t.Fatal("读库失败必须报错")
+		}
+	})
+	t.Run("写库失败", func(t *testing.T) {
+		repo := newMemRepo(existingTicket(10, 5, StatusClosed))
+		repo.reopenErr = errors.New("db down")
+		svc := mustService(t, repo)
+		if err := svc.Reopen(context.Background(), staffActor(9), 10); err == nil {
+			t.Fatal("写库失败必须报错")
+		}
+	})
+	t.Run("CAS 未命中", func(t *testing.T) {
+		repo := newMemRepo(existingTicket(10, 5, StatusClosed))
+		repo.forceCASMiss = true
+		svc := mustService(t, repo)
+		// 并发下状态已变也是 409（契约只声明 204/409）。
+		wantCode(t, svc.Reopen(context.Background(), staffActor(9), 10), errs.CodeIDNConflict)
+	})
+}
+
+// TestReopen_NotPartOfGenericTransition 重开**不得**从通用状态图获得。
+//
+// 这是本次改动最容易出的事故：把回流边加进 `CanTransitionTo` 会让所有调用
+// `Transition` 的路径（指派、流转、自动闭单）顺带获得重开能力，而它们各自
+// 的角色判定并不覆盖这种语义。本用例把「能力边界」钉死。
+func TestReopen_NotPartOfGenericTransition(t *testing.T) {
+	if StatusClosed.CanTransitionTo(StatusOpen) {
+		t.Fatal("通用状态图不得包含 closed → open（重开是独立入口）")
+	}
+	if !StatusClosed.CanReopen() {
+		t.Fatal("closed 应可重开")
+	}
+	for _, s := range []Status{StatusOpen, StatusInProgress, StatusResolved} {
+		if s.CanReopen() {
+			t.Errorf("%s 不应可重开（只有终态可重开）", s)
+		}
+	}
+	if Status(9).CanReopen() {
+		t.Error("非法状态编码不应可重开")
+	}
+
+	// 员工（唯一能走任意流转的角色）直接 Transition 到 open 必须被拒。
+	repo := newMemRepo(existingTicket(10, 5, StatusClosed))
+	svc := mustService(t, repo)
+	wantCode(t, svc.Transition(context.Background(), staffActor(9), 10, StatusOpen),
+		errs.CodeTKTStatusInvalid)
+	if repo.reopenCalls != 0 {
+		t.Fatal("Transition 不得触碰重开通道")
+	}
+}
+
+// TestAutoCloseDoesNotReopen 自动闭单这一系统任务同样不得获得重开能力。
+//
+// 它走的是 Transition（RoleSystem → StatusClosed），本用例证明那条路径在
+// 重开方向上仍然被拒，而不是被新加的边意外放开。
+func TestAutoCloseDoesNotReopen(t *testing.T) {
+	repo := newMemRepo(existingTicket(10, 5, StatusOpen))
+	svc := mustService(t, repo)
+	closed, err := svc.AutoClose(context.Background(), 10)
+	if err != nil || !closed {
+		t.Fatalf("自动闭单应成功: closed=%v err=%v", closed, err)
+	}
+	// 系统身份重开必须被拒，且不得写库。
+	wantCode(t, svc.Reopen(context.Background(), systemActor(), 10), errs.CodeTKTStatusInvalid)
+	if repo.reopenCalls != 0 {
+		t.Fatal("系统身份不得重开工单")
+	}
 }

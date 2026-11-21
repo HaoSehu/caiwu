@@ -111,11 +111,49 @@ const (
 	CodeIDNAccountDisabled  Code = "IDN_ACCOUNT_DISABLED"
 	CodeIDNSignatureInvalid Code = "IDN_SIGNATURE_INVALID"
 	CodeIDNTokenExpired     Code = "IDN_TOKEN_EXPIRED" //nolint:gosec // G101 误报：错误码常量，非凭据
+	// CodeIDNConflict 是「当前状态不允许该操作」的通用冲突码（409）。
+	//
+	// 为什么必须单独一个码而不是复用 422：两者对客户端的含义完全不同——
+	// 422 是「你的参数写错了，改参数重发」，409 是「参数没问题，但对象现在
+	// 这个状态做不了，先去改变状态」。管理端员工域有三处属于后者：
+	// 删除未停用账号、停用最后一个超管、移除最后一个超管的超管角色。
+	// 复用 PLT_VALIDATION_FAILED 会让前端把「先去停用」误报成「用户名格式错误」。
+	CodeIDNConflict Code = "IDN_CONFLICT"
 
 	// ── sms ──
 	CodeSMSChannelUnavailable   Code = "SMS_CHANNEL_UNAVAILABLE"
 	CodeSMSSignatureNotApproved Code = "SMS_SIGNATURE_NOT_APPROVED"
 	CodeSMSQuotaInsufficient    Code = "SMS_QUOTA_INSUFFICIENT"
+	// 写路径的状态冲突：与 422（参数错）区分——客户端参数没错，
+	// 是**当前状态不允许该操作**（如「已下线」终态不能再提交审核）。
+	CodeSMSStateConflict Code = "SMS_STATE_CONFLICT"
+	// 同租户内名称/归一化名重复（依赖 uk_user_name 唯一键）。
+	CodeSMSDuplicate Code = "SMS_DUPLICATE"
+	// 删除渠道时该渠道仍被路由引用：必须先解绑。
+	CodeSMSChannelReferenced Code = "SMS_CHANNEL_REFERENCED"
+
+	// ── referral ──
+	//
+	// 五个码覆盖推荐域的两类失败：**筛选参数非法**（422，调用方可纠正）与
+	// **提现业务前置不满足**（409/422，需用户操作后重试）。
+	// 与 FIN_AMOUNT_INVALID 分开：那个是资金内核的入参错误，
+	// 推荐域要在问题响应里指名「是推荐业务的哪条前置」，混用会让前端
+	// 无法给出针对性提示（「余额不足」与「低于起提金额」的处理完全不同）。
+	//
+	// CodeREFStatusInvalid 状态/类型筛选值不在契约枚举内。
+	CodeREFStatusInvalid Code = "REF_STATUS_INVALID"
+	// CodeREFUnsupportedFilter 契约声明了该筛选参数但当前实现不支持
+	// （admin 概览的 from/to）。用 422 而非静默忽略：静默忽略会让
+	// 「我筛了本月」变成「看到全量」，是最难察觉的一类错误。
+	CodeREFUnsupportedFilter Code = "REF_UNSUPPORTED_FILTER"
+	// CodeREFWithdrawalPending 已有待审核提现，不能重复申请。
+	CodeREFWithdrawalPending Code = "REF_WITHDRAWAL_PENDING"
+	// CodeREFInsufficientAvailable 可提现余额不足。
+	CodeREFInsufficientAvailable Code = "REF_INSUFFICIENT_AVAILABLE"
+	// CodeREFWithdrawalBelowMin 低于起提金额。
+	CodeREFWithdrawalBelowMin Code = "REF_WITHDRAWAL_BELOW_MIN"
+	// CodeREFAlipayNotBound 未绑定支付宝收款账号。
+	CodeREFAlipayNotBound Code = "REF_ALIPAY_NOT_BOUND"
 
 	// ── platform ──
 	CodePLTRateLimited           Code = "PLT_RATE_LIMITED"
@@ -124,6 +162,26 @@ const (
 	CodePLTInternal              Code = "PLT_INTERNAL"
 	CodePLTNotFound              Code = "PLT_NOT_FOUND"
 	CodePLTMethodNotAllowed      Code = "PLT_METHOD_NOT_ALLOWED"
+	// 开放 API 的 nonce 重放：与 401「签名验证失败」必须分开，
+	// 否则集成商无法区分「我重试了同一个请求」和「我签名算法错了」。
+	CodePLTReplayDetected Code = "PLT_REPLAY_DETECTED"
+	// 请求体超过参与签名的上限。用 413 而非 422：这是传输层限制，
+	// 客户端应改小请求而不是改参数。
+	CodePLTPayloadTooLarge Code = "PLT_PAYLOAD_TOO_LARGE"
+	// CodePLTNotImplemented 是「该能力在本部署**没有数据面**」（501）。
+	//
+	// 与 PLT_SERVICE_UNAVAILABLE（503，路由未接线，`cmd/api` 的
+	// `codeNotWired`）和 PLT_INTERNAL（500，重试或修复部署后可能成功）
+	// 都不同：501 表示**缺的是能力本身**——例如「日志内容查询」在库里
+	// 没有任何日志内容表，改部署、重试、等待都不会让它变成可用。
+	//
+	// 为什么必须单独一个码而不是复用 503/500：
+	//   - 用 200 + 空列表是**伪造数据**（「最近没有日志」是假结论）；
+	//   - 用 500 会让监控把它计成故障，并诱导调用方无限重试；
+	//   - 用 503 会被网关/客户端按「稍后重试」处理，同样是无意义重试。
+	// detail 里写明缺什么（哪张表 / 哪个执行器），让运维与集成商能区分
+	// 「服务坏了」与「这个能力还没做」。
+	CodePLTNotImplemented Code = "PLT_NOT_IMPLEMENTED"
 )
 
 // codeStatus 是错误码 → HTTP 状态码的唯一映射。
@@ -169,10 +227,25 @@ var codeStatus = map[Code]int{
 	CodeIDNAccountDisabled:  http.StatusForbidden,
 	CodeIDNSignatureInvalid: http.StatusUnauthorized,
 	CodeIDNTokenExpired:     http.StatusUnauthorized,
+	CodeIDNConflict:         http.StatusConflict,
 
 	CodeSMSChannelUnavailable:   http.StatusUnprocessableEntity,
 	CodeSMSSignatureNotApproved: http.StatusConflict,
 	CodeSMSQuotaInsufficient:    http.StatusConflict,
+	CodeSMSStateConflict:        http.StatusConflict,
+	CodeSMSDuplicate:            http.StatusConflict,
+	CodeSMSChannelReferenced:    http.StatusConflict,
+
+	// referral：筛选非法是可纠正入参 → 422；
+	// 「已有待审提现」是状态冲突 → 409（与 FIN_INSUFFICIENT_BALANCE 同口径）；
+	// 「余额不足」「低于起提额」「未绑定收款账号」都是前置未满足 → 422
+	// （它们需要用户先去补齐/攒够，不是「重试就好」的冲突）。
+	CodeREFStatusInvalid:         http.StatusUnprocessableEntity,
+	CodeREFUnsupportedFilter:     http.StatusUnprocessableEntity,
+	CodeREFWithdrawalPending:     http.StatusConflict,
+	CodeREFInsufficientAvailable: http.StatusUnprocessableEntity,
+	CodeREFWithdrawalBelowMin:    http.StatusUnprocessableEntity,
+	CodeREFAlipayNotBound:        http.StatusUnprocessableEntity,
 
 	CodePLTRateLimited:           http.StatusTooManyRequests,
 	CodePLTIdempotencyKeyInvalid: http.StatusUnprocessableEntity,
@@ -180,6 +253,10 @@ var codeStatus = map[Code]int{
 	CodePLTInternal:              http.StatusInternalServerError,
 	CodePLTNotFound:              http.StatusNotFound,
 	CodePLTMethodNotAllowed:      http.StatusMethodNotAllowed,
+	CodePLTReplayDetected:        http.StatusConflict,
+	CodePLTPayloadTooLarge:       http.StatusRequestEntityTooLarge,
+	// 501：缺的是能力本身，不是临时故障（见 CodePLTNotImplemented 注释）。
+	CodePLTNotImplemented: http.StatusNotImplemented,
 }
 
 // codeTitle 是人类可读标题（简体中文）。缺省时用 Code 本身。
@@ -222,10 +299,21 @@ var codeTitle = map[Code]string{
 	CodeIDNAccountDisabled:  "账号已被禁用",
 	CodeIDNSignatureInvalid: "签名验证失败",
 	CodeIDNTokenExpired:     "登录已过期",
+	CodeIDNConflict:         "当前状态不允许该操作",
 
 	CodeSMSChannelUnavailable:   "无可用短信通道",
 	CodeSMSSignatureNotApproved: "短信签名未通过审核",
 	CodeSMSQuotaInsufficient:    "短信额度不足",
+	CodeSMSStateConflict:        "当前状态不允许该操作",
+	CodeSMSDuplicate:            "名称重复",
+	CodeSMSChannelReferenced:    "渠道仍被路由引用",
+
+	CodeREFStatusInvalid:         "推荐状态筛选值非法",
+	CodeREFUnsupportedFilter:     "推荐概览暂不支持该筛选",
+	CodeREFWithdrawalPending:     "已有待审核的提现申请",
+	CodeREFInsufficientAvailable: "可提现余额不足",
+	CodeREFWithdrawalBelowMin:    "低于起提金额",
+	CodeREFAlipayNotBound:        "未绑定支付宝收款账号",
 
 	CodePLTRateLimited:           "请求过于频繁",
 	CodePLTIdempotencyKeyInvalid: "幂等键缺失或格式非法",
@@ -233,6 +321,9 @@ var codeTitle = map[Code]string{
 	CodePLTInternal:              "内部错误",
 	CodePLTNotFound:              "资源不存在",
 	CodePLTMethodNotAllowed:      "该资源不支持此 HTTP 方法",
+	CodePLTReplayDetected:        "重复的请求",
+	CodePLTPayloadTooLarge:       "请求体过大",
+	CodePLTNotImplemented:        "该能力尚未接入",
 }
 
 // FieldError 是字段级校验错误，仅 422 响应携带。

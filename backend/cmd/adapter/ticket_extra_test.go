@@ -178,6 +178,56 @@ func TestGetMemberBrief_Success(t *testing.T) {
 	}
 }
 
+// TestGetMemberBrief_AccountIsMasked **PII 红线**：`identity_users.account` 是
+// 「手机号 / 邮箱 / 用户名」三合一，手机号与邮箱形态必须在适配器内脱敏，
+// 否则工单详情响应里会出现完整联系方式。
+func TestGetMemberBrief_AccountIsMasked(t *testing.T) {
+	cases := []struct {
+		name    string
+		account string
+		want    string
+	}{
+		{"手机号形态必须脱敏", "13800001234", "138****1234"},
+		{"邮箱形态必须脱敏", "alice@example.com", "al***@example.com"},
+		{"已脱敏邮箱保持幂等", "al***@example.com", "al***@example.com"},
+		{"已脱敏手机保持幂等", "138****1234", "138****1234"},
+		{"用户名形态保持原样", "corp_ops", "corp_ops"},
+		{"短数字用户名不打码", "12345", "12345"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			repo, mock := newTicketExtraRepo(t)
+			mock.ExpectQuery("FROM identity_users").WithArgs(uint64(5)).
+				WillReturnRows(sqlmock.NewRows(
+					[]string{"id", "account", "display_name", "phone_masked", "customer_type"}).
+					AddRow(uint64(5), c.account, "会员五", nil, "personal"))
+			brief, err := repo.GetMemberBrief(context.Background(), 5)
+			if err != nil || brief == nil {
+				t.Fatalf("GetMemberBrief 失败: (%+v, %v)", brief, err)
+			}
+			if brief.Account != c.want {
+				t.Fatalf("account 脱敏后应为 %q，实际 %q", c.want, brief.Account)
+			}
+		})
+	}
+}
+
+// TestGetMemberBrief_ChattyPhoneMasked 库里的 phone_masked 被写成完整号码时，
+// 适配器必须再过一次脱敏（与 sms 域同一处理）。
+func TestGetMemberBrief_ChattyPhoneMasked(t *testing.T) {
+	repo, mock := newTicketExtraRepo(t)
+	mock.ExpectQuery("FROM identity_users").WithArgs(uint64(5)).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "account", "display_name", "phone_masked", "customer_type"}).
+			AddRow(uint64(5), "u5", "会员五", "13800001234", "personal"))
+	brief, err := repo.GetMemberBrief(context.Background(), 5)
+	if err != nil || brief == nil || brief.PhoneMasked == nil {
+		t.Fatalf("GetMemberBrief 失败: (%+v, %v)", brief, err)
+	}
+	if *brief.PhoneMasked != "138****1234" {
+		t.Fatalf("脏的 phone_masked 必须再次脱敏，实际 %q", *brief.PhoneMasked)
+	}
+}
+
 func TestGetMemberBrief_NullPhoneAndNoRows(t *testing.T) {
 	repo, mock := newTicketExtraRepo(t)
 	mock.ExpectQuery("FROM identity_users").WithArgs(uint64(5)).
@@ -279,28 +329,33 @@ func TestTicketSummary_Failure(t *testing.T) {
 
 // ── SQL 形状（审计要求：列清单与过滤条件必须有回归钉死）────────────────
 
+// TestTicketExtraSQLShapes 钉死**跨域只读投影**的两条手写语句。
+//
+// 本域自己的三条查询（CountRepliesByTicket / ListRepliesByTicketPage /
+// GetTicketSummary）已登记进 `db/queries/ticket/ticket.sql` 并由 sqlc 生成，
+// 它们的形状由 SQL 文件本身保证（生成物与 SQL 不会漂移，`sqlc generate` 一跑
+// 就对齐）。这里只剩会员/客服摘要两条手写语句需要回归——它们读 identity 域的
+// 表，按域隔离规则不登记进 `db/queries/ticket/`。
 func TestTicketExtraSQLShapes(t *testing.T) {
-	// 分页查询与全量查询、计数与分页必须使用同一过滤条件：只按 ticket_id。
-	if !strings.Contains(ticketCountRepliesSQL, "WHERE ticket_id = ?") {
-		t.Fatalf("计数语句缺少 ticket_id 过滤: %s", ticketCountRepliesSQL)
-	}
-	if !strings.Contains(ticketListRepliesPageSQL, "WHERE ticket_id = ?") {
-		t.Fatalf("分页语句缺少 ticket_id 过滤: %s", ticketListRepliesPageSQL)
-	}
-	// 排序必须与 ListRepliesByTicket 同口径（created_at, id），否则翻页会漏行/重行。
-	if !strings.Contains(ticketListRepliesPageSQL, "ORDER BY created_at ASC, id ASC") {
-		t.Fatalf("分页排序必须与全量读取一致: %s", ticketListRepliesPageSQL)
-	}
 	// 会员摘要必须过滤软删行（与 GetUserByID 同口径）。
 	if !strings.Contains(ticketMemberBriefSQL, "deleted_at IS NULL") {
 		t.Fatalf("会员摘要未过滤软删行: %s", ticketMemberBriefSQL)
 	}
-	// 统计只能读本域表（域隔离），且未指派的口径排除已关闭。
-	if !strings.Contains(ticketSummarySQL, "FROM tickets") {
-		t.Fatalf("统计摘要必须只读本域 tickets 表: %s", ticketSummarySQL)
+	// PII：只允许出现 phone_masked，**不得**出现 phone / email 明文列。
+	for _, forbidden := range []string{" phone,", " email,", " email\n", " phone\n"} {
+		if strings.Contains(ticketMemberBriefSQL, forbidden) {
+			t.Fatalf("会员摘要不得读取完整手机号/邮箱（PII 红线），语句: %s", ticketMemberBriefSQL)
+		}
 	}
-	if !strings.Contains(ticketSummarySQL, "status <> 3 AND assignee_id IS NULL") {
-		t.Fatalf("unassigned 口径应为「未关闭且未指派」: %s", ticketSummarySQL)
+	if !strings.Contains(ticketMemberBriefSQL, "phone_masked") {
+		t.Fatalf("会员摘要必须读 phone_masked: %s", ticketMemberBriefSQL)
+	}
+	// 客服摘要按 id 定点读，不按 status 过滤（被禁用的客服仍要能显示）。
+	if !strings.Contains(ticketStaffBriefSQL, "WHERE id = ?") {
+		t.Fatalf("客服摘要必须按 id 定点读: %s", ticketStaffBriefSQL)
+	}
+	if strings.Contains(ticketStaffBriefSQL, "status") {
+		t.Fatalf("客服摘要不得按 status 过滤（被禁用的 assignee 仍需展示）: %s", ticketStaffBriefSQL)
 	}
 }
 

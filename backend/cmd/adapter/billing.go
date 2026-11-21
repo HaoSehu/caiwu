@@ -291,6 +291,10 @@ var (
 	_ billing.InvoiceWriter      = (*BillingInvoiceRepo)(nil)
 	_ billing.InvoiceUpdater     = (*BillingInvoiceRepo)(nil)
 	_ billing.InvoiceFreshReader = (*BillingInvoiceRepo)(nil)
+	// 支付与混付的构造器要求「账单仓储同时能行锁读」——把这条要求钉在
+	// 适配器侧：若将来有人为 `InvoiceRepository` 换了实现却忘了 `GetForUpdate`，
+	// 支付服务会在启动期拒绝构造（见 `NewInvoicePaymentService`）。
+	_ billing.InvoiceLockedReader = (*BillingInvoiceRepo)(nil)
 )
 
 // billingInvoiceColumns 是账单的完整列集（详情与所有列表共用）。
@@ -661,17 +665,21 @@ var _ billing.PaymentRepository = (*BillingPaymentRepo)(nil)
 
 // billingPaymentColumns 是支付记录的完整列集（详情与按账单列表共用）。
 //
+// payment_no 是**对外可检索的支付单号**（spec 的 `Payment.payment_no` 必填），
+// 必须随行读回：早期列集没有它，查询端点只能返回主键，客户端无法对账（BIL-PAY-1）。
+//
 // payment_type 是**通道**快照（域模型的 Channel），gateway_key 是网关标识
 // （域模型的 GatewayKey）。两列必须分开读：库里 gateway_key 可能是
 // `alipay_f2f` 这类插件标识，把它当成 Channel 会让
 // `IsRealGateway()` 判假，读回来的支付记录就无法再参与支付流程。
 const billingPaymentColumns = `
-  id, user_id, invoice_id, gateway_key, payment_type, amount_cents, currency,
+  id, payment_no, user_id, invoice_id, gateway_key, payment_type, amount_cents, currency,
   status, gateway_trade_no, paid_at, created_at`
 
 // billingPaymentRow 是支付行的原始形状。
 type billingPaymentRow struct {
 	ID             uint64
+	PaymentNo      sql.NullString
 	UserID         uint64
 	InvoiceID      sql.NullInt64
 	GatewayKey     sql.NullString
@@ -686,7 +694,7 @@ type billingPaymentRow struct {
 
 // scan 按 billingPaymentColumns 的列顺序填充。
 func (r *billingPaymentRow) scan(s billingScanner) error {
-	return s.Scan(&r.ID, &r.UserID, &r.InvoiceID, &r.GatewayKey, &r.PaymentType,
+	return s.Scan(&r.ID, &r.PaymentNo, &r.UserID, &r.InvoiceID, &r.GatewayKey, &r.PaymentType,
 		&r.AmountCents, &r.Currency, &r.Status, &r.GatewayTradeNo, &r.PaidAt,
 		&r.CreatedAt)
 }
@@ -695,10 +703,10 @@ func (r *billingPaymentRow) scan(s billingScanner) error {
 //
 // # 为什么 payment_no 在适配器生成
 //
-// `billing_payments.payment_no` 是 NOT NULL + 唯一键，但 `billing.Payment`
-// 没有这个字段——它是**库内标识**，不参与业务判断（对外与网关对接用的是
-// gateway_trade_no）。适配器因此生成一个不可预测的编号；碰撞由唯一键兜底，
-// 冲突时如实报错而不是静默重试（重试会把一次调用变成两次写库尝试）。
+// `billing_payments.payment_no` 是 NOT NULL + 唯一键，适配器在下单时生成它；
+// 域模型 `billing.Payment.PaymentNo` 用于**读回**（查询端点必须返回 spec 的
+// 必填字段 `payment_no`）。生成后不回填并不是缺陷——调用方拿到的支付单会
+// 按 ID 重新读一次并带上真实单号。
 //
 // # 状态映射
 //
@@ -852,6 +860,7 @@ func toBillingPayment(row *billingPaymentRow) (*billing.Payment, error) {
 	}
 	return &billing.Payment{
 		ID:             row.ID,
+		PaymentNo:      billingStringOrEmpty(row.PaymentNo),
 		InvoiceID:      invoiceRef,
 		UserID:         row.UserID,
 		Channel:        billing.PaymentChannel(channel),
@@ -866,13 +875,19 @@ func toBillingPayment(row *billingPaymentRow) (*billing.Payment, error) {
 }
 
 // billingPaymentStatusToDB 把域状态翻译成库内枚举。
+//
+// `failed` 与 `cancelled` 都映射到库内的 `cancelled`：
+// 库内枚举只有 pending/succeeded/cancelled/refunded（`ck_payment_status`），
+// 域模型保留 `failed` 表达「支付失败」，`PaymentCancelled` 表达「主动/超时关闭」。
+// 两者在库里同义（旧库 4 = cancelled），读回时统一映射为 `PaymentFailed`
+// （见 `billingPaymentStatusFromDB`）——**单向收敛，不做双向往返**。
 func billingPaymentStatusToDB(s billing.PaymentStatus) (string, error) {
 	switch s {
 	case billing.PaymentPending:
 		return "pending", nil
 	case billing.PaymentSucceeded:
 		return "succeeded", nil
-	case billing.PaymentFailed:
+	case billing.PaymentFailed, billing.PaymentCancelled:
 		// 库里没有 failed（旧库 4 = cancelled）；保持单一映射方向。
 		return "cancelled", nil
 	case billing.PaymentRefunded:

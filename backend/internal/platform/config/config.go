@@ -13,6 +13,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -27,8 +28,56 @@ type Config struct {
 	DB       DBConfig
 	Redis    RedisConfig
 	JWT      JWTConfig
+	Crypto   CryptoConfig
 	Proxy    ProxyConfig
 	OTel     OTelConfig
+	Site     SiteConfig
+}
+
+// SiteConfig 是「对外的站点地址」配置。
+//
+// # 为什么需要它
+//
+// 推荐概览的 `invite_url` 必须是**可直接点击的绝对 URL**（openapi 声明
+// `format: uri`）。后端无从推断站点根地址：请求的 Host 头可被伪造
+// （Host 注入会把邀请链接指向攻击者域名），反代部署下真实域名也不在
+// `RemoteAddr` 里。因此必须由配置显式给出。
+//
+// 旧系统对应 `PublicUrl::website()`（`app.frontend_url`），同样要求
+// 「无路径、无账号信息的 HTTP(S) 根地址」。
+//
+// # 为什么不是必填
+//
+// 未配置时本域**降级**为 `invite_url` 输出空串（前端隐藏「复制邀请链接」），
+// 而不是编造一个域名或从 Host 头推断——后者是开放重定向/钓鱼链接的入口。
+// 需要邀请链接的部署在 env 里显式配置即可。
+type SiteConfig struct {
+	// FrontendURL 会员端站点根地址（如 `https://www.example.com`）。
+	//
+	// 语义约束（LoadFor 启动期校验）：必须是 http/https 的**根地址**——
+	// 不带路径、查询串、片段或 userinfo。带路径的地址拼 `/register?ref=`
+	// 会得到 `https://x.com/app/register?ref=` 这类能通过但指向错误页面的链接。
+	FrontendURL string `env:"FRONTEND_URL"`
+}
+
+// CryptoConfig 是历史数据的解密配置。
+//
+// # 为什么 Go 侧需要 Laravel 的 APP_KEY
+//
+// `identity_api_keys.secret_ciphertext` 是旧 Laravel `Crypt::encryptString`
+// 的产物（AES-256-CBC + HMAC）。开放 API 要验签就必须先解密，
+// 所以 Go 进程需要同一把 APP_KEY。
+//
+// # 与「密钥只从环境变量读取」的关系
+//
+// 这里不做任何「找不到就用默认值」的兜底：没配就是没配，
+// 开放 API 路由在装配期直接不挂载（而不是运行期才发现解不开）。
+type CryptoConfig struct {
+	// AppKey 是 Laravel 的 APP_KEY，形如 `base64:xxxx`（也接受无前缀的纯 base64）。
+	AppKey string `env:"APP_KEY"`
+	// PreviousKeys 是密钥轮换前的旧 APP_KEY（逗号分隔）。
+	// 轮换后库里的旧密文仍需能解开，否则老密钥会「突然全部失效」。
+	PreviousKeys []string `env:"APP_PREVIOUS_KEYS"`
 }
 
 // HTTPConfig 是 HTTP 服务配置。
@@ -291,6 +340,13 @@ func LoadFor(role Role) (*Config, error) {
 			AccessTTL:  getDur("JWT_ACCESS_TTL", 15*time.Minute),
 			RefreshTTL: getDur("JWT_REFRESH_TTL", 7*24*time.Hour),
 		},
+		Crypto: CryptoConfig{
+			// **不 require**：只有开放 API 需要它。没配时该组路由不挂载，
+			// 其余端点照常工作——把 APP_KEY 变成 api 进程的必填项会让
+			// 不涉及开放 API 的部署（如纯管理端）也要持有旧 Laravel 的密钥。
+			AppKey:       get("APP_KEY", ""),
+			PreviousKeys: splitCSV(get("APP_PREVIOUS_KEYS", "")),
+		},
 		Proxy: ProxyConfig{
 			TrustedProxies: splitCSV(get("TRUSTED_PROXIES", "")),
 			ClientIPHeader: get("CLIENT_IP_HEADER", "X-Real-IP"),
@@ -299,6 +355,10 @@ func LoadFor(role Role) (*Config, error) {
 			Endpoint:    get("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
 			ServiceName: get("OTEL_SERVICE_NAME", "caiwu-api"),
 			SampleRatio: getFloat("OTEL_SAMPLE_RATIO", 0.1),
+		},
+		Site: SiteConfig{
+			// 不 require：未配置时推荐概览的 invite_url 输出空串（见 SiteConfig）。
+			FrontendURL: get("FRONTEND_URL", ""),
 		},
 	}
 
@@ -345,6 +405,12 @@ func LoadFor(role Role) (*Config, error) {
 	if cfg.OTel.SampleRatio < 0 || cfg.OTel.SampleRatio > 1 {
 		problems = append(problems, fmt.Sprintf("OTEL_SAMPLE_RATIO 必须在 0..1，当前 %v", cfg.OTel.SampleRatio))
 	}
+	// FRONTEND_URL 必须是 http(s) 根地址（见 SiteConfig 的语义约束）。
+	// 校验而不是放过：带路径/查询串/账号信息的地址会拼出错误或可被
+	// 劫持的邀请链接，而这类问题只在用户点开链接时才暴露。
+	if p := validateFrontendURL(cfg.Site.FrontendURL); p != "" {
+		problems = append(problems, p)
+	}
 
 	if len(problems) > 0 {
 		return nil, fmt.Errorf("配置校验失败（%d 项）：\n  - %s",
@@ -373,6 +439,43 @@ func orNone(s string) string {
 		return "(disabled)"
 	}
 	return s
+}
+
+// validateFrontendURL 校验站点根地址的语义约束。
+//
+// 空串合法（未配置 → 邀请链接降级为空串）。非空时必须满足：
+//
+//	① 可解析且 scheme 是 http / https（禁 file: / javascript: 之类）
+//	② 有 host（`https:///path` 之类会被解析成空 host）
+//	③ 无 userinfo（`https://user:pass@host` 会把凭据写进每个邀请链接）
+//	④ 无路径 / 查询串 / 片段（拼 `/register?ref=` 后必须仍是正确页面）
+//
+// 返回空串表示通过，否则返回可直接进 problems 的中文错误。
+func validateFrontendURL(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Sprintf("FRONTEND_URL 无法解析: %q", raw)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Sprintf("FRONTEND_URL 的 scheme 必须是 http/https，当前 %q", u.Scheme)
+	}
+	if u.Host == "" {
+		return fmt.Sprintf("FRONTEND_URL 缺少主机名: %q", raw)
+	}
+	if u.User != nil {
+		return "FRONTEND_URL 不得包含账号信息（user:pass@）"
+	}
+	// Path 为 "" 或 "/" 都算根地址；其它值（含末尾多余段）一律拒绝。
+	if u.Path != "" && u.Path != "/" {
+		return fmt.Sprintf("FRONTEND_URL 必须是根地址，不得带路径: %q", u.Path)
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return "FRONTEND_URL 不得带查询串或片段"
+	}
+	return ""
 }
 
 // splitCSV 把逗号分隔的配置拆成去空白的切片（空串 → nil）。

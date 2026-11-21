@@ -17,17 +17,23 @@
 
 | # | 批次 | 状态 | 说明 |
 | --- | --- | --- | --- |
-| 1 | finance-ops-http | `REVIEW` | 滞留支付 + 新客户日报已实现；见 [执行卡](tasks/finance-ops-http.receipt.md)；`manual_adjustments` `BLOCKED` |
+| 1 | finance-ops-http | `REVIEW` | 第 1 道审查 **FAIL**（5 条阻塞：端点重复注册、ref 泄漏、spec 违约、新客口径冲突、交付缺口）；第 2 道进行中。见 [执行卡](tasks/finance-ops-http.receipt.md) 与 [审查](reviews/review-finance-ops-http-1.md)；`manual_adjustments` `BLOCKED` |
 | 2 | billing-mixpay-http | `BLOCKED` | 混付 HTTP 已实现；本次补齐 `MixGatewayBridge` 与 `FinancePendingRestoreStore`。但 `PaymentService` 还需 `PaymentGatewayQuerier`（网关状态查询），Go 侧无实现 → 无法构造真实混付链路 |
 | 3 | billing-callback-verifier | `TODO` | 回调验签器目前是显式拒绝桩，需真实网关公钥 |
 | 4 | catalog-service-console | `TODO` | 剩余 19 个 `client/services/*` 端点，需上游插件客户端 |
-| 5 | sms-domain | `TODO` | 47 个端点，需从零建 `internal/sms` 域 |
-| 6 | open-api | `DOING` | 鉴权基础（HMAC 签名/规范串/时间窗）已实现并有 13 条测试；中间件与 23 个端点待做 |
-| 7 | client-auth-remaining | `TODO` | 11 个（验证码、改绑、重置密码） |
-| 8 | admin-identity-remaining | `TODO` | 9 个 |
-| 9 | frontend-cutover | `TODO` | 前端清理旧 `/v2` 调用 |
+| 5 | sms-domain | `PASS` | **39/43 已接线**（读 10 + 写 14 + 设置/事件 6 + 签名模板 CRUD 9）。4 个 BLOCKED：`test_send`（需上游发送链路）、`sync_signature`/`sync_template`（需上游提审客户端）、`create_package_order`（需 billing 下单链路）。新增 000042 迁移补 5 处缺列 + `sms_settings` 表。见 [回执](tasks/sms-write-path.receipt.md) |
+| 6 | open-api | `PASS`（代偿双审） | 两道审查的 11 项修复全部落地：**B-1 Laravel MAC 拼 base64 字符串（曾会 100% 验签失败）**、B-3 路径用 `EscapedPath`、H-1 空 secret、M-1~M-5、L-1/L-2。用**真实 Laravel Encrypter** 生成向量验证互操作。27 条 open 路由挂载，账单 2 条接真实数据。**审查为 Agent 冷启动代偿（`claude -p` 未登录），非严格 CLI 冷启动**。见 [回执](tasks/open-api-middleware.receipt.md)、[第 1 道](reviews/review-open-api-middleware-1.md)、[第 2 道](reviews/review-open-api-middleware-2.md) |
+| 7 | client-auth-remaining | `PASS`（代偿双审） | 13 个端点接线完成。双审的 11 项修复全部落地：**B1 水位 TTL 短于 refresh 寿命**、**B2 登出不吊销 refresh**、**B3 轮换非原子（SETNX 静默成功）**、B5 支付宝改绑无二次验证、B6 1062 泄露完整账号、严重-1/2 等。B4（判重竞态）、B7（验证码无限流）、B8（审计无表）已入 BLOCKED。见 [回执](tasks/client-auth-remaining.receipt.md)、[第 1 道](reviews/review-client-auth-remaining-1.md)、[第 2 道](reviews/review-client-auth-remaining-2.md) |
+| 8 | admin-identity-remaining | `PASS` | 员工管理 6 + MFA 5 + 用户状态/代登录/手工补录 8，已接线 |
+| 9a | frontend-typecheck-debt | `TODO` | 会员控制台 9 条既有类型错误（LayoutHeader 2、vite.config 1、permission 1、VncTab 1 等）。**不阻断构建**（vite build 不做全量类型检查），但 `npm run typecheck:frontends` 会红 |
+| 9 | frontend-cutover | `TODO` | 前端清理旧 `/v2` 调用。**前置**：后端端点需稳定（当前 270/405） |
+| 9b | apifox-sync | `TODO` | 项目 9019820。**前置**：契约定稿 |
+| 9c | production-simulation | `TODO` | 需真实数据库 + 完整迁移链 |
 | 10 | apifox-sync | `TODO` | 更新 Apifox 项目 9019820 |
 | 11 | production-simulation | `TODO` | 用重构后数据库做生产模拟运行 |
+| 12 | api-keys-write | `REVIEW` | 4 个 `client/api_keys` 写端点接线完成（create / update / delete / call_logs）。契约与旧实现的双键兼容、Laravel 信封加密、越权同形 404 已落地。**调用记录的写入侧未实现** → call_logs 当前恒为空列表。见 [执行卡](tasks/api-keys-write.md) |
+| 13 | verifications-admin | `DONE`（待协调者接线） | `adminListVerifications` / `adminGetVerification` / `adminUnbindVerification` 三条旧路径实现 + 四类测试完成（`internal/identity/verification_admin*.go` + `cmd/adapter/identity_verification_admin.go`）。**`cmd/api/routes.go` 与 `api/openapi.yaml` 未改**（硬规则禁止），接线前调用 404。解绑写 `verification_status=0`（CHECK 闭集 0..3 无旧库的 5）并清空 `verification_certify_id` / `verified_at`。见 [执行卡](tasks/verifications-admin.md) |
+| 14 | finance-vnc-webhooks（第十一批补） | `DONE`（待协调者接线） | 四条：`adminReplayStuckPayment`（已有服务层，装配即生效）、`adminAdjustFinanceAccount`（参数校验 + 501）、`clientRedeemVncTicket`（**新写完整实现**：`internal/vnc` 域 + `cmd/adapter/vnc_store.go` Redis 存储，34 条测试）、`clientVerificationWebhook`（**新写完整实现**：`internal/webhooks` 域，12 条测试，验签器待注入 → 501）。顺带修 `stuck_payments` 列表的两处契约违约与 ref 泄漏。**`cmd/api/routes.go` 与 `api/openapi.yaml` 未改**。见 [执行卡](tasks/finance-vnc-webhooks.md) |
 
 ## 域顺序硬约束
 
@@ -37,11 +43,36 @@
 
 ## BLOCKED 清单
 
-| 端点 | 解除条件 |
+| 端点 / 能力 | 解除条件 |
 | --- | --- |
-| `POST /admin/finance/accounts/{id}/manual_adjustments` | 需 `finance_adjustment_requests` 表 + 审批流，或产品确认免审批 |
-| `POST /admin/finance/stuck_payments/{id}/replay` | 需 `MixPaymentService.ReplayPending` 注入到 finance handler（跨域） |
+| `POST /admin/finance/accounts/{id}/manual_adjustments` | **已实现到「参数校验 + 显式 501」**（`internal/finance/manual_adjustment_http.go`）。仍未落库，解除条件：① 迁移补 `finance_adjustment_requests`（含 status 闭集 + approved_by + ledger_entry_id）并接 `ManualAdjustmentService`；② 或产品书面确认免审批并在 `docs/architecture/` 记录偏离。接线时把 501 那一行替换成落单即可（校验器已就位）。 |
+| `POST /admin/finance/stuck_payments/{id}/replay` | **已实现到「参数校验 + 显式 501」**（`internal/finance/stuck_replay.go`，服务层 + 适配器 + 测试齐备）。解除条件：① `cmd/api` 装配 `adapter.NewFinanceStuckReplayRepo` + `adapter.NewFinanceBalanceReplayer` 并注入 `HandlerDeps.StuckReplay`；② **前置**：混付链路先落地 `finance_pending_restores` 的写入方（现网无写入方，队列恒为空）。另：`BalanceBridge.refs` 是进程内内存，重启即丢 → 多实例/重启后重放会报「凭据不存在」，需 `finance_deduct_refs` 持久化表才能产生真实回补。 |
+| `GET /client/vnc_tickets/{ticket}`（VNC 兑换） | **已实现到「完整实现 + 显式 501」**（`internal/vnc/` 域 + `cmd/adapter/vnc_store.go` Redis 存储 + 22 条测试）。服务与 HTTP 层已通，缺的是**上游供给方与 relay**：① `GET /client/services/{id}/vnc_ticket`（services 域）目前直接返回**上游**票据，尚未经 `vnc.TicketIssuer` 签发（协调者在 services 批次收口时注入跨域桥接）；② 仓库内**没有 `cmd/vnc-relay`**（`config.RoleVNCRelay` 只有角色常量），响应里的 `token` 没有消费方；③ relay 公网地址在 `platform/config` 中不存在，需装配层作构造参数传入。解除后可撕掉 `internal/vnc/doc.go` 顶部的 BLOCKED 说明并翻 `x-implemented: true`。 |
+| `POST /client/webhooks/verification`（实名回调验签） | **已实现到「限流 + 读报文 + 显式 501」**（`internal/webhooks/` 域，14 条测试）。缺的是**验签能力**——旧系统经 `PluginVerificationDriver::verifyCallback` 调**进程内 PHP 插件**，Go 侧没有插件运行时（`internal/plugin` 只管理注册/配置，`platform/plugincall` 是 HTTP 客户端、不执行插件代码）。解除条件：① 在 Go 侧实现服务商签名算法（需公钥 + 算法文档）；或 ② 把 old_backend 的插件运行时包成内部服务，由适配器实现 `webhooks.SignatureVerifier` 并注入。注入后端点自动上线，域代码无需改动。另：该入口**永不写认证状态**（与旧系统一致：回跳参数可伪造，状态同步走已鉴权的 `GET /client/verification`）。 |
 | `GET /client/services/{id}/metrics` | 需时序表或上游 metrics API |
 | `GET /client/services/{id}/connection` | 需上游插件客户端 |
 | `POST /client/billing/invoices/{id}/payments` 真实链路 | 需 `Precreator`（网关预下单）与 `PaymentGatewayQuerier`（状态查询）实现 |
 | `POST /client/webhooks/payments/{gateway}` 真实验签 | 需网关公钥与签名算法 |
+| 27 个 `open/*` 端点中剩余的 25 条业务投影 | 鉴权已通；缺各域的只读投影（services / orders / ledger / sms）。账单 2 条已完成。当前返回 503 但已验签——集成商可先联调鉴权 |
+| 开放 API 限流的**多实例**正确性 | 当前是进程内令牌桶。需 `platform/ratelimit.Store` 的 Redis Lua 实现；否则 N 实例 = N 倍限额 |
+| **改绑手机的判重竞态**（认证红队 高-1） | phone/email 无唯一索引，`CountUsersByPhone` 是纯 `SELECT COUNT(*)` 不持锁，`LockUser` 锁的是自己而非目标号码。两个不同用户并发改绑同一号码可双双成功，之后验证码登录按 `ORDER BY id ASC LIMIT 1` 会路由到先注册的那个账号——**账号接管**。需加唯一索引或独立唯一表 + 加锁策略 |
+| **认证链路零限流**（认证红队 高-2） | `CodePLTRateLimited` 已定义但从未使用；验证码允许 4 位、`LIMIT 5` 把爆破预算放大到 5×N；`captcha` 字段收下不校验。发码仍是桩所以风险未开放，但接发送链路前必须补 |
+| **认证安全审计未接线**（认证红队 高-3） | 无通用认证审计表（只有 `platform_archive_audit_logs`），`Auditor` 恒 nil。已补 nil 分支的 user_id 日志、重置密码写审计调用，但落库能力缺失 |
+| **services 剩余 18 个端点**（power/password/reinstall/vnc/nat/security_group/traffic_package/upgrade） | **16 个需要上游插件调用能力**——`internal/upstream` 只有供应商 CRUD，没有「调用插件」的客户端。NAT 规则与安全组在**新库和旧库都没有表**（纯上游实时状态）。另 2 个（流量包下单、升级下单）需 billing 下单 + 上游执行。这是架构缺口，不是缺 handler |
+| **integration_plugins 的 upgrade/scan** | 需「插件清单真源」定义（三选一未定）；`platform_background_tasks` 已建，任务可创建，但 worker 无法执行 |
+| **demo/备份执行器** | `platform_background_tasks` 已建、`internal/platform/backup` 有 Verifier/Restorer，但缺 mysqldump 生成与对象存储 |
+| **数据迁移的时区口径**（第 1 道审查 U-1） | 旧库 `datetime` 若按 `+08:00` 本地时间写入，而 Go 侧 DSN 是 `loc=UTC`，读出的字面值会被当 UTC 解释，`expires_at` / `paid_at` 等列整体偏移 8 小时。迁移脚本必须以 `CONVERT_TZ` 或写入侧校准，并在切换前抽样核对。**这是迁移责任，不是本批次代码缺陷** |
+| **referral 会员概览与提现申请** | `GET /client/referral/overview` + `POST /client/referral/withdrawals` 需 `referral_accounts` 表（frozen/available/pending_withdrawal/withdrawn 四列 + version）。该表在 `db/migrations/` 全目录零命中（`000021_referral.up.sql:38-42` 已记录待裁决）。补 `000043_referral_accounts` + `cmd/adapter/referral_account_repo.go` 后可解阻；`finance.ReferralService` 的 `ReferralRepository` 目前只有测试用内存实现 |
+| **referral 提现的 reject_reason 列** | 契约 `ReferralWithdrawal.reject_reason` 在 schema 无对应列（只有 `remark`，旧 PHP 把驳回原因写进 remark）。当前映射到 `remark`；若要独立列需补迁移 |
+| **referral 管理端 5 个提现动作** | `adminList` **已落地**（`internal/finance/referral_withdrawal.go`，只读列表 + 状态按名字映射）；`ConfirmPayment`（打款确认）**已落地**（`internal/finance/referral_withdrawal_action.go`，不动任何余额，故不依赖 `referral_accounts`）。剩余 Approve/Reject/FailPayment 三个写动作依赖 `referral_accounts` 表与 `finance.ReferralService.FailWithdrawal`（打款失败：withdrawn → available）。路由待协调者收口：`MountAdminReferralWithdrawals` 需同步改 `cmd/api/routes.go` 的 apiRoutes（**两条**：列表 GET + 打款确认 POST）/ mountAPIRoutes / probeCovered 三处，并注入 `HandlerDeps.ReferralWithdrawals` 与 `ReferralWithdrawalActions`；两条表行必须同批加，否则 `verifyRouteTable` 启动期 panic |
+| 开放 API 验签失败的**放大面**（红队 M-4） | 验签失败不消耗配额是正确的，但它把 DB 查询放在限流之前：持有效 api_id 者可用错签名放大 `identity_api_keys` 查询。缓解需 novelty 限流（按 `api_id_hash + IP`）或 IP 级前置限流，属独立加固批次 |
+| `POST /open/sms/messages`（发短信） | 除业务投影外还需上游短信网关 |
+| **开放 API 调用记录写入**（`identity_api_call_logs`） | 需「调用记录中间件」：置于 open 链尾、异常全部吞掉、未通过验签不落库、不记 body/query、path 截 120、business_code 取响应体 code、request_id 优先信封再退回 X-Request-Id。落地前 `GET /client/api_keys/{id}/call_logs` 与 `GET /open/call_logs` 都只能返回空集 |
+| **调用记录的 90 天保留清理** | Go 侧无 scheduler（grep 只在 config 与 gen 里命中 cron）。需新建 cmd 命令或接入定时任务，对齐旧 `open-api:prune-call-logs` |
+| **API 密钥的创建/删除审计** | `internal/platform/audit.Writer` 在 `cmd/adapter` 下没有适配器，而旧实现用 `writeStrict`（审计没落库整笔回滚）。接 `platform_activity_logs` 的适配器落地前，密钥的 create / delete 无审计行 |
+| **`ApiKeyScope` 契约枚举与运行期不一致** | 契约是 `service:write` / `key:manage` / `sms:write`，运行期 `openScopeMap` 实际校验 `service:operate` / `key:read` / `sms:send`。改契约会连带 `internal/gen` 与 `shared/types`（生成物），需单独立项；在此之前创建密钥一律按运行期口径 |
+| **MFA / 代登录限流的多实例正确性** | `internal/identity/mfa_http.go` 用进程内 `ratelimit.Limiter`（Burst=10、每 6 秒补 1）。多实例部署时实际限额放大 N 倍，6 位动态码的枚举预算随之放大。与「开放 API 限流的多实例正确性」同一根因，需 `platform/ratelimit.Store` 的 Redis Lua 实现后一并替换 |
+| **代登录令牌 TTL 与 scope** | 旧库签发 30 分钟专用令牌（`client:read` + `client:service-actions`）；`platform/authz` 只按统一 `AccessTTL`（默认 15 分钟）签发，**不支持 per-issue TTL**。若产品要求 30 分钟，需给 authz 增加 per-issue TTL 能力。scope 两码也需在 authz 的白名单里登记（当前不校验未知 scope） |
+| **代登录签发端未接线** | `identity.LoginAsService.Issue` 已实现并测试，但 `POST /admin/identity/users/{id}/login_as`（`adminCreateLoginAs`）的 handler 归属 identity 域批次，尚未挂载。接线前 `/admin/auth/login_as/exchange` 无法端到端验收 |
+| **MFA 审计为 fail-open** | 审计写失败只记 ERROR 日志，不阻断绑定/解绑/代登录。契约只写「写审计」未规定 fail-closed；若要求强一致（旧库 `writeStrict` 口径），改 `MFAService.audit` / `LoginAsService.audit` 的返回即可 |
+| **`ApiKey.name` 契约 64 vs 列宽 50** | 严格模式下 51..64 字符会以 1406 拒绝（500）。当前按列宽返回 422；需统一契约或加宽列 |

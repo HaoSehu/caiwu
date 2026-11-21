@@ -22,6 +22,10 @@ package billing
 // 会互相踩死（见 BATCH-PLAN.md「并行硬约束」）。本文件自带 `AdminExtraHandler`
 // 与 `MountAdminExtra`，装配层只需构造并挂载，不必改动既有 `MountAdmin`。
 //
+// **退款标记清除是第二个 Mount**（`MountAdminRefundRequirement`）：它尚未登记进
+// `apiRoutes`，若与已在表中的七条同处一个 Mount，协调者补表之前
+// `verifyRouteTable` 就会 panic。理由与接线顺序见该方法注释。
+//
 // # 三条资金红线（本文件的全部设计都围绕它们）
 //
 //  1. **身份只来自 JWT claims**：操作人一律 `claims.sub`，路径/查询里的
@@ -1161,9 +1165,11 @@ func NewAdminExtraHandler(deps AdminExtraDeps) (*AdminExtraHandler, error) {
 // 装配层负责套 `requireAuth(manager, authz.TypAdmin)`，与既有 `MountAdmin` 一致；
 // 本层不重复做认证（鉴权由中间件统一完成）。
 //
-// 只挂本文件实现的 8 条。既有 `MountAdmin` 的 4 条（requiring_refund /
+// 只挂本文件实现的 7 条。既有 `MountAdmin` 的 4 条（requiring_refund /
 // refund_claim / refund / offset）不在这里重复注册——chi 对同一
 // pattern 重复注册会 panic。
+//
+// **不含退款标记清除**：那条走独立的 `MountAdminRefundRequirement`，理由见该方法。
 func (h *AdminExtraHandler) MountAdminExtra(r chi.Router) {
 	r.Get("/admin/billing/orders", h.listAdminOrders)
 	r.Get("/admin/billing/orders/{id}", h.getAdminOrder)
@@ -1172,6 +1178,29 @@ func (h *AdminExtraHandler) MountAdminExtra(r chi.Router) {
 	r.Get("/admin/billing/invoices/{id}", h.getAdminInvoice)
 	r.Post("/admin/billing/invoices/{id}/refunds", h.createInvoiceRefund)
 	r.Post("/admin/billing/invoices/{id}/manual_reversal", h.manualReversal)
+}
+
+// MountAdminRefundRequirement 注册退款标记清除路由（`adminClearRefundRequirement`）。
+//
+// # 为什么单独一个 Mount，而不是塞进 MountAdminExtra
+//
+// 与 ticket 的 `MountAdminReopen`、notification 的 `MountClientNoticeFeed`
+// 同一先例：路由的「注册」必须与它在 `cmd/api/routes.go` 的 `apiRoutes`
+// 表条目**同批**出现，否则 `verifyRouteTable` 在装配期 panic
+// 「已注册但不在 apiRoutes 表中」——整个服务起不来。
+//
+// 本批的边界不允许改 `cmd/api/routes.go`。若把这条留在 `MountAdminExtra`，
+// 协调者补表条目之前服务就已经起不来（而 `MountAdminExtra` 的另外七条
+// **已在表中**，不能一起挪走）。拆开后协调者「先加表、再挂载」，中间无空窗。
+//
+// 接线顺序（协调者）：
+//
+//  1. `apiRoutes` 追加一条（domain=`billing`、wired=true）：
+//     `DELETE /admin/billing/invoices/{id}/refund_requirement`
+//  2. admin 路由组追加一次 `MountAdminRefundRequirement`
+//     （`probeCovered` 也要同步）
+//  3. spec 里 `adminClearRefundRequirement` 的 `x-implemented` 改为 true
+func (h *AdminExtraHandler) MountAdminRefundRequirement(r chi.Router) {
 	r.Delete("/admin/billing/invoices/{id}/refund_requirement", h.clearRefundRequirement)
 }
 

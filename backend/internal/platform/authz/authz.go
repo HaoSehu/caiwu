@@ -79,7 +79,17 @@ type TokenRef struct {
 //   - 任何存储错误必须返回 error，不得以 false 表示「查不到」
 //   - RevokeSubject 写入的水位只能单调上升，并发调用不得把水位写低
 type Revoker interface {
-	Revoke(ctx context.Context, jti string, expireAt time.Time) error
+	// Revoke 写入单令牌吊销条目。
+	//
+	// 返回 `first` 表示**本次调用是否首次写入**（此前不存在该 jti 的条目）。
+	//
+	// 为什么需要这个返回值（第 1 道审查 B-3）：
+	// 刷新令牌轮换要求「作废旧 jti」与「签发新令牌」构成一次原子消费。
+	// 若 `Revoke` 只返回 error，两个并发请求都会拿到 nil 并各自签发新令牌——
+	// 同一个 refresh token 换出两组凭据，重放检测等于失效，而且攻击者
+	// 可以主动制造这个并发（不需要碰巧）。`first=false` 让调用方能识别
+	// 「这一把已经被别人消费过了」并拒绝签发。
+	Revoke(ctx context.Context, jti string, expireAt time.Time) (first bool, err error)
 	Revoked(ctx context.Context, ref TokenRef) (bool, error)
 	RevokeSubject(ctx context.Context, principal, subject string, before int64, expireAt time.Time) error
 }
@@ -100,6 +110,13 @@ type Manager struct {
 	accessTTL time.Duration
 	clock     func() time.Time
 	revoker   Revoker
+	// credentialTTL 是**该主体可能持有的最长凭据寿命**。
+	//
+	// 主体水位的过期时刻必须取它，而不是 accessTTL。原因见
+	// `RevokeAllForSubject` 的注释：水位条目一旦过期，`iat < waterline`
+	// 的判定就失去依据，所有「签发时刻早于水位」的凭据全部复活——
+	// 包括寿命远长于 access token 的刷新令牌。
+	credentialTTL time.Duration
 }
 
 // Option 是 Manager 的可选配置。
@@ -114,6 +131,30 @@ type Option func(*Manager)
 func WithClock(clock func() time.Time) Option {
 	return func(m *Manager) {
 		m.clock = clock
+	}
+}
+
+// WithCredentialTTL 声明该主体可能持有的最长凭据寿命（含刷新令牌）。
+//
+// # 为什么必须显式声明（红队审查「严重-2」）
+//
+// 主体水位的过期时刻默认取 `accessTTL + clockSkew`（约 16 分钟，存储侧抬到 1 小时）。
+// 但刷新令牌寿命是 7 天，且它同样靠 `iat < waterline` 判定是否被吊销。
+// 水位条目在 1 小时后被删除，于是：
+//
+//	t0        用户改密码（写水位 now+1h）
+//	t0+1h     水位过期，条目消失
+//	t0+1h+ε   被盗的 refresh token（iat < 水位）重新通过校验 → 续期成功
+//
+// 这正是 openapi 在「重置密码」处承诺的「access/refresh 全部失效，
+// 而不是等 refresh 自然到期」——不设置本项就落进契约自己批判的坑。
+//
+// 传 0 或负值被忽略（保持默认），避免误传把水位缩到 0。
+func WithCredentialTTL(ttl time.Duration) Option {
+	return func(m *Manager) {
+		if ttl > m.credentialTTL {
+			m.credentialTTL = ttl
+		}
 	}
 }
 
@@ -151,6 +192,9 @@ func New(cfg config.JWTConfig, revoker Revoker, opts ...Option) (*Manager, error
 		accessTTL: cfg.AccessTTL,
 		clock:     time.Now,
 		revoker:   revoker,
+		// 默认只考虑 access token；`WithCredentialTTL` 会把它抬到
+		// 刷新令牌的寿命（见该 Option 的注释）。
+		credentialTTL: cfg.AccessTTL,
 	}
 	for _, opt := range opts {
 		opt(m)
@@ -216,7 +260,11 @@ func (m *Manager) Revoke(ctx context.Context, c *Claims) error {
 	if expireAt.Unix() <= 0 {
 		return errors.New("authz: 吊销需要明确的过期时刻（claims.exp 非法）")
 	}
-	return m.revoker.Revoke(ctx, c.ID, expireAt)
+	// Manager 层不关心「是否首次」：它的语义是「确保这枚令牌被吊销」，
+	// 重复调用是幂等的。需要原子消费语义的调用方（刷新令牌轮换）
+	// 直接使用 Revoker 接口。
+	_, err := m.revoker.Revoke(ctx, c.ID, expireAt)
+	return err
 }
 
 // RevokeAllSessions 是「该主体全部会话立即失效」的**唯一推荐入口**。
@@ -267,7 +315,10 @@ func (m *Manager) RevokeAllForSubject(ctx context.Context, principal, subject st
 	// 用「严格小于」语义，需要把水位设为当前秒 + 1：
 	// 本秒内签发的令牌 iat == before，若用 iat < before 判定则会漏放。
 	// 因此水位取 before+1，覆盖到本秒为止的全部令牌。
-	expireAt := now.Add(m.accessTTL + clockSkew).UTC()
+	// 水位必须覆盖**最长凭据寿命**，否则寿命更长的刷新令牌会在水位过期后复活。
+	// 默认 credentialTTL == accessTTL；装配层通过 WithCredentialTTL 抬到
+	// refresh TTL（见该 Option 的注释与 openapi 的「重置密码」契约）。
+	expireAt := now.Add(m.credentialTTL + clockSkew).UTC()
 	// 防御「出生即死」（红队 A-1）：
 	//
 	// 问题：`expireAt` 由**调用侧** now 推出。若本实例时钟落后 δ，

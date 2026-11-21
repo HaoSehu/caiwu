@@ -7,7 +7,7 @@ import vue from '@vitejs/plugin-vue';
 import vueJsx from '@vitejs/plugin-vue-jsx';
 import type { AcceptedPlugin } from 'postcss';
 import Components from 'unplugin-vue-components/vite';
-import type { ConfigEnv, UserConfig } from 'vite';
+import type { ConfigEnv, Plugin, UserConfig } from 'vite';
 import { loadEnv } from 'vite';
 
 import { goApi } from '../shared/vite/goApi.mjs';
@@ -312,7 +312,7 @@ async function collectOutputFiles(rootDirectory: string): Promise<string[]> {
   return files.flat();
 }
 
-function createPrecompressedAssetsPlugin() {
+function createPrecompressedAssetsPlugin(): Plugin {
   return {
     name: 'client-precompressed-assets',
     apply: 'build' as const,

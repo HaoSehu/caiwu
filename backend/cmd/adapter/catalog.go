@@ -50,7 +50,7 @@ func (r *CatalogProductRepo) Get(ctx context.Context, id uint64) (*catalog.Produ
 		}
 		return nil, fmt.Errorf("adapter: 查询商品失败: %w", err)
 	}
-	return toCatalogProduct(&row), nil
+	return toCatalogProduct(&row)
 }
 
 // ListOnSale 列出上架商品（**必须过滤软删**，由 SQL 保证）。
@@ -64,7 +64,11 @@ func (r *CatalogProductRepo) ListOnSale(ctx context.Context, limit, offset int32
 	}
 	out := make([]catalog.Product, 0, len(rows))
 	for i := range rows {
-		out = append(out, *toCatalogProductFromList(&rows[i]))
+		p, perr := toCatalogProductFromList(&rows[i])
+		if perr != nil {
+			return nil, perr
+		}
+		out = append(out, *p)
 	}
 	return out, nil
 }
@@ -234,17 +238,34 @@ func (r *CatalogGroupRepo) ListTree(ctx context.Context) ([]catalog.ProductGroup
 
 // toCatalogProduct 把 sqlc 行转成域模型。
 //
-// **只搬域模型真正用到的字段**：多搬会让适配器随 schema 变动而频繁改，
-// 少搬会让域拿到不完整数据。这里按 model.go 的 Product 字段逐一对齐。
-func toCatalogProduct(row *dbgen.GetProductByIDRow) *catalog.Product {
+// **按 model.go 的 Product 字段逐一对齐**：少搬字段会让域拿到零值——
+// 库存漏搬会让 `EffectiveStatus()` 把全部商品判成 sold_out，
+// 定价漏搬会让官网显示「价格待定」，两者都是静默的错，不会报错。
+//
+// 定价 JSON 无法解码时返回错误而不是空 map：见 decodeCatalogPricing 的说明。
+func toCatalogProduct(row *dbgen.GetProductByIDRow) (*catalog.Product, error) {
+	pricing, err := decodeCatalogPricing(row.Pricing)
+	if err != nil {
+		return nil, fmt.Errorf("adapter: 商品 %d 的定价 JSON 无法解码: %w", row.ID, err)
+	}
 	p := &catalog.Product{
-		ID:              row.ID,
-		Name:            row.Name,
-		ProductTypeCode: row.ProductType,
-		ConsoleTemplate: row.ConsoleTemplate,
-		SetupFeeCents:   row.SetupFeeCents,
-		ConfigOptions:   jsonOrEmpty(row.ConfigOptions),
-		Status:          statusOrOffSale(row.Status),
+		ID:                row.ID,
+		Name:              row.Name,
+		CustomDisplayName: adminNullString(row.CustomDisplayName),
+		Remark:            adminNullString(row.Remark),
+		ProductTypeCode:   row.ProductType,
+		ConsoleTemplate:   row.ConsoleTemplate,
+		ActiveReleaseID:   adminNullU64(row.ActiveReleaseID),
+		PricingCents:      pricing,
+		SetupFeeCents:     row.SetupFeeCents,
+		ConfigOptions:     jsonOrEmpty(row.ConfigOptions),
+		PurchaseRequires:  jsonOrEmpty(row.PurchaseRequires),
+		Stock:             row.Stock,
+		Status:            statusOrOffSale(row.Status),
+		SortOrder:         row.SortOrder,
+		AutoSetup:         row.AutoSetup != 0,
+		CreatedAt:         adminNullTime(row.CreatedAt),
+		UpdatedAt:         adminNullTime(row.UpdatedAt),
 	}
 	if row.ProductGroupID.Valid && row.ProductGroupID.Int64 > 0 {
 		p.GroupID = safePositiveToUint64(row.ProductGroupID.Int64)
@@ -253,19 +274,38 @@ func toCatalogProduct(row *dbgen.GetProductByIDRow) *catalog.Product {
 		v := row.ServiceTypeCode.String
 		p.ServiceTypeCode = &v
 	}
-	return p
+	if row.PurchaseTemplateKey.Valid {
+		v := row.PurchaseTemplateKey.String
+		p.PurchaseTemplateKey = &v
+	}
+	return p, nil
 }
 
 // toCatalogProductFromList 处理列表查询的 Row（字段集与详情不同）。
-func toCatalogProductFromList(row *dbgen.ListProductsOnSaleRow) *catalog.Product {
-	// 列表查询的 Row 不含 status（SQL 已过滤 status=1 且未软删），
-	// 因此这里**不需要** status 字段——能进本函数的一定是在售的。
+//
+// 列表 Row 不含 status（SQL 已过滤 status=1 且未软删），因此 Status 直接落
+// on_sale 是**如实反映查询条件**，不是猜测。
+//
+// 但 **Stock 必须搬**：`Status.EffectiveStatus()` 会用库存派生 sold_out，
+// Stock 留在零值会让每一个商品都被判成售罄。
+func toCatalogProductFromList(row *dbgen.ListProductsOnSaleRow) (*catalog.Product, error) {
+	pricing, err := decodeCatalogPricing(row.Pricing)
+	if err != nil {
+		return nil, fmt.Errorf("adapter: 商品 %d 的定价 JSON 无法解码: %w", row.ID, err)
+	}
 	p := &catalog.Product{
-		ID:              row.ID,
-		Name:            row.Name,
-		ProductTypeCode: row.ProductType,
-		ConsoleTemplate: row.ConsoleTemplate,
-		Status:          catalog.ProductOnSale,
+		ID:                row.ID,
+		Name:              row.Name,
+		CustomDisplayName: adminNullString(row.CustomDisplayName),
+		ProductTypeCode:   row.ProductType,
+		ConsoleTemplate:   row.ConsoleTemplate,
+		ActiveReleaseID:   adminNullU64(row.ActiveReleaseID),
+		PricingCents:      pricing,
+		SetupFeeCents:     row.SetupFeeCents,
+		Stock:             row.Stock,
+		Status:            catalog.ProductOnSale,
+		SortOrder:         row.SortOrder,
+		CreatedAt:         adminNullTime(row.CreatedAt),
 	}
 	if row.ProductGroupID.Valid && row.ProductGroupID.Int64 > 0 {
 		p.GroupID = safePositiveToUint64(row.ProductGroupID.Int64)
@@ -274,7 +314,7 @@ func toCatalogProductFromList(row *dbgen.ListProductsOnSaleRow) *catalog.Product
 		v := row.PurchaseTemplateKey.String
 		p.PurchaseTemplateKey = &v
 	}
-	return p
+	return p, nil
 }
 
 // toCatalogServiceFromList 处理 ListServicesByUser 的 Row。

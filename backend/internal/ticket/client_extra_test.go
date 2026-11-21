@@ -130,7 +130,7 @@ func (s *stubUploader) UploadTicketAttachment(
 // 这本身就是「可与既有 MountClient/MountAdmin 并存」的回归断言。
 func newExtraHandler(
 	t *testing.T, reader Reader, opts ExtraDeps,
-) (*ExtraHandler, *memRepo, chi.Router) {
+) (*memRepo, chi.Router) {
 	t.Helper()
 	base, repo := newTestHandler(t, reader)
 	opts.Base = base
@@ -143,7 +143,11 @@ func newExtraHandler(
 	base.MountAdmin(r)
 	extra.MountClientExtra(r)
 	extra.MountAdminExtra(r)
-	return extra, repo, r
+	// 重开是独立 Mount（理由见 MountClientReopen）：测试 router 必须与生产
+	// 接线方式一致，否则「路由没挂」这类缺陷在测试里看不见。
+	extra.MountClientReopen(r)
+	extra.MountAdminReopen(r)
+	return repo, r
 }
 
 // serveOn 在指定 router 上运行请求并注入 claims。
@@ -206,7 +210,7 @@ func TestClientListReplies_Success_Fallback(t *testing.T) {
 		{ID: 3, TicketID: 10, AuthorID: 5, Content: "说错了", RecalledAt: &recalled, CreatedAt: testNow},
 	}
 	// 未注入 ReplyPager：走 Reader.ListReplies 全量读 + 内存分页（降级路径）。
-	_, _, router := newExtraHandler(t, reader, ExtraDeps{})
+	_, router := newExtraHandler(t, reader, ExtraDeps{})
 
 	rec := serveOn(router, http.MethodGet, "/client/tickets/10/replies?page=1&page_size=2", "", clientClaims("5"))
 	if rec.Code != http.StatusOK {
@@ -233,7 +237,7 @@ func TestClientListReplies_Success_Pager(t *testing.T) {
 		items: []Reply{{ID: 4, TicketID: 10, AuthorID: 5, Content: "第 2 页", CreatedAt: testNow}},
 		total: 5,
 	}
-	_, _, router := newExtraHandler(t, reader, ExtraDeps{Replies: pager})
+	_, router := newExtraHandler(t, reader, ExtraDeps{Replies: pager})
 
 	rec := serveOn(router, http.MethodGet, "/client/tickets/10/replies?page=2&page_size=2", "", clientClaims("5"))
 	if rec.Code != http.StatusOK {
@@ -260,7 +264,7 @@ func TestClientListReplies_HidesRecalledContent(t *testing.T) {
 	reader.replies = []Reply{
 		{ID: 1, TicketID: 10, AuthorID: 5, Content: "秘密", RecalledAt: &recalled, CreatedAt: testNow},
 	}
-	_, _, router := newExtraHandler(t, reader, ExtraDeps{})
+	_, router := newExtraHandler(t, reader, ExtraDeps{})
 
 	rec := serveOn(router, http.MethodGet, "/client/tickets/10/replies", "", clientClaims("5"))
 	if rec.Code != http.StatusOK {
@@ -281,20 +285,20 @@ func TestClientListReplies_HidesRecalledContent(t *testing.T) {
 
 func TestClientListReplies_OtherUsersTicketIs404(t *testing.T) {
 	reader := newStubReader(existingTicket(10, 6, StatusOpen))
-	_, _, router := newExtraHandler(t, reader, ExtraDeps{})
+	_, router := newExtraHandler(t, reader, ExtraDeps{})
 	wantProblem(t, serveOn(router, http.MethodGet, "/client/tickets/10/replies", "", clientClaims("5")),
 		http.StatusNotFound, errs.CodeTKTNotFound)
 }
 
 func TestClientListReplies_MissingTicketIs404(t *testing.T) {
-	_, _, router := newExtraHandler(t, newStubReader(), ExtraDeps{})
+	_, router := newExtraHandler(t, newStubReader(), ExtraDeps{})
 	wantProblem(t, serveOn(router, http.MethodGet, "/client/tickets/77/replies", "", clientClaims("5")),
 		http.StatusNotFound, errs.CodeTKTNotFound)
 }
 
 func TestClientListReplies_AuthAndValidation(t *testing.T) {
 	reader := newStubReader(existingTicket(10, 5, StatusOpen))
-	_, _, router := newExtraHandler(t, reader, ExtraDeps{})
+	_, router := newExtraHandler(t, reader, ExtraDeps{})
 
 	wantProblem(t, serveOn(router, http.MethodGet, "/client/tickets/10/replies", "", nil),
 		http.StatusUnauthorized, errs.CodeIDNUnauthenticated)
@@ -310,7 +314,7 @@ func TestClientListReplies_AuthAndValidation(t *testing.T) {
 func TestClientListReplies_PagerFailureIs500(t *testing.T) {
 	reader := newStubReader(existingTicket(10, 5, StatusOpen))
 	pager := &stubPager{err: errors.New("db down")}
-	_, _, router := newExtraHandler(t, reader, ExtraDeps{Replies: pager})
+	_, router := newExtraHandler(t, reader, ExtraDeps{Replies: pager})
 	wantProblem(t, serveOn(router, http.MethodGet, "/client/tickets/10/replies", "", clientClaims("5")),
 		http.StatusInternalServerError, errs.CodePLTInternal)
 }
@@ -318,20 +322,38 @@ func TestClientListReplies_PagerFailureIs500(t *testing.T) {
 func TestClientListReplies_FallbackReaderFailureIs500(t *testing.T) {
 	reader := newStubReader(existingTicket(10, 5, StatusOpen))
 	reader.replErr = context.DeadlineExceeded
-	_, _, router := newExtraHandler(t, reader, ExtraDeps{})
+	_, router := newExtraHandler(t, reader, ExtraDeps{})
 	wantProblem(t, serveOn(router, http.MethodGet, "/client/tickets/10/replies", "", clientClaims("5")),
 		http.StatusInternalServerError, errs.CodePLTInternal)
 }
 
 // ── 上传 ────────────────────────────────────────────────────────────
 
-func TestUpload_MissingCapabilityIs422(t *testing.T) {
-	_, _, router := newExtraHandler(t, newStubReader(), ExtraDeps{})
-	// 没有存储实现：必须明确说「尚未实现」，而不是写一条假记录或报 500。
+// TestUpload_RouteNotMountedWithoutCapability 钉住「没有存储就不注册路由」。
+//
+// 这是**假绿防线**：`cmd/spectest` 只核对「路由存在 + spec 标了 true」，
+// 不核对路由背后有没有真实能力。若无条件挂一条永远 422 的 POST 路由，
+// 所有自动化检查全绿而功能实际不可用。
+//
+// 未注入 Uploader 时该路径落进既有的 `/client/tickets/{id}`（只有 GET）：
+// chi 对「路径存在、方法不支持」返回 **405**，而不是命中某个"上传已实现"的
+// 分支。405 是这里能给出的最诚实答案——路径看起来像工单详情，动词不对。
+func TestUpload_RouteNotMountedWithoutCapability(t *testing.T) {
+	_, router := newExtraHandler(t, newStubReader(), ExtraDeps{})
 	rec := serveMultipart(t, router, "file", "a.png", pngHeader, clientClaims("5"))
-	wantProblem(t, rec, http.StatusUnprocessableEntity, errs.CodePLTValidationFailed)
-	if !strings.Contains(rec.Body.String(), "尚未实现") {
-		t.Fatalf("detail 必须说明能力缺失，实际 %s", rec.Body.String())
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("未注入 Uploader 时 POST /client/tickets/attachments 应落到 {id} 路由并返回 405，"+
+			"实际 %d（%s）", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "尚未实现") || strings.Contains(rec.Body.String(), `"id"`) {
+		t.Fatalf("未注入 Uploader 时上传路由不应注册: %s", rec.Body.String())
+	}
+
+	// 注入实现后必须真的注册：否则「接线」这件事没有任何可观测效果。
+	up := &stubUploader{result: &UploadedAttachment{ID: "att-1", URL: "https://cdn.example/a.png"}}
+	_, mounted := newExtraHandler(t, newStubReader(), ExtraDeps{Uploader: up})
+	if got := serveMultipart(t, mounted, "file", "a.png", pngHeader, clientClaims("5")).Code; got != http.StatusCreated {
+		t.Fatalf("注入 Uploader 后上传路由应可命中并返回 201，实际 %d", got)
 	}
 }
 
@@ -339,7 +361,7 @@ func TestUpload_Success(t *testing.T) {
 	up := &stubUploader{result: &UploadedAttachment{
 		ID: "att-1", URL: "https://cdn.example/a.png", SizeBytes: int64(len(pngHeader)),
 	}}
-	_, _, router := newExtraHandler(t, newStubReader(), ExtraDeps{Uploader: up})
+	_, router := newExtraHandler(t, newStubReader(), ExtraDeps{Uploader: up})
 
 	rec := serveMultipart(t, router, "file", "a.png", pngHeader, clientClaims("5"))
 	if rec.Code != http.StatusCreated {
@@ -367,7 +389,7 @@ func TestUpload_Success(t *testing.T) {
 
 func TestUpload_Validation(t *testing.T) {
 	up := &stubUploader{result: &UploadedAttachment{ID: "x", URL: "https://cdn/x"}}
-	_, _, router := newExtraHandler(t, newStubReader(), ExtraDeps{Uploader: up})
+	_, router := newExtraHandler(t, newStubReader(), ExtraDeps{Uploader: up})
 
 	// 非图片：按嗅探结果拒绝，而不是信客户端的 Content-Type。
 	rec := serveMultipart(t, router, "file", "evil.png",
@@ -388,7 +410,7 @@ func TestUpload_Validation(t *testing.T) {
 
 func TestUpload_Auth(t *testing.T) {
 	up := &stubUploader{result: &UploadedAttachment{ID: "x", URL: "https://cdn/x"}}
-	_, _, router := newExtraHandler(t, newStubReader(), ExtraDeps{Uploader: up})
+	_, router := newExtraHandler(t, newStubReader(), ExtraDeps{Uploader: up})
 
 	wantProblem(t, serveMultipart(t, router, "file", "a.png", pngHeader, nil),
 		http.StatusUnauthorized, errs.CodeIDNUnauthenticated)
@@ -399,7 +421,7 @@ func TestUpload_Auth(t *testing.T) {
 
 func TestUpload_StorageFailureIs500(t *testing.T) {
 	up := &stubUploader{err: errors.New("oss unreachable")}
-	_, _, router := newExtraHandler(t, newStubReader(), ExtraDeps{Uploader: up})
+	_, router := newExtraHandler(t, newStubReader(), ExtraDeps{Uploader: up})
 	wantProblem(t, serveMultipart(t, router, "file", "a.png", pngHeader, clientClaims("5")),
 		http.StatusInternalServerError, errs.CodePLTInternal)
 }
@@ -407,7 +429,7 @@ func TestUpload_StorageFailureIs500(t *testing.T) {
 func TestUpload_IncompleteResultIs500(t *testing.T) {
 	// 存储实现没给 URL：宁可 500，也不返回一个「上传成功但展示不出」的附件。
 	up := &stubUploader{result: &UploadedAttachment{ID: "x"}}
-	_, _, router := newExtraHandler(t, newStubReader(), ExtraDeps{Uploader: up})
+	_, router := newExtraHandler(t, newStubReader(), ExtraDeps{Uploader: up})
 	wantProblem(t, serveMultipart(t, router, "file", "a.png", pngHeader, clientClaims("5")),
 		http.StatusInternalServerError, errs.CodePLTInternal)
 }
@@ -416,7 +438,7 @@ func TestUpload_IncompleteResultIs500(t *testing.T) {
 
 func TestAdminSummary_Success(t *testing.T) {
 	sum := &stubSummary{value: TicketSummary{Open: 3, InProgress: 2, Resolved: 1, Closed: 9, Unassigned: 4}}
-	_, _, router := newExtraHandler(t, newStubReader(), ExtraDeps{Summary: sum})
+	_, router := newExtraHandler(t, newStubReader(), ExtraDeps{Summary: sum})
 
 	rec := serveOn(router, http.MethodGet, "/admin/tickets/summary", "", adminClaims())
 	if rec.Code != http.StatusOK {
@@ -436,7 +458,7 @@ func TestAdminSummary_Success(t *testing.T) {
 }
 
 func TestAdminSummary_NoCapabilityIsExplicit(t *testing.T) {
-	_, _, router := newExtraHandler(t, newStubReader(), ExtraDeps{})
+	_, router := newExtraHandler(t, newStubReader(), ExtraDeps{})
 	// 没有数据来源时不伪造零值统计，也不让请求落进详情路由（那会报 "id 必须是正整数"）。
 	rec := serveOn(router, http.MethodGet, "/admin/tickets/summary", "", adminClaims())
 	wantProblem(t, rec, http.StatusUnprocessableEntity, errs.CodePLTValidationFailed)
@@ -447,7 +469,7 @@ func TestAdminSummary_NoCapabilityIsExplicit(t *testing.T) {
 
 func TestAdminSummary_AuthAndFailure(t *testing.T) {
 	sum := &stubSummary{err: errors.New("db down")}
-	_, _, router := newExtraHandler(t, newStubReader(), ExtraDeps{Summary: sum})
+	_, router := newExtraHandler(t, newStubReader(), ExtraDeps{Summary: sum})
 
 	wantProblem(t, serveOn(router, http.MethodGet, "/admin/tickets/summary", "", nil),
 		http.StatusUnauthorized, errs.CodeIDNUnauthenticated)
@@ -470,7 +492,7 @@ func TestAdminGet_WithPeople(t *testing.T) {
 		member: &MemberBrief{ID: 5, Account: "u5", DisplayName: "会员五", PhoneMasked: &phone, CustomerType: "personal"},
 		staff:  &StaffBrief{ID: 42, DisplayName: "客服甲"},
 	}
-	_, _, router := newExtraHandler(t, reader, ExtraDeps{People: people})
+	_, router := newExtraHandler(t, reader, ExtraDeps{People: people})
 
 	rec := serveOn(router, http.MethodGet, "/admin/tickets/10", "", adminClaims())
 	if rec.Code != http.StatusOK {
@@ -491,7 +513,7 @@ func TestAdminGet_WithPeople(t *testing.T) {
 }
 
 func TestAdminGet_WithoutPeopleOmitsObjects(t *testing.T) {
-	_, _, router := newExtraHandler(t, newStubReader(existingTicket(10, 5, StatusOpen)), ExtraDeps{})
+	_, router := newExtraHandler(t, newStubReader(existingTicket(10, 5, StatusOpen)), ExtraDeps{})
 	rec := serveOn(router, http.MethodGet, "/admin/tickets/10", "", adminClaims())
 	if rec.Code != http.StatusOK {
 		t.Fatalf("应 200，实际 %d（%s）", rec.Code, rec.Body.String())
@@ -504,7 +526,7 @@ func TestAdminGet_WithoutPeopleOmitsObjects(t *testing.T) {
 
 func TestAdminGet_DeletedMemberOmitsUser(t *testing.T) {
 	people := &stubPeople{member: nil}
-	_, _, router := newExtraHandler(t, newStubReader(existingTicket(10, 5, StatusOpen)), ExtraDeps{People: people})
+	_, router := newExtraHandler(t, newStubReader(existingTicket(10, 5, StatusOpen)), ExtraDeps{People: people})
 	rec := serveOn(router, http.MethodGet, "/admin/tickets/10", "", adminClaims())
 	if rec.Code != http.StatusOK {
 		t.Fatalf("应 200，实际 %d", rec.Code)
@@ -516,7 +538,7 @@ func TestAdminGet_DeletedMemberOmitsUser(t *testing.T) {
 
 func TestAdminGet_NotFoundAndFailures(t *testing.T) {
 	people := &stubPeople{member: &MemberBrief{ID: 5}, memberErr: errors.New("db down")}
-	_, _, router := newExtraHandler(t, newStubReader(existingTicket(10, 5, StatusOpen)), ExtraDeps{People: people})
+	_, router := newExtraHandler(t, newStubReader(existingTicket(10, 5, StatusOpen)), ExtraDeps{People: people})
 
 	// 不存在 → 404
 	wantProblem(t, serveOn(router, http.MethodGet, "/admin/tickets/99", "", adminClaims()),
@@ -542,7 +564,7 @@ func TestAdminGet_StaffBriefFailureIs500(t *testing.T) {
 		member:   &MemberBrief{ID: 5},
 		staffErr: errors.New("db down"),
 	}
-	_, _, router := newExtraHandler(t, reader, ExtraDeps{People: people})
+	_, router := newExtraHandler(t, reader, ExtraDeps{People: people})
 	wantProblem(t, serveOn(router, http.MethodGet, "/admin/tickets/10", "", adminClaims()),
 		http.StatusInternalServerError, errs.CodePLTInternal)
 }
@@ -554,7 +576,7 @@ func TestAdminReply_Success(t *testing.T) {
 	fetcher := &stubFetcher{reply: &Reply{
 		ID: 1, TicketID: 10, AuthorID: 9, IsStaff: true, Content: "已收到", CreatedAt: testNow,
 	}}
-	_, repo, router := newExtraHandler(t, reader, ExtraDeps{Fetcher: fetcher})
+	repo, router := newExtraHandler(t, reader, ExtraDeps{Fetcher: fetcher})
 
 	rec := serveOn(router, http.MethodPost, "/admin/tickets/10/replies", `{"content":"已收到"}`, adminClaims())
 	if rec.Code != http.StatusCreated {
@@ -583,7 +605,7 @@ func TestAdminReply_Success(t *testing.T) {
 func TestAdminReply_FetchFailureStill201(t *testing.T) {
 	reader := newStubReader(existingTicket(10, 5, StatusOpen))
 	fetcher := &stubFetcher{err: errors.New("read replica lag")}
-	_, repo, router := newExtraHandler(t, reader, ExtraDeps{Fetcher: fetcher})
+	repo, router := newExtraHandler(t, reader, ExtraDeps{Fetcher: fetcher})
 
 	rec := serveOn(router, http.MethodPost, "/admin/tickets/10/replies", `{"content":"ok"}`, adminClaims())
 	// 回读失败不改变「已回复」这一事实：报 5xx 会诱发客户端重复提交
@@ -606,20 +628,20 @@ func TestAdminReply_FetchFailureStill201(t *testing.T) {
 
 func TestAdminReply_ClosedTicketIs422(t *testing.T) {
 	reader := newStubReader(existingTicket(11, 5, StatusClosed))
-	_, _, router := newExtraHandler(t, reader, ExtraDeps{})
+	_, router := newExtraHandler(t, reader, ExtraDeps{})
 	wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/11/replies", `{"content":"x"}`, adminClaims()),
 		http.StatusUnprocessableEntity, errs.CodeTKTStatusInvalid)
 }
 
 func TestAdminReply_MissingTicketIs404(t *testing.T) {
-	_, _, router := newExtraHandler(t, newStubReader(), ExtraDeps{})
+	_, router := newExtraHandler(t, newStubReader(), ExtraDeps{})
 	wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/99/replies", `{"content":"x"}`, adminClaims()),
 		http.StatusNotFound, errs.CodeTKTNotFound)
 }
 
 func TestAdminReply_UnsupportedFieldsRejected(t *testing.T) {
 	reader := newStubReader(existingTicket(10, 5, StatusOpen))
-	_, repo, router := newExtraHandler(t, reader, ExtraDeps{})
+	repo, router := newExtraHandler(t, reader, ExtraDeps{})
 
 	// 内部备注：新库没有对应列，接受后静默当普通回复会让「对会员不可见」落空
 	wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/10/replies",
@@ -640,7 +662,7 @@ func TestAdminReply_UnsupportedFieldsRejected(t *testing.T) {
 
 func TestAdminReply_ValidationAndAuth(t *testing.T) {
 	reader := newStubReader(existingTicket(10, 5, StatusOpen))
-	_, _, router := newExtraHandler(t, reader, ExtraDeps{})
+	_, router := newExtraHandler(t, reader, ExtraDeps{})
 
 	// 正文为空（纯空白视为空）
 	wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/10/replies", `{"content":"   "}`, adminClaims()),
@@ -657,7 +679,7 @@ func TestAdminReply_ValidationAndAuth(t *testing.T) {
 
 func TestAdminClose_Success(t *testing.T) {
 	reader := newStubReader(existingTicket(10, 5, StatusInProgress))
-	_, repo, router := newExtraHandler(t, reader, ExtraDeps{})
+	repo, router := newExtraHandler(t, reader, ExtraDeps{})
 
 	rec := serveOn(router, http.MethodPost, "/admin/tickets/10/close", "", adminClaims())
 	if rec.Code != http.StatusNoContent {
@@ -674,19 +696,239 @@ func TestAdminClose_Success(t *testing.T) {
 
 func TestAdminClose_AlreadyClosedIs422(t *testing.T) {
 	reader := newStubReader(existingTicket(11, 5, StatusClosed))
-	_, _, router := newExtraHandler(t, reader, ExtraDeps{})
+	_, router := newExtraHandler(t, reader, ExtraDeps{})
 	wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/11/close", "", adminClaims()),
 		http.StatusUnprocessableEntity, errs.CodeTKTStatusInvalid)
 }
 
 func TestAdminClose_MissingAndAuth(t *testing.T) {
-	_, _, router := newExtraHandler(t, newStubReader(), ExtraDeps{})
+	_, router := newExtraHandler(t, newStubReader(), ExtraDeps{})
 	wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/99/close", "", adminClaims()),
 		http.StatusNotFound, errs.CodeTKTNotFound)
 	wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/99/close", "", clientClaims("5")),
 		http.StatusForbidden, errs.CodeIDNForbidden)
 	wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/99/close", "", nil),
 		http.StatusUnauthorized, errs.CodeIDNUnauthenticated)
+}
+
+// TestAdminClose_RepositoryFailureIs500 仓储故障不得伪装成 404/422。
+//
+// 「读工单时数据库挂了」与「工单不存在」是两种处置：前者要告警重试，
+// 后者是用户的正确输入。若把两者都映射成 404，一次 DB 抖动会被当成
+// 「用户传了错 ID」，告警永远不会响。
+//
+// 故障注入到**写仓储**（memRepo）而不是读取替身：管理端关闭走
+// `Service.Close → Repository.GetTicket`，读取替身不参与这条链路。
+func TestAdminClose_RepositoryFailureIs500(t *testing.T) {
+	repo, router := newExtraHandler(t,
+		newStubReader(existingTicket(10, 5, StatusInProgress)), ExtraDeps{})
+	repo.getTicketErr = errors.New("db down")
+	wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/10/close", "", adminClaims()),
+		http.StatusInternalServerError, errs.CodePLTInternal)
+}
+
+// TestAdminClose_ConcurrentModificationIs422 读后写窗口里状态被改：CAS 未命中。
+//
+// 两个客服同时关同一张单，后到者拿到的 affected=0。服务层翻译为
+// 「状态已被并发修改，请刷新后重试」——不是 500（服务没坏），也不是 204
+// （它确实没关成功）。
+func TestAdminClose_ConcurrentModificationIs422(t *testing.T) {
+	reader := newStubReader(existingTicket(10, 5, StatusInProgress))
+	repo, router := newExtraHandler(t, reader, ExtraDeps{})
+	repo.forceCASMiss = true
+	wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/10/close", "", adminClaims()),
+		http.StatusUnprocessableEntity, errs.CodeTKTStatusInvalid)
+}
+
+// ── 重开（客户端 + 管理端）────────────────────────────────────────────
+
+// TestReopenRoutesAreSeparateMounts 重开必须由独立的 Mount 注册。
+//
+// # 为什么这条用例重要
+//
+// 路由的注册必须与 `cmd/api/routes.go` 的 `apiRoutes` 条目**同批**出现，
+// 否则 `verifyRouteTable` 在装配期 panic（整个服务起不来）。而本批不允许改
+// 那张表，所以 reopen 不能写进 `MountClientExtra` / `MountAdminExtra`——
+// 否则协调者接线前服务就已经站不起来了。
+//
+// 本用例把这条边界钉死：
+//   - 只挂 Extra（不带 Reopen）时，reopen 路径**必须不在**路由表里；
+//   - 挂上 Reopen 后才出现。
+//
+// 这样任何人把 reopen 挪回 Extra 都会让第一条断言变红，而不是等到线上启动 panic。
+func TestReopenRoutesAreSeparateMounts(t *testing.T) {
+	base, _ := newTestHandler(t, newStubReader())
+	extra, err := NewExtraHandler(ExtraDeps{Base: base})
+	if err != nil {
+		t.Fatalf("NewExtraHandler: %v", err)
+	}
+
+	// 只挂 Extra：两条 reopen 都不得出现。
+	withoutExtra := chi.NewRouter()
+	extra.MountClientExtra(withoutExtra)
+	extra.MountAdminExtra(withoutExtra)
+	for _, c := range []struct{ method, path string }{
+		{http.MethodPost, "/client/tickets/10/reopen"},
+		{http.MethodPost, "/admin/tickets/10/reopen"},
+	} {
+		rec := serveOn(withoutExtra, c.method, c.path, "", adminClaims())
+		if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s %s 在只挂 Extra 时不应可达（实际 %d）——"+
+				"请把 reopen 移回 MountClientReopen / MountAdminReopen", c.method, c.path, rec.Code)
+		}
+	}
+
+	// 挂上 Reopen 后：路由存在（用未认证请求验证它不再是 404）。
+	withReopen := chi.NewRouter()
+	extra.MountClientExtra(withReopen)
+	extra.MountAdminExtra(withReopen)
+	extra.MountClientReopen(withReopen)
+	extra.MountAdminReopen(withReopen)
+	for _, c := range []struct{ method, path string }{
+		{http.MethodPost, "/client/tickets/10/reopen"},
+		{http.MethodPost, "/admin/tickets/10/reopen"},
+	} {
+		rec := serveOn(withReopen, c.method, c.path, "", nil)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s 挂载后应命中断言 401，实际 %d（%s）",
+				c.method, c.path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// TestClientReopen_Success 客户重开本人工单：204，状态回 open，close_reason 清空。
+func TestClientReopen_Success(t *testing.T) {
+	reason := CloseByClient
+	closed := existingTicket(10, 5, StatusClosed)
+	closed.CloseReason = &reason
+	reader := newStubReader(closed)
+	repo, router := newExtraHandler(t, reader, ExtraDeps{})
+	// 让写仓储与读取替身对齐（newExtraHandler 已同步，但显式设置避免依赖内部实现）。
+	repo.tickets[10].CloseReason = &reason
+
+	rec := serveOn(router, http.MethodPost, "/client/tickets/10/reopen", "", clientClaims("5"))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("应 204，实际 %d（%s）", rec.Code, rec.Body.String())
+	}
+	if body := rec.Body.String(); body != "" {
+		t.Fatalf("204 不得有响应体，实际 %q", body)
+	}
+	got := repo.tickets[10]
+	if got.Status != StatusOpen {
+		t.Fatalf("状态应为 open，实际 %s", got.Status)
+	}
+	if got.CloseReason != nil {
+		t.Fatalf("close_reason 必须被清空，实际 %q", string(*got.CloseReason))
+	}
+}
+
+// TestClientReopen_OthersTicketIs404 他人工单与不存在返回**同一个** 404。
+//
+// 区分「不存在」与「无权」等于给了一条「工单 ID 是否存在」的探测接口。
+func TestClientReopen_OthersTicketIs404(t *testing.T) {
+	_, router := newExtraHandler(t,
+		newStubReader(existingTicket(10, 5, StatusClosed)), ExtraDeps{})
+	wantProblem(t, serveOn(router, http.MethodPost, "/client/tickets/10/reopen", "", clientClaims("6")),
+		http.StatusNotFound, errs.CodeTKTNotFound)
+	wantProblem(t, serveOn(router, http.MethodPost, "/client/tickets/77/reopen", "", clientClaims("5")),
+		http.StatusNotFound, errs.CodeTKTNotFound)
+}
+
+// TestReopen_NotClosedIs409 未关闭的工单没有「重开」语义。
+//
+// 契约（`clientReopenTicket` / `adminReopenTicket`）只声明 204 与 409，
+// 没有 422：返回 422 会让按契约写的 409 分支永远不触发。
+func TestReopen_NotClosedIs409(t *testing.T) {
+	for _, s := range []Status{StatusOpen, StatusInProgress, StatusResolved} {
+		reader := newStubReader(existingTicket(10, 5, s))
+		_, router := newExtraHandler(t, reader, ExtraDeps{})
+		wantProblem(t, serveOn(router, http.MethodPost, "/client/tickets/10/reopen", "", clientClaims("5")),
+			http.StatusConflict, errs.CodeIDNConflict)
+		wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/10/reopen", "", adminClaims()),
+			http.StatusConflict, errs.CodeIDNConflict)
+	}
+}
+
+// TestReopen_400Family 缺 claims 401、跨端令牌 403、非法 ID 422。
+func TestReopen_400Family(t *testing.T) {
+	reader := newStubReader(existingTicket(10, 5, StatusClosed))
+	_, router := newExtraHandler(t, reader, ExtraDeps{})
+
+	wantProblem(t, serveOn(router, http.MethodPost, "/client/tickets/10/reopen", "", nil),
+		http.StatusUnauthorized, errs.CodeIDNUnauthenticated)
+	wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/10/reopen", "", nil),
+		http.StatusUnauthorized, errs.CodeIDNUnauthenticated)
+	// 跨端令牌：admin 打 client 端 / client 打管理端
+	wantProblem(t, serveOn(router, http.MethodPost, "/client/tickets/10/reopen", "", adminClaims()),
+		http.StatusForbidden, errs.CodeIDNForbidden)
+	wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/10/reopen", "", clientClaims("5")),
+		http.StatusForbidden, errs.CodeIDNForbidden)
+	// 非法 ID
+	wantProblem(t, serveOn(router, http.MethodPost, "/client/tickets/abc/reopen", "", clientClaims("5")),
+		http.StatusUnprocessableEntity, errs.CodePLTValidationFailed)
+	wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/0/reopen", "", adminClaims()),
+		http.StatusUnprocessableEntity, errs.CodePLTValidationFailed)
+}
+
+// TestReopen_500 仓储故障与并发 CAS 未命中。
+//
+// 两者必须可区分：读库失败是 500（服务端问题，要告警），CAS 未命中是 422
+// （客户端刷新后重试即可）。
+func TestReopen_500(t *testing.T) {
+	t.Run("读库失败 500", func(t *testing.T) {
+		repo, router := newExtraHandler(t,
+			newStubReader(existingTicket(10, 5, StatusClosed)), ExtraDeps{})
+		repo.getTicketErr = errors.New("db down")
+		wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/10/reopen", "", adminClaims()),
+			http.StatusInternalServerError, errs.CodePLTInternal)
+	})
+	t.Run("写库失败 500", func(t *testing.T) {
+		repo, router := newExtraHandler(t,
+			newStubReader(existingTicket(10, 5, StatusClosed)), ExtraDeps{})
+		repo.reopenErr = errors.New("db down")
+		wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/10/reopen", "", adminClaims()),
+			http.StatusInternalServerError, errs.CodePLTInternal)
+	})
+	t.Run("并发未命中 409", func(t *testing.T) {
+		repo, router := newExtraHandler(t,
+			newStubReader(existingTicket(10, 5, StatusClosed)), ExtraDeps{})
+		repo.forceCASMiss = true
+		wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/10/reopen", "", adminClaims()),
+			http.StatusConflict, errs.CodeIDNConflict)
+	})
+}
+
+// TestAdminReopen_Success 员工重开任意会员的已关闭工单。
+func TestAdminReopen_Success(t *testing.T) {
+	reason := CloseByAuto
+	closed := existingTicket(21, 5, StatusClosed)
+	closed.CloseReason = &reason
+	repo, router := newExtraHandler(t, newStubReader(closed), ExtraDeps{})
+	repo.tickets[21].CloseReason = &reason
+
+	rec := serveOn(router, http.MethodPost, "/admin/tickets/21/reopen", "", adminClaims())
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("应 204，实际 %d（%s）", rec.Code, rec.Body.String())
+	}
+	got := repo.tickets[21]
+	if got.Status != StatusOpen || got.CloseReason != nil {
+		t.Fatalf("重开后应为 open 且无 close_reason，实际 status=%s reason=%+v",
+			got.Status, got.CloseReason)
+	}
+}
+
+// TestAdminReopen_MissingIs404 员工重开不存在的工单 → 404（TKT_NOT_FOUND）。
+//
+// 补齐本批「四类测试」中管理端重开**唯一缺的一类**：既有用例覆盖了成功、
+// 409（未关闭）、401/403/422、500，但从未以员工身份请求一个不存在的 ID。
+// 缺这条会漏掉一个真实缺陷：`staffActor` 与 `loadVisible` 之间若有人插入
+// 「员工不受归属限制 → 跳过存在性校验」的优化，行为会退化成 500（nil 解引用）
+// 或 200（凭空成功），两者都不会被现有断言发现。
+func TestAdminReopen_MissingIs404(t *testing.T) {
+	_, router := newExtraHandler(t,
+		newStubReader(existingTicket(10, 5, StatusClosed)), ExtraDeps{})
+	wantProblem(t, serveOn(router, http.MethodPost, "/admin/tickets/77/reopen", "", adminClaims()),
+		http.StatusNotFound, errs.CodeTKTNotFound)
 }
 
 // ── 纯函数 ──────────────────────────────────────────────────────────
@@ -734,6 +976,38 @@ func TestSanitizeUploadFilename(t *testing.T) {
 		if got := sanitizeUploadFilename(c.raw, c.contentType); got != c.want {
 			t.Errorf("sanitizeUploadFilename(%q) = %q，期望 %q", c.raw, got, c.want)
 		}
+	}
+}
+
+// TestImageTypeTableIsSingleSource 白名单与扩展名必须同源。
+//
+// 两者拆成两份（一个允许集合 + 一个 switch）时，新增类型只改一处会让
+// 「上传成功但文件名没有扩展名」成为线上缺陷——而上传用例仍然全绿。
+func TestImageTypeTableIsSingleSource(t *testing.T) {
+	for contentType, ext := range ticketImageExtByType {
+		if !allowedTicketImageType(contentType) {
+			t.Fatalf("%s 在扩展名表里却不在白名单里（表不同源）", contentType)
+		}
+		if !strings.HasPrefix(ext, ".") || len(ext) < 2 {
+			t.Fatalf("%s 的扩展名 %q 非法", contentType, ext)
+		}
+		if got := extensionForContentType(contentType); got != ext {
+			t.Fatalf("extensionForContentType(%q) = %q，期望 %q", contentType, got, ext)
+		}
+	}
+	// 真实嗅探结果必须落在白名单内（pngHeader 是 image/png 的最小前缀）。
+	if !allowedTicketImageType("image/png") {
+		t.Fatal("image/png 必须在白名单内")
+	}
+	// 非图片类型一律拒绝：这是上传通道唯一的准入判定。
+	for _, bad := range []string{"text/html", "application/pdf", "image/gif", "application/octet-stream"} {
+		if allowedTicketImageType(bad) {
+			t.Fatalf("%s 不得被允许（spec 只声明 jpg/png/webp）", bad)
+		}
+	}
+	// 未知类型不编造扩展名。
+	if got := extensionForContentType("image/gif"); got != "" {
+		t.Fatalf("未知类型应返回空扩展名，实际 %q", got)
 	}
 }
 

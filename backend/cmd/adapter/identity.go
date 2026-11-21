@@ -676,6 +676,22 @@ var (
 	_ identity.LevelRepository        = (*IdentityLevelRepo)(nil)
 )
 
+// 实名管理端的三条依赖必须由**同一个** adapter 类型链满足：
+//
+//	VerificationAdminService(users, sessions, repo)
+//	                          ↑        ↑        ↑
+//	                 IdentityUserRepo  │   IdentityVerificationAdminRepo
+//	                                   IdentityVerificationSessionRepo
+//
+// 三条断言分开写（而不是并进上面的对照块）是为了让「装配时缺哪一个」
+// 在编译期就看得出来：它们分别由三个构造器产出，而 verification_admin.go
+// 的构造函数要求三者同时非 nil。
+var (
+	_ identity.VerificationUserReader        = (*IdentityUserRepo)(nil)
+	_ identity.VerificationSessionRepository = (*IdentityVerificationSessionRepo)(nil)
+	_ identity.VerificationAdminRepository   = (*IdentityVerificationAdminRepo)(nil)
+)
+
 // ─────────────────────────────────────────────────────────────
 // 行 → 域模型
 // ─────────────────────────────────────────────────────────────

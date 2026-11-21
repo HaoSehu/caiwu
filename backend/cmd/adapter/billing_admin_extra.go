@@ -903,13 +903,30 @@ INSERT INTO billing_invoices (
 // 退款标记清除
 // ─────────────────────────────────────────────────────────────
 
-// ClearRefundRequirement 以 CAS 把状态推进到 cleared。
+// ClearRefundRequirement 在**同一事务**内行锁重读 + CAS 推进到 cleared。
+//
+// # 为什么要行锁（与冲正同一口径）
+//
+// 清除标记是资金相关状态变更（它宣告「这笔待退款已处理完」），必须与
+// 退款结算（`billing_refund_settlement.go` 把状态推到 `resolved`）、
+// 打标（`flagged`）等写入点强串行化。只靠 CAS 也能挡住"状态变了"，
+// 但读快照（服务层 `InvoiceLookup.Get`）到提交之间没有任何互斥，
+// 两个运营可以对同一账单做出互相矛盾的判断（例如一方按 `flagged` 核销、
+// 另一方按 `resolved` 声称已退款），最后谁赢取决于提交顺序。
+// `SELECT … FOR UPDATE` 让「重读 → 复核 → 写」在数据库层串行，
+// 与 `InsertManualReversal` 的保护方式一致。
+//
+// # 锁内 0 行 / 状态不匹配
+//
+// 锁读不到行 → `billing.ErrInvoiceNotFound`（handler 映射 404）。
+// 锁内状态已不在 `from` 白名单 → 返回受影响行数 0，由服务层转 409
+// （"读到之后被别的运营改了"与"状态本就不允许"对外是同一个并发冲突语义）。
 //
 // **不清 `requires_refund` 布尔**：它是"曾被打标"的审计痕迹，只增不减；
 // 且 `ck_refund_state` 要求 state<>'none' 时 flag=1，写 0 会直接破坏约束。
 // 续费阻断看的是 state，`cleared` 已不再阻断（`BlocksRenewal` 只认 flagged）。
 func (r *BillingAdminInvoiceExtraRepo) ClearRefundRequirement(ctx context.Context, invoiceID uint64, from []billing.RequiresRefundState, note string) (int64, error) {
-	if r == nil || r.db == nil {
+	if r == nil || r.db == nil || r.tx == nil {
 		return 0, errAdminExtraRepoNotReady
 	}
 	if invoiceID == 0 {
@@ -920,7 +937,7 @@ func (r *BillingAdminInvoiceExtraRepo) ClearRefundRequirement(ctx context.Contex
 	}
 
 	placeholders := make([]string, len(from))
-	args := make([]any, 0, len(from)+2)
+	args := make([]any, 0, len(from)+1)
 	args = append(args, note, invoiceID)
 	for i, st := range from {
 		placeholders[i] = "?"
@@ -928,16 +945,57 @@ func (r *BillingAdminInvoiceExtraRepo) ClearRefundRequirement(ctx context.Contex
 	}
 	query := clearRefundRequirementSQLPrefix + " (" + strings.Join(placeholders, ",") + ")"
 
-	res, err := billingConn(ctx, r.db).ExecContext(ctx, query, args...)
+	var affected int64
+	err := r.tx.RunInTx(ctx, func(txCtx context.Context) error {
+		// ── 1. 行锁重读当前状态 ──
+		var state string
+		serr := billingConn(txCtx, r.db).
+			QueryRowContext(txCtx, lockInvoiceRefundStateSQL, invoiceID).Scan(&state)
+		if serr != nil {
+			if errors.Is(serr, sql.ErrNoRows) {
+				return billing.ErrInvoiceNotFound
+			}
+			return fmt.Errorf("adapter: 行锁读取账单 %d 的退款标记失败: %w", invoiceID, serr)
+		}
+		// ── 2. 锁内复核前置状态：不在白名单时直接 0 行，不发无谓的 UPDATE ──
+		allowed := false
+		for _, st := range from {
+			if billing.RequiresRefundState(state) == st {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			affected = 0
+			return nil
+		}
+		// ── 3. CAS 写入（WHERE 仍带白名单：与锁内复核互为兜底） ──
+		res, eerr := billingConn(txCtx, r.db).ExecContext(txCtx, query, args...)
+		if eerr != nil {
+			return fmt.Errorf("adapter: 清除账单 %d 的退款标记失败: %w", invoiceID, eerr)
+		}
+		n, rerr := res.RowsAffected()
+		if rerr != nil {
+			return fmt.Errorf("adapter: 读取受影响行数失败: %w", rerr)
+		}
+		affected = n
+		return nil
+	})
 	if err != nil {
-		return 0, fmt.Errorf("adapter: 清除账单 %d 的退款标记失败: %w", invoiceID, err)
+		return 0, err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("adapter: 读取受影响行数失败: %w", err)
-	}
-	return n, nil
+	return affected, nil
 }
+
+// lockInvoiceRefundStateSQL 行锁读取待清除的退款标记状态。
+//
+// 只取一列：本操作用不到账单的其余字段，多读一列就多一份「列集随 schema
+// 演进漂移」的维护面（`lockAdminInvoiceSQL` 服务于冲正，列集不同）。
+const lockInvoiceRefundStateSQL = `
+SELECT requires_refund_state
+FROM billing_invoices
+WHERE id = ?
+FOR UPDATE`
 
 // clearRefundRequirementSQLPrefix 是 CAS 更新的固定前缀。
 //

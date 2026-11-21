@@ -129,6 +129,33 @@ type BillingCouponCampaign struct {
 	UpdatedAt    time.Time      `db:"updated_at" json:"updated_at"`
 }
 
+// 支付网关调用日志：每次与第三方网关交互一行，用于对账与排障
+type BillingGatewayLog struct {
+	ID uint64 `db:"id" json:"id"`
+	// 跨域只存 ID（integration_plugins.id）
+	PluginID   sql.NullInt64  `db:"plugin_id" json:"plugin_id"`
+	PluginKey  sql.NullString `db:"plugin_key" json:"plugin_key"`
+	GatewayKey sql.NullString `db:"gateway_key" json:"gateway_key"`
+	// 网关标识：alipay_f2f / wechat_native 等
+	Gateway string `db:"gateway" json:"gateway"`
+	// precreate / notify / query / refund
+	Action string `db:"action" json:"action"`
+	// 商户订单号
+	OutTradeNo sql.NullString `db:"out_trade_no" json:"out_trade_no"`
+	// 第三方交易号
+	TradeNo sql.NullString `db:"trade_no" json:"trade_no"`
+	// 跨域只存 ID（billing_invoices.id）
+	InvoiceID sql.NullInt64  `db:"invoice_id" json:"invoice_id"`
+	TraceID   sql.NullString `db:"trace_id" json:"trace_id"`
+	// 请求数据（**必须脱敏**：不含密钥/完整卡号）
+	RequestData  *json.RawMessage `db:"request_data" json:"request_data"`
+	ResponseData *json.RawMessage `db:"response_data" json:"response_data"`
+	ResultStatus string           `db:"result_status" json:"result_status"`
+	ErrorMsg     sql.NullString   `db:"error_msg" json:"error_msg"`
+	IpAddress    sql.NullString   `db:"ip_address" json:"ip_address"`
+	CreatedAt    time.Time        `db:"created_at" json:"created_at"`
+}
+
 // 账单 = 结算凭证，billing 域唯一资金真源
 type BillingInvoice struct {
 	ID        uint64 `db:"id" json:"id"`
@@ -450,6 +477,28 @@ type CatalogAttributeSchema struct {
 	IsActive  int8         `db:"is_active" json:"is_active"`
 	CreatedAt sql.NullTime `db:"created_at" json:"created_at"`
 	UpdatedAt sql.NullTime `db:"updated_at" json:"updated_at"`
+}
+
+// CPU 型号目录：商品配置时选择，下架型号保留供历史商品显示
+type CatalogCpuModel struct {
+	ID uint64 `db:"id" json:"id"`
+	// 型号编码（唯一可读标识，如 epyc-9654）
+	Code string `db:"code" json:"code"`
+	// 厂商：AMD / Intel / 其它
+	Vendor string `db:"vendor" json:"vendor"`
+	// 型号名（如 EPYC 9654）
+	ModelName string `db:"model_name" json:"model_name"`
+	// 物理核心数
+	Cores uint16 `db:"cores" json:"cores"`
+	// 逻辑线程数
+	Threads       uint16        `db:"threads" json:"threads"`
+	BaseClockMhz  sql.NullInt16 `db:"base_clock_mhz" json:"base_clock_mhz"`
+	BoostClockMhz sql.NullInt16 `db:"boost_clock_mhz" json:"boost_clock_mhz"`
+	IsEnabled     bool          `db:"is_enabled" json:"is_enabled"`
+	SortOrder     int32         `db:"sort_order" json:"sort_order"`
+	Remark        string        `db:"remark" json:"remark"`
+	CreatedAt     time.Time     `db:"created_at" json:"created_at"`
+	UpdatedAt     time.Time     `db:"updated_at" json:"updated_at"`
 }
 
 // 体验模板注册表：购买页与控制台模板，kind+template_key 唯一，前端按 key 渲染
@@ -1401,6 +1450,16 @@ type MarketingProductGroup struct {
 	UpdatedAt time.Time `db:"updated_at" json:"updated_at"`
 }
 
+// 营销产品组成员：营销组包含哪些商品
+type MarketingProductGroupItem struct {
+	ID uint64 `db:"id" json:"id"`
+	// 跨域只存 ID
+	MarketingProductGroupID uint64 `db:"marketing_product_group_id" json:"marketing_product_group_id"`
+	// 跨域只存 ID（catalog_products.id）
+	ProductID uint64    `db:"product_id" json:"product_id"`
+	CreatedAt time.Time `db:"created_at" json:"created_at"`
+}
+
 // 推广大使表，记录新购与续费返利比例（基点）及启用状态
 type MarketingPromotionAmbassador struct {
 	ID uint64 `db:"id" json:"id"`
@@ -1692,6 +1751,58 @@ type NotificationNotificationTemplate struct {
 	UpdatedAt time.Time `db:"updated_at" json:"updated_at"`
 }
 
+// 操作审计日志：谁在什么时候对什么做了什么
+type PlatformActivityLog struct {
+	ID uint64 `db:"id" json:"id"`
+	// 事件唯一标识（跨系统关联用）
+	EventID sql.NullString `db:"event_id" json:"event_id"`
+	Stream  sql.NullString `db:"stream" json:"stream"`
+	// admin / client / system / sub_account
+	ActorType string        `db:"actor_type" json:"actor_type"`
+	ActorID   sql.NullInt64 `db:"actor_id" json:"actor_id"`
+	// 操作者名称快照
+	ActorName   string         `db:"actor_name" json:"actor_name"`
+	Module      string         `db:"module" json:"module"`
+	Action      string         `db:"action" json:"action"`
+	Description string         `db:"description" json:"description"`
+	SubjectType sql.NullString `db:"subject_type" json:"subject_type"`
+	SubjectID   sql.NullInt64  `db:"subject_id" json:"subject_id"`
+	// 附加结构化上下文
+	Context   *json.RawMessage `db:"context" json:"context"`
+	IpAddress sql.NullString   `db:"ip_address" json:"ip_address"`
+	TraceID   sql.NullString   `db:"trace_id" json:"trace_id"`
+	CreatedAt time.Time        `db:"created_at" json:"created_at"`
+}
+
+// 平台告警：巡检发现的问题，带确认与解决闭环
+type PlatformAlert struct {
+	ID uint64 `db:"id" json:"id"`
+	// 告警类型，见 openapi Alert.kind 枚举
+	Kind string `db:"kind" json:"kind"`
+	// 严重度：info / warning / critical
+	Severity string `db:"severity" json:"severity"`
+	// 状态：open 未处理 / acknowledged 已确认 / resolved 已解决
+	Status string `db:"status" json:"status"`
+	// 人类可读的告警内容
+	Message      string         `db:"message" json:"message"`
+	ResourceType sql.NullString `db:"resource_type" json:"resource_type"`
+	// 字符串而非整数：资源 ID 可能是复合键
+	ResourceID sql.NullString `db:"resource_id" json:"resource_id"`
+	// 如 reconciliation_diffs_open:invoice:123
+	DedupeKey string `db:"dedupe_key" json:"dedupe_key"`
+	// 未闭环时非 NULL，用于唯一约束
+	DedupeActive sql.NullString `db:"dedupe_active" json:"dedupe_active"`
+	// 已确认的管理员（跨域只存 ID）
+	AcknowledgedBy sql.NullInt64 `db:"acknowledged_by" json:"acknowledged_by"`
+	AcknowledgedAt sql.NullTime  `db:"acknowledged_at" json:"acknowledged_at"`
+	ResolvedBy     sql.NullInt64 `db:"resolved_by" json:"resolved_by"`
+	ResolvedAt     sql.NullTime  `db:"resolved_at" json:"resolved_at"`
+	// 解决说明
+	Resolution sql.NullString `db:"resolution" json:"resolution"`
+	CreatedAt  time.Time      `db:"created_at" json:"created_at"`
+	UpdatedAt  time.Time      `db:"updated_at" json:"updated_at"`
+}
+
 // 归档审计：谁在什么时候导出/校验/回灌/清除了什么
 type PlatformArchiveAuditLog struct {
 	ID      uint64        `db:"id" json:"id"`
@@ -1742,6 +1853,49 @@ type PlatformArchiveItem struct {
 	CreatedAt time.Time       `db:"created_at" json:"created_at"`
 }
 
+// 自动化任务执行日志
+type PlatformAutomationLog struct {
+	ID         uint64           `db:"id" json:"id"`
+	TaskKey    string           `db:"task_key" json:"task_key"`
+	Action     string           `db:"action" json:"action"`
+	ObjectType string           `db:"object_type" json:"object_type"`
+	ObjectID   uint64           `db:"object_id" json:"object_id"`
+	RuleKey    string           `db:"rule_key" json:"rule_key"`
+	Meta       *json.RawMessage `db:"meta" json:"meta"`
+	ExecutedAt sql.NullTime     `db:"executed_at" json:"executed_at"`
+	CreatedAt  time.Time        `db:"created_at" json:"created_at"`
+}
+
+// 通用后台任务：异步操作的持久化状态与进度
+type PlatformBackgroundTask struct {
+	ID uint64 `db:"id" json:"id"`
+	// 任务类型：plugin_scan / plugin_upgrade / db_backup / log_cleanup / media_migration
+	Kind string `db:"kind" json:"kind"`
+	// pending 排队 / running 运行中 / completed 完成 / failed 失败
+	Status string `db:"status" json:"status"`
+	// 进度 0-100
+	ProgressPercent uint8 `db:"progress_percent" json:"progress_percent"`
+	// 任务输入参数（各域自定义结构）
+	PayloadJson *json.RawMessage `db:"payload_json" json:"payload_json"`
+	// 任务输出结果（各域自定义结构）
+	ResultJson *json.RawMessage `db:"result_json" json:"result_json"`
+	// 失败原因（成功时 NULL）
+	Error sql.NullString `db:"error" json:"error"`
+	// 去重键；NULL 表示不去重
+	DedupeKey sql.NullString `db:"dedupe_key" json:"dedupe_key"`
+	// 仅在「未完成且带去重键」时非 NULL；NULL 不参与唯一约束
+	DedupeActive sql.NullString `db:"dedupe_active" json:"dedupe_active"`
+	// admin / client / system / scheduler
+	CreatedByType string        `db:"created_by_type" json:"created_by_type"`
+	CreatedByID   sql.NullInt64 `db:"created_by_id" json:"created_by_id"`
+	// worker 认领时刻
+	StartedAt sql.NullTime `db:"started_at" json:"started_at"`
+	// 进入 completed/failed 的时刻
+	FinishedAt sql.NullTime `db:"finished_at" json:"finished_at"`
+	CreatedAt  time.Time    `db:"created_at" json:"created_at"`
+	UpdatedAt  time.Time    `db:"updated_at" json:"updated_at"`
+}
+
 // 事务性发件箱：与业务同事务写入，异步投递，失败可重试/转 dead
 type PlatformOutbox struct {
 	ID uint64 `db:"id" json:"id"`
@@ -1771,6 +1925,56 @@ type PlatformOutbox struct {
 	UpdatedAt  time.Time      `db:"updated_at" json:"updated_at"`
 }
 
+// 调度任务执行日志
+type PlatformScheduleRunLog struct {
+	ID       uint64 `db:"id" json:"id"`
+	TaskName string `db:"task_name" json:"task_name"`
+	// success / failed / skipped
+	Status     string           `db:"status" json:"status"`
+	DurationMs uint32           `db:"duration_ms" json:"duration_ms"`
+	Summary    *json.RawMessage `db:"summary" json:"summary"`
+	ErrorMsg   sql.NullString   `db:"error_msg" json:"error_msg"`
+	StartedAt  sql.NullTime     `db:"started_at" json:"started_at"`
+	FinishedAt sql.NullTime     `db:"finished_at" json:"finished_at"`
+	CreatedAt  time.Time        `db:"created_at" json:"created_at"`
+}
+
+// 调度任务运行实例：每次执行一行，含重试与人工介入痕迹
+type PlatformScheduleTaskRun struct {
+	ID              uint64           `db:"id" json:"id"`
+	ParentRunID     sql.NullInt64    `db:"parent_run_id" json:"parent_run_id"`
+	ScheduleTickID  sql.NullInt64    `db:"schedule_tick_id" json:"schedule_tick_id"`
+	TaskKey         string           `db:"task_key" json:"task_key"`
+	TaskName        string           `db:"task_name" json:"task_name"`
+	RuleDescription sql.NullString   `db:"rule_description" json:"rule_description"`
+	Source          string           `db:"source" json:"source"`
+	Queue           sql.NullString   `db:"queue" json:"queue"`
+	Status          string           `db:"status" json:"status"`
+	Attempt         uint16           `db:"attempt" json:"attempt"`
+	DurationMs      sql.NullInt32    `db:"duration_ms" json:"duration_ms"`
+	Summary         *json.RawMessage `db:"summary" json:"summary"`
+	ErrorMsg        sql.NullString   `db:"error_msg" json:"error_msg"`
+	QueuedAt        sql.NullTime     `db:"queued_at" json:"queued_at"`
+	StartedAt       sql.NullTime     `db:"started_at" json:"started_at"`
+	FinishedAt      sql.NullTime     `db:"finished_at" json:"finished_at"`
+	ManualRetryAt   sql.NullTime     `db:"manual_retry_at" json:"manual_retry_at"`
+	// 跨域只存 ID（admin_users.id）
+	ManualRetryBy sql.NullInt64 `db:"manual_retry_by" json:"manual_retry_by"`
+	CreatedAt     time.Time     `db:"created_at" json:"created_at"`
+	UpdatedAt     time.Time     `db:"updated_at" json:"updated_at"`
+}
+
+// 调度心跳：用于判断调度器是否存活与任务是否被认领
+type PlatformScheduleTick struct {
+	ID uint64 `db:"id" json:"id"`
+	// 本次心跳时刻
+	TickAt time.Time `db:"tick_at" json:"tick_at"`
+	Source string    `db:"source" json:"source"`
+	// 是否由本实例认领
+	Claimed   bool      `db:"claimed" json:"claimed"`
+	CreatedAt time.Time `db:"created_at" json:"created_at"`
+}
+
 // 加密机密：无行=未配置；有行=配过（能否打开看 keyring）
 type PlatformSecret struct {
 	ID uint64 `db:"id" json:"id"`
@@ -1791,6 +1995,17 @@ type PlatformSecret struct {
 	// 操作者 id；系统写入为 NULL
 	ConfiguredBy   sql.NullInt64 `db:"configured_by" json:"configured_by"`
 	LastVerifiedAt sql.NullTime  `db:"last_verified_at" json:"last_verified_at"`
+}
+
+// 系统设置：按分组键与条目键保存键值配置
+type PlatformSetting struct {
+	ID uint64 `db:"id" json:"id"`
+	// 分组键
+	GroupKey string `db:"group_key" json:"group_key"`
+	// 条目键
+	ItemKey   string         `db:"item_key" json:"item_key"`
+	ItemValue sql.NullString `db:"item_value" json:"item_value"`
+	UpdatedAt sql.NullTime   `db:"updated_at" json:"updated_at"`
 }
 
 // 插件注册表：标识、版本、能力清单与安装启用状态
@@ -2217,6 +2432,8 @@ type SmsChannel struct {
 	LastHealthAt sql.NullTime `db:"last_health_at" json:"last_health_at"`
 	CreatedAt    sql.NullTime `db:"created_at" json:"created_at"`
 	UpdatedAt    sql.NullTime `db:"updated_at" json:"updated_at"`
+	// 上游网关 API 地址；凭据另存 platform_secrets，不在此列
+	Endpoint sql.NullString `db:"endpoint" json:"endpoint"`
 }
 
 // 通道路由规则：租户专线 → 租户规则 → 全局规则 → 硬失败
@@ -2236,6 +2453,12 @@ type SmsChannelRoute struct {
 	Status    bool         `db:"status" json:"status"`
 	CreatedAt sql.NullTime `db:"created_at" json:"created_at"`
 	UpdatedAt sql.NullTime `db:"updated_at" json:"updated_at"`
+	// 按签名匹配（sms_signatures.id）；NULL=不限
+	SignatureID sql.NullInt64 `db:"signature_id" json:"signature_id"`
+	// 按模板匹配（sms_templates.id）；NULL=不限
+	TemplateID sql.NullInt64 `db:"template_id" json:"template_id"`
+	// 按类目匹配：verification / notification / marketing；NULL=不限
+	Category sql.NullString `db:"category" json:"category"`
 }
 
 // 防刷命中记录：解释「这个号码为什么被拦」，也是智能检查额度规则的输入
@@ -2519,6 +2742,20 @@ type SmsResourcePack struct {
 	UpdatedAt sql.NullTime `db:"updated_at" json:"updated_at"`
 }
 
+// 短信租户级设置：平台默认 + 租户覆盖两级
+type SmsSetting struct {
+	ID uint64 `db:"id" json:"id"`
+	// NULL=平台默认；非 NULL=该租户的覆盖值
+	UserID sql.NullInt64 `db:"user_id" json:"user_id"`
+	// 如 blocklist / smart_check_threshold / observation_days
+	SettingKey string          `db:"setting_key" json:"setting_key"`
+	ValueJson  json.RawMessage `db:"value_json" json:"value_json"`
+	CreatedAt  time.Time       `db:"created_at" json:"created_at"`
+	UpdatedAt  time.Time       `db:"updated_at" json:"updated_at"`
+	// 仅用于唯一键：把 NULL 折叠成 0，防止平台默认行重复
+	DefaultScopeKey sql.NullInt64 `db:"default_scope_key" json:"default_scope_key"`
+}
+
 // 租户/平台短信签名：状态机约束发送，只有 approved 且已回填上游签名 ID 才可用
 type SmsSignature struct {
 	ID uint64 `db:"id" json:"id"`
@@ -2568,6 +2805,8 @@ type SmsSignature struct {
 	ReviewedAt sql.NullTime `db:"reviewed_at" json:"reviewed_at"`
 	CreatedAt  sql.NullTime `db:"created_at" json:"created_at"`
 	UpdatedAt  sql.NullTime `db:"updated_at" json:"updated_at"`
+	// 资质证明材料（营业执照号/授权书编号等）；与 remark 语义不同
+	SourceProof string `db:"source_proof" json:"source_proof"`
 }
 
 // 租户/平台短信模板：租户提交后经插件推送运营商审核；平台模板免审核直接可用
@@ -2615,6 +2854,8 @@ type SmsTemplate struct {
 	UsageCount uint32       `db:"usage_count" json:"usage_count"`
 	CreatedAt  sql.NullTime `db:"created_at" json:"created_at"`
 	UpdatedAt  sql.NullTime `db:"updated_at" json:"updated_at"`
+	// 绑定签名（sms_signatures.id，跨域不建 FK）；NULL=未绑定，提交上游前必须填写
+	SignatureID sql.NullInt64 `db:"signature_id" json:"signature_id"`
 }
 
 // 系统安装版本账本：单行记录数据库构建成功时的代码版本

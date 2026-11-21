@@ -130,7 +130,7 @@ func TestNewRouterMethodNotAllowed(t *testing.T) {
 func apiTestRouter(t *testing.T) (http.Handler, *authz.Manager) {
 	t.Helper()
 	cfg := &config.Config{Env: "local", JWT: testJWTConfig()}
-	m, err := newAuthManager(cfg, nil)
+	m, _, err := newAuthManager(cfg, nil)
 	if err != nil {
 		t.Fatalf("newAuthManager: %v", err)
 	}
@@ -171,6 +171,24 @@ func TestAPIRoutesAuthAndNotWired(t *testing.T) {
 					t.Fatalf("status = %d，公开端不得要求鉴权且应为 503", rec.Code)
 				}
 				assertNotWiredProblem(t, rec)
+				return
+			}
+
+			// 开放 API 是 HMAC 签名鉴权，**与 JWT 互不通用**。
+			//
+			// 本测试进程没有 DB / Redis / APP_KEY，装配层走
+			// `mountOpenAuthUnavailable`：无签名头 401、带头 503。
+			// 「Bearer 令牌能否冒充签名」在真实装配下由 apauth 中间件拒绝
+			// （`ParseAuthorization` 只认 `CAIWU-HMAC-SHA256` 前缀，
+			// 见 apauth/signature_test.go 的格式校验用例）。
+			if rt.auth == authOpen {
+				if rec := doAPI(h, rt.method, path, ""); rec.Code != http.StatusUnauthorized {
+					t.Fatalf("无签名头 status = %d，期望 401", rec.Code)
+				}
+				// 带头（任何一种）都进入「鉴权能力未就绪」分支 → 503。
+				if rec := doAPI(h, rt.method, path, tokens[authAdmin]); rec.Code != http.StatusServiceUnavailable {
+					t.Fatalf("鉴权未就绪时带签名头 status = %d，期望 503", rec.Code)
+				}
 				return
 			}
 
