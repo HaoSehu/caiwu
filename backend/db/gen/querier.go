@@ -3487,6 +3487,8 @@ type Querier interface {
 	// 前者到期时间尚未生效，后者走运维告警而不是续费通知。
 	// 参数是 DATETIME(3) 字面量（UTC），调用方不要传带时区的字符串。
 	// 调用方注意：本查询跨用户，供调度器批量出提醒，禁止直接暴露给 C 端接口。
+	// 到期时间落在 [from, to) 区间内的服务（续费提醒窗口）。
+	// **两端口必须分别传参**：传同一个值会让区间恒空（CAT-SERVICE-EXPIRING-EMPTY-WINDOW）。
 	ListExpiringServices(ctx context.Context, arg ListExpiringServicesParams) ([]ListExpiringServicesRow, error)
 	// ── 三级分组树 ────────────────────────────────────────────────
 	// 三张分组表的列结构不同（一级有 code / product_type / icon / banner_image /
