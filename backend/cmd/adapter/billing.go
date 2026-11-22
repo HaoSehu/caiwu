@@ -838,6 +838,22 @@ func (r *BillingPaymentRepo) SumSucceededForInvoice(ctx context.Context, invoice
 	return total, nil
 }
 
+// CancelPending 把仍为 pending 的付款单作废为 cancelled（CAS）。
+func (r *BillingPaymentRepo) CancelPending(ctx context.Context, id uint64) (int64, error) {
+	if r == nil || r.db == nil {
+		return 0, errBillingAdapterNotReady
+	}
+	res, err := billingConn(ctx, r.db).ExecContext(ctx, cancelBillingPaymentSQL, id)
+	if err != nil {
+		return 0, fmt.Errorf("adapter: 作废付款单 %d 失败: %w", id, err)
+	}
+	n, aerr := res.RowsAffected()
+	if aerr != nil {
+		return 0, fmt.Errorf("adapter: 读作废付款单影响行数失败: %w", aerr)
+	}
+	return n, nil
+}
+
 // toBillingPayment 把行转成域模型。
 func toBillingPayment(row *billingPaymentRow) (*billing.Payment, error) {
 	invoiceID, err := nullUint64(row.InvoiceID)
@@ -1058,6 +1074,14 @@ const sumSucceededBillingPaymentsSQL = `
 SELECT COALESCE(SUM(amount_cents), 0)
 FROM billing_payments
 WHERE invoice_id = ? AND status = 'succeeded'`
+
+// cancelBillingPaymentSQL 作废仍为 pending 的付款单（CAS）。
+//
+// 库内 status 闭集是 pending/succeeded/cancelled/refunded（无 failed）：
+// 预下单失败 = 网关单没建成，语义是「取消」。WHERE 带 status='pending'
+// 防止把已成功的支付误作废（ADP-MIX-ORPHAN-02）。
+const cancelBillingPaymentSQL = `
+UPDATE billing_payments SET status = 'cancelled' WHERE id = ? AND status = 'pending'`
 
 // insertBillingPaymentSQL 不写 out_trade_no / created_at：
 // 前者域模型没有对应字段（唯一键允许 NULL），created_at 由 DB 时钟决定

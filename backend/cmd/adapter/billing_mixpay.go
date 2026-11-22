@@ -97,7 +97,13 @@ func (b *MixGatewayBridge) CreatePendingPayment(ctx context.Context, p *billing.
 
 	payURL, err := b.precreator.Precreate(ctx, p.Channel, created)
 	if err != nil {
-		return 0, "", fmt.Errorf("adapter: 预下单失败（付款单 %d 已落库，状态 pending）: %w", created.ID, err)
+		// 预下单失败：把已落库的 pending 单作废，避免留下可被回调/重试误用的
+		// 孤儿 pending 行（ADP-MIX-ORPHAN-02）。作废失败不掩盖原始错误。
+		if cerr := b.payments.CancelPayment(ctx, created.ID); cerr != nil {
+			return 0, "", fmt.Errorf("adapter: 预下单失败且作废付款单 %d 也失败（需人工核对）: %w",
+				created.ID, errors.Join(err, cerr))
+		}
+		return 0, "", fmt.Errorf("adapter: 预下单失败（付款单 %d 已作废为 cancelled）: %w", created.ID, err)
 	}
 	return created.ID, payURL, nil
 }

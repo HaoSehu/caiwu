@@ -87,6 +87,16 @@ func (m *payMemRepo) SumSucceededForInvoice(_ context.Context, invoiceID uint64)
 	return sum, nil
 }
 
+func (m *payMemRepo) CancelPending(_ context.Context, id uint64) (int64, error) {
+	for i := range m.items {
+		if m.items[i].ID == id && m.items[i].Status == PaymentPending {
+			m.items[i].Status = PaymentCancelled
+			return 1, nil
+		}
+	}
+	return 0, nil
+}
+
 // payMemLocks 是 LockManager 的串行化实现，并记录调用次数。
 type payMemLocks struct {
 	mu      sync.Mutex

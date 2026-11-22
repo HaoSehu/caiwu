@@ -82,6 +82,10 @@ func (r *payRepo) SumSucceededForInvoice(_ context.Context, _ uint64) (int64, er
 	return 0, nil
 }
 
+func (r *payRepo) CancelPending(_ context.Context, _ uint64) (int64, error) {
+	return 1, nil
+}
+
 // payHTTPFixture 是一次统一支付 HTTP 测试的服务图。
 type payHTTPFixture struct {
 	h       *PayHandler

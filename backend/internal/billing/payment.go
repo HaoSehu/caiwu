@@ -137,6 +137,21 @@ func (s *PaymentService) CreatePayment(ctx context.Context, in *CreatePaymentInp
 	return created, nil
 }
 
+// CancelPayment 把仍为 pending 的付款单作废（预下单失败时用）。
+//
+// 网关单没建成功时必须作废我方那张 pending 行，否则它会成为「用户能付、
+// 我方无网关单」的孤儿，回调/重试可能误用（ADP-MIX-ORPHAN-02）。
+// 幂等：已非 pending（cancelled/succeeded）返回 0 行，不视为错误。
+func (s *PaymentService) CancelPayment(ctx context.Context, paymentID uint64) error {
+	if paymentID == 0 {
+		return errs.New(errs.CodeBILInvoiceStatusInvalid, "作废付款单缺少 ID")
+	}
+	if _, err := s.payments.CancelPending(ctx, paymentID); err != nil {
+		return fmt.Errorf("billing: 作废付款单失败: %w", err)
+	}
+	return nil
+}
+
 // createLocked 是持锁执行的创建流程。
 func (s *PaymentService) createLocked(ctx context.Context, in *CreatePaymentInput) (*Payment, error) {
 	inv, err := s.invoices.Get(ctx, in.InvoiceID)

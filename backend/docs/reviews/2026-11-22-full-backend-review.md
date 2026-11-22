@@ -118,6 +118,16 @@
 >
 > 补「连续登录失败触发 429」回归测试。 
 
+> **修复状态（2026-11-22 第八批：预下单孤儿单 & 提现幂等）**：
+>
+> - **ADP-MIX-ORPHAN-02** 预下单失败时把已落库的 pending 付款单作废为 cancelled
+>   （新增 `CancelPending` CAS：`WHERE status='pending'`，库内无 failed 状态故用
+>   cancelled 语义），不再留下可被回调/重试误用的孤儿 pending 行。
+> - **REF-WD-IDEM-03** 提现 `trace_id` 派生加入 userID 维度，不同用户同幂等键
+>   不再撞同一 trace_id。
+>
+> 均补回归测试。 
+
 ### C-1 管理端 RBAC 权限码校验全仓零调用（越权，最高优先级）
 
 - **位置**：[admin.go:518](backend/internal/identity/admin.go:518)（`RequireAdminPermission` 定义）；[routes.go:1044](backend/cmd/api/routes.go:1044)（管理端分组）

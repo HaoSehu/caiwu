@@ -1552,3 +1552,26 @@ func TestSQLListServicesByUserMapsAllFields(t *testing.T) {
 	}
 	mustMet(t, mock)
 }
+
+// TestSQLCancelPendingPayment 作废付款单必须是 pending→cancelled 的 CAS。
+//
+// 预下单失败要作废仍为 pending 的付款单，避免孤儿 pending 行被回调/重试误用
+// （ADP-MIX-ORPHAN-02）。WHERE status='pending' 防止误作废已成功的支付。
+func TestSQLCancelPendingPayment(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo, err := NewBillingPaymentRepo(db)
+	if err != nil {
+		t.Fatalf("NewBillingPaymentRepo: %v", err)
+	}
+	mock.ExpectExec("UPDATE billing_payments SET status = 'cancelled' WHERE id = ? AND status = 'pending'").
+		WithArgs(uint64(9)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	n, err := repo.CancelPending(context.Background(), 9)
+	if err != nil {
+		t.Fatalf("CancelPending: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("应影响 1 行，实际 %d", n)
+	}
+	mustMet(t, mock)
+}

@@ -48,3 +48,14 @@ FROM billing_invoices
 WHERE requires_refund_state = 'flagged'
 ORDER BY requires_refund_at ASC
 LIMIT ?;
+
+-- name: CancelPendingPayment :execrows
+-- 把一张**仍为 pending** 的付款单作废为 cancelled（预下单失败时用）。
+--
+-- 库内 status 闭集是 pending/succeeded/cancelled/refunded（无 failed）：
+-- 预下单失败 = 这张网关单从未建成功，语义上就是「取消」，不是「失败」。
+-- WHERE 带 status='pending' 是 CAS：已经 succeeded/cancelled 的行不动，
+-- 避免把已完成的支付误作废。返回受影响行数，调用方据此判断是否真的作废。
+UPDATE billing_payments
+SET status = 'cancelled'
+WHERE id = ? AND status = 'pending';

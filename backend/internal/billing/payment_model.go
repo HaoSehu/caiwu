@@ -125,4 +125,9 @@ type PaymentRepository interface {
 	ListByInvoice(ctx context.Context, invoiceID uint64) ([]Payment, error)
 	// SumSucceededForInvoice 返回某账单**已成功**支付的累计金额（分）
 	SumSucceededForInvoice(ctx context.Context, invoiceID uint64) (int64, error)
+	// CancelPending 把仍为 pending 的付款单作废为 cancelled（CAS），返回受影响行数。
+	//
+	// 用于「预下单失败」：网关单没建成功，我方不能留一条可被回调/重试误用的
+	// pending 孤儿行（ADP-MIX-ORPHAN-02）。0 行 = 该单已非 pending（已完成/已取消）。
+	CancelPending(ctx context.Context, id uint64) (int64, error)
 }
