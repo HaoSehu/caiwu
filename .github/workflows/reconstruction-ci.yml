@@ -94,12 +94,33 @@ jobs:
           working-directory: backend
           args: --timeout=5m
 
+  gofmt:
+    name: gofmt (baseline)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      # 存量 28 个文件登记在 backend/gofmt-baseline.json，只减不增。
+      # 清单外的文件不符合 gofmt 一律失败；清单内的条目被修好却没删，
+      # 同样失败——否则清单会烂尾成"这些文件可以不守格式"。
+      # 详见 backend/docs/gofmt-baseline.md。
+      - name: 脚本自检
+        run: node .github/scripts/check-gofmt-baseline.mjs --self-test
+
+      - name: gofmt 基线一致性
+        run: node .github/scripts/check-gofmt-baseline.mjs
+
   generate-check:
     name: Generated code is up to date
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
+    # 不再设 defaults.run.working-directory：检查脚本自己管工作目录，
+    # 并且要用 git 从仓库根判断 diff。
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -108,17 +129,24 @@ jobs:
           cache: true
           cache-dependency-path: backend/go.sum
 
-      # 与本地 `make generate-check` 同口径：api + db 两套生成物都要断言。
-      # 只跑 generate-api 会让 sqlc 生成物漂移在 CI 侧完全失守（F-8）。
       - name: Install generators
         run: |
           go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@${{ env.OAPI_CODEGEN_VERSION }}
           go install github.com/sqlc-dev/sqlc/cmd/sqlc@${{ env.SQLC_VERSION }}
 
-      - name: make generate-check
+      # 此前这里是 `make generate-check`，但仓库从来没有 Makefile——
+      # 这一步从写下起就不可能成功（shell 直接报 make: command not found）。
+      # 换成脚本后，sqlc 与 oapi-codegen 两套产物都由同一份清单驱动，
+      # 新增生成器时只改 .github/scripts/check-generated.mjs。
+      - name: 脚本自检
+        run: node .github/scripts/check-generated.mjs --self-test
+
+      - name: 重跑生成器并断言无 diff
+        # go install 装到 $(go env GOPATH)/bin，runner 的 PATH 不一定包含它。
+        # 显式追加，而不是依赖 setup-go 的副作用。
         run: |
-          export PATH="$PATH:$(go env GOPATH)/bin"
-          make generate-check
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          node .github/scripts/check-generated.mjs
 
   security:
     name: Security

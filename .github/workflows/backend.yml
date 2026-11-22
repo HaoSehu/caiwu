@@ -1,7 +1,15 @@
-name: Backend
+name: Backend (Laravel legacy)
 
-# 后端门禁：格式、静态分析、插件来源审计、OpenAPI 规格生成、全量测试。
+# 旧后端门禁：格式、静态分析、插件来源审计、OpenAPI 规格生成、全量测试。
 # 只跑 push 到 main 与 pull_request，不自动部署。
+#
+# 目标目录是 old_backend/。2026-11-21 的 a37c53b6 把 Laravel 从 backend/
+# 移到了 old_backend/，但本文件的 working-directory 当时没跟着改，
+# 导致每一步都在 Go 后端目录里执行 composer——那里既无 composer.json 也
+# 无 artisan，流水线从来不可能通过。
+#
+# Go 新后端的门禁在 reconstruction-ci.yml，与本文件互不重叠。
+
 on:
   push:
     branches: [main]
@@ -17,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: backend
+        working-directory: old_backend
     services:
       mysql:
         image: mysql:8.0
@@ -108,6 +116,8 @@ jobs:
       - name: 敏感文件扫描
         # 扫描 Git 树中的高置信凭据（.env / 配置 / 文档散文 / 源码字面量）；
         # 命中即失败，避免真实口令、Token、私钥入库。
+        # 脚本按 git 树扫描，必须从仓库根运行；defaults 已切到 old_backend，
+        # 这里显式上跳一层。
         working-directory: ..
         run: node old_backend/scripts/sensitive_file_scan.mjs
 
