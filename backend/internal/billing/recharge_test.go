@@ -129,7 +129,21 @@ func rechargeTestHandler(t *testing.T, repo *memRechargeRepo, users UserBriefRea
 
 // rechargeServe 在完整路由上执行一次请求（claims 用同包既有的 httpClaimsKey 注入）。
 func rechargeServe(h *RechargeHandler, method, path string, c *authz.Claims) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, path, nil)
+	return rechargeServeBody(h, method, path, "", nil, c)
+}
+
+// rechargeServeBody 发送带请求体与请求头的请求。
+func rechargeServeBody(
+	h *RechargeHandler, method, path, body string,
+	headers map[string]string, c *authz.Claims,
+) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	if c != nil {
 		req = req.WithContext(context.WithValue(req.Context(), httpClaimsKey{}, c))
 	}
@@ -693,18 +707,52 @@ func TestAdminRechargeListNoUserBriefFallsBackNil(t *testing.T) {
 	}
 }
 
-// TestClientCreateRechargeStaysUnrouted 写端点必须保持「未注册」。
+// TestClientCreateRechargeUnwiredGatewayIs501 网关未接入时 POST 必须显式 501。
 //
-// `clientCreateRecharge` 的实现被网关能力（预下单/查询/验签/到账）阻塞，
-// 域层刻意不注册它。若有人「顺手」在 MountClientRecharges 里补一条，
-// 用户会在一个永远不到账的端点上真的付钱——这不是可用性问题，是资金损失。
-// 本用例把「POST 不在这份路由表里」钉成断言，让这种顺手补线在 CI 就失败。
-func TestClientCreateRechargeStaysUnrouted(t *testing.T) {
+// 历史背景：本端点曾长期保持「未注册」，理由是没有预下单/到账链路，
+// 挂一个「一定能创建但永远不到账」的端点比不挂更糟。现在的口径变成：
+//
+//   - **路由必须存在**（spec 已标 `x-implemented: true`；从路由表消失会让
+//     客户端把「能力未接入」误判成「路径写错」）；
+//   - **未接入网关时返回 501 并说明缺什么**，且在**写任何东西之前**拒绝
+//     （不能先建账单再失败，那会留下孤儿未付账单）。
+//
+// 本用例把这两条一起钉死：状态码必须是 501（不是 404/405/503），
+// 且响应里必须点明需要装配什么。
+func TestClientCreateRechargeUnwiredGatewayIs501(t *testing.T) {
 	h := rechargeTestHandler(t, &memRechargeRepo{}, &memUserBriefs{}, &memChannelReader{})
-	rec := rechargeServe(h, http.MethodPost, "/client/recharges", rechargeClientClaims("508"))
-	if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("POST /client/recharges 不应被注册，实际状态码 %d（body=%s）",
-			rec.Code, rec.Body.String())
+	body := `{"amount_cents":10000,"channel":"alipay"}`
+
+	// **缺幂等键时必须 422**（参数校验先于能力检查：资金写操作连幂等键都没有
+	// 就不该走到「网关是否接入」那一步）。
+	noKey := rechargeServeBody(h, http.MethodPost, "/client/recharges", body,
+		map[string]string{}, rechargeClientClaims("508"))
+	if noKey.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("缺幂等键应 422，实际 %d（body=%s）", noKey.Code, noKey.Body.String())
+	}
+
+	// 带幂等键、参数合法，但本部署没有 Placer → 501。
+	rec := rechargeServeBody(h, http.MethodPost, "/client/recharges", body,
+		map[string]string{IdempotencyHeader: "recharge-test-key-0001"},
+		rechargeClientClaims("508"))
+	if rec.Code != http.StatusNotImplemented {
+		t.Fatalf("网关未接入时状态码 = %d，期望 501（body=%s）", rec.Code, rec.Body.String())
+	}
+	// 未接入时不得建账单：内存仓储必须没被写过（这里只能断言没有 200/201 的副作用，
+	// 写入路径由 TestRechargeCreate* 用显式替身验证）。
+	if strings.Contains(rec.Body.String(), `"payment_no"`) {
+		t.Fatalf("501 响应不应含 payment_no: %s", rec.Body.String())
+	}
+	var p map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatalf("body 不是 JSON: %v（%s）", err, rec.Body.String())
+	}
+	if code, _ := p["code"].(string); code != string(errs.CodePLTNotImplemented) {
+		t.Fatalf("业务码 = %q，期望 %q", code, errs.CodePLTNotImplemented)
+	}
+	detail, _ := p["detail"].(string)
+	if !strings.Contains(detail, "网关") {
+		t.Fatalf("detail 必须点明缺网关能力，实际 %q", detail)
 	}
 }
 

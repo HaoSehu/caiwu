@@ -4,12 +4,14 @@ package billing
 //
 // # 覆盖的 operationId
 //
-//	GET /admin/recharges                adminListRecharges
-//	GET /client/recharges/channels      clientListRechargeChannels
-//	GET /client/recharges/{payment_no}  clientGetRecharge
+//	GET  /admin/recharges                adminListRecharges
+//	POST /client/recharges               clientCreateRecharge
+//	GET  /client/recharges/channels      clientListRechargeChannels
+//	GET  /client/recharges/{payment_no}  clientGetRecharge
 //
-// 三条都是只读：**零资金风险**（写入路径 `clientCreateRecharge` 见
-// `recharge.go` 文件头的阻塞说明）。
+// 三条只读端点**零资金风险**；POST 是资金类写操作，它的能力缺口与装配红线
+// 见 `recharge.go` 文件头（预下单能力未注入时本 handler 返回 501，且装配层
+// 在真实网关接通前**不得**注入 `Placer`）。
 //
 // # 为什么独立 Handler + 独立 Mount
 //
@@ -32,6 +34,7 @@ package billing
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -42,7 +45,7 @@ import (
 
 // RechargeDeps 是充值域 Handler 的依赖。
 //
-// Base 必填（提供 claims 解析）；三个用例都可为 nil：
+// Base 必填（提供 claims 解析）；其余用例都可为 nil：
 // 为 nil 的路由不注册，由 `verifyRouteTable` 在启动期报「声明了但未注册」，
 // 而不是等到运行时才 500。
 type RechargeDeps struct {
@@ -54,6 +57,20 @@ type RechargeDeps struct {
 	Client *ClientRechargeService
 	// Channels 是客户端可用渠道用例
 	Channels *RechargeChannelService
+	// Create 是客户端发起充值用例。
+	//
+	// 为 nil 时 POST 路由**不注册**（由装配层 `registerLeftovers` 兜成 503）。
+	Create *RechargeCreateService
+	// Placer 是网关「创建待支付单」能力（`MixGateway`）。
+	//
+	// **可为 nil**：此时 POST 仍注册，但返回 501 并说明需要配什么
+	// （从路由表消失会让客户端以为路径写错了）。非 nil 时必须与
+	// `Create` 内持有的那个是**同一个值**，否则两处对「是否接入」会给出不同答案
+	// （构造期 `NewRechargeHandler` 会校验并拒绝这种装配）。
+	//
+	// 装配红线：真实网关（`adapter.Precreator`）未接通前**不得**赋值，
+	// 否则用户会真的付款而本仓没有任何到账链路（到账尚未接线）。
+	Placer MixGateway
 }
 
 // RechargeHandler 是充值域的 HTTP 适配层。
@@ -64,18 +81,36 @@ type RechargeHandler struct {
 	admin    *AdminRechargeQueryService
 	client   *ClientRechargeService
 	channels *RechargeChannelService
+	create   *RechargeCreateService
+	// placer 与 `create.placer` 是同一个值；保存一份是为了在
+	// `Create` 为 nil 时仍能给出 501（而不是无声 503）。
+	placer MixGateway
 }
 
 // NewRechargeHandler 构造；Base 为 nil 即拒绝（否则无法识别操作人）。
+//
+// 另做一条装配期校验：`Create` 与 `Placer` 对「网关是否接入」必须给出同一答案。
+// 一个说「接入」（非 nil）、另一个说「没接」（nil）会在运行时表现为
+// 「路由注册了但服务层恒 501」或反之，这类不一致在故障排查时最难定位。
 func NewRechargeHandler(deps RechargeDeps) (*RechargeHandler, error) {
 	if deps.Base == nil {
 		return nil, errors.New("billing: RechargeDeps.Base 不能为 nil（复用 claims→操作人解析）")
+	}
+	if deps.Create != nil {
+		svcPlacer := deps.Create.placer
+		if (svcPlacer == nil) != (deps.Placer == nil) {
+			return nil, errors.New(
+				"billing: RechargeDeps.Create 与 RechargeDeps.Placer 对「网关是否接入」不一致" +
+					"（两者必须是同一个值）")
+		}
 	}
 	return &RechargeHandler{
 		base:     deps.Base,
 		admin:    deps.Admin,
 		client:   deps.Client,
 		channels: deps.Channels,
+		create:   deps.Create,
+		placer:   deps.Placer,
 	}, nil
 }
 
@@ -83,12 +118,12 @@ func NewRechargeHandler(deps RechargeDeps) (*RechargeHandler, error) {
 //
 // 装配层负责套 `requireAuth(manager, authz.TypClient)` 与 claims 注入。
 //
-// **只挂 spec 里属于 client 的两条**：`POST /client/recharges`
-// （`clientCreateRecharge`）的实现被网关能力阻塞，保持未实现；
-// 若在这里注册一条恒 503 的路由，`verifyRouteTable` 会因为它不在
-// `apiRoutes` 表中而 panic——未实现的端点必须由装配层的
-// `registerLeftovers` 兜底，不能由域自行注册。
+// POST **无条件注册**：spec 已把它标为 `x-implemented: true`，且装配层当前
+// 传 `Placer: nil`（真实网关未接）。handler 按 501 回答并说明需要配什么——
+// 若在这里按依赖缺失跳过注册，`verifyRouteTable` 会因「表中有、handler 没注册」
+// 在启动期 panic；而从路由表消失又会让客户端把「能力未接入」误判成「路径写错了」。
 func (h *RechargeHandler) MountClientRecharges(r chi.Router) {
+	r.Post("/client/recharges", h.createRecharge)
 	if h.channels != nil {
 		r.Get("/client/recharges/channels", h.listRechargeChannels)
 	}
@@ -109,6 +144,159 @@ func (h *RechargeHandler) MountAdminRecharges(r chi.Router) {
 // ─────────────────────────────────────────────────────────────
 // 客户端
 // ─────────────────────────────────────────────────────────────
+
+// createRechargeRequest 是 `clientCreateRecharge` 的请求体。
+//
+// 手写 DTO 而不是用 `internal/gen`：本包 HTTP 层一律手写（见 `http.go`），
+// 且生成类型的 `Money` 只是 `int64` 别名，没有额外收益。
+type createRechargeRequest struct {
+	// AmountCents 是充值金额（整数分）。0 与负数都交给服务层给出
+	// 「超出允许范围」的字段级错误，handler 不重复判断上下界。
+	AmountCents int64 `json:"amount_cents"`
+	// Channel 是 `PaymentGatewayCode` 取值
+	Channel string `json:"channel"`
+	// ReturnURL 是支付完成后跳回地址（可选）。
+	//
+	// 当前接受但不透传：`MixGateway.CreatePendingPayment` 不携带跳回地址。
+	// 拒绝它会让契约里合法的字段变成 422，而丢掉它只少一次跳转。
+	ReturnURL string `json:"return_url"`
+}
+
+// createRecharge 处理 POST /client/recharges。
+//
+// 顺序：claims → 幂等键 → 请求体 → 能力检查 → 渠道校验 → 服务调用。
+// 幂等键在请求体之前校验：缺键的请求根本不该进入金额解析与服务调用。
+func (h *RechargeHandler) createRecharge(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	userID, err := h.base.subjectID(ctx)
+	if err != nil {
+		errs.WriteProblem(w, r, err)
+		return
+	}
+	key, err := idempotencyKey(r)
+	if err != nil {
+		errs.WriteProblem(w, r, err)
+		return
+	}
+	var body createRechargeRequest
+	if derr := httpx.DecodeJSON(w, r, &body, 0); derr != nil {
+		errs.WriteProblem(w, r, derr)
+		return
+	}
+
+	// 能力检查**先于**渠道校验：网关没接时，「渠道没开」是个会误导人的结论
+	// （用户会去改参数，但改哪个都一样失败）。
+	//
+	// 两个 nil 都归到 501，但对调用方的含义不同，detail 因此分开写：
+	//   - `placer == nil` → 网关未接入（装配层当前的默认状态）；
+	//   - `create == nil` → 连充值服务都没构造（装配漏了）。
+	// 用 501 而不是 503：缺的是**能力**，重试不会成功。
+	if h.placer == nil {
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTNotImplemented,
+			"充值网关未接入：本部署缺少 MixGateway（真实网关预下单）实现；"+
+				"接通前请勿开放本端点（否则用户会付款而没有到账链路）").
+			WithCause(ErrRechargeGatewayUnavailable))
+		return
+	}
+	if h.create == nil {
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTNotImplemented,
+			"充值服务未装配：缺少 RechargeCreateService（无法建账单与幂等）"))
+		return
+	}
+
+	// 渠道必须在**当前已启用且本域支持**的清单内，否则 422。
+	//
+	// 依赖 `channels` 为 nil 时拒绝而不是放行：没有渠道清单就无法证明
+	// 「这个渠道是开着的」，放行等于把配置校验交给客户端。
+	if h.channels == nil {
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTNotImplemented,
+			"充值渠道清单未接入（缺少 RechargeChannelService），无法校验渠道是否启用"))
+		return
+	}
+	enabled, cerr := h.channels.EnabledChannels(ctx)
+	if cerr != nil {
+		errs.WriteProblem(w, r, cerr)
+		return
+	}
+	channel := strings.ToLower(strings.TrimSpace(body.Channel))
+	if !rechargeChannelEnabled(enabled, channel) {
+		errs.WriteProblem(w, r, errs.Newf(errs.CodeBILPaymentGatewayDisabled,
+			"渠道 %q 当前未启用（可用渠道：%s）", body.Channel, enabledChannelCodes(enabled)).
+			WithCause(ErrRechargeChannelDisabled).
+			WithFields(errs.FieldError{Field: "channel", Message: "该渠道未启用或不受支持"}))
+		return
+	}
+
+	res, err := h.create.Create(ctx, &RechargeCreateRequest{
+		UserID:         userID,
+		AmountCents:    body.AmountCents,
+		Channel:        channel,
+		ReturnURL:      strings.TrimSpace(body.ReturnURL),
+		IdempotencyKey: key,
+	})
+	if err != nil {
+		errs.WriteProblem(w, r, rechargeCreateIf(err))
+		return
+	}
+	if res == nil || res.PaymentID == 0 || res.PaymentNo == "" {
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTInternal,
+			"充值未返回支付单号（实现违约，结果不可对账）"))
+		return
+	}
+
+	httpx.Created(w, rechargeLocation(res.PaymentNo), newRechargeCreatedDTO(res))
+}
+
+// rechargeLocation 返回充值单的可回查地址（201 的 Location 头）。
+//
+// 指向 `GET /client/recharges/{payment_no}`——客户端拿到 201 后应当能直接
+// 用同一个 Location 轮询状态，而不是自己拼路径。
+func rechargeLocation(paymentNo string) string {
+	return "/api/v1/client/recharges/" + url.PathEscape(paymentNo)
+}
+
+// rechargeChannelEnabled 报告 channel 是否在已启用渠道清单内。
+func rechargeChannelEnabled(enabled []RechargeChannel, channel string) bool {
+	if channel == "" {
+		return false
+	}
+	for _, ch := range enabled {
+		if ch.Code == channel {
+			return true
+		}
+	}
+	return false
+}
+
+// enabledChannelCodes 把渠道清单拼成可读字符串（用于错误提示）。
+func enabledChannelCodes(enabled []RechargeChannel) string {
+	if len(enabled) == 0 {
+		return "无"
+	}
+	codes := make([]string, 0, len(enabled))
+	for _, ch := range enabled {
+		codes = append(codes, ch.Code)
+	}
+	return strings.Join(codes, "/")
+}
+
+// rechargeCreateIf 把服务层哨兵映射成准确的 HTTP 语义。
+//
+//   - 网关能力未接入 → 501（缺的是能力，不是临时故障，也不是参数错误）
+//   - 渠道未启用/不支持 → 409 `BIL_PAYMENT_GATEWAY_DISABLED`（配置问题，改参数没用）
+//   - 其余原样上抛（金额越界 422、幂等键非法 422、存储故障 500…）
+func rechargeCreateIf(err error) error {
+	switch {
+	case errors.Is(err, ErrRechargeGatewayUnavailable):
+		return errs.New(errs.CodePLTNotImplemented,
+			"充值网关未接入：本部署缺少可用的预下单能力").WithCause(err)
+	case errors.Is(err, ErrRechargeChannelDisabled):
+		return errs.New(errs.CodeBILPaymentGatewayDisabled,
+			"该充值渠道当前不可用（未启用或本部署不支持）").WithCause(err)
+	default:
+		return err
+	}
+}
 
 // listRechargeChannels 处理 GET /client/recharges/channels。
 //
@@ -277,6 +465,53 @@ func newRechargeDTO(rec *RechargeRecord) rechargeDTO {
 		PaymentID:   &paymentID,
 		CreatedAt:   formatTime(rec.CreatedAt),
 		PaidAt:      formatOptTime(rec.PaidAt),
+	}
+}
+
+// rechargeCreatedDTO 是 201 的响应体（契约 `Recharge` + 支付链接）。
+//
+// 与只读路径的 `rechargeDTO` 分开的理由：只有创建路径**当场**知道支付链接，
+// 而 `RechargeRecord`（读模型）刻意不携带它——把 `pay_url` 塞进读模型会让
+// 「查询充值单」也声称能给出链接，而那时链接早已过期。
+//
+// `gateway_payload` 在创建响应里**必须下发**：客户端要靠 `pay_url` 跳转收银台
+// 或生成二维码。支付宝/微信的扫码通道可能返回空 `pay_url`（二维码内容由前端
+// 按 `payment_no` 生成），因此 `pay_url` 在 payload 内是可选键。
+type rechargeCreatedDTO struct {
+	PaymentNo      string         `json:"payment_no"`
+	AmountCents    int64          `json:"amount_cents"`
+	Channel        string         `json:"channel"`
+	Status         string         `json:"status"`
+	InvoiceID      *string        `json:"invoice_id"`
+	PaymentID      *string        `json:"payment_id"`
+	GatewayPayload map[string]any `json:"gateway_payload"`
+	CreatedAt      string         `json:"created_at"`
+	PaidAt         *string        `json:"paid_at"`
+}
+
+// newRechargeCreatedDTO 组装发起充值的响应。
+func newRechargeCreatedDTO(res *RechargeCreateResult) rechargeCreatedDTO {
+	paymentID := formatID(res.PaymentID)
+	invoiceID := formatID(res.InvoiceID)
+	payload := map[string]any{
+		"gateway":     res.Channel,
+		"gateway_key": res.Channel,
+		// status 恒为 pending：刚创建的待支付单还没收到任何回调。
+		"status": string(RechargePending),
+	}
+	if res.PayURL != "" {
+		payload["pay_url"] = res.PayURL
+	}
+	return rechargeCreatedDTO{
+		PaymentNo:      res.PaymentNo,
+		AmountCents:    res.AmountCents,
+		Channel:        res.Channel,
+		Status:         string(RechargePending),
+		InvoiceID:      &invoiceID,
+		PaymentID:      &paymentID,
+		GatewayPayload: payload,
+		CreatedAt:      formatTime(res.CreatedAt),
+		PaidAt:         nil,
 	}
 }
 

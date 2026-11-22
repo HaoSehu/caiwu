@@ -127,3 +127,57 @@ WHERE p.domain = 'payment'
       AND b.binding_type = 'payment'
   )
 ORDER BY p.id ASC;
+
+-- ─────────────────────────────────────────────────────────────
+-- 客户端：发起充值（POST /client/recharges）
+-- ─────────────────────────────────────────────────────────────
+--
+-- # 写入顺序（三处必须一致）
+--
+--   1. 本文件的 `InsertUnpaidRecharge` 写一张 `type='recharge'` 的未付账单；
+--   2. `billing_payments` 落一张 pending 支付单（由
+--      `billing.PaymentService.CreatePayment` 完成，本文件**不重复声明**）；
+--   3. 预下单失败时用 `CancelUnpaidRecharge` 作废第 1 步的账单。
+--
+-- 第 1、2 步**不得**放进同一事务：第三方预下单不可回滚，放进事务会出现
+-- 「网关已建单、本地回滚」的对账黑洞（FIN-TX-2，与混合支付同一裁决）。
+--
+-- # 与旧库的差异
+--
+-- 旧库先把 `payments.invoice_id` 写成 NULL，到账后再补建账单
+-- （`ensureRechargeInvoiceProjection`）。新实现先建未付账单再挂支付，
+-- 使金额与归属在发起时就受账单级校验保护。到账链路接线时必须复用这张
+-- 预建账单（按 `invoice_id` 匹配），不得补建第二张。
+
+-- name: InsertUnpaidRecharge :execresult
+-- 写一张未付充值账单。
+--
+-- 列集与 `cmd/adapter/billing.go` 的 `insertBillingInvoiceSQL` **必须逐字一致**：
+-- 适配器复用同一条常量 SQL，本声明供 sqlc 生成同形状的查询（两条路径的
+-- 列序与参数序由 `cmd/adapter/billing_recharge_test.go` 的 sqlmock 用例钉死）。
+--
+-- 调用方已保证：type='recharge'、status='unpaid'、payable = amount > 0、
+-- requires_refund_state='none' 且 requires_refund=0（`ck_refund_state` 要求同向）。
+INSERT INTO billing_invoices (
+  invoice_no, user_id, order_id, origin_invoice_id, product_id,
+  type, status, currency, billing_cycle, quantity,
+  amount_cents, discount_cents, member_discount_cents,
+  payable_cents, paid_cents, refund_cents,
+  due_at, paid_at, cancelled_at,
+  fulfillment_pending, requires_refund, requires_refund_state,
+  created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: CancelUnpaidRecharge :execresult
+-- 以 CAS 作废未收款的充值账单（预下单失败时的补偿）。
+--
+-- 三个条件缺一不可：
+--   - `status = 'unpaid'`：已付/已取消的账单不能被这次补偿改掉；
+--   - `paid_cents = 0`：并发下用户可能已经付掉，作废一笔真实收款会留下孤儿；
+--   - `type = 'recharge'`：本仓储只服务充值，误传 ID 不得改到别的账单。
+--
+-- 返回受影响行数 0 表示状态已被并发推进——调用方必须据此判断是否需要人工核对，
+-- **不得把 0 行当成功**。
+UPDATE billing_invoices
+SET status = 'cancelled', cancelled_at = ?, updated_at = ?
+WHERE id = ? AND status = 'unpaid' AND paid_cents = 0 AND type = 'recharge';

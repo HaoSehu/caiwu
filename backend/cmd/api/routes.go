@@ -430,6 +430,7 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/client/sms/packages", authClient, "sms", true, ""},
 	{http.MethodGet, "/client/sms/packages/catalog", authClient, "sms", true, ""},
 	{http.MethodGet, "/client/sms/packages/{id}/transactions", authClient, "sms", true, ""},
+	{http.MethodPost, "/client/sms/packages/orders", authClient, "sms", true, ""},
 	// 上游提审（签名/模板）——需要上游供应商客户端，已接线但能力未就绪时返回 503。
 	{http.MethodPost, "/client/sms/signatures/{id}/sync", authClient, "sms", true, ""},
 	{http.MethodPost, "/client/sms/test_sends", authClient, "sms", true, ""},
@@ -531,6 +532,7 @@ var apiRoutes = []apiRoute{
 	{http.MethodPost, "/admin/identity/users/{id}/manual_invoices", authAdmin, "identity", true, ""},
 	// 充值（client 2 + admin 1）
 	{http.MethodGet, "/client/recharges/channels", authClient, "billing", true, ""},
+	{http.MethodPost, "/client/recharges", authClient, "billing", true, ""},
 	{http.MethodGet, "/client/recharges/{payment_no}", authClient, "billing", true, ""},
 	{http.MethodGet, "/admin/recharges", authAdmin, "billing", true, ""},
 	// CPU 型号（4 条）
@@ -835,6 +837,11 @@ type apiHandlers struct {
 	//
 	// 与 billing 的支付回调分开：两者验签来源不同、报文格式不同。
 	webhooks *webhooks.Handler
+	// smsPackageOrders 是资源包购买（`POST /client/sms/packages/orders`）。
+	//
+	// 与 smsPackages（只读货架）分开：它多了「跨域下单」依赖，
+	// 合在一起会让三条只读端点的装配也被迫携带 placer。
+	smsPackageOrders *sms.PackageOrderHandler
 	// 批次 8：客户端支付
 	billingClient *billing.ClientExtraHandler
 	billingPay    *billing.PayHandler
@@ -948,6 +955,9 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		}
 		if handlers.smsPackages != nil {
 			handlers.smsPackages.MountClient(r)
+		}
+		if handlers.smsPackageOrders != nil {
+			handlers.smsPackageOrders.MountClient(r)
 		}
 		if handlers.smsCore != nil {
 			handlers.smsCore.MountClient(r)
@@ -2175,6 +2185,19 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
+	// 资源包购买：placer 未接入时端点返回 501（不伪造账单）。
+	// 本部署尚未接入 billing 的下单链路，因此传 nil——
+	// 端点仍挂载并给出明确说明，而不是从路由表消失。
+	packageOrderSvc, poErr := sms.NewPackageOrderService(smsPackRepo, nil)
+	if poErr != nil {
+		return nil, poErr
+	}
+	h.smsPackageOrders, err = sms.NewPackageOrderHandler(sms.PackageOrderDeps{
+		Orders: packageOrderSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
 	h.smsPackages, err = sms.NewPackageHandler(sms.PackageDeps{
 		Packs: smsPackSvc, ClaimsFrom: claimsFromContext,
 	})
@@ -2925,11 +2948,43 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
+	// 充值创建：账单写入 + 幂等 + 支付单读取三件能力。
+	//
+	// **Placer 传 nil**：预下单需要真实支付网关（`Precreator` + 网关状态查询），
+	// 本部署两者都没有。端点仍挂载并返回 501「网关未接入」——
+	// 从路由表消失会让客户端以为路径写错了。
+	//
+	// 但 `RechargeDeps.Create` 必须非 nil 才会注册 POST：少了它连
+	// 「先建账单再预下单」的第一步都无从谈起，那时 501 的说明是不准确的
+	// （真实原因是账单写入也未接线）。
+	rechargeWriteRepo, err := adapter.NewBillingRechargeWriteRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	billingPaymentRepo, err := adapter.NewBillingPaymentRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	rechargePaymentBridge, err := adapter.NewRechargePaymentBridge(billingPaymentRepo)
+	if err != nil {
+		return nil, err
+	}
+	rechargeIdemBridge, err := adapter.NewRechargeIdempotencyBridge(financeOpSvc)
+	if err != nil {
+		return nil, err
+	}
+	rechargeCreateSvc, err := billing.NewRechargeCreateService(
+		rechargeWriteRepo, nil, rechargePaymentBridge, rechargeIdemBridge)
+	if err != nil {
+		return nil, err
+	}
 	h.recharge, err = billing.NewRechargeHandler(billing.RechargeDeps{
 		Base:     h.billing,
 		Admin:    adminRechargeSvc,
 		Client:   clientRechargeSvc,
 		Channels: rechargeChannelSvc,
+		Create:   rechargeCreateSvc,
+		Placer:   nil,
 	})
 	if err != nil {
 		return nil, err
@@ -3512,6 +3567,9 @@ func probeCovered(h *apiHandlers) map[string]bool {
 	}
 	if h.smsPackages != nil {
 		h.smsPackages.MountClient(probe)
+	}
+	if h.smsPackageOrders != nil {
+		h.smsPackageOrders.MountClient(probe)
 	}
 	if h.smsCore != nil {
 		h.smsCore.MountClient(probe)

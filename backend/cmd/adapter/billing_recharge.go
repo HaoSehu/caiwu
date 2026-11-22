@@ -62,6 +62,149 @@ var (
 )
 
 // ─────────────────────────────────────────────────────────────
+// 充值写入：预建账单 + 作废（clientCreateRecharge）
+// ─────────────────────────────────────────────────────────────
+
+// BillingRechargeWriteRepo 实现 `billing.RechargeInvoiceWriter`。
+//
+// # 为什么独立于 `BillingInvoiceRepo`
+//
+// 充值只需要「插一张未付充值账单」与「CAS 作废未收款账单」两个动作，
+// 而 `BillingInvoiceRepo` 的 `Insert` 是通用入口（要求调用方填全 24 列）。
+// 这里把列子集固定下来，写入形状与充值语义一一对应，避免调用方漏填
+// `requires_refund_state` 之类会被 DB CHECK 拒绝的列。
+//
+// # 复用的列集
+//
+// INSERT 直接复用 `insertBillingInvoiceSQL`（`billing.go`）——同一份列序与
+// 参数序，避免「账单插入有两份写法、其中一份少一列」这类漂移。
+type BillingRechargeWriteRepo struct {
+	db *sql.DB
+}
+
+// NewBillingRechargeWriteRepo 构造；nil DB 直接拒绝（fail-closed）。
+func NewBillingRechargeWriteRepo(db *sql.DB) (*BillingRechargeWriteRepo, error) {
+	if db == nil {
+		return nil, errors.New("adapter: *sql.DB 不能为 nil")
+	}
+	return &BillingRechargeWriteRepo{db: db}, nil
+}
+
+var _ billing.RechargeInvoiceWriter = (*BillingRechargeWriteRepo)(nil)
+
+// InsertUnpaidRecharge 写一张 `type='recharge'`、`status='unpaid'` 的账单。
+//
+// 校验分三层，任一层不满足都在**写库前**拒绝：
+//   - 金额必须 > 0（充值不存在 0 元单，红字账单走 `InsertManualReversal`）；
+//   - 状态必须是 unpaid（充值账单由回调推进，此处不该出现已付/已取消）；
+//   - 类型必须是 recharge（读路径按它筛选，写错会让这笔充值不出现在列表里）。
+func (r *BillingRechargeWriteRepo) InsertUnpaidRecharge(ctx context.Context, inv *billing.Invoice) (uint64, error) {
+	if r == nil || r.db == nil {
+		return 0, errBillingAdapterNotReady
+	}
+	if inv == nil {
+		return 0, errors.New("adapter: 充值账单不能为 nil")
+	}
+	if inv.Type != billing.InvoiceTypeRecharge {
+		return 0, fmt.Errorf("adapter: 充值账单类型必须是 %q（收到 %q）",
+			billing.InvoiceTypeRecharge, inv.Type)
+	}
+	if inv.Status != billing.InvoiceUnpaid {
+		return 0, fmt.Errorf("adapter: 充值账单初始状态必须是 unpaid（收到 %q）", inv.Status)
+	}
+	if inv.AmountCents <= 0 || inv.PayableCents != inv.AmountCents {
+		return 0, fmt.Errorf(
+			"adapter: 充值账单金额非法（amount=%d payable=%d，要求 payable == amount > 0）",
+			inv.AmountCents, inv.PayableCents)
+	}
+	if inv.UserID == 0 {
+		return 0, errors.New("adapter: 充值账单缺少 user_id")
+	}
+	if strings.TrimSpace(inv.InvoiceNo) == "" {
+		return 0, errors.New("adapter: 充值账单缺少 invoice_no")
+	}
+	state := inv.RequiresRefundState
+	if state == "" {
+		state = billing.RefundStateNone
+	}
+
+	res, err := billingConn(ctx, r.db).ExecContext(ctx, insertBillingInvoiceSQL,
+		inv.InvoiceNo,
+		inv.UserID,
+		nullU64Arg(inv.OrderID),
+		nullU64Arg(inv.OriginInvoiceID),
+		nullU64Arg(inv.ProductID),
+		inv.Type,
+		string(inv.Status),
+		inv.Currency,
+		nullStringArg(billingOptionalString(inv.BillingCycle)),
+		inv.Quantity,
+		inv.AmountCents,
+		inv.DiscountCents,
+		inv.MemberDiscountCents,
+		inv.PayableCents,
+		inv.PaidCents,
+		inv.RefundCents,
+		nullTimeArg(inv.DueAt),
+		nullTimeArg(inv.PaidAt),
+		nullTimeArg(inv.CancelledAt),
+		boolToUint8(inv.FulfillmentPending),
+		boolToUint8(inv.RequiresRefund),
+		string(state),
+		inv.CreatedAt,
+		inv.UpdatedAt,
+	)
+	if err != nil {
+		if isDuplicateKey(err) {
+			return 0, fmt.Errorf("adapter: 充值账单号 %s 已存在（唯一键冲突）: %w", inv.InvoiceNo, err)
+		}
+		return 0, fmt.Errorf("adapter: 插入充值账单失败: %w", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("adapter: 读取充值账单自增 ID 失败: %w", err)
+	}
+	if id <= 0 {
+		return 0, fmt.Errorf("adapter: 插入充值账单后得到非法自增 ID %d", id)
+	}
+	inv.ID = uint64(id)
+	return inv.ID, nil
+}
+
+// cancelUnpaidRechargeSQL 以 CAS 作废未收款的充值账单。
+//
+// 三个条件缺一不可：
+//   - `status = 'unpaid'`：已付/已取消的账单不能被这次补偿改掉；
+//   - `paid_cents = 0`：并发下用户可能已经付掉，作废一笔真实收款会留下孤儿；
+//   - `type = 'recharge'`：这张仓储只服务充值，误传 ID 不得改到别的账单。
+const cancelUnpaidRechargeSQL = `
+UPDATE billing_invoices
+SET status = 'cancelled', cancelled_at = ?, updated_at = ?
+WHERE id = ? AND status = 'unpaid' AND paid_cents = 0 AND type = 'recharge'`
+
+// CancelUnpaidRecharge 以 CAS 作废未收款的充值账单。
+//
+// 返回受影响行数：0 表示状态已被并发推进（例如用户刚付掉），调用方据此
+// 判断是否需要人工核对——**不把 0 行当成功**。
+func (r *BillingRechargeWriteRepo) CancelUnpaidRecharge(ctx context.Context, invoiceID uint64, at time.Time) (int64, error) {
+	if r == nil || r.db == nil {
+		return 0, errBillingAdapterNotReady
+	}
+	if invoiceID == 0 {
+		return 0, errors.New("adapter: 作废充值账单需要非零账单 ID")
+	}
+	res, err := billingConn(ctx, r.db).ExecContext(ctx, cancelUnpaidRechargeSQL, at, at, invoiceID)
+	if err != nil {
+		return 0, fmt.Errorf("adapter: 作废充值账单 %d 失败: %w", invoiceID, err)
+	}
+	n, rerr := res.RowsAffected()
+	if rerr != nil {
+		return 0, fmt.Errorf("adapter: 读取作废充值账单 %d 的影响行数失败: %w", invoiceID, rerr)
+	}
+	return n, nil
+}
+
+// ─────────────────────────────────────────────────────────────
 // 列集与行扫描
 // ─────────────────────────────────────────────────────────────
 

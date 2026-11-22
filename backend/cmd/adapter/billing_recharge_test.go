@@ -424,3 +424,194 @@ func TestSQLRechargeChannelsQuery(t *testing.T) {
 	}
 	mustMet(t, mock)
 }
+
+// ─────────────────────────────────────────────────────────────
+// 充值写入（BillingRechargeWriteRepo）
+// ─────────────────────────────────────────────────────────────
+//
+// # 这一层的事故形态
+//
+//   - 列序/参数序与 `insertBillingInvoiceSQL` 漂移 → 金额写进折扣列、
+//     `requires_refund_state` 写成空串（DB CHECK 报错，或更糟：静默写错）；
+//   - 作废语句漏 `paid_cents = 0` → 并发下把用户**已付**的账单改成 cancelled，
+//     收款失去凭证；
+//   - 作废语句漏 `type = 'recharge'` → 误传 ID 时改到别人账单；
+//   - 金额/类型/状态校验缺失 → 把 0 元单或已付单写进库。
+//
+// 断言方式与文件头一致：SQL 文本（空白归一后）+ 参数顺序 + 行数。
+
+// rechargeWriteInvoice 构造一张合法的充值账单。
+func rechargeWriteInvoice() *billing.Invoice {
+	return &billing.Invoice{
+		InvoiceNo:           "IV20261122120000ABCD1234",
+		UserID:              508,
+		Type:                billing.InvoiceTypeRecharge,
+		Status:              billing.InvoiceUnpaid,
+		Currency:            billing.CurrencyCNY,
+		Quantity:            1,
+		AmountCents:         10000,
+		PayableCents:        10000,
+		RequiresRefundState: billing.RefundStateNone,
+		CreatedAt:           testTime,
+		UpdatedAt:           testTime,
+	}
+}
+
+// TestSQLInsertUnpaidRechargeShape 列集与参数顺序必须与 billing.go 的插入语句一致。
+func TestSQLInsertUnpaidRechargeShape(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo, err := NewBillingRechargeWriteRepo(db)
+	if err != nil {
+		t.Fatalf("NewBillingRechargeWriteRepo: %v", err)
+	}
+	inv := rechargeWriteInvoice()
+
+	mock.ExpectExec("INSERT INTO billing_invoices (" +
+		"invoice_no, user_id, order_id, origin_invoice_id, product_id, " +
+		"type, status, currency, billing_cycle, quantity, " +
+		"amount_cents, discount_cents, member_discount_cents, " +
+		"payable_cents, paid_cents, refund_cents, " +
+		"due_at, paid_at, cancelled_at, " +
+		"fulfillment_pending, requires_refund, requires_refund_state, " +
+		"created_at, updated_at").
+		WithArgs(
+			inv.InvoiceNo,
+			inv.UserID,
+			nil, // order_id
+			nil, // origin_invoice_id
+			nil, // product_id
+			string(billing.InvoiceTypeRecharge),
+			string(billing.InvoiceUnpaid),
+			inv.Currency,
+			nil, // billing_cycle（空串 → NULL）
+			inv.Quantity,
+			inv.AmountCents,
+			inv.DiscountCents,
+			inv.MemberDiscountCents,
+			inv.PayableCents,
+			inv.PaidCents,
+			inv.RefundCents,
+			nil, // due_at
+			nil, // paid_at
+			nil, // cancelled_at
+			0,   // fulfillment_pending
+			0,   // requires_refund
+			string(billing.RefundStateNone),
+			inv.CreatedAt,
+			inv.UpdatedAt,
+		).
+		WillReturnResult(sqlmock.NewResult(77, 1))
+
+	id, err := repo.InsertUnpaidRecharge(context.Background(), inv)
+	if err != nil {
+		t.Fatalf("InsertUnpaidRecharge: %v", err)
+	}
+	if id != 77 {
+		t.Fatalf("返回 ID = %d，期望 77", id)
+	}
+	if inv.ID != 77 {
+		t.Fatalf("必须回填 inv.ID，实际 %d", inv.ID)
+	}
+	mustMet(t, mock)
+}
+
+// TestInsertUnpaidRechargeRejectsBadInput 写库前拒绝非法形状（不产生 SQL）。
+func TestInsertUnpaidRechargeRejectsBadInput(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo, _ := NewBillingRechargeWriteRepo(db)
+
+	cases := []struct {
+		name    string
+		mutate  func(*billing.Invoice)
+		wantMsg string
+	}{
+		{"类型不是 recharge", func(i *billing.Invoice) { i.Type = "new" }, "类型"},
+		{"状态不是 unpaid", func(i *billing.Invoice) { i.Status = billing.InvoicePaid }, "初始状态"},
+		{"金额为 0", func(i *billing.Invoice) { i.AmountCents, i.PayableCents = 0, 0 }, "金额非法"},
+		{"应付与金额不等", func(i *billing.Invoice) { i.PayableCents = 9999 }, "金额非法"},
+		{"缺 user_id", func(i *billing.Invoice) { i.UserID = 0 }, "user_id"},
+		{"缺 invoice_no", func(i *billing.Invoice) { i.InvoiceNo = "  " }, "invoice_no"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			inv := rechargeWriteInvoice()
+			c.mutate(inv)
+			_, err := repo.InsertUnpaidRecharge(context.Background(), inv)
+			if err == nil {
+				t.Fatal("应拒绝非法入参")
+			}
+			if !strings.Contains(err.Error(), c.wantMsg) {
+				t.Fatalf("错误应点明 %q，实际 %q", c.wantMsg, err.Error())
+			}
+		})
+	}
+	// 一条 SQL 都不该执行
+	mustMet(t, mock)
+}
+
+// TestSQLCancelUnpaidRechargeCAS 作废语句的 CAS 条件必须完整。
+func TestSQLCancelUnpaidRechargeCAS(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo, _ := NewBillingRechargeWriteRepo(db)
+
+	mock.ExpectExec("UPDATE billing_invoices SET status = 'cancelled', cancelled_at = ?, updated_at = ? "+
+		"WHERE id = ? AND status = 'unpaid' AND paid_cents = 0 AND type = 'recharge'").
+		WithArgs(testTime, testTime, uint64(77)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	n, err := repo.CancelUnpaidRecharge(context.Background(), 77, testTime)
+	if err != nil {
+		t.Fatalf("CancelUnpaidRecharge: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("影响行数 = %d，期望 1", n)
+	}
+	mustMet(t, mock)
+}
+
+// TestCancelUnpaidRechargeZeroRowsIsNotSuccess 0 行必须如实返回，供上层判断并发推进。
+func TestCancelUnpaidRechargeZeroRowsIsNotSuccess(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo, _ := NewBillingRechargeWriteRepo(db)
+
+	mock.ExpectExec("UPDATE billing_invoices SET status = 'cancelled'").
+		WithArgs(testTime, testTime, uint64(77)).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+
+	n, err := repo.CancelUnpaidRecharge(context.Background(), 77, testTime)
+	if err != nil {
+		t.Fatalf("CancelUnpaidRecharge: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("影响行数 = %d，期望 0（调用方据此判断需人工核对）", n)
+	}
+	mustMet(t, mock)
+}
+
+// TestCancelUnpaidRechargeRejectsZeroID 零 ID 必须在执行 SQL 前被拒绝。
+func TestCancelUnpaidRechargeRejectsZeroID(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo, _ := NewBillingRechargeWriteRepo(db)
+	if _, err := repo.CancelUnpaidRecharge(context.Background(), 0, testTime); err == nil {
+		t.Fatal("零 ID 应被拒绝")
+	}
+	mustMet(t, mock)
+}
+
+// TestRechargeWriteRepoNotReady 零值仓储调用必须报错而不是 panic。
+func TestRechargeWriteRepoNotReady(t *testing.T) {
+	var repo BillingRechargeWriteRepo
+	if _, err := repo.InsertUnpaidRecharge(context.Background(), rechargeWriteInvoice()); err == nil {
+		t.Fatal("零值仓储应报错")
+	}
+	if _, err := repo.CancelUnpaidRecharge(context.Background(), 1, testTime); err == nil {
+		t.Fatal("零值仓储应报错")
+	}
+}
+
+// TestNewBillingRechargeWriteRepoRejectsNilDB nil DB 必须拒绝构造。
+func TestNewBillingRechargeWriteRepoRejectsNilDB(t *testing.T) {
+	if _, err := NewBillingRechargeWriteRepo(nil); err == nil {
+		t.Fatal("nil DB 应被拒绝")
+	}
+}

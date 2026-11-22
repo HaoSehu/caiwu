@@ -503,3 +503,111 @@ func decodeCreateReplay(raw []byte) (uint64, error) {
 	}
 	return payload.InvoiceID, nil
 }
+
+// ─────────────────────────────────────────────────────────────
+// 充值幂等（复用 finance_operations）
+// ─────────────────────────────────────────────────────────────
+
+// BillingRechargeIdempotency 用 `finance.OperationService` 实现充值幂等。
+//
+// 与 `BillingCreateIdempotency` 同一裁决：`finance_operations` 的
+// `(scope, actor_type, actor_id, request_key)` 唯一键与 `Begin/Finish`
+// 条件更新语义已经实现并测试，新建一张幂等表等于把同一套语义写两遍。
+//
+// **使用独立 scope**（`billing.create_recharge`）：scope 参与唯一键，
+// 因此「充值」与「下单」即使客户端撞了同一个键也互不干扰（`HashRequest`
+// 也把 scope 混进摘要）。
+type BillingRechargeIdempotency struct {
+	ops *finance.OperationService
+}
+
+// createRechargeScope 是充值幂等记录的 scope。
+const createRechargeScope = "billing.create_recharge"
+
+// NewBillingRechargeIdempotency 构造；nil 服务直接拒绝（fail-closed）。
+func NewBillingRechargeIdempotency(ops *finance.OperationService) (*BillingRechargeIdempotency, error) {
+	if ops == nil {
+		return nil, errors.New("adapter: *finance.OperationService 不能为 nil")
+	}
+	return &BillingRechargeIdempotency{ops: ops}, nil
+}
+
+var _ billing.RechargeIdempotency = (*BillingRechargeIdempotency)(nil)
+
+// Begin 占用充值幂等键。
+func (b *BillingRechargeIdempotency) Begin(
+	ctx context.Context,
+	key string,
+	payload []byte,
+	userID uint64,
+) (uint64, *billing.RechargeReplay, error) {
+	if b == nil || b.ops == nil {
+		return 0, nil, errors.New("adapter: 充值幂等未初始化")
+	}
+	res, err := b.ops.Begin(ctx, &finance.Operation{
+		Scope:       createRechargeScope,
+		ActorType:   "client",
+		ActorID:     userID,
+		RequestKey:  key,
+		RequestHash: finance.HashRequest(createRechargeScope, payload),
+		Status:      finance.OpProcessing,
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	if res.Replay != nil {
+		replay, derr := decodeRechargeReplay(res.Replay.ResultJSON)
+		if derr != nil {
+			return 0, nil, derr
+		}
+		return 0, replay, nil
+	}
+	return res.ID, nil, nil
+}
+
+// Succeed 记录首次结果（账单 + 支付单 ID），供后续同键重放。
+func (b *BillingRechargeIdempotency) Succeed(ctx context.Context, token uint64, replay *billing.RechargeReplay) error {
+	if b == nil || b.ops == nil {
+		return errors.New("adapter: 充值幂等未初始化")
+	}
+	if replay == nil || replay.InvoiceID == 0 || replay.PaymentID == 0 {
+		return errors.New("adapter: 充值幂等结果缺少账单/支付单 ID（拒绝写入不可重放的结果）")
+	}
+	buf, err := json.Marshal(map[string]uint64{
+		"invoice_id": replay.InvoiceID,
+		"payment_id": replay.PaymentID,
+	})
+	if err != nil {
+		return fmt.Errorf("adapter: 序列化充值幂等结果失败: %w", err)
+	}
+	return b.ops.Succeed(ctx, token, buf)
+}
+
+// Fail 记录失败（允许同键重试）。
+func (b *BillingRechargeIdempotency) Fail(ctx context.Context, token uint64, cause error) error {
+	if b == nil || b.ops == nil {
+		return errors.New("adapter: 充值幂等未初始化")
+	}
+	return b.ops.Fail(ctx, token, cause)
+}
+
+// decodeRechargeReplay 从首次结果里取出账单与支付单 ID。
+//
+// 结果缺失或字段缺失都按**实现缺陷**报错（而不是退化成「重新创建」）：
+// 退化成重新创建会让一次重放变成第二张充值单——正是幂等要防的事。
+func decodeRechargeReplay(raw []byte) (*billing.RechargeReplay, error) {
+	if len(raw) == 0 {
+		return nil, errors.New("adapter: 充值幂等记录缺少结果（无法重放，需人工核对）")
+	}
+	var payload struct {
+		InvoiceID uint64 `json:"invoice_id"`
+		PaymentID uint64 `json:"payment_id"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, fmt.Errorf("adapter: 充值幂等结果无法解析: %w", err)
+	}
+	if payload.InvoiceID == 0 || payload.PaymentID == 0 {
+		return nil, errors.New("adapter: 充值幂等结果缺少账单/支付单 ID（无法重放，需人工核对）")
+	}
+	return &billing.RechargeReplay{InvoiceID: payload.InvoiceID, PaymentID: payload.PaymentID}, nil
+}
