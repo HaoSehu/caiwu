@@ -180,6 +180,11 @@ func (s *LocalMediaStore) store(ctx context.Context, in storeInput) (*storedFile
 	day := time.Now().UTC().Format("20060102")
 	relDir := path.Join(in.Group, day)
 	absDir := filepath.Join(s.root, filepath.FromSlash(relDir))
+	// 纵深防御：即便校验层被绕过，也确保最终目录仍在媒体根目录之内。
+	// `filepath.Join` 会解析 `..`，分组含穿越片段时 absDir 会跑出 root——这里最后一道闸。
+	if !pathWithinRoot(s.root, absDir) {
+		return nil, fmt.Errorf("adapter: 上传目录 %q 越出媒体根目录（拒绝路径穿越）", relDir)
+	}
 	if err := os.MkdirAll(absDir, 0o755); err != nil {
 		return nil, fmt.Errorf("adapter: 创建上传目录失败: %w", err)
 	}
@@ -354,4 +359,18 @@ func mediaKindOf(mime string) string {
 	default:
 		return "other"
 	}
+}
+
+// pathWithinRoot 报告 target 是否在 root 之内（含 root 本身）。
+//
+// 用于上传目录的纵深防御：`filepath.Join` 会解析 `..`，分组含穿越片段时
+// 拼出的目录可能跑出媒体根。比较前各自 Clean，避免 `root/../x` 这类绕法。
+func pathWithinRoot(root, target string) bool {
+	rc := filepath.Clean(root)
+	tc := filepath.Clean(target)
+	if tc == rc {
+		return true
+	}
+	// 用带尾分隔符的前缀比较，防止 `/data/media-evil` 误判为 `/data/media` 的子路径。
+	return strings.HasPrefix(tc, rc+string(filepath.Separator))
 }

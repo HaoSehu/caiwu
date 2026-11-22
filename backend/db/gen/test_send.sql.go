@@ -179,8 +179,14 @@ const loadTemplateForSend = `-- name: LoadTemplateForSend :one
 SELECT id, user_id, name, content, status
 FROM sms_templates
 WHERE id = ?
+  AND (user_id = ? OR user_id = 0)
   AND deleted_at IS NULL
 `
+
+type LoadTemplateForSendParams struct {
+	ID     uint64 `db:"id" json:"id"`
+	UserID uint64 `db:"user_id" json:"user_id"`
+}
 
 type LoadTemplateForSendRow struct {
 	ID      uint64 `db:"id" json:"id"`
@@ -192,12 +198,12 @@ type LoadTemplateForSendRow struct {
 
 // 读一条可用于发送的模板。
 //
-// 与签名同口径：只认 approved，平台模板（user_id=0）对所有租户可用。
-// 平台模板（user_id=0）与租户模板都可读；租户归属由调用方在签名处校验。
-// 这里不传 user_id 参数：模板 id 与签名 id 来自同一请求，越权面已由签名覆盖，
-// 再传一个 user_id 只会让「平台模板」必须靠 `OR user_id=0` 绕过。
-func (q *Queries) LoadTemplateForSend(ctx context.Context, id uint64) (LoadTemplateForSendRow, error) {
-	row := q.db.QueryRowContext(ctx, loadTemplateForSend, id)
+// 与签名**同口径**：只认 approved，平台模板（user_id=0）对所有租户可用。
+// **必须带 user_id 过滤**：模板 id 与签名 id 是两个独立 ID，签名处校验的
+// 归属管不到模板——不加则租户 A 可用租户 B 的 template_id 读取并使用其模板
+// 正文（跨租户越权，SMS-TESTSEND-TPL-XTENANT-02）。
+func (q *Queries) LoadTemplateForSend(ctx context.Context, arg LoadTemplateForSendParams) (LoadTemplateForSendRow, error) {
+	row := q.db.QueryRowContext(ctx, loadTemplateForSend, arg.ID, arg.UserID)
 	var i LoadTemplateForSendRow
 	err := row.Scan(
 		&i.ID,

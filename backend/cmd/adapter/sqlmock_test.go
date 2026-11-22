@@ -1460,3 +1460,31 @@ func newBillingTxRunnerMust(t *testing.T, db *sql.DB) *BillingTxRunner {
 	}
 	return r
 }
+
+// TestSQLSmsTestSendLoadTemplateFiltersByUser 钉死测试发送的模板查询带 user_id 过滤。
+//
+// 模板 id 与签名 id 是两个独立 ID，签名处的归属校验管不到模板；查询若不带
+// user_id，租户 A 可用租户 B 的 template_id 读取并使用其模板正文
+// （跨租户越权 SMS-TESTSEND-TPL-XTENANT-02）。
+func TestSQLSmsTestSendLoadTemplateFiltersByUser(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo, err := NewSmsTestSendRepo(db)
+	if err != nil {
+		t.Fatalf("NewSmsTestSendRepo: %v", err)
+	}
+
+	// 断言 WHERE 同时带 id 与 user_id（参数顺序：id, user_id）。
+	mock.ExpectQuery("FROM sms_templates").
+		WithArgs(uint64(11), uint64(508)).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "name", "content", "status"}).
+			AddRow(uint64(11), uint64(508), "验证码", "您的验证码是 {code}", "approved"))
+
+	tpl, err := repo.LoadTemplate(context.Background(), 508, 11)
+	if err != nil {
+		t.Fatalf("LoadTemplate: %v", err)
+	}
+	if tpl.ID != "11" {
+		t.Fatalf("模板 ID = %q", tpl.ID)
+	}
+	mustMet(t, mock)
+}

@@ -105,7 +105,10 @@ type TestSendStore interface {
 	// LoadSignature 读一条已通过审核的签名（未通过返回 ErrSignatureNotApproved）。
 	LoadSignature(ctx context.Context, userID, signatureID uint64) (*Signature, error)
 	// LoadTemplate 读一条已通过审核的模板（未通过返回 ErrTemplateNotApproved）。
-	LoadTemplate(ctx context.Context, templateID uint64) (*TemplateView, error)
+	//
+	// **必须带 userID**：模板与签名是两个独立 ID，签名处的归属校验覆盖不到模板；
+	// 不带 userID 会让租户 A 用租户 B 的 template_id 读取并使用其模板正文。
+	LoadTemplate(ctx context.Context, userID, templateID uint64) (*TemplateView, error)
 	// InsertTestBatch 落库一个测试批次及其收件人，返回批次 ID。
 	//
 	// **(user_id, idempotency_key) 唯一**：重复提交返回已存在的批次（幂等）。
@@ -187,7 +190,7 @@ func (s *WriteService) SendTest(ctx context.Context, userID uint64, in TestSendI
 	if err != nil {
 		return 0, err
 	}
-	tpl, err := s.testStore.LoadTemplate(ctx, in.TemplateID)
+	tpl, err := s.testStore.LoadTemplate(ctx, userID, in.TemplateID)
 	if err != nil {
 		return 0, err
 	}

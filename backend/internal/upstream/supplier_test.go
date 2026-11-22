@@ -658,7 +658,7 @@ func TestBindingValidateAccepts(t *testing.T) {
 	status := "success"
 	b.LastCheckStatus = &status
 	b.SecretEncrypted = new(string)
-	*b.SecretEncrypted = "cw1:abcdef"
+	*b.SecretEncrypted = `{"iv":"aa","value":"bb","mac":"cc"}`
 	b.HasSecretJSON = json.RawMessage(`{"api_key":true}`)
 	if err := b.Validate(); err != nil {
 		t.Fatalf("完整合法绑定应通过: %v", err)
@@ -710,5 +710,28 @@ func TestValidateOptionalURLDoesNotLeakValue(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "secret") {
 		t.Fatalf("错误详情泄漏了凭据：%q", err.Error())
+	}
+}
+
+// TestValidateSecretRejectsPlaintext 凭据列只存密文：明文必须被拒
+// （UPS-CREATE-NO-ENCRYPT）。
+func TestValidateSecretRejectsPlaintext(t *testing.T) {
+	plain := "sk-live-1234567890abcdef" // 看起来像明文 API key
+	if err := validateSecret(&plain); err == nil {
+		t.Fatal("明文凭据必须被拒绝（只存密文）")
+	}
+	// 不是合法信封 JSON 也拒绝。
+	notEnv := `{"foo":"bar"}`
+	if err := validateSecret(&notEnv); err == nil {
+		t.Fatal("非 {iv,value,mac} 结构必须被拒绝")
+	}
+	// 合法信封通过。
+	ok := `{"iv":"aa","value":"bb","mac":"cc"}`
+	if err := validateSecret(&ok); err != nil {
+		t.Fatalf("合法加密信封应通过: %v", err)
+	}
+	// nil 表示未配置，允许。
+	if err := validateSecret(nil); err != nil {
+		t.Fatalf("nil 应允许（未配置）: %v", err)
 	}
 }

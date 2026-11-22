@@ -77,11 +77,14 @@ func (r *SmsTestSendRepo) LoadSignature(ctx context.Context, userID, signatureID
 }
 
 // LoadTemplate 读一条可用于发送的模板。
-func (r *SmsTestSendRepo) LoadTemplate(ctx context.Context, templateID uint64) (*sms.TemplateView, error) {
-	// 模板的平台可见性（user_id=0）由调用方决定：本方法只按 ID 读，
-	// 因为 `SendTest` 已从签名处校验了租户归属。模板 id 与签名 id 来自
-	// 同一租户的请求体，越权面由签名校验覆盖。
-	row, err := r.q.LoadTemplateForSend(ctx, templateID)
+func (r *SmsTestSendRepo) LoadTemplate(ctx context.Context, userID, templateID uint64) (*sms.TemplateView, error) {
+	// 归属过滤与签名同口径：只认本租户或平台模板（user_id=0）。
+	// 模板 id 与签名 id 是两个独立 ID，签名处的归属校验管不到模板——
+	// 不按 userID 过滤会让租户 A 读到并使用租户 B 的模板正文（跨租户越权）。
+	row, err := r.q.LoadTemplateForSend(ctx, dbgen.LoadTemplateForSendParams{
+		ID:     templateID,
+		UserID: userID,
+	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, sms.ErrTemplateNotFound

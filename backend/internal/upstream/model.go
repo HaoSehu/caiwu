@@ -615,6 +615,21 @@ func validateSecret(value *string) error {
 		return errs.New(errs.CodePLTValidationFailed,
 			"secret_json 首尾含空白字符：密文必须原样保存，trim 后的密文无法解密")
 	}
+	// 只存密文红线：拒绝明文。凭据信封是 Laravel Crypt / cw1 的
+	// `{iv,value,mac}` JSON 结构（见 cmd/adapter/plugin_secret.go）。
+	// 这里校验它确实是该结构，挡住「把明文 api_key 原样传进来」——
+	// 否则明文会落库，违反「secret_json 只存密文」（UPS-CREATE-NO-ENCRYPT）。
+	var env struct {
+		IV    string `json:"iv"`
+		Value string `json:"value"`
+		MAC   string `json:"mac"`
+	}
+	if err := json.Unmarshal([]byte(*value), &env); err != nil ||
+		env.IV == "" || env.Value == "" || env.MAC == "" {
+		return errs.New(errs.CodePLTValidationFailed,
+			"secret_json 必须是已加密的信封（{iv,value,mac} JSON），不接受明文；请在客户端加密后再提交").
+			WithFields(errs.FieldError{Field: "secret_json", Message: "必须是加密信封，禁止明文"})
+	}
 	return nil
 }
 

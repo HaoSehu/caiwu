@@ -305,7 +305,17 @@ func (s *SupplierRemoteService) resolve(ctx context.Context, supplierID uint64) 
 			"供应商 %d（%s）没有启用的插件绑定，无法查询上游数据：请先在 /admin/upstream/bindings 配置并启用一条绑定",
 			supplier.ID, supplier.Name)
 	}
-	return supplier, &enabled[0], nil
+	// **必须优先选 production**：一个插件可按环境（production/sandbox）多绑，
+	// 若只按 priority 取首条，生产请求可能落到 sandbox 账号（UPS-REBIND-ENV-ROUTE）。
+	// 同环境内仍保持仓储的 (priority DESC, id ASC) 次序。
+	pick := enabled[0]
+	for i := range enabled {
+		if enabled[i].Environment == EnvironmentProduction {
+			pick = enabled[i]
+			break
+		}
+	}
+	return supplier, &pick, nil
 }
 
 // enabledBindings 取供应商的启用绑定，保持仓储的 (priority DESC, id ASC) 次序。

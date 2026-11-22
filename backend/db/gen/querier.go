@@ -4625,11 +4625,11 @@ type Querier interface {
 	LoadSignatureForSend(ctx context.Context, arg LoadSignatureForSendParams) (LoadSignatureForSendRow, error)
 	// 读一条可用于发送的模板。
 	//
-	// 与签名同口径：只认 approved，平台模板（user_id=0）对所有租户可用。
-	// 平台模板（user_id=0）与租户模板都可读；租户归属由调用方在签名处校验。
-	// 这里不传 user_id 参数：模板 id 与签名 id 来自同一请求，越权面已由签名覆盖，
-	// 再传一个 user_id 只会让「平台模板」必须靠 `OR user_id=0` 绕过。
-	LoadTemplateForSend(ctx context.Context, id uint64) (LoadTemplateForSendRow, error)
+	// 与签名**同口径**：只认 approved，平台模板（user_id=0）对所有租户可用。
+	// **必须带 user_id 过滤**：模板 id 与签名 id 是两个独立 ID，签名处校验的
+	// 归属管不到模板——不加则租户 A 可用租户 B 的 template_id 读取并使用其模板
+	// 正文（跨租户越权，SMS-TESTSEND-TPL-XTENANT-02）。
+	LoadTemplateForSend(ctx context.Context, arg LoadTemplateForSendParams) (LoadTemplateForSendRow, error)
 	// 恢复码消费的**行锁读**。必须在事务内调用，否则锁在语句结束时立即释放，
 	// 「读数组 → 比对 → 写回」不再串行化，同一个恢复码可被并发消费两次。
 	LockAdminMFAState(ctx context.Context, id uint64) (*json.RawMessage, error)

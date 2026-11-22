@@ -78,6 +78,19 @@
 > 未改：`page_size` client 默认 15 与契约全局 20 的差异（实现有意区分 client/admin，契约待细化）；
 > `sort`/`status` 等「声明但不生效」的参数（属逐端点契约细化，另行处理）。
 
+> **修复状态（2026-11-22 第四批：安全类 high）**：
+>
+> - **MEDIA-GROUP-TRAVERSAL-01** 媒体上传 group 收窄为安全字符集（字母/数字/-/_），
+>   并在存储层加 `pathWithinRoot` 纵深防御，杜绝 `../` 写出媒体根目录。
+> - **SMS-TESTSEND-TPL-XTENANT-02** 测试发送的模板查询补 user_id 过滤
+>   （`LoadTemplate` 接收 userID，SQL 加 `AND (user_id=? OR user_id=0)`），
+>   杜绝跨租户读取/使用他人模板正文。
+> - **UPS-CREATE-NO-ENCRYPT** 凭据列 `validateSecret` 强制 `{iv,value,mac}` 加密信封，
+>   拒绝明文落库（只在存储层校验结构，不改原样透传）。
+> - **UPS-REBIND-ENV-ROUTE** 供应商选路优先 production 环境绑定，生产请求不再落到 sandbox。
+>
+> 每条均补回归测试。
+
 ### C-1 管理端 RBAC 权限码校验全仓零调用（越权，最高优先级）
 
 - **位置**：[admin.go:518](backend/internal/identity/admin.go:518)（`RequireAdminPermission` 定义）；[routes.go:1044](backend/cmd/api/routes.go:1044)（管理端分组）

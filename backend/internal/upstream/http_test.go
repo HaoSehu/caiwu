@@ -735,7 +735,7 @@ func TestCreateBindingHappy(t *testing.T) {
 		"environment":"sandbox","status":1,"priority":5,
 		"base_url":"https://api.example.com","account_name":"ops",
 		"config_json":{"legacy_supplier_code":"mcloud"},
-		"secret_json":"cipher-blob"
+		"secret_json":"{\"iv\":\"aa\",\"value\":\"bb\",\"mac\":\"cc\"}"
 	}`
 	rec := serve(f.handler, http.MethodPost, "/admin/upstream/bindings", body, adminClaims())
 	if rec.Code != http.StatusCreated {
@@ -758,7 +758,7 @@ func TestCreateBindingHappy(t *testing.T) {
 	if _, ok := out["secret_json"]; ok {
 		t.Fatal("响应不得含 secret_json")
 	}
-	if strings.Contains(rec.Body.String(), "cipher-blob") {
+	if strings.Contains(rec.Body.String(), "bb") && strings.Contains(rec.Body.String(), "mac") {
 		t.Fatal("响应体泄露了凭据密文")
 	}
 
@@ -766,7 +766,7 @@ func TestCreateBindingHappy(t *testing.T) {
 	if stored == nil {
 		t.Fatal("绑定未写入替身")
 	}
-	if stored.SecretEncrypted == nil || *stored.SecretEncrypted != "cipher-blob" {
+	if stored.SecretEncrypted == nil || *stored.SecretEncrypted != `{"iv":"aa","value":"bb","mac":"cc"}` {
 		t.Fatalf("secret_json 必须原样透传（不解析、不 trim），实际 %v", stored.SecretEncrypted)
 	}
 	if stored.CreatedBy == nil || *stored.CreatedBy != 42 {

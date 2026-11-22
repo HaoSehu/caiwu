@@ -186,6 +186,17 @@ func validateGroup(group string) error {
 	if strings.ContainsFunc(group, unicode.IsSpace) || strings.ContainsFunc(group, unicode.IsControl) {
 		return fieldError(formFieldGroup, "分组不得包含空白或控制字符")
 	}
+	// 分组会拼进上传目录（`path.Join(group, day)`），必须限制为安全字符集：
+	// 否则 `../` 可让文件写出媒体根目录（路径穿越）。只允许字母/数字/-/_，
+	// 显式拒绝 `/`、`\`、`.`（因此 `..` 也被挡住）。
+	for _, r := range group {
+		ok := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '-' || r == '_'
+		if !ok {
+			return fieldError(formFieldGroup,
+				"分组只能包含字母、数字、连字符与下划线")
+		}
+	}
 	if n := utf8.RuneCountInString(group); n > MaxGroupLen {
 		return fieldError(formFieldGroup,
 			fmt.Sprintf("分组长度 %d 超过上限 %d 个字符", n, MaxGroupLen))

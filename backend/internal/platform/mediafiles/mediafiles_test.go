@@ -586,7 +586,10 @@ func TestMethodNotAllowed(t *testing.T) {
 
 // ── 纯函数 ────────────────────────────────────────────────────────
 
-// TestValidateGroup 分组规则：空串允许、空白/控制字符/超长拒绝。
+// TestValidateGroup 分组规则：空串允许；空白/控制字符/路径穿越/超长拒绝。
+//
+// 分组会拼进上传目录，字符集必须收窄到安全集（字母/数字/-/_），
+// 否则 `../` 可让文件写出媒体根（路径穿越）。
 func TestValidateGroup(t *testing.T) {
 	if err := validateGroup(""); err != nil {
 		t.Errorf("空串应允许（表示未指定），实际 %v", err)
@@ -594,17 +597,26 @@ func TestValidateGroup(t *testing.T) {
 	if err := validateGroup("content"); err != nil {
 		t.Errorf("合法分组应通过，实际 %v", err)
 	}
+	if err := validateGroup("brand-assets_2"); err != nil {
+		t.Errorf("连字符/下划线数字应通过，实际 %v", err)
+	}
 	if err := validateGroup("brand assets"); err == nil {
 		t.Error("含空白必须拒绝")
 	}
 	if err := validateGroup("brand\nassets"); err == nil {
 		t.Error("含控制字符必须拒绝")
 	}
-	if err := validateGroup(strings.Repeat("字", MaxGroupLen+1)); err == nil {
+	// 路径穿越：`..`、`/`、`\`、`.` 都必须拒绝。
+	for _, evil := range []string{"..", "../etc", "a/b", `a\b`, ".", "a.b", "group/../../x"} {
+		if err := validateGroup(evil); err == nil {
+			t.Errorf("分组 %q 含路径字符必须拒绝（防目录穿越）", evil)
+		}
+	}
+	if err := validateGroup(strings.Repeat("a", MaxGroupLen+1)); err == nil {
 		t.Error("超长必须拒绝（按字符计）")
 	}
-	if err := validateGroup(strings.Repeat("字", MaxGroupLen)); err != nil {
-		t.Errorf("恰好 %d 个汉字应通过（按字符而非字节），实际 %v", MaxGroupLen, err)
+	if err := validateGroup(strings.Repeat("a", MaxGroupLen)); err != nil {
+		t.Errorf("恰好 %d 个字符应通过，实际 %v", MaxGroupLen, err)
 	}
 }
 
