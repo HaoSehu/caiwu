@@ -345,6 +345,25 @@ func TestMergeScopesRejectsCorruptRole(t *testing.T) {
 	}
 }
 
+// TestMergeScopesAcceptsSuperAdminWildcard 锁定超管 `*` 能通过角色校验。
+//
+// 旧库超管角色权限是 ["*"]；若 AdminRole.Validate 用格式正则拒绝 `*`，
+// mergeScopes 会在登录时失败，导致超管无法登录。这是 C-7 的关键回归点。
+func TestMergeScopesAcceptsSuperAdminWildcard(t *testing.T) {
+	super := AdminRole{ID: 1, Name: "super_admin", Permissions: []string{superAdminPermissionCode}}
+	scopes, err := mergeScopes([]AdminRole{super})
+	if err != nil {
+		t.Fatalf("超管 * 角色应通过校验：%v", err)
+	}
+	if len(scopes) != 1 || scopes[0] != superAdminPermissionCode {
+		t.Fatalf("超管 scopes 应为 [*]，实际 %v", scopes)
+	}
+	// ValidatePermissionCode 本身仍拒绝 `*`（格式校验的职责），只有角色校验放行。
+	if err := ValidatePermissionCode(superAdminPermissionCode); err == nil {
+		t.Fatal("ValidatePermissionCode 应拒绝 *（仅 AdminRole.Validate 放行）")
+	}
+}
+
 // TestRequireAdminPermission 覆盖权限判定的全部拒绝路径。
 func TestRequireAdminPermission(t *testing.T) {
 	repo := newMemAdmins(

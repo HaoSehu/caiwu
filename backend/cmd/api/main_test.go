@@ -150,10 +150,18 @@ func doAPI(h http.Handler, method, path, token string) *httptest.ResponseRecorde
 
 // TestAPIRoutesAuthAndNotWired 逐条验证 apiRoutes：公开端不带令牌可达；
 // 受保护端缺令牌 401、跨端令牌 403、正确令牌 503（仓储未接线）。
+//
+// admin 令牌带超管通配 `*`：本测试验证的是「鉴权链 + 未接线」，不掺入
+// 权限码断言——用无 scopes 令牌会在权限中间件处被 403 拦住，掩盖 503 结论。
+// 权限码语义由 TestAdminRoutePermissionEnforced 单独覆盖。
 func TestAPIRoutesAuthAndNotWired(t *testing.T) {
 	h, m := apiTestRouter(t)
 	issue := func(typ string) string {
-		tok, err := m.Issue("508", typ, nil)
+		var scopes []string
+		if typ == authAdmin {
+			scopes = []string{"*"}
+		}
+		tok, err := m.Issue("508", typ, scopes)
 		if err != nil {
 			t.Fatalf("Issue(%s): %v", typ, err)
 		}

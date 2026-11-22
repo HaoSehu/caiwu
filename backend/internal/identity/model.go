@@ -618,8 +618,14 @@ func (r *AdminRole) Validate() error {
 	}
 	seen := make(map[string]struct{}, len(r.Permissions))
 	for _, code := range r.Permissions {
-		if err := ValidatePermissionCode(code); err != nil {
-			return err
+		// 超管通配 `*` 是合法取值（见 superAdminPermissionCode 与权限目录），
+		// 但它不匹配 `group.action` 格式，必须在格式校验前单独放行。
+		// ValidatePermissionCode 本身仍拒绝 `*`——它是格式校验，`*` 是特例，
+		// 由调用方按业务放行，避免其它误用 `*` 的地方被悄悄接受。
+		if code != superAdminPermissionCode {
+			if err := ValidatePermissionCode(code); err != nil {
+				return err
+			}
 		}
 		if _, dup := seen[code]; dup {
 			// 重复不静默去重：那会掩盖调用方的数据拼装缺陷，也会让「保存后

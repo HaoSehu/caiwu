@@ -37,8 +37,11 @@ import (
 )
 
 // RequireScope 校验权限码；缺失返回 IDN_FORBIDDEN（403）。
+//
+// 使用 HasPermission 而非 HasScope：后者是逐字比较，会让持有超管通配 `*`
+// 的令牌（存量超管）被误拒。空权限码由 HasPermission 判为不通过（fail-closed）。
 func RequireScope(c *Claims, scope string) error {
-	if c != nil && c.HasScope(scope) {
+	if c != nil && c.HasPermission(scope) {
 		return nil
 	}
 	return errs.New(errs.CodeIDNForbidden, "")

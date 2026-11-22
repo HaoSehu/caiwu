@@ -370,6 +370,17 @@ secrets 端点写入前加密成 `enc:` + Laravel 信封（与旧库逐字节兼
 | referral 概览与提现 | `GET /client/referral/overview`、`POST /client/referral/withdrawals`（缺 `referral_accounts`） |
 | open API | 23 个端点 |
 
+## 管理端路由级权限
+
+`/admin/*` 路由除校验 `typ=admin` 令牌外，**每条路由还按业务动作校验一个权限码**：
+
+- 映射表：[`backend/cmd/api/admin_permissions.go`](../../backend/cmd/api/admin_permissions.go) 的 `adminRoutePermissions`（键 = `<METHOD> <path>`）。
+- 中间件：`requireAdminPermission`（`cmd/api/routes.go`），挂在 admin 分组、`captureClaims` 之后；**判定数据源是令牌 scopes**（`authz.RequireScope` → `Claims.HasPermission`），零查库。角色变更即时生效依赖在改角色处吊销该管理员会话。
+- 超管通配：持有 `*` 的角色对所有权限码放行（`authz.Claims.HasPermission`）；`AdminRole.Validate` 放行 `*`（否则存量超管角色无法登录）。
+- 自助端点（MFA setup/enable/disable）仅需 admin 令牌、不校验权限码，登记在 `adminSelfServiceRoutes`。
+- 完整性由 `TestAdminPermissionMapComplete` 保证：每条 admin 路由必须有码或登记为自助，且码都在权限目录内。
+- 逐条归类清单：[`docs/reviews/admin-permission-map.md`](../reviews/admin-permission-map.md)。
+
 ## 响应格式
 
 见 [../standards/api-contract.md](../standards/api-contract.md)。

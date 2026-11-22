@@ -89,10 +89,40 @@ type Claims struct {
 	Scopes    []string `json:"scopes,omitempty"`
 }
 
-// HasScope 报告 claims 是否含指定权限码。
+// permissionAll 是超管通配权限码。持有它的令牌放行任意权限判定。
+//
+// 与 internal/identity 的 superAdminPermissionCode、permissions 目录的 `*`
+// 是同一个值。authz 不能反向依赖那两个包（平台层不得依赖业务域），因此在
+// 此处另立常量——三处必须保持一致，由 permissions 目录测试兜底。
+const permissionAll = "*"
+
+// HasScope 报告 claims 是否逐字含指定权限码。
+//
+// **不做 `*` 通配**：它是 client 端 scope 的逐字判定（如 `invoice:read`），
+// 需要「精确含该 scope」的语义。需要超管通配的判定请用 HasPermission。
 func (c *Claims) HasScope(scope string) bool {
 	for _, s := range c.Scopes {
 		if s == scope {
+			return true
+		}
+	}
+	return false
+}
+
+// HasPermission 报告 claims 是否满足指定管理端权限码。
+//
+// 与 HasScope 的区别是**认超管通配 `*`**：持有 `*` 的令牌（存量超管）对任意
+// 非空权限码都返回 true。这是旧库 `hasPermission` 的语义，必须保留——存量
+// 超管的角色里只有 `*`，逐字比较会让他们在切换瞬间失去全部权限。
+//
+// 空权限码一律返回 false：调用方漏传权限码时必须失败（fail-closed），
+// 而不是因为「令牌含 *」被放行。
+func (c *Claims) HasPermission(code string) bool {
+	if c == nil || code == "" {
+		return false
+	}
+	for _, s := range c.Scopes {
+		if s == permissionAll || s == code {
 			return true
 		}
 	}

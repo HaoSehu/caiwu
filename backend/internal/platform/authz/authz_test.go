@@ -747,6 +747,39 @@ func TestRequireScope(t *testing.T) {
 	assertCode(t, RequireScope(nil, "invoice:read"), errs.CodeIDNForbidden)
 }
 
+// TestRequireScopeWildcard 锁定超管通配 `*`：持有它的令牌对任意非空权限码通过，
+// 对空权限码仍拒绝（fail-closed）。这是存量超管（角色仅 ["*"]）不丢权限的关键。
+func TestRequireScopeWildcard(t *testing.T) {
+	super := &Claims{Scopes: []string{"*"}}
+	if err := RequireScope(super, "finance.refund"); err != nil {
+		t.Fatalf("超管 * 应放行任意权限码: %v", err)
+	}
+	if err := RequireScope(super, "catalog.product.manage"); err != nil {
+		t.Fatalf("超管 * 应放行任意权限码: %v", err)
+	}
+	assertCode(t, RequireScope(super, ""), errs.CodeIDNForbidden)
+	// 非超管令牌不因 `*` 逻辑被放宽。
+	assertCode(t, RequireScope(&Claims{Scopes: []string{"ticket.list"}}, "finance.refund"), errs.CodeIDNForbidden)
+}
+
+// TestClaimsHasPermission 直接验证 HasPermission 与 HasScope 的差别：
+// HasPermission 认 `*`，HasScope 不认。
+func TestClaimsHasPermission(t *testing.T) {
+	super := &Claims{Scopes: []string{"*"}}
+	if !super.HasPermission("order.manage") {
+		t.Fatal("HasPermission 应认 * 通配")
+	}
+	if super.HasScope("order.manage") {
+		t.Fatal("HasScope 是逐字比较，不认 *")
+	}
+	if super.HasPermission("") {
+		t.Fatal("空权限码必须 fail-closed")
+	}
+	if (&Claims{Scopes: []string{"ticket.list"}}).HasPermission("ticket.manage") {
+		t.Fatal("未持有的权限码不应通过")
+	}
+}
+
 func TestRequireType(t *testing.T) {
 	c := &Claims{Type: TypAdmin}
 	if err := RequireType(c, TypAdmin); err != nil {

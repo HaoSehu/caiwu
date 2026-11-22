@@ -269,8 +269,8 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/admin/finance/stuck_payments", authAdmin, "finance", true, ""},
 	{http.MethodGet, "/admin/finance/reports/new_customer_daily", authAdmin, "finance", true, ""},
 	// 财务写路径：重放在无回补记录时拒绝，调账到「参数校验 + 501」（见 BLOCKED）。
-	{http.MethodPost, "/admin/finance/stuck_payments/{id}/replay", authAdmin, "finance", true, ""},
-	{http.MethodPost, "/admin/finance/accounts/{id}/manual_adjustments", authAdmin, "finance", true, ""},
+	{http.MethodPost, "/admin/finance/stuck_payments/{id}/replay", authAdmin, "finance", false, "滞留重放服务未注入（StuckReplay 未装配）"},
+	{http.MethodPost, "/admin/finance/accounts/{id}/manual_adjustments", authAdmin, "finance", false, "手工调账落库未实现（缺审批表）"},
 	// 推荐提现：列表只读 + 打款确认（不动余额）。
 	{http.MethodGet, "/admin/referral_withdrawals", authAdmin, "finance", true, ""},
 	{http.MethodPost, "/admin/referral_withdrawals/{id}/payment_confirmations", authAdmin, "finance", true, ""},
@@ -1030,9 +1030,6 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		if handlers.referral != nil {
 			handlers.referral.MountClient(r)
 		}
-		if handlers.referral != nil {
-			handlers.referral.MountClient(r)
-		}
 		registerLeftovers(r, authClient, covered)
 	})
 
@@ -1041,6 +1038,9 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		r.Use(requireAuth(authMgr, authz.TypAdmin))
 		r.Use(gate)
 		r.Use(captureClaims(authMgr))
+		// 路由级权限：必须在 captureClaims 之后（要从 context 读 claims）。
+		// 判定数据源是令牌 scopes，无外部依赖，故无需 nil 检查。
+		r.Use(requireAdminPermission(apiPrefix))
 		handlers.finance.MountAdmin(r)
 		handlers.catalog.MountAdmin(r)
 		handlers.identity.MountAdmin(r)
@@ -1369,6 +1369,68 @@ type claimsCtxKey struct{}
 func claimsFromContext(ctx context.Context) (*authz.Claims, bool) {
 	c, ok := ctx.Value(claimsCtxKey{}).(*authz.Claims)
 	return c, ok
+}
+
+// requireAdminPermission 构造「管理端路由级权限码」中间件。
+//
+// 必须紧跟在 captureClaims 之后：它从 context 读 claims，并按请求的
+// (method, path) 在 adminRoutePermissions 里查权限码，再用 claims 的
+// scopes 判定（`authz.RequireScope` → `Claims.HasPermission`，认超管 `*`）。
+//
+// **数据源是令牌里的 scopes，不查库**：鉴权在中间件一次完成（性能）；
+// 代价是角色变更要到令牌过期（或吊销）才生效。管理员权限变更若需即时生效，
+// 应在改角色处吊销该管理员会话（RevokeAllSessions），与既有的「禁用/改密即时
+// 下线」口径一致。
+//
+// 判定分三种：
+//   - 自助路由（adminSelfServiceRoutes）→ 直接放行（仅需 admin 令牌）；
+//   - 映射表有码 → RequireScope；缺码即 403；
+//   - 映射表既无码、也不是自助路由 → **fail-closed 500**（装配遗漏，
+//     绝不放行；与仓内「漏装配即拒绝」的既有风格一致）。
+//
+// 路由匹配用「已注册的 chi 路由模式」而不是 r.URL.Path：映射表键含 `{id}`
+// 占位符，只有 RoutePattern() 能给出同样带占位符的模式键。
+func requireAdminPermission(mountPrefix string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			claims, ok := claimsFromContext(r.Context())
+			if !ok || claims == nil {
+				// captureClaims 已拦住缺 claims；走到这里说明中间件顺序错了。
+				errs.WriteProblem(w, r, errs.New(errs.CodeIDNUnauthenticated, ""))
+				return
+			}
+			var pattern string
+			if rc := chi.RouteContext(r.Context()); rc != nil {
+				pattern = rc.RoutePattern()
+			}
+			if pattern == "" {
+				// 无路由上下文 / 未匹配到模式：无法确定权限码，fail-closed。
+				errs.WriteProblem(w, r, errs.New(errs.CodePLTInternal,
+					"管理端权限校验无法确定路由模式（装配异常）"))
+				return
+			}
+			// RoutePattern() 返回完整路径（含挂载前缀），如 `/api/v1/admin/...`；
+			// 映射表键相对 /api/v1，故去掉前缀。缺失前缀说明挂载结构变了。
+			key := r.Method + " " + strings.TrimPrefix(pattern, mountPrefix)
+			if adminSelfServiceRoutes[key] {
+				next.ServeHTTP(w, r)
+				return
+			}
+			code, mapped := adminRoutePermissions[key]
+			if !mapped {
+				// 装配期应保证每条 admin 路由都有码或登记为自助；
+				// 走到这里说明漏登记——按 fail-closed 处理而不是放行。
+				errs.WriteProblem(w, r, errs.Newf(errs.CodePLTInternal,
+					"管理端路由 %s 未登记权限码（装配缺口）", key))
+				return
+			}
+			if cerr := authz.RequireScope(claims, code); cerr != nil {
+				errs.WriteProblem(w, r, cerr)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // buildHandlers 构造九个域的 handler（billing 除外）。
@@ -1890,7 +1952,7 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
-	billingBalance, err := adapter.NewBalanceBridge(accounts, ledgerSvc, debitLots)
+	billingBalance, err := adapter.NewBalanceBridge(db, accounts, ledgerSvc, debitLots)
 	if err != nil {
 		return nil, err
 	}
