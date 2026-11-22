@@ -2530,6 +2530,12 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	} else {
 		smsPhoneHasher = hasher
 	}
+	// 守卫必须注入：不注入时模板创建/修改、签名删除等会员核心端点运行时 500，
+	// 而这些端点已标 x-implemented: true（SMS-ASSEMBLY-GUARDS-03）。
+	smsWriteGuards, err := adapter.NewSmsClientWriteRepo(db)
+	if err != nil {
+		return nil, err
+	}
 	smsWriteSvc, err := sms.NewWriteService(sms.WriteDeps{
 		Signatures:  smsWriteRepo,
 		Templates:   smsWriteRepo,
@@ -2541,6 +2547,7 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		TestSender:  smsTestSender,
 		PhoneHasher: smsPhoneHasher,
 		PhoneCipher: cipher,
+		Guards:      smsWriteGuards,
 	})
 	if err != nil {
 		return nil, err
