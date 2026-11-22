@@ -190,6 +190,23 @@ type ReferralWithdrawalActionRepository interface {
 	// **必须在同一事务内、且已持有单据行锁之后调用**：先退钱再改单会让
 	// 并发请求看到「钱已退回但单仍在处理中」的中间态。
 	ReturnPendingToAvailable(ctx context.Context, userID uint64, cents int64) error
+	// SettlePendingToWithdrawn 把 cents 从提现处理中结转为已提现
+	// （pending_withdrawal → withdrawn）。
+	//
+	// **审核通过时的唯一结算路径**：缺了它，钱会永远停在 pending_withdrawal，
+	// withdrawn_cents 恒 0，财务对账无法闭合。
+	//
+	// 与 ReturnPendingToAvailable 同为单条原子 UPDATE，返回 0 行说明单据金额与
+	// 账户余额已漂移，实现必须报错（资金表「扣不动但不报错」最危险）。
+	// **必须与改单在同一事务内、且已持有单据行锁之后调用。**
+	SettlePendingToWithdrawn(ctx context.Context, userID uint64, cents int64) error
+	// ReturnWithdrawnToAvailable 把 cents 从已提现退回可提现
+	// （withdrawn → available），用于对**已 approve 结算过**的单做 reject / fail。
+	//
+	// approve 已把 pending_withdrawal 结转进 withdrawn，此时退回必须从 withdrawn
+	// 扣，否则扣错列会让 withdrawn 变负或 pending 凭空多钱。语义同上：单条原子
+	// UPDATE，0 行即漂移必须报错，且必须与改单在同一事务内。
+	ReturnWithdrawnToAvailable(ctx context.Context, userID uint64, cents int64) error
 	// MarkPaid 以 CAS 把单据从「已通过」推进到「已打款」，返回受影响行数。
 	//
 	// **0 行 = 状态冲突**（已被别人处理），调用方据此返回 409。

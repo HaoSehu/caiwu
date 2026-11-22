@@ -3,12 +3,12 @@ package adapter
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"sync"
-	"time"
 
+	dbgen "caiwu/reconstruction/db/gen"
 	"caiwu/reconstruction/internal/billing"
 	"caiwu/reconstruction/internal/finance"
 )
@@ -40,44 +40,118 @@ type BalanceBridge struct {
 	lots *finance.DebitLotRecorder
 	// currency 是本桥接使用的币种（当前系统只有 CNY）
 	currency finance.Currency
-	// refs 记录 Deduct 返回的 ref → 扣款明细，供 Restore 使用。
+	// refs 是回补凭据的持久化存储（C-3）。
 	//
-	// **生产必须换成持久化存储**：进程重启后 ref 丢失，回补会失败。
-	// 这里用内存是因为当前没有 `finance_deduct_refs` 表；补表后替换。
-	// 已在 StartupCheck 里记录这个限制。
-	//
-	// **两态**：条目在 Deduct 时写入（committed=false），事务提交后由
-	// CommitDeduct 置 true。`Deduct` 的幂等命中只看已确认条目；
-	// 未确认条目属于「上一次尝试的事务结果未知」，必须重新扣款。
-	mu   sync.Mutex
-	refs map[string]deductRef
+	// **必须持久化**：旧实现用进程内 map，多实例重试会重复扣款、重启后回补按
+	// ref 找不到记录（用户预扣的钱永远回不来）。生产实现是 `finance_deduct_refs`
+	// 表（dbDeductRefStore）；测试可注入内存实现。
+	refs deductRefStore
 }
 
-type deductRef struct {
-	// InvoiceID 是本次扣款归属的账单。
-	//
-	// 回补台账与回补批次都要按它写 `source_id`：回补若不带账单维度，
-	// 事后只能看到「某用户加回 100 元」，无法说明是哪张账单的预扣被撤销。
+// 编译期断言：必须满足 billing 的扣款契约（以及建立在它之上的余额操作契约）。
+var (
+	_ billing.BalanceCharger  = (*BalanceBridge)(nil)
+	_ billing.BalanceOperator = (*BalanceBridge)(nil)
+)
+
+// deductRefRecord 是一条回补凭据的两态快照。
+type deductRefRecord struct {
 	InvoiceID   uint64
 	UserID      uint64
 	AmountCents int64
-	CreatedAt   time.Time
-	// committed 表示这次扣款所在的事务已经提交。
-	//
-	// 未确认条目不能用于幂等命中：事务可能已回滚，余额其实没动。
-	committed bool
+	Committed   bool
+}
+
+// deductRefStore 是回补凭据的持久化契约（C-3）。
+//
+// 所有方法都必须跨实例一致：生产实现走 DB（唯一键 + 事务），测试可用内存。
+type deductRefStore interface {
+	// Get 读取一条凭据；不存在返回 sql.ErrNoRows（调用方据此区分幂等命中）。
+	Get(ctx context.Context, ref string) (deductRefRecord, error)
+	// Insert 写一条凭据（committed 指定两态）。
+	Insert(ctx context.Context, ref string, rec deductRefRecord) error
+	// Commit 把凭据标记为已确认；0 行 = 凭据不存在。
+	Commit(ctx context.Context, ref string) (int64, error)
+	// Delete 删除一条凭据；返回受影响行数（0 = 不存在）。用于回补认领。
+	Delete(ctx context.Context, ref string) (int64, error)
+	// DeleteUncommitted 只删除未确认凭据；0 = 已确认或不存在。
+	DeleteUncommitted(ctx context.Context, ref string) (int64, error)
+}
+
+// dbDeductRefStore 是 deductRefStore 的 DB 实现（`finance_deduct_refs`）。
+//
+// queries 在事务作用域内自动绑定事务：Deduct 写凭据必须与扣款同事务。
+type dbDeductRefStore struct{ db *sql.DB }
+
+func (s *dbDeductRefStore) queries(ctx context.Context) *dbgen.Queries {
+	if sc := scopeFrom(ctx); sc != nil && sc.q != nil {
+		return sc.q
+	}
+	return dbgen.New(s.db)
+}
+
+func (s *dbDeductRefStore) Get(ctx context.Context, ref string) (deductRefRecord, error) {
+	row, err := s.queries(ctx).GetDeductRef(ctx, ref)
+	if err != nil {
+		return deductRefRecord{}, err
+	}
+	return deductRefRecord{
+		InvoiceID:   row.InvoiceID,
+		UserID:      row.UserID,
+		AmountCents: row.AmountCents,
+		Committed:   row.Committed,
+	}, nil
+}
+
+func (s *dbDeductRefStore) Insert(ctx context.Context, ref string, rec deductRefRecord) error {
+	if rec.Committed {
+		return s.queries(ctx).InsertCommittedDeductRef(ctx, dbgen.InsertCommittedDeductRefParams{
+			Ref: ref, InvoiceID: rec.InvoiceID, UserID: rec.UserID, AmountCents: rec.AmountCents,
+		})
+	}
+	return s.queries(ctx).InsertDeductRef(ctx, dbgen.InsertDeductRefParams{
+		Ref: ref, InvoiceID: rec.InvoiceID, UserID: rec.UserID, AmountCents: rec.AmountCents,
+	})
+}
+
+func (s *dbDeductRefStore) Commit(ctx context.Context, ref string) (int64, error) {
+	return s.queries(ctx).CommitDeductRef(ctx, ref)
+}
+
+func (s *dbDeductRefStore) Delete(ctx context.Context, ref string) (int64, error) {
+	return s.queries(ctx).DeleteDeductRef(ctx, ref)
+}
+
+func (s *dbDeductRefStore) DeleteUncommitted(ctx context.Context, ref string) (int64, error) {
+	return s.queries(ctx).DeleteUncommittedDeductRef(ctx, ref)
 }
 
 // NewBalanceBridge 构造桥接。
 //
 // lots **不得为 nil**：余额扣款必须同时扣批次并写消费映射（FIN-LOT-1）。
-// 少这一环时 `Σ 批次剩余 = 余额` 在每次扣款后都多出一笔差额，
-// 而差额没有任何行能说明它去哪了。
+// db **不得为 nil**：回补凭据必须持久化（C-3），否则多实例/重启下资金幂等失效。
 func NewBalanceBridge(
+	db *sql.DB,
 	accounts *finance.AccountService,
 	ledger *finance.LedgerService,
 	lots *finance.DebitLotRecorder,
 ) (*BalanceBridge, error) {
+	if db == nil {
+		return nil, errors.New("adapter: *sql.DB 不能为 nil（回补凭据必须持久化）")
+	}
+	return newBalanceBridge(&dbDeductRefStore{db: db}, accounts, ledger, lots)
+}
+
+// newBalanceBridge 是构造的公共实现，refs 可注入（生产=DB，测试=内存）。
+func newBalanceBridge(
+	refs deductRefStore,
+	accounts *finance.AccountService,
+	ledger *finance.LedgerService,
+	lots *finance.DebitLotRecorder,
+) (*BalanceBridge, error) {
+	if refs == nil {
+		return nil, errors.New("adapter: 回补凭据存储不能为 nil（否则回补无法跨请求定位）")
+	}
 	if accounts == nil {
 		return nil, errors.New("adapter: *finance.AccountService 不能为 nil")
 	}
@@ -92,15 +166,9 @@ func NewBalanceBridge(
 		ledger:   ledger,
 		lots:     lots,
 		currency: finance.CurrencyCNY,
-		refs:     map[string]deductRef{},
+		refs:     refs,
 	}, nil
 }
-
-// 编译期断言：必须满足 billing 的扣款契约（以及建立在它之上的余额操作契约）。
-var (
-	_ billing.BalanceCharger  = (*BalanceBridge)(nil)
-	_ billing.BalanceOperator = (*BalanceBridge)(nil)
-)
 
 // Deduct 扣减余额并返回回补凭据。
 //
@@ -138,13 +206,18 @@ func (b *BalanceBridge) Deduct(
 	}
 	ref := b.refFor(invoiceID, userID, amountCents, idempotencyKey)
 
-	// 已扣过且已提交：直接返回同一个 ref（幂等）
-	b.mu.Lock()
-	if d, ok := b.refs[ref]; ok && d.committed {
-		b.mu.Unlock()
-		return ref, nil
+	// 已扣过且已提交：直接返回同一个 ref（幂等）。
+	//
+	// **跨实例安全**：凭据在库里，实例 A 写入的 committed=1 记录，实例 B 也读得到
+	// （旧实现用进程内 map，落到 B 就 miss → 重复扣款）。未确认（committed=0）
+	// 说明上次事务结果未知，必须重新扣款，不能幂等短路。
+	if existing, gerr := b.refs.Get(ctx, ref); gerr == nil {
+		if existing.Committed {
+			return ref, nil
+		}
+	} else if !errors.Is(gerr, sql.ErrNoRows) {
+		return "", fmt.Errorf("adapter: 读取扣款凭据失败: %w", gerr)
 	}
-	b.mu.Unlock()
 
 	// 走 finance 的完整写路径。
 	//
@@ -200,14 +273,15 @@ func (b *BalanceBridge) Deduct(
 		return "", fmt.Errorf("adapter: 扣减批次/写消费映射失败（资金已变动，必须回滚）: %w", lerr)
 	}
 
-	b.mu.Lock()
-	b.refs[ref] = deductRef{
+	// 写凭据（committed=0），与本笔扣款在同一事务：事务回滚时凭据一并回滚，
+	// 不会留下「凭据在、钱没扣」的假记录。
+	if ierr := b.refs.Insert(ctx, ref, deductRefRecord{
 		InvoiceID:   invoiceID,
 		UserID:      userID,
 		AmountCents: amountCents,
-		CreatedAt:   time.Now().UTC(),
+	}); ierr != nil {
+		return "", fmt.Errorf("adapter: 写入扣款凭据失败（资金已变动，必须回滚）: %w", ierr)
 	}
-	b.mu.Unlock()
 	return ref, nil
 }
 
@@ -221,41 +295,49 @@ func (b *BalanceBridge) Deduct(
 // **只删未确认条目**：已确认（committed）的扣款是真实发生的资金变动，
 // 删掉它会让滞留回补/重放按 ref 找不到记录，钱永远回不来。
 // 那属于调用方误用，直接报错而不是静默忽略。
-func (b *BalanceBridge) DiscardDeduct(_ context.Context, ref string) error {
+//
+// 在**事务回滚后**调用：此时 ctx 的事务作用域已结束，走连接池即可。
+func (b *BalanceBridge) DiscardDeduct(ctx context.Context, ref string) error {
 	if ref == "" {
 		return errors.New("adapter: 丢弃扣款缓存必须带凭据 ref")
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	d, ok := b.refs[ref]
-	if !ok {
+	// 先查存在性 + committed：区分「不存在(已清理)」「已确认(误用)」「未确认(可删)」。
+	existing, gerr := b.refs.Get(ctx, ref)
+	if errors.Is(gerr, sql.ErrNoRows) {
 		// 不存在视为已清理：清理本身要能重试。
 		return nil
 	}
-	if d.committed {
+	if gerr != nil {
+		return fmt.Errorf("adapter: 读取扣款凭据失败: %w", gerr)
+	}
+	if existing.Committed {
 		return fmt.Errorf("adapter: 扣款凭据 %q 已确认提交，不能丢弃（删除会让回补失去依据）", ref)
 	}
-	delete(b.refs, ref)
+	if _, derr := b.refs.DeleteUncommitted(ctx, ref); derr != nil {
+		return fmt.Errorf("adapter: 删除未确认扣款凭据失败: %w", derr)
+	}
 	return nil
 }
 
 // CommitDeduct 标记 ref 的扣款已随事务提交。
 //
 // 提交后该 ref 才可用于跨请求幂等与按 ref 回补。重复调用视为成功（幂等）。
-func (b *BalanceBridge) CommitDeduct(_ context.Context, ref string) error {
+//
+// 在**事务提交后**调用：此时 ctx 的事务作用域已结束（或仍在收尾），
+// 走连接池把 committed 置 1。
+func (b *BalanceBridge) CommitDeduct(ctx context.Context, ref string) error {
 	if ref == "" {
 		return errors.New("adapter: 确认扣款缓存必须带凭据 ref")
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	d, ok := b.refs[ref]
-	if !ok {
-		// 缓存丢失（或实现方未经过 Deduct）：不能凭空造一条，
+	n, merr := b.refs.Commit(ctx, ref)
+	if merr != nil {
+		return fmt.Errorf("adapter: 确认扣款凭据失败: %w", merr)
+	}
+	if n == 0 {
+		// 凭据丢失（或实现方未经过 Deduct）：不能凭空造一条，
 		// 否则回补会按一个不存在的扣款去加钱。
 		return fmt.Errorf("adapter: 扣款凭据 %q 不存在，无法确认提交", ref)
 	}
-	d.committed = true
-	b.refs[ref] = d
 	return nil
 }
 
@@ -279,46 +361,61 @@ func (b *BalanceBridge) Restore(ctx context.Context, userID uint64, _ int64, ref
 		return errors.New("adapter: 回补必须带凭据 ref（空 ref 无法证明对应哪次扣款）")
 	}
 
-	b.mu.Lock()
-	d, ok := b.refs[ref]
-	// 三种「不能认领」的情形都在锁内判定，判定失败时不改动 map：
-	//   - 找不到：无凭据；
-	//   - 未确认：余额没变，回补会凭空造钱；
-	//   - 归属不符：这不是请求方那一笔。
-	// 只有三者全部通过才删除（原子地认领）：删除本身即「这次回补由我执行」，
-	// 并发的第二次调用看不到条目，不会重复加钱。
-	if ok && d.committed && d.UserID == userID {
-		delete(b.refs, ref)
-	}
-	b.mu.Unlock()
-
-	if !ok {
+	// 先读凭据校验三种「不能认领」的情形（找不到 / 未确认 / 归属不符）。
+	existing, gerr := b.refs.Get(ctx, ref)
+	if errors.Is(gerr, sql.ErrNoRows) {
 		// **找不到就报错，不静默成功**：那会让「钱被扣了但没回补」
 		// 看起来像「已经回补」，掩盖真实缺口。
-		return fmt.Errorf("adapter: 回补凭据 %q 不存在（可能已回补或进程重启丢失）", ref)
+		return fmt.Errorf("adapter: 回补凭据 %q 不存在（可能已回补）", ref)
 	}
-	if !d.committed {
+	if gerr != nil {
+		return fmt.Errorf("adapter: 读取回补凭据失败: %w", gerr)
+	}
+	if !existing.Committed {
 		// 扣款所在事务未确认提交：余额没变，回补会凭空造钱。
 		return fmt.Errorf("adapter: 回补凭据 %q 的扣款尚未确认提交，拒绝回补", ref)
 	}
-	if d.UserID != userID {
-		return fmt.Errorf("adapter: 回补凭据 %q 属于用户 %d，与请求的用户 %d 不符", ref, d.UserID, userID)
+	if existing.UserID != userID {
+		// **归属不符时原样保留 ref**：删除是「这次回补已认领」的唯一凭据，
+		// 一旦删掉，真正的持有人就再也补不回来了。
+		return fmt.Errorf("adapter: 回补凭据 %q 属于用户 %d，与请求的用户 %d 不符", ref, existing.UserID, userID)
+	}
+
+	// **原子认领**：单条 DELETE，只有一方删除成功（rows=1）；并发的第二次调用
+	// rows=0，直接视为已认领，不再加钱（替代旧实现的「锁内删除」）。
+	claimed, cerr := b.refs.Delete(ctx, ref)
+	if cerr != nil {
+		return fmt.Errorf("adapter: 认领回补凭据失败: %w", cerr)
+	}
+	if claimed == 0 {
+		return fmt.Errorf("adapter: 回补凭据 %q 已被并发认领（不重复回补）", ref)
+	}
+
+	// 认领失败（后续步骤报错）时把凭据放回，允许下次重试。
+	// 注意：认领即删除，此处已删除；后续失败需重新插入一条 committed=1 的凭据。
+	restoreRef := func() error {
+		return b.refs.Insert(ctx, ref, deductRefRecord{
+			InvoiceID:   existing.InvoiceID,
+			UserID:      existing.UserID,
+			AmountCents: existing.AmountCents,
+			Committed:   true,
+		})
 	}
 
 	tx := asFinanceTx(ctx)
 	//nolint:contextcheck // 同上：tx 派生自入参 ctx。
-	acc, lock, err := b.accounts.ApplyDeltaWithLock(tx, userID, b.currency, d.AmountCents)
+	acc, lock, err := b.accounts.ApplyDeltaWithLock(tx, userID, b.currency, existing.AmountCents)
 	if err != nil {
-		// 回补失败：把 ref 放回去，允许下次重试
-		b.mu.Lock()
-		b.refs[ref] = d
-		b.mu.Unlock()
+		// 回补失败：把 ref 放回去，允许下次重试。
+		if rerr := restoreRef(); rerr != nil {
+			return fmt.Errorf("adapter: 回补余额失败且恢复凭据失败（需人工核对）: %w", errors.Join(err, rerr))
+		}
 		return fmt.Errorf("adapter: 回补余额失败: %w", err)
 	}
 	if lock == nil || acc == nil {
-		b.mu.Lock()
-		b.refs[ref] = d
-		b.mu.Unlock()
+		if rerr := restoreRef(); rerr != nil {
+			return errors.New("adapter: 回补未返回账户与行锁凭据，且恢复凭据失败（需人工核对）")
+		}
 		return errors.New("adapter: 回补未返回账户与行锁凭据（finance 契约被违反）")
 	}
 
@@ -330,19 +427,19 @@ func (b *BalanceBridge) Restore(ctx context.Context, userID uint64, _ int64, ref
 		UserID:            userID,
 		AccountType:       finance.AccountTypeCash,
 		EventType:         finance.EventRefundCredit,
-		ChangeCents:       d.AmountCents,
+		ChangeCents:       existing.AmountCents,
 		BalanceAfterCents: acc.AvailableCents,
 		Currency:          b.currency,
 		SourceType:        "billing_payment_restore",
 		// 回补同样要带账单 ID：否则「这张账单的预扣被撤销过」只能靠 ref 反推，
 		// 而 ref 是进程内凭据，重启即丢。
-		SourceID:     &d.InvoiceID,
+		SourceID:     &existing.InvoiceID,
 		OperatorType: "system",
 	}, lock)
 	if werr != nil {
-		b.mu.Lock()
-		b.refs[ref] = d
-		b.mu.Unlock()
+		if rerr := restoreRef(); rerr != nil {
+			return fmt.Errorf("adapter: 写回补台账失败且恢复凭据失败（需人工核对）: %w", errors.Join(werr, rerr))
+		}
 		return fmt.Errorf("adapter: 写回补台账失败（资金已变动，必须回滚）: %w", werr)
 	}
 
@@ -350,11 +447,11 @@ func (b *BalanceBridge) Restore(ctx context.Context, userID uint64, _ int64, ref
 	// `Σ 批次剩余 = 余额` 会在回补后出现一个「有余额但无来源」的差额，
 	// 对账时表现为批次恒等式失败，却没有任何一笔能定位。
 	// entry_id 是幂等键，重复回补会被唯一约束挡住（不会重复建批次）。
-	if cerr := b.lots.RecordCredit(ctx, acc.ID, userID, entryID, d.AmountCents,
-		"billing_payment_restore", &d.InvoiceID); cerr != nil {
-		b.mu.Lock()
-		b.refs[ref] = d
-		b.mu.Unlock()
+	if cerr := b.lots.RecordCredit(ctx, acc.ID, userID, entryID, existing.AmountCents,
+		"billing_payment_restore", &existing.InvoiceID); cerr != nil {
+		if rerr := restoreRef(); rerr != nil {
+			return fmt.Errorf("adapter: 建回补批次失败且恢复凭据失败（需人工核对）: %w", errors.Join(cerr, rerr))
+		}
 		return fmt.Errorf("adapter: 建回补批次失败（资金已变动，必须回滚）: %w", cerr)
 	}
 	return nil

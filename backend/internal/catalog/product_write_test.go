@@ -73,11 +73,12 @@ func (s *stubProductWriter) Restore(_ context.Context, id uint64) (*Product, err
 
 // validWriteInput 返回一份合法的写输入（各用例在此基础上做单点变更）。
 func validWriteInput() ProductWriteInput {
+	zero := int64(0)
 	return ProductWriteInput{
 		Name:            "云服务器 S1",
 		ProductTypeCode: "cloud_server",
 		PricingCents:    map[BillingCycle]int64{CycleMonthly: 4900},
-		SetupFeeCents:   0,
+		SetupFeeCents:   &zero,
 	}
 }
 
@@ -167,7 +168,8 @@ func TestNormalizeProductWriteInputRejectsSoldOut(t *testing.T) {
 // TestNormalizeProductWriteInputNegativeSort 排序值不能为负。
 func TestNormalizeProductWriteInputNegativeSort(t *testing.T) {
 	in := validWriteInput()
-	in.SortOrder = -1
+	neg := int32(-1)
+	in.SortOrder = &neg
 	if _, err := normalizeProductWriteInput(in); err == nil {
 		t.Fatal("负排序值应被拒")
 	}

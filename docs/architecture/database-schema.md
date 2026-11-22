@@ -25,6 +25,7 @@ MySQL 8.0 · **92 张表**
 | `finance_refund_allocations` | 退款分摊（来源证据） |
 | `finance_refund_allocations_orphans` | 孤儿分摊（迁移期归档） |
 | `finance_reconciliation_diffs` | 对账差异 |
+| `finance_deduct_refs` | 余额扣款回补凭据（两态 committed；跨实例幂等，C-3） |
 
 **核心不变量**：`Σ finance_funding_lots.remaining_cents = finance_accounts.available_cents`
 

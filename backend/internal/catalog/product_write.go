@@ -104,15 +104,19 @@ type ProductWriteInput struct {
 	// CustomDisplayName 是自定义展示名；nil 表示按规格自动派生（派生逻辑不在本域）。
 	CustomDisplayName *string
 	Remark            *string
-	SetupFeeCents     int64
+	// SetupFeeCents 是开户费（分）。nil 表示本次不改：Create 用 0，Update 保留现值。
+	// 必须是指针：值类型在 PATCH 未传时会被解码成 0，把已有开户费静默清零（资损）。
+	SetupFeeCents *int64
 	// Stock 为 -1 表示不限。nil 的语义同 ConsoleTemplate：Create 用 -1，Update 保留现值。
 	Stock *int32
 	// Status 只接受 on_sale / off_sale：`sold_out` 是「上架 + 库存 0」的派生值，
 	// 写进库会让 status 与 stock 互相矛盾，且无从判断哪边为准。
 	// nil 的语义同 ConsoleTemplate：Create 用 on_sale，Update 保留现值。
-	Status    *ProductStatus
-	SortOrder int32
-	AutoSetup bool
+	Status *ProductStatus
+	// SortOrder 是排序权重。nil 表示本次不改：Create 用 0，Update 保留现值。
+	SortOrder *int32
+	// AutoSetup 表示下单后是否自动开通。nil 语义同上：Create 用 false，Update 保留现值。
+	AutoSetup *bool
 	// ConfigOptions / PurchaseRequires 是可变结构 JSON，本域不解析其内部形状
 	// （形状归购买页与开通流程所有），只保证是合法 JSON。
 	ConfigOptions    json.RawMessage
@@ -245,10 +249,15 @@ func normalizeProductWriteInput(in ProductWriteInput) (ProductWriteInput, error)
 			"必须至少配置一个计费周期的价格（pricing_cents 为空对象）").
 			WithFields(errs.FieldError{Field: "pricing_cents", Message: "至少配置一个周期"})
 	}
-	if in.SortOrder < 0 {
+	if in.SortOrder != nil && *in.SortOrder < 0 {
 		return in, errs.Newf(errs.CodePLTValidationFailed,
-			"排序值不能为负：%d", in.SortOrder).
+			"排序值不能为负：%d", *in.SortOrder).
 			WithFields(errs.FieldError{Field: "sort_order", Message: "不能为负"})
+	}
+	if in.SetupFeeCents != nil && *in.SetupFeeCents < 0 {
+		return in, errs.Newf(errs.CodePLTValidationFailed,
+			"初装费不能为负：%d 分", *in.SetupFeeCents).
+			WithFields(errs.FieldError{Field: "setup_fee_cents", Message: "不能为负"})
 	}
 	if in.Status != nil && *in.Status == ProductSoldOut {
 		return in, errs.New(errs.CodePLTValidationFailed,
@@ -274,11 +283,11 @@ func normalizeProductWriteInput(in ProductWriteInput) (ProductWriteInput, error)
 		CustomDisplayName:   in.CustomDisplayName,
 		Remark:              in.Remark,
 		PricingCents:        in.PricingCents,
-		SetupFeeCents:       in.SetupFeeCents,
+		SetupFeeCents:       derefOr(in.SetupFeeCents, 0),
 		Stock:               derefOr(in.Stock, -1),
 		Status:              ProductStatus(derefOr(in.Status, ProductOnSale)),
-		SortOrder:           in.SortOrder,
-		AutoSetup:           in.AutoSetup,
+		SortOrder:           derefOr(in.SortOrder, 0),
+		AutoSetup:           derefOr(in.AutoSetup, false),
 	}
 	if err := probe.validateFields(); err != nil {
 		return in, err

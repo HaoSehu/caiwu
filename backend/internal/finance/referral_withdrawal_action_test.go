@@ -59,12 +59,16 @@ type rwaStubRepo struct {
 	gotPaymentNo string
 	gotExcludeID uint64
 	gotMark      *MarkWithdrawalPaid
-	// 审核三态相关（MarkStatus / ReturnPendingToAvailable）
+	// 审核三态相关（MarkStatus / ReturnPendingToAvailable / Settle / ReturnWithdrawn）
 	gotStatus       *MarkWithdrawalStatus
 	returnErr       error
 	returnCalls     int
 	gotReturnUserID uint64
 	gotReturnCents  int64
+	settleCalls     int
+	settleErr       error
+	withdrawCalls   int
+	withdrawErr     error
 }
 
 func (s *rwaStubRepo) GetForUpdate(_ context.Context, id uint64) (*ReferralWithdrawalDetail, error) {
@@ -1124,6 +1128,26 @@ func (s *rwaStubRepo) ReturnPendingToAvailable(_ context.Context, userID uint64,
 	return s.returnErr
 }
 
+// SettlePendingToWithdrawn 实现审核通过的结算（pending → withdrawn）。
+func (s *rwaStubRepo) SettlePendingToWithdrawn(_ context.Context, userID uint64, cents int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settleCalls++
+	s.gotReturnUserID = userID
+	s.gotReturnCents = cents
+	return s.settleErr
+}
+
+// ReturnWithdrawnToAvailable 实现对已结算单的退回（withdrawn → available）。
+func (s *rwaStubRepo) ReturnWithdrawnToAvailable(_ context.Context, userID uint64, cents int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.withdrawCalls++
+	s.gotReturnUserID = userID
+	s.gotReturnCents = cents
+	return s.withdrawErr
+}
+
 // ─────────────────────────────────────────────────────────────
 // 审核三态：通过 / 拒绝 / 打款失败
 // ─────────────────────────────────────────────────────────────
@@ -1143,11 +1167,12 @@ func newRWAService(t *testing.T, repo *rwaStubRepo) *ReferralWithdrawalActionSer
 	return svc
 }
 
-// TestApproveDoesNotMoveMoney 审核通过**不动余额**。
+// TestApproveSettlesToWithdrawn 审核通过把 pending_withdrawal 结转为 withdrawn。
 //
-// 这是本组最重要的一条：钱在申请时已从 available 进 pending_withdrawal，
-// 审核通过只是解除打款限制。再扣一次会让同一笔钱被扣两次。
-func TestApproveDoesNotMoveMoney(t *testing.T) {
+// 钱在申请时已从 available 进 pending_withdrawal；审核通过后必须进入 withdrawn，
+// 否则永远停在 pending_withdrawal、withdrawn 恒 0（C-5）。approve **不得**退回
+// available（那是 reject/fail 的动作，退回去等于没提现）。
+func TestApproveSettlesToWithdrawn(t *testing.T) {
 	repo := &rwaStubRepo{wd: &ReferralWithdrawalDetail{
 		ID: 7, UserID: 42, AmountCents: 5000, StatusDB: 0, TraceID: "tr",
 	}}
@@ -1158,11 +1183,41 @@ func TestApproveDoesNotMoveMoney(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
+	if repo.settleCalls != 1 {
+		t.Fatalf("审核通过必须结转已提现一次，实际 %d 次", repo.settleCalls)
+	}
 	if repo.returnCalls != 0 {
-		t.Fatalf("审核通过不得退余额，实际调用 %d 次", repo.returnCalls)
+		t.Fatalf("审核通过不得退回可提现，实际 %d 次", repo.returnCalls)
+	}
+	if repo.gotReturnUserID != 42 || repo.gotReturnCents != 5000 {
+		t.Fatalf("结算参数错误：user=%d cents=%d", repo.gotReturnUserID, repo.gotReturnCents)
 	}
 	if repo.gotStatus == nil || repo.gotStatus.To != 1 {
 		t.Fatalf("目标状态应为 1（approved），实际 %+v", repo.gotStatus)
+	}
+}
+
+// TestApproveRejectsFailedSource 失败单不能直接再 approve（C-6 双重得款）。
+//
+// FailPayment 已把钱从 pending_withdrawal 退回 available；再 approve 会让用户
+// 既拿回可提现、又线下收一次。失败后重发必须由会员重新发起新提现。
+func TestApproveRejectsFailedSource(t *testing.T) {
+	repo := &rwaStubRepo{wd: &ReferralWithdrawalDetail{
+		ID: 7, UserID: 42, AmountCents: 5000, StatusDB: referralWithdrawalStatusFailedDB, TraceID: "tr",
+	}}
+	svc := newRWAService(t, repo)
+	err := svc.Approve(context.Background(), &ApproveRequest{
+		ID: 7, OperatorID: 1, IdempotencyKey: "key-approve-failed",
+	})
+	if err == nil {
+		t.Fatal("failed 状态不应允许 approve（会造成双重得款）")
+	}
+	var be *errs.Error
+	if !errors.As(err, &be) || be.Code != errs.CodeFINConcurrentModified {
+		t.Fatalf("错误码应为 %s，实际 %v", errs.CodeFINConcurrentModified, err)
+	}
+	if repo.settleCalls != 0 || repo.returnCalls != 0 {
+		t.Fatalf("被拒绝时不得动余额：settle=%d return=%d", repo.settleCalls, repo.returnCalls)
 	}
 }
 
@@ -1210,7 +1265,33 @@ func TestFailPaymentOnlyFromApproved(t *testing.T) {
 	}
 }
 
-// TestRejectRejectsShortReason 原因长度 < 5 必须 422。
+// TestFailPaymentFromWithdrawn approved 单打款失败必须从 withdrawn 退回（不是 pending）。
+//
+// approve 已把 pending_withdrawal 结转进 withdrawn；此时 fail 若从
+// pending_withdrawal 扣，会扣错列（pending 已为 0 而报漂移）。
+func TestFailPaymentFromWithdrawn(t *testing.T) {
+	repo := &rwaStubRepo{wd: &ReferralWithdrawalDetail{
+		ID: 12, UserID: 42, AmountCents: 5000,
+		StatusDB: referralWithdrawalStatusApprovedDB, TraceID: "tr",
+	}}
+	svc := newRWAService(t, repo)
+	err := svc.FailPayment(context.Background(), &FailPaymentRequest{
+		ID: 12, OperatorID: 1, IdempotencyKey: "key-fail-approved",
+		Reason: "支付宝账户已注销",
+	})
+	if err != nil {
+		t.Fatalf("FailPayment: %v", err)
+	}
+	if repo.withdrawCalls != 1 {
+		t.Fatalf("已结算单失败应从 withdrawn 退回，实际 withdraw 调用 %d 次", repo.withdrawCalls)
+	}
+	if repo.returnCalls != 0 {
+		t.Fatalf("已结算单失败不应从 pending 退回，实际 %d 次", repo.returnCalls)
+	}
+	if repo.gotReturnUserID != 42 || repo.gotReturnCents != 5000 {
+		t.Fatalf("退回参数错误：user=%d cents=%d", repo.gotReturnUserID, repo.gotReturnCents)
+	}
+}
 func TestRejectRejectsShortReason(t *testing.T) {
 	repo := &rwaStubRepo{wd: &ReferralWithdrawalDetail{ID: 10, UserID: 42, AmountCents: 100, StatusDB: 0}}
 	svc := newRWAService(t, repo)

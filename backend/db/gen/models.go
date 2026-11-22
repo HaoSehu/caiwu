@@ -944,6 +944,15 @@ type FinanceConsumption struct {
 	CreatedAt       time.Time     `db:"created_at" json:"created_at"`
 }
 
+type FinanceDeductRef struct {
+	Ref         string    `db:"ref" json:"ref"`
+	InvoiceID   uint64    `db:"invoice_id" json:"invoice_id"`
+	UserID      uint64    `db:"user_id" json:"user_id"`
+	AmountCents int64     `db:"amount_cents" json:"amount_cents"`
+	Committed   bool      `db:"committed" json:"committed"`
+	CreatedAt   time.Time `db:"created_at" json:"created_at"`
+}
+
 // 资金批次：每笔入账一条，FIFO 消费
 type FinanceFundingLot struct {
 	ID        uint64 `db:"id" json:"id"`

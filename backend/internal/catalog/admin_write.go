@@ -204,18 +204,19 @@ type productWriteRequest struct {
 	GroupID     *string `json:"group_id"`
 	ServiceType *string `json:"service_type"`
 	ProductType string  `json:"product_type"`
-	// ConsoleTemplate / Stock / Status 为 nil 表示「本次不改」：
+	// SetupFeeCents / Stock / Status / SortOrder / AutoSetup 为 nil 表示「本次不改」：
 	// Create 用列默认值，Update 保留现值（见 ProductWriteInput 的注释）。
+	// 全部用指针是关键——值类型在 PATCH 未传时会被解码成 0/false，静默清零资损字段。
 	ConsoleTemplate     *string          `json:"console_template"`
 	PurchaseTemplateKey *string          `json:"purchase_template_key"`
 	DisplayName         *string          `json:"display_name"`
 	Remark              *string          `json:"remark"`
 	PricingCents        map[string]int64 `json:"pricing_cents"`
-	SetupFeeCents       int64            `json:"setup_fee_cents"`
+	SetupFeeCents       *int64           `json:"setup_fee_cents"`
 	Stock               *int32           `json:"stock"`
 	Status              *string          `json:"status"`
-	SortOrder           int32            `json:"sort_order"`
-	AutoSetup           bool             `json:"auto_setup"`
+	SortOrder           *int32           `json:"sort_order"`
+	AutoSetup           *bool            `json:"auto_setup"`
 	ConfigOptions       json.RawMessage  `json:"config_options"`
 	PurchaseRequires    json.RawMessage  `json:"purchase_requires"`
 }

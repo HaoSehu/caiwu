@@ -70,10 +70,15 @@ type FailPaymentRequest struct {
 	Reason         string
 }
 
-// Approve 审核通过：pending/failed → approved。
+// Approve 审核通过：pending → approved，并把金额从 pending_withdrawal 结转为 withdrawn。
 //
-// 允许从 `failed` 迁入是刻意的：打款失败后重新审核通过是正常流程
-// （运营修好收款信息再走一次）。
+// **只允许从 `pending` 迁入**（不再接受 `failed`）：
+// 打款失败（FailPayment）已把钱从 pending_withdrawal 退回 available；若再对这张
+// 失败单 approve，钱会「已退回可提现」又「线下再打一次」——用户双重得款。
+// 失败后重发必须由会员重新发起一笔新提现（重新 available → pending）。
+//
+// **审核通过即结算**：pending_withdrawal → withdrawn。钱在申请时已冻结，通过即
+// 视为已提现；ConfirmPayment（打款确认）只回填凭证、不再动余额。
 func (s *ReferralWithdrawalActionService) Approve(ctx context.Context, req *ApproveRequest) error {
 	if req == nil {
 		return errors.New("finance: 审核通过入参不能为 nil")
@@ -107,9 +112,9 @@ func (s *ReferralWithdrawalActionService) Approve(ctx context.Context, req *Appr
 		Operator:   operator,
 		ID:         req.ID,
 		Action:     ReferralWithdrawalActionApproved,
-		From:       []int8{referralWithdrawalStatusPendingDB, referralWithdrawalStatusFailedDB},
+		From:       []int8{referralWithdrawalStatusPendingDB},
 		To:         referralWithdrawalStatusApprovedDB,
-		MoveMoney:  false,
+		Money:      moneySettle,
 	})
 }
 
@@ -154,7 +159,7 @@ func (s *ReferralWithdrawalActionService) Reject(ctx context.Context, req *Rejec
 		Action:     ReferralWithdrawalActionRejected,
 		From:       []int8{referralWithdrawalStatusPendingDB, referralWithdrawalStatusApprovedDB},
 		To:         referralWithdrawalStatusRejectedDB,
-		MoveMoney:  true,
+		Money:      moneyReturn,
 		Reason:     reason,
 	})
 }
@@ -203,7 +208,7 @@ func (s *ReferralWithdrawalActionService) FailPayment(ctx context.Context, req *
 		Action:     ReferralWithdrawalActionFailed,
 		From:       []int8{referralWithdrawalStatusApprovedDB},
 		To:         referralWithdrawalStatusFailedDB,
-		MoveMoney:  true,
+		Money:      moneyReturn,
 		Reason:     reason,
 	})
 }
@@ -232,11 +237,34 @@ type statusActionInput struct {
 	From []int8
 	// To 是目标状态。
 	To int8
-	// MoveMoney 为 true 时把 amount 从 pending_withdrawal 退回 available。
-	MoveMoney bool
+	// Money 描述本动作对推荐账户余额的影响。三选一：
+	//   - moneyNone：不动余额（如 approve 之外的纯状态动作）
+	//   - moneyReturn：pending_withdrawal 退回 available（reject / fail）
+	//   - moneySettle：pending_withdrawal 结转 withdrawn（approve）
+	Money withdrawalMoneyEffect
 	// Reason 是拒绝/失败原因，写进 remark。
 	Reason string
 }
+
+// withdrawalMoneyEffect 是状态动作对余额的影响方式。
+//
+// 只描述「方向」，不描述「从哪一列扣」——来源列由改单前的单据状态决定：
+//   - pending 态的单：钱在 pending_withdrawal；
+//   - approved 态的单（已 approve 并结算）：钱在 withdrawn。
+//
+// approve 之外的退回动作，来源列必须按实际状态选，否则会扣错列
+// （某列变负或凭空多钱）。
+type withdrawalMoneyEffect int
+
+const (
+	// moneyNone 不动余额。
+	moneyNone withdrawalMoneyEffect = iota
+	// moneyReturn 把金额退回 available（reject / fail）。来源列按状态选：
+	// pending → pending_withdrawal；approved → withdrawn。
+	moneyReturn
+	// moneySettle 把金额从 pending_withdrawal 结转为 withdrawn（approve）。
+	moneySettle
+)
 
 // runStatusAction 执行「幂等 → 事务（锁单 → 校验 → 改单 → 退余额）→ 审计」。
 func (s *ReferralWithdrawalActionService) runStatusAction(ctx context.Context, in statusActionInput) error {
@@ -323,10 +351,30 @@ func (s *ReferralWithdrawalActionService) statusInTx(ctx context.Context, in sta
 				"该提现申请已被其他管理员处理，请刷新后重试")
 		}
 
-		if in.MoveMoney {
-			if rerr := s.repo.ReturnPendingToAvailable(txCtx, wd.UserID, wd.AmountCents); rerr != nil {
-				return rerr
+		// 余额影响必须与改单在同一事务内（已持有单据行锁）。
+		// 来源列由「改单前的状态」决定：pending 的单钱在 pending_withdrawal，
+		// approved 的单（已结算）钱在 withdrawn。
+		switch in.Money {
+		case moneySettle:
+			// approve：pending_withdrawal → withdrawn。
+			if serr := s.repo.SettlePendingToWithdrawn(txCtx, wd.UserID, wd.AmountCents); serr != nil {
+				return serr
 			}
+		case moneyReturn:
+			// reject / fail：把钱退回 available，来源列按改单前状态选。
+			if wd.StatusDB == referralWithdrawalStatusApprovedDB {
+				// 已结算（钱在 withdrawn）：withdrawn → available。
+				if rerr := s.repo.ReturnWithdrawnToAvailable(txCtx, wd.UserID, wd.AmountCents); rerr != nil {
+					return rerr
+				}
+			} else {
+				// 未结算（钱在 pending_withdrawal）：pending_withdrawal → available。
+				if rerr := s.repo.ReturnPendingToAvailable(txCtx, wd.UserID, wd.AmountCents); rerr != nil {
+					return rerr
+				}
+			}
+		case moneyNone:
+			// 不动余额。
 		}
 		result = wd
 		return nil

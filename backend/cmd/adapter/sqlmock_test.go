@@ -81,6 +81,37 @@ func mustMet(t *testing.T, mock sqlmock.Sqlmock) {
 
 var testTime = time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 
+// TestSQLPendingRestoreListReturnsRef 钉死「滞留回补列表必须带出 ref」（C-8）。
+//
+// ReplayPending 用 ref 调 Restore；列表若不含 ref，队列里每条都会被判
+// 「数据非法」而永远无法重放。列顺序：id, invoice_id, user_id, amount_cents,
+// ref, last_error, created_at。
+func TestSQLPendingRestoreListReturnsRef(t *testing.T) {
+	db, mock := newMockDB(t)
+	store := &FinancePendingRestoreStore{db: db, q: dbgen.New(db)}
+
+	mock.ExpectQuery("FROM finance_pending_restores").
+		WithArgs(int32(10), int32(0)).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"id", "invoice_id", "user_id", "amount_cents", "ref", "last_error", "created_at",
+		}).AddRow(uint64(7), uint64(900), uint64(42), int64(5000), "DEDUCT-REF-7", "回补超时", testTime))
+
+	list, err := store.ListPending(context.Background(), 10)
+	if err != nil {
+		t.Fatalf("ListPending: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("期望 1 条，实际 %d", len(list))
+	}
+	if list[0].Ref != "DEDUCT-REF-7" {
+		t.Fatalf("ListPending 必须透传 ref（否则无法重放），实际 %q", list[0].Ref)
+	}
+	if list[0].AmountCents != 5000 || list[0].UserID != 42 {
+		t.Fatalf("字段错位：%+v", list[0])
+	}
+	mustMet(t, mock)
+}
+
 // ── FinanceAccountRepo ───────────────────────────────────────────────
 
 // TestSQLFinanceAccountGetByUser 钉死账户读取的列顺序与映射。
@@ -938,7 +969,11 @@ func TestSQLBalanceBridgeDeductAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bridge, err := NewBalanceBridge(accounts, ledger, recorder)
+	// 回补凭据用内存 store：本用例验证的是账户/台账/批次 SQL 的形状，
+	// 不是 finance_deduct_refs 表（那条由 TestSQLPendingRestoreListReturnsRef
+	// 与 deduct_refs 自身的查询覆盖）。用真实 DB store 会让本用例多出一堆
+	// 与主题无关的 ref 表期望。
+	bridge, err := newBalanceBridge(newMemDeductRefStore(), accounts, ledger, recorder)
 	if err != nil {
 		t.Fatal(err)
 	}

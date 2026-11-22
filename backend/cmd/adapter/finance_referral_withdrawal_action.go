@@ -386,3 +386,62 @@ func (r *FinanceReferralWithdrawalActionRepo) ReturnPendingToAvailable(
 	}
 	return nil
 }
+
+// SettlePendingToWithdrawn 审核通过时把 pending_withdrawal 结转为 withdrawn。
+//
+// 与 ReturnPendingToAvailable 同为单条原子 UPDATE，0 行即漂移必须报错。
+func (r *FinanceReferralWithdrawalActionRepo) SettlePendingToWithdrawn(
+	ctx context.Context, userID uint64, cents int64,
+) error {
+	if err := r.ready(); err != nil {
+		return err
+	}
+	if userID == 0 {
+		return errors.New("adapter: 结算提现缺少 user_id")
+	}
+	if cents <= 0 {
+		return errors.New("adapter: 结算提现金额必须大于 0")
+	}
+	n, err := r.queries(ctx).SettlePendingToWithdrawn(ctx,
+		dbgen.SettlePendingToWithdrawnParams{
+			Cents:  cents,
+			UserID: userID,
+		})
+	if err != nil {
+		return fmt.Errorf("adapter: 结转已提现余额失败: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("adapter: 用户 %d 的提现处理中余额不足 %d 分，单据与余额已漂移，需人工核对", userID, cents)
+	}
+	return nil
+}
+
+// ReturnWithdrawnToAvailable 对已结算（approved）的单做 reject / fail 时，
+// 把 withdrawn 退回 available。
+//
+// 与其它退款方法同为单条原子 UPDATE（WHERE 保证 withdrawn 够扣），0 行即漂移。
+func (r *FinanceReferralWithdrawalActionRepo) ReturnWithdrawnToAvailable(
+	ctx context.Context, userID uint64, cents int64,
+) error {
+	if err := r.ready(); err != nil {
+		return err
+	}
+	if userID == 0 {
+		return errors.New("adapter: 退已提现余额缺少 user_id")
+	}
+	if cents <= 0 {
+		return errors.New("adapter: 退已提现余额金额必须大于 0")
+	}
+	n, err := r.queries(ctx).ReturnWithdrawnToAvailable(ctx,
+		dbgen.ReturnWithdrawnToAvailableParams{
+			Cents:  cents,
+			UserID: userID,
+		})
+	if err != nil {
+		return fmt.Errorf("adapter: 退回已提现余额失败: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("adapter: 用户 %d 的已提现余额不足 %d 分，单据与余额已漂移，需人工核对", userID, cents)
+	}
+	return nil
+}

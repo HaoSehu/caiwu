@@ -177,7 +177,7 @@ func (q *Queries) InsertPendingRestore(ctx context.Context, arg InsertPendingRes
 }
 
 const listPendingRestores = `-- name: ListPendingRestores :many
-SELECT id, invoice_id, user_id, amount_cents, last_error, created_at
+SELECT id, invoice_id, user_id, amount_cents, ref, last_error, created_at
 FROM finance_pending_restores
 WHERE replayed_at IS NULL
 ORDER BY created_at ASC, id ASC
@@ -194,17 +194,21 @@ type ListPendingRestoresRow struct {
 	InvoiceID   uint64    `db:"invoice_id" json:"invoice_id"`
 	UserID      uint64    `db:"user_id" json:"user_id"`
 	AmountCents int64     `db:"amount_cents" json:"amount_cents"`
+	Ref         string    `db:"ref" json:"ref"`
 	LastError   string    `db:"last_error" json:"last_error"`
 	CreatedAt   time.Time `db:"created_at" json:"created_at"`
 }
 
-// 为什么需要：管理端「滞留支付」列表（admin/finance/stuck_payments）。
+// 为什么需要：管理端「滞留支付」列表（admin/finance/stuck_payments）+ 回补重放枚举。
 //
 // 调用方要注意：
 //
 //	· 只返回**未闭环**记录（replayed_at IS NULL）——已闭环的不是「滞留」；
 //	· 按 created_at 升序（先进先出）：运营应优先处理积压最久的钱；
-//	· 不选 ref：它是回补凭据，进客户端属信息泄露；重放只需 id。
+//	· **选中 ref**：回补重放（MixPaymentService.ReplayPending）必须用 ref 调
+//	  Restore，缺了它每条都会被判「数据非法」而永远无法重放（C-8）。
+//	  ref 是回补凭据，**不得出现在对外 DTO**——finance 侧的「滞留支付」投影
+//	  （PendingRestore）本就无 ref 字段，扫描后丢弃；只有 billing 侧重放消费它。
 func (q *Queries) ListPendingRestores(ctx context.Context, arg ListPendingRestoresParams) ([]ListPendingRestoresRow, error) {
 	rows, err := q.db.QueryContext(ctx, listPendingRestores, arg.Limit, arg.Offset)
 	if err != nil {
@@ -219,6 +223,7 @@ func (q *Queries) ListPendingRestores(ctx context.Context, arg ListPendingRestor
 			&i.InvoiceID,
 			&i.UserID,
 			&i.AmountCents,
+			&i.Ref,
 			&i.LastError,
 			&i.CreatedAt,
 		); err != nil {

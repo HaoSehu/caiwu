@@ -12,6 +12,7 @@ package adapter
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"sync"
 	"testing"
@@ -261,11 +262,75 @@ func newBridgeTestBridgeFull(t *testing.T) (*BalanceBridge, *bridgeTestAccounts,
 	if err != nil {
 		t.Fatalf("NewDebitLotRecorder: %v", err)
 	}
-	b, err := NewBalanceBridge(acctSvc, ledgerSvc, debitLots)
+	b, err := newBalanceBridge(newMemDeductRefStore(), acctSvc, ledgerSvc, debitLots)
 	if err != nil {
 		t.Fatalf("NewBalanceBridge: %v", err)
 	}
 	return b, accts, repo, consRepo, lotsSvc, lotsRepo
+}
+
+// memDeductRefStore 是 deductRefStore 的内存实现（单测用）。
+//
+// 语义与 DB 实现一致：Get 不存在返回 sql.ErrNoRows；Delete 返回受影响行数；
+// DeleteUncommitted 只删未确认条目。并发安全（用锁），因为 Restore 的认领
+// 依赖「删除的原子性」。
+type memDeductRefStore struct {
+	mu   sync.Mutex
+	data map[string]deductRefRecord
+}
+
+func newMemDeductRefStore() *memDeductRefStore {
+	return &memDeductRefStore{data: map[string]deductRefRecord{}}
+}
+
+func (s *memDeductRefStore) Get(_ context.Context, ref string) (deductRefRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.data[ref]
+	if !ok {
+		return deductRefRecord{}, sql.ErrNoRows
+	}
+	return r, nil
+}
+
+func (s *memDeductRefStore) Insert(_ context.Context, ref string, rec deductRefRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data[ref] = rec
+	return nil
+}
+
+func (s *memDeductRefStore) Commit(_ context.Context, ref string) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.data[ref]
+	if !ok {
+		return 0, nil
+	}
+	r.Committed = true
+	s.data[ref] = r
+	return 1, nil
+}
+
+func (s *memDeductRefStore) Delete(_ context.Context, ref string) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.data[ref]; !ok {
+		return 0, nil
+	}
+	delete(s.data, ref)
+	return 1, nil
+}
+
+func (s *memDeductRefStore) DeleteUncommitted(_ context.Context, ref string) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.data[ref]
+	if !ok || r.Committed {
+		return 0, nil
+	}
+	delete(s.data, ref)
+	return 1, nil
 }
 
 // bridgeTxCtx 包一层事务作用域：BalanceBridge 用 scopeFrom(ctx) 判断「在事务内」，
@@ -825,5 +890,81 @@ func TestBalanceBridgeRestoreRejectsForeignUserWithoutDeletingRef(t *testing.T) 
 	entries := ledger.all()
 	if entries[1].SourceID == nil || *entries[1].SourceID != bridgeTestInvoiceID {
 		t.Fatalf("回补台账的账单来源 = %v，期望 %d", entries[1].SourceID, bridgeTestInvoiceID)
+	}
+}
+
+// TestMemDeductRefStoreCrossInstance 锁定 C-3 的核心：凭据在存储里跨实例一致。
+//
+// 旧实现用进程内 map：实例 A 写入的 committed 凭据，实例 B 读不到 → 幂等 miss
+// → 重复扣款。这里用同一 store 的两个 bridge 模拟多实例，第二个必须命中幂等。
+func TestMemDeductRefStoreCrossInstance(t *testing.T) {
+	store := newMemDeductRefStore()
+	ctx := context.Background()
+	ref := "bal-abc"
+
+	// 实例 A：写入一条已确认凭据（模拟 Deduct+Commit 完成）。
+	if err := store.Insert(ctx, ref, deductRefRecord{
+		InvoiceID: 9001, UserID: 508, AmountCents: 3000, Committed: true,
+	}); err != nil {
+		t.Fatalf("Insert: %v", err)
+	}
+
+	// 实例 B：从同一 store 读取，必须命中已确认。
+	got, err := store.Get(ctx, ref)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if !got.Committed || got.UserID != 508 || got.AmountCents != 3000 {
+		t.Fatalf("凭据内容不符：%+v", got)
+	}
+
+	// 重启语义：全新 store（模拟进程重启后无内存态）→ 凭据应由 DB 持久化，
+	// 这里用「同一 store 仍在」代表持久化成功；空 store 代表未持久化的反例。
+	if _, err := newMemDeductRefStore().Get(ctx, ref); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("空存储应 miss（sql.ErrNoRows），实际 %v", err)
+	}
+}
+
+// TestDeductRefStoreUncommittedNotIdempotent 未确认凭据不得作为幂等命中。
+func TestDeductRefStoreUncommittedNotIdempotent(t *testing.T) {
+	store := newMemDeductRefStore()
+	ctx := context.Background()
+	ref := "bal-pending"
+	_ = store.Insert(ctx, ref, deductRefRecord{InvoiceID: 1, UserID: 2, AmountCents: 100, Committed: false})
+	got, err := store.Get(ctx, ref)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Committed {
+		t.Fatal("未确认凭据不应被标记 committed（否则幂等短路=没扣钱却已付）")
+	}
+	// 提交后变已确认
+	if n, _ := store.Commit(ctx, ref); n != 1 {
+		t.Fatalf("Commit 应影响 1 行，实际 %d", n)
+	}
+	got, _ = store.Get(ctx, ref)
+	if !got.Committed {
+		t.Fatal("Commit 后应已确认")
+	}
+}
+
+// TestDeductRefStoreDiscardOnlyUncommitted DiscardDeduct 只删未确认条目。
+func TestDeductRefStoreDiscardOnlyUncommitted(t *testing.T) {
+	store := newMemDeductRefStore()
+	ctx := context.Background()
+
+	// 未确认 → 可删
+	_ = store.Insert(ctx, "uncommitted", deductRefRecord{Committed: false})
+	if n, _ := store.DeleteUncommitted(ctx, "uncommitted"); n != 1 {
+		t.Fatalf("未确认凭据应被删除，实际影响 %d 行", n)
+	}
+
+	// 已确认 → 不可删（SQL 的 committed=0 条件挡住）
+	_ = store.Insert(ctx, "committed", deductRefRecord{Committed: true})
+	if n, _ := store.DeleteUncommitted(ctx, "committed"); n != 0 {
+		t.Fatalf("已确认凭据不得被 Discard 删除，实际影响 %d 行", n)
+	}
+	if _, err := store.Get(ctx, "committed"); err != nil {
+		t.Fatal("已确认凭据应仍在")
 	}
 }

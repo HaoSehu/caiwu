@@ -202,13 +202,13 @@ func insertProductArgs(
 		nullStringArg(in.CustomDisplayName),
 		nullStringArg(in.Remark),
 		pricing,
-		in.SetupFeeCents,
+		derefOr(in.SetupFeeCents, 0),
 		nullJSONArg(in.ConfigOptions),
 		nullJSONArg(in.PurchaseRequires),
 		stock,
 		int8Status(status),
-		in.SortOrder,
-		boolToUint8(in.AutoSetup),
+		derefOr(in.SortOrder, 0),
+		boolToUint8(derefOr(in.AutoSetup, false)),
 	}, nil
 }
 
@@ -231,6 +231,21 @@ func updateProductArgs(
 	if in.PurchaseRequires != nil {
 		purchaseRequires = in.PurchaseRequires
 	}
+	// setup_fee_cents / sort_order / auto_setup 的「未传」= 保留现值。
+	// 这三个字段曾用值类型解码，PATCH 未传时被写成 0/false，静默清零开户费与自动开通
+	// （C-9 资损）。指针化后 nil 明确表示「不改」，这里回填 current 现值。
+	setupFee := current.SetupFeeCents
+	if in.SetupFeeCents != nil {
+		setupFee = *in.SetupFeeCents
+	}
+	sortOrder := current.SortOrder
+	if in.SortOrder != nil {
+		sortOrder = *in.SortOrder
+	}
+	autoSetup := current.AutoSetup
+	if in.AutoSetup != nil {
+		autoSetup = *in.AutoSetup
+	}
 	return []any{
 		in.Name,
 		nullU64Arg(in.GroupID),
@@ -241,13 +256,13 @@ func updateProductArgs(
 		nullStringArg(in.CustomDisplayName),
 		nullStringArg(in.Remark),
 		pricing,
-		in.SetupFeeCents,
+		setupFee,
 		nullJSONArg(configOptions),
 		nullJSONArg(purchaseRequires),
 		stock,
 		int8Status(status),
-		in.SortOrder,
-		boolToUint8(in.AutoSetup),
+		sortOrder,
+		boolToUint8(autoSetup),
 		current.ID,
 	}, nil
 }
@@ -400,11 +415,11 @@ func buildReleaseManifest(
 		FulfillmentMode:     pt.FulfillmentMode,
 		Capabilities:        decodeCapabilitiesPtr(pt.CapabilitiesJson),
 		Pricing:             stringifyPricing(in.PricingCents),
-		SetupFeeCents:       in.SetupFeeCents,
+		SetupFeeCents:       derefOr(in.SetupFeeCents, current.SetupFeeCents),
 		ConfigOptions:       rawOrNull(configOrCurrent(in.ConfigOptions, current.ConfigOptions)),
 		PurchaseRequires:    rawOrNull(configOrCurrent(in.PurchaseRequires, current.PurchaseRequires)),
 		Stock:               stock,
-		AutoSetup:           in.AutoSetup,
+		AutoSetup:           derefOr(in.AutoSetup, current.AutoSetup),
 		ProductGroupID:      in.GroupID,
 		AttributeSchema:     attrSchema,
 	}
@@ -865,3 +880,14 @@ LIMIT 1`
 
 // 编译期保留 strconv 的使用（拼 Location 时由 http 层负责；此处避免 import 抖动）。
 var _ = strconv.FormatUint
+
+// derefOr 返回指针值，nil 时回落 fallback。
+//
+// 用于商品 PATCH 的「未传=保留现值」语义（setup_fee_cents / sort_order /
+// auto_setup 三个指针字段）：调用方用 current 的现值作 fallback 即可。
+func derefOr[T any](v *T, fallback T) T {
+	if v == nil {
+		return fallback
+	}
+	return *v
+}

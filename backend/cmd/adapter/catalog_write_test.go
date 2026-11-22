@@ -511,3 +511,65 @@ func TestCatalogDeleteErrorRollsBack(t *testing.T) {
 	}
 	mustMet(t, mock)
 }
+
+// TestUpdateProductArgsPreserveWhenNil 锁定商品 PATCH「未传=保留现值」（C-9）。
+//
+// updateProductArgs 的参数顺序固定为：... setupFee(索引 9), ... sortOrder, autoSetup
+// （倒数第 4/3/2），末尾是 current.ID。三个指针字段为 nil 时必须回填 current 现值，
+// 否则 PATCH 只改名称就会把开户费清零、关掉自动开通（资损）。
+func TestUpdateProductArgsPreserveWhenNil(t *testing.T) {
+	current := &catalog.Product{
+		ID:            9,
+		SetupFeeCents: 8800,
+		SortOrder:     7,
+		AutoSetup:     true,
+	}
+	// 只改名称，三个字段都不传（nil）。
+	in := catalog.ProductWriteInput{
+		Name:            "改名后的商品",
+		ProductTypeCode: "cloud_server",
+		PricingCents:    map[catalog.BillingCycle]int64{catalog.CycleMonthly: 4900},
+	}
+	args, err := updateProductArgs(in, current, "compute", -1, catalog.ProductOnSale)
+	if err != nil {
+		t.Fatalf("updateProductArgs: %v", err)
+	}
+	// setupFee 在 n-8（pricing 之后）；sortOrder/autoSetup 在 n-3/n-2；末位 current.ID。
+	n := len(args)
+	if got := args[n-8]; got != int64(8800) {
+		t.Fatalf("未传 setup_fee_cents 应保留现值 8800，实际 %v（PATCH 清零=资损）", got)
+	}
+	if got := args[n-3]; got != int32(7) {
+		t.Fatalf("未传 sort_order 应保留现值 7，实际 %v", got)
+	}
+	if got := args[n-2]; got != uint8(1) {
+		t.Fatalf("未传 auto_setup 应保留现值 true，实际 %v", got)
+	}
+	if got := args[n-1]; got != uint64(9) {
+		t.Fatalf("末位应为 current.ID=9，实际 %v", got)
+	}
+}
+
+// TestUpdateProductArgsApplyExplicit 显式传入时必须用新值（覆盖现值）。
+func TestUpdateProductArgsApplyExplicit(t *testing.T) {
+	current := &catalog.Product{ID: 9, SetupFeeCents: 8800, SortOrder: 7, AutoSetup: true}
+	fee := int64(100)
+	order := int32(3)
+	auto := false
+	in := catalog.ProductWriteInput{
+		Name:            "x",
+		ProductTypeCode: "cloud_server",
+		PricingCents:    map[catalog.BillingCycle]int64{catalog.CycleMonthly: 1},
+		SetupFeeCents:   &fee,
+		SortOrder:       &order,
+		AutoSetup:       &auto,
+	}
+	args, err := updateProductArgs(in, current, "compute", -1, catalog.ProductOnSale)
+	if err != nil {
+		t.Fatalf("updateProductArgs: %v", err)
+	}
+	n := len(args)
+	if args[n-8] != int64(100) || args[n-3] != int32(3) || args[n-2] != uint8(0) {
+		t.Fatalf("显式值未生效：setup=%v sort=%v auto=%v", args[n-8], args[n-3], args[n-2])
+	}
+}

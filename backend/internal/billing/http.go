@@ -278,7 +278,7 @@ func (h *Handler) listRequiringRefund(w http.ResponseWriter, r *http.Request) {
 	for i := range list {
 		items[i] = newInvoiceDTO(&list[i])
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": items})
+	httpx.WriteJSON(w, http.StatusOK, items)
 }
 
 // claimRefund 处理 POST /admin/billing/invoices/{id}/refund_claim。
@@ -355,6 +355,16 @@ func (h *Handler) refundInvoice(w http.ResponseWriter, r *http.Request) {
 		errs.WriteProblem(w, r, errs.Newf(errs.CodeBILPaymentAmountOutOfRange,
 			"账单 %s 无可退金额（已付 %d 分，已退 %d 分）",
 			inv.InvoiceNo, inv.PaidCents, inv.RefundCents))
+		return
+	}
+	// 只有真实购买类账单有资金流出，退回余额才是等额返还。充值(recharge)、
+	// 补录(manual)、扣款(deduction)、返利(referral_credit) 退到余额等于凭空造钱。
+	// 本端点此前绕过该白名单（红字冲正路径 AdminRefundService 早已校验）。
+	// 与 admin_extra.go 的 refundableInvoiceTypes 同源，必须保持一致。
+	if !refundableInvoiceTypes[inv.Type] {
+		errs.WriteProblem(w, r, errs.Newf(errs.CodeBILInvoiceStatusInvalid,
+			"账单 %s 类型为 %s，只有新购/续费/附加配置可退回余额（充值/补录/扣款/返利没有对应的资金流出）",
+			inv.InvoiceNo, inv.Type))
 		return
 	}
 

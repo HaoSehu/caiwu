@@ -112,3 +112,71 @@ func (q *Queries) ReturnPendingToAvailable(ctx context.Context, arg ReturnPendin
 	}
 	return result.RowsAffected()
 }
+
+const returnWithdrawnToAvailable = `-- name: ReturnWithdrawnToAvailable :execrows
+UPDATE referral_accounts
+SET withdrawn_cents = withdrawn_cents - ?,
+    available_cents = available_cents + ?,
+    version = version + 1
+WHERE user_id = ?
+  AND withdrawn_cents >= ?
+`
+
+type ReturnWithdrawnToAvailableParams struct {
+	Cents  int64  `db:"cents" json:"cents"`
+	UserID uint64 `db:"user_id" json:"user_id"`
+}
+
+// 把已提现的余额退回可提现（对**已 approve 结算过**的单做 reject / fail 时）。
+//
+// approve 已把 pending_withdrawal 结转进 withdrawn，此时退回必须从 withdrawn 扣，
+// 否则扣错列会让 withdrawn 变负或 pending 凭空多钱。
+// 单条原子 UPDATE，WHERE 保证扣得动；0 行 = 账户与单据漂移，调用方必须报错。
+func (q *Queries) ReturnWithdrawnToAvailable(ctx context.Context, arg ReturnWithdrawnToAvailableParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, returnWithdrawnToAvailable,
+		arg.Cents,
+		arg.Cents,
+		arg.UserID,
+		arg.Cents,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const settlePendingToWithdrawn = `-- name: SettlePendingToWithdrawn :execrows
+UPDATE referral_accounts
+SET pending_withdrawal_cents = pending_withdrawal_cents - ?,
+    withdrawn_cents = withdrawn_cents + ?,
+    version = version + 1
+WHERE user_id = ?
+  AND pending_withdrawal_cents >= ?
+`
+
+type SettlePendingToWithdrawnParams struct {
+	Cents  int64  `db:"cents" json:"cents"`
+	UserID uint64 `db:"user_id" json:"user_id"`
+}
+
+// 审核通过时把提现处理中的余额结转为已提现（pending_withdrawal → withdrawn）。
+//
+// 与 ReturnPendingToAvailable 同为单条原子 UPDATE：一次性从
+// pending_withdrawal_cents 扣除、累加进 withdrawn_cents。WHERE 里的
+// `pending_withdrawal_cents >= cents` 保证扣得动，返回 0 行说明单据金额与
+// 账户余额已漂移，调用方必须报错（资金表「扣不动但不报错」最危险）。
+//
+// **本条是「审核通过」与「钱真正变成已提现」之间的唯一桥梁**：缺了它，
+// 钱会永远停在 pending_withdrawal，withdrawn 恒 0（含 approve → 打款确认）。
+func (q *Queries) SettlePendingToWithdrawn(ctx context.Context, arg SettlePendingToWithdrawnParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, settlePendingToWithdrawn,
+		arg.Cents,
+		arg.Cents,
+		arg.UserID,
+		arg.Cents,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}

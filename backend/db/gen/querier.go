@@ -146,6 +146,8 @@ type Querier interface {
 	// 返回受影响行数：1=成功；0=已被他人关闭或状态已变，调用方按「幂等成功」处理即可
 	// （重复闭单不是错误），但不要继续覆盖 close_reason。
 	CloseTicket(ctx context.Context, arg CloseTicketParams) (sql.Result, error)
+	// 把凭据标记为已确认提交（committed=1）。0 行 = 凭据不存在（调用方报错，不凭空造）。
+	CommitDeductRef(ctx context.Context, ref string) (int64, error)
 	// 标记完成。`finished_at` 与 status 必须同时写（有 CHECK 约束保证一致）。
 	CompleteBackgroundTask(ctx context.Context, arg CompleteBackgroundTaskParams) (int64, error)
 	// 一次性消费：状态从 active 推进到 consumed，同时累加尝试次数。
@@ -607,6 +609,11 @@ type Querier interface {
 	// 清空某管理员的关联表绑定（ReplaceRoles 的第一步）。
 	DeleteAdminUserRolesByStaff(ctx context.Context, adminUserID uint64) error
 	DeleteCpuModel(ctx context.Context, id uint64) error
+	// 删除一条凭据（事务回滚时丢弃、或回补认领后删除）。
+	//
+	// **只删未确认条目用于 DiscardDeduct**；Restore 认领后的删除不看 committed
+	// （已确认的扣款回补完成后就该删除，否则重复回补）。0 行 = 不存在（视为已清理）。
+	DeleteDeductRef(ctx context.Context, ref string) (int64, error)
 	// ─────────────────────────────────────────────────────────────
 	// DELETE
 	// ─────────────────────────────────────────────────────────────
@@ -664,6 +671,11 @@ type Querier interface {
 	// 参数：user_id, setting_key。
 	DeleteSmsTenantSetting(ctx context.Context, arg DeleteSmsTenantSettingParams) (sql.Result, error)
 	DeleteThirdProductGroup(ctx context.Context, id uint64) (sql.Result, error)
+	// 只删除**未确认**的凭据（DiscardDeduct 专用）。
+	//
+	// 已确认（committed=1）的扣款是真实资金变动，删掉会让回补失去依据——
+	// 0 行说明凭据已确认或不存在，调用方据此区分「已清理」与「调用方误用」。
+	DeleteUncommittedDeductRef(ctx context.Context, ref string) (int64, error)
 	// catalog 域：商品分组写路径（新建 / 修改 / 删除）
 	//
 	// # 对应端点
@@ -1206,6 +1218,9 @@ type Querier interface {
 	// 不是 db_backup 任务（或不存在）时返回 sql.ErrNoRows——上层按 404 处理，
 	// 不区分「不存在」与「不是本域任务」：对外暴露这个差别等于提供 ID 枚举。
 	GetDatabaseTask(ctx context.Context, id uint64) (GetDatabaseTaskRow, error)
+	// 读取一条扣款凭据。Deduct 幂等命中要求 committed=1；CommitDeduct/Restore
+	// 需要读它判断存在性与归属；DiscardDeduct 需要它判断是否已确认。
+	GetDeductRef(ctx context.Context, ref string) (FinanceDeductRef, error)
 	// 取同域内**另一条**已启用插件（单启用域互斥校验的前置查询）。
 	//
 	// 本查询**不加** FOR UPDATE：调用方必须在写事务里先对目标行加锁
@@ -2213,6 +2228,12 @@ type Querier interface {
 	// account 冲突由 uk_account 抛 1062，适配器翻译成域哨兵 ErrAccountTaken。
 	// phone / email 冲突没有 DB 约束兜底，由调用方在消费验证码**之前**做占用检查。
 	InsertClientUser(ctx context.Context, arg InsertClientUserParams) (sql.Result, error)
+	// 写入一条**已确认**（committed=1）的扣款凭据。
+	//
+	// Restore 认领（删除）后若后续步骤失败需把凭据「放回」以允许重试；
+	// 放回时它本已是已确认的扣款，必须保持 committed=1，否则重试会被
+	// 「尚未确认提交，拒绝回补」挡住，钱永远补不回来。
+	InsertCommittedDeductRef(ctx context.Context, arg InsertCommittedDeductRefParams) error
 	// 新建分类。created_at / updated_at 走列默认值；created_by / updated_by 同时写。
 	//
 	// parent_id **不在列清单里**：当前 schema 的 content_categories 是扁平表
@@ -2251,6 +2272,11 @@ type Querier interface {
 	// 写入
 	// ─────────────────────────────────────────────────────────────
 	InsertCpuModel(ctx context.Context, arg InsertCpuModelParams) (sql.Result, error)
+	// 写入一条未确认（committed=0）的扣款凭据。
+	//
+	// **只用于 Deduct 路径、且必须与扣款在同一事务内**：若扣款事务回滚，
+	// 这条凭据随事务一起回滚，不会留下「凭据在、钱没扣」的假记录。
+	InsertDeductRef(ctx context.Context, arg InsertDeductRefParams) error
 	// Outbox 第二步：为「接收对象 × 渠道」落一条投递任务，**与 InsertMessage 同事务**。
 	// 幂等靠 uk_request_key（同一接收对象同一渠道只允许一条）：
 	// 冲突返回 MySQL 1062，由调用方决定是「忽略」还是「回读既有行」——
@@ -3671,12 +3697,15 @@ type Querier interface {
 	//
 	// `message_id` 对非发送类流水为 NULL，Go 侧扫进 sql.NullInt64。
 	ListPackTransactions(ctx context.Context, arg ListPackTransactionsParams) ([]ListPackTransactionsRow, error)
-	// 为什么需要：管理端「滞留支付」列表（admin/finance/stuck_payments）。
+	// 为什么需要：管理端「滞留支付」列表（admin/finance/stuck_payments）+ 回补重放枚举。
 	//
 	// 调用方要注意：
 	//   · 只返回**未闭环**记录（replayed_at IS NULL）——已闭环的不是「滞留」；
 	//   · 按 created_at 升序（先进先出）：运营应优先处理积压最久的钱；
-	//   · 不选 ref：它是回补凭据，进客户端属信息泄露；重放只需 id。
+	//   · **选中 ref**：回补重放（MixPaymentService.ReplayPending）必须用 ref 调
+	//     Restore，缺了它每条都会被判「数据非法」而永远无法重放（C-8）。
+	//     ref 是回补凭据，**不得出现在对外 DTO**——finance 侧的「滞留支付」投影
+	//     （PendingRestore）本就无 ref 字段，扫描后丢弃；只有 billing 侧重放消费它。
 	ListPendingRestores(ctx context.Context, arg ListPendingRestoresParams) ([]ListPendingRestoresRow, error)
 	// 平台设置（platform_settings）读写。
 	//
@@ -5115,6 +5144,12 @@ type Querier interface {
 	// `version = version + 1`：与别的写路径共用同一把乐观锁，
 	// 任何并发读者都会看到版本前进。
 	ReturnPendingToAvailable(ctx context.Context, arg ReturnPendingToAvailableParams) (int64, error)
+	// 把已提现的余额退回可提现（对**已 approve 结算过**的单做 reject / fail 时）。
+	//
+	// approve 已把 pending_withdrawal 结转进 withdrawn，此时退回必须从 withdrawn 扣，
+	// 否则扣错列会让 withdrawn 变负或 pending 凭空多钱。
+	// 单条原子 UPDATE，WHERE 保证扣得动；0 行 = 账户与单据漂移，调用方必须报错。
+	ReturnWithdrawnToAvailable(ctx context.Context, arg ReturnWithdrawnToAvailableParams) (int64, error)
 	// 写入绑定结果，以 `mfa_enabled_at IS NULL` 为 CAS 条件。
 	//
 	// CAS 的理由：两次并发 enable（同一管理员开了两个标签页）都读到了「未启用」，
@@ -5186,6 +5221,16 @@ type Querier interface {
 	// 禁用成功后调用方必须吊销该用户的**全部**会话（SessionRevoker）：本查询只改状态位，
 	// 不会让任何已签发令牌失效（红队 H-3）。
 	SetUserStatus(ctx context.Context, arg SetUserStatusParams) (sql.Result, error)
+	// 审核通过时把提现处理中的余额结转为已提现（pending_withdrawal → withdrawn）。
+	//
+	// 与 ReturnPendingToAvailable 同为单条原子 UPDATE：一次性从
+	// pending_withdrawal_cents 扣除、累加进 withdrawn_cents。WHERE 里的
+	// `pending_withdrawal_cents >= cents` 保证扣得动，返回 0 行说明单据金额与
+	// 账户余额已漂移，调用方必须报错（资金表「扣不动但不报错」最危险）。
+	//
+	// **本条是「审核通过」与「钱真正变成已提现」之间的唯一桥梁**：缺了它，
+	// 钱会永远停在 pending_withdrawal，withdrawn 恒 0（含 approve → 打款确认）。
+	SettlePendingToWithdrawn(ctx context.Context, arg SettlePendingToWithdrawnParams) (int64, error)
 	// content 域：站点（site）端点与管理端写端点的 SQL 登记。
 	//
 	// 表真源：db/migrations/000018_content.up.sql（content_articles /

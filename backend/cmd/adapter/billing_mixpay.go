@@ -161,8 +161,11 @@ func (s *FinancePendingRestoreStore) ListPending(ctx context.Context, limit int3
 			InvoiceID:   row.InvoiceID,
 			UserID:      row.UserID,
 			AmountCents: row.AmountCents,
-			LastError:   row.LastError,
-			CreatedAt:   row.CreatedAt,
+			// Ref 是回补凭据：ReplayPending 必须用它调 Restore（C-8）。
+			// 缺了它，队列里每条都会被判「数据非法」而永远无法重放。
+			Ref:       row.Ref,
+			LastError: row.LastError,
+			CreatedAt: row.CreatedAt,
 		})
 	}
 	return out, nil
