@@ -1514,3 +1514,41 @@ func TestSQLListExpiringWindowParamsDiffer(t *testing.T) {
 	}
 	mustMet(t, mock)
 }
+
+// TestSQLListServicesByUserMapsAllFields 服务列表必须搬全部展示字段。
+//
+// 曾只搬 ID/UserID/ProductID/Status/ExpiresAt，name/domain/金额/周期全空
+// （CAT-SERVICE-FIELDS-DROPPED）。SQL 选全列却映射丢失，控制台显示空壳。
+func TestSQLListServicesByUserMapsAllFields(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo, err := NewCatalogServiceRepo(db)
+	if err != nil {
+		t.Fatalf("NewCatalogServiceRepo: %v", err)
+	}
+	mock.ExpectQuery("FROM catalog_services").
+		WithArgs(uint64(508), int32(10), int32(0)).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"id", "user_id", "product_id", "name", "domain", "billing_cycle",
+			"amount_cents", "status", "expires_at", "auto_renew", "suspended_reason", "created_at",
+		}).AddRow(uint64(1), uint64(508), uint64(42), "云服务器 S1", "s1.example.com",
+			"monthly", int64(4900), int8(1), testTime, int8(1), nil, testTime))
+
+	list, err := repo.ListByUser(context.Background(), 508, 10, 0)
+	if err != nil {
+		t.Fatalf("ListByUser: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("期望 1 条，实际 %d", len(list))
+	}
+	s := list[0]
+	if s.Name != "云服务器 S1" || s.Domain != "s1.example.com" {
+		t.Fatalf("name/domain 未映射：%+v", s)
+	}
+	if s.AmountCents != 4900 || s.BillingCycle != "monthly" {
+		t.Fatalf("金额/周期未映射：%+v", s)
+	}
+	if !s.AutoRenew {
+		t.Fatalf("auto_renew 未映射：%+v", s)
+	}
+	mustMet(t, mock)
+}

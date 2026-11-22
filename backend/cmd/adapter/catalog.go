@@ -321,27 +321,51 @@ func toCatalogProductFromList(row *dbgen.ListProductsOnSaleRow) (*catalog.Produc
 }
 
 // toCatalogServiceFromList 处理 ListServicesByUser 的 Row。
+//
+// **必须搬全部展示字段**：控制台服务列表/详情读的正是这里，只搬 ID/状态会让
+// name/domain/金额/周期全部显示为空（CAT-SERVICE-FIELDS-DROPPED）。SQL 已选全列，
+// 丢失发生在映射，不要漏。
 func toCatalogServiceFromList(row *dbgen.ListServicesByUserRow) *catalog.Service {
 	s := &catalog.Service{
-		ID:        row.ID,
-		UserID:    row.UserID,
-		ProductID: row.ProductID,
-		Status:    serviceStatusOrUnknown(row.Status),
+		ID:           row.ID,
+		UserID:       row.UserID,
+		ProductID:    row.ProductID,
+		Name:         row.Name,
+		Domain:       row.Domain,
+		BillingCycle: catalog.BillingCycle(row.BillingCycle),
+		AmountCents:  row.AmountCents,
+		Status:       serviceStatusOrUnknown(row.Status),
+		AutoRenew:    row.AutoRenew != 0,
 	}
 	if row.ExpiresAt.Valid {
 		t := row.ExpiresAt.Time
 		s.ExpiresAt = &t
 	}
+	if row.SuspendedReason.Valid {
+		v := row.SuspendedReason.String
+		s.SuspendedReason = &v
+	}
+	if row.CreatedAt.Valid {
+		t := row.CreatedAt.Time
+		s.CreatedAt = &t
+	}
 	return s
 }
 
 // toCatalogServiceFromExpiring 处理 ListExpiringServices 的 Row。
+//
+// 与 toCatalogServiceFromList 同样必须搬全部展示字段（续费提醒要展示
+// name/金额/周期，缺了提醒就是空壳）。
 func toCatalogServiceFromExpiring(row *dbgen.ListExpiringServicesRow) *catalog.Service {
 	s := &catalog.Service{
-		ID:        row.ID,
-		UserID:    row.UserID,
-		ProductID: row.ProductID,
-		Status:    serviceStatusOrUnknown(row.Status),
+		ID:           row.ID,
+		UserID:       row.UserID,
+		ProductID:    row.ProductID,
+		Name:         row.Name,
+		BillingCycle: catalog.BillingCycle(row.BillingCycle),
+		AmountCents:  row.AmountCents,
+		Status:       serviceStatusOrUnknown(row.Status),
+		AutoRenew:    row.AutoRenew != 0,
 	}
 	if row.ExpiresAt.Valid {
 		t := row.ExpiresAt.Time
