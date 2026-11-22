@@ -59,6 +59,12 @@ type rwaStubRepo struct {
 	gotPaymentNo string
 	gotExcludeID uint64
 	gotMark      *MarkWithdrawalPaid
+	// 审核三态相关（MarkStatus / ReturnPendingToAvailable）
+	gotStatus       *MarkWithdrawalStatus
+	returnErr       error
+	returnCalls     int
+	gotReturnUserID uint64
+	gotReturnCents  int64
 }
 
 func (s *rwaStubRepo) GetForUpdate(_ context.Context, id uint64) (*ReferralWithdrawalDetail, error) {
@@ -1088,5 +1094,163 @@ func TestConfirmPaymentDoesNotRewriteTraceID(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "TRACE-ORIGINAL") {
 		t.Fatalf("CAS 入参不得携带 trace_id：%s", raw)
+	}
+}
+
+// MarkStatus 实现状态推进（审核通过 / 拒绝 / 打款失败）。
+//
+// 与 MarkPaid 同口径：`casZero` 控制返回 0 行以模拟「已被别人处理」。
+func (s *rwaStubRepo) MarkStatus(_ context.Context, p *MarkWithdrawalStatus) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.markCalls++
+	s.gotStatus = p
+	if s.markErr != nil {
+		return 0, s.markErr
+	}
+	if s.casZero {
+		return 0, nil
+	}
+	return 1, nil
+}
+
+// ReturnPendingToAvailable 实现退余额。
+func (s *rwaStubRepo) ReturnPendingToAvailable(_ context.Context, userID uint64, cents int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.returnCalls++
+	s.gotReturnUserID = userID
+	s.gotReturnCents = cents
+	return s.returnErr
+}
+
+// ─────────────────────────────────────────────────────────────
+// 审核三态：通过 / 拒绝 / 打款失败
+// ─────────────────────────────────────────────────────────────
+
+// newRWAService 构造一个用内存幂等表与固定时钟的动作服务。
+func newRWAService(t *testing.T, repo *rwaStubRepo) *ReferralWithdrawalActionService {
+	t.Helper()
+	ops, err := NewOperationService(newMemOps())
+	if err != nil {
+		t.Fatalf("NewOperationService: %v", err)
+	}
+	svc, err := NewReferralWithdrawalActionService(repo, ops, &rwaStubAuditor{},
+		func() time.Time { return rwaFixedNow })
+	if err != nil {
+		t.Fatalf("NewReferralWithdrawalActionService: %v", err)
+	}
+	return svc
+}
+
+// TestApproveDoesNotMoveMoney 审核通过**不动余额**。
+//
+// 这是本组最重要的一条：钱在申请时已从 available 进 pending_withdrawal，
+// 审核通过只是解除打款限制。再扣一次会让同一笔钱被扣两次。
+func TestApproveDoesNotMoveMoney(t *testing.T) {
+	repo := &rwaStubRepo{wd: &ReferralWithdrawalDetail{
+		ID: 7, UserID: 42, AmountCents: 5000, StatusDB: 0, TraceID: "tr",
+	}}
+	svc := newRWAService(t, repo)
+	err := svc.Approve(context.Background(), &ApproveRequest{
+		ID: 7, OperatorID: 1, IdempotencyKey: "key-approve-1",
+	})
+	if err != nil {
+		t.Fatalf("Approve: %v", err)
+	}
+	if repo.returnCalls != 0 {
+		t.Fatalf("审核通过不得退余额，实际调用 %d 次", repo.returnCalls)
+	}
+	if repo.gotStatus == nil || repo.gotStatus.To != 1 {
+		t.Fatalf("目标状态应为 1（approved），实际 %+v", repo.gotStatus)
+	}
+}
+
+// TestRejectReturnsMoney 拒绝必须把余额退回可提现。
+func TestRejectReturnsMoney(t *testing.T) {
+	repo := &rwaStubRepo{wd: &ReferralWithdrawalDetail{
+		ID: 8, UserID: 42, AmountCents: 5000, StatusDB: 0, TraceID: "tr",
+	}}
+	svc := newRWAService(t, repo)
+	err := svc.Reject(context.Background(), &RejectRequest{
+		ID: 8, OperatorID: 1, IdempotencyKey: "key-reject-1",
+		Reason: "收款信息有误",
+	})
+	if err != nil {
+		t.Fatalf("Reject: %v", err)
+	}
+	if repo.returnCalls != 1 {
+		t.Fatalf("拒绝必须退余额一次，实际 %d 次", repo.returnCalls)
+	}
+	if repo.gotReturnUserID != 42 || repo.gotReturnCents != 5000 {
+		t.Fatalf("退余额参数错误：user=%d cents=%d", repo.gotReturnUserID, repo.gotReturnCents)
+	}
+	if repo.gotStatus == nil || repo.gotStatus.To != 2 {
+		t.Fatalf("目标状态应为 2（rejected），实际 %+v", repo.gotStatus)
+	}
+}
+
+// TestFailPaymentOnlyFromApproved 「打款失败」只能从已通过迁入。
+//
+// 还没审核就宣布打款失败是运营误操作，应被挡住而不是当成拒绝处理。
+func TestFailPaymentOnlyFromApproved(t *testing.T) {
+	repo := &rwaStubRepo{wd: &ReferralWithdrawalDetail{
+		ID: 9, UserID: 42, AmountCents: 5000, StatusDB: 0, TraceID: "tr", // 待处理
+	}}
+	svc := newRWAService(t, repo)
+	err := svc.FailPayment(context.Background(), &FailPaymentRequest{
+		ID: 9, OperatorID: 1, IdempotencyKey: "key-fail-1",
+		Reason: "支付宝账户已注销",
+	})
+	if err == nil {
+		t.Fatal("从「待处理」标记打款失败必须被拒绝")
+	}
+	if repo.returnCalls != 0 {
+		t.Fatalf("被拒绝时不得退余额，实际 %d 次", repo.returnCalls)
+	}
+}
+
+// TestRejectRejectsShortReason 原因长度 < 5 必须 422。
+func TestRejectRejectsShortReason(t *testing.T) {
+	repo := &rwaStubRepo{wd: &ReferralWithdrawalDetail{ID: 10, UserID: 42, AmountCents: 100, StatusDB: 0}}
+	svc := newRWAService(t, repo)
+	for _, reason := range []string{"", "短", "四字"} {
+		err := svc.Reject(context.Background(), &RejectRequest{
+			ID: 10, OperatorID: 1, IdempotencyKey: "k-" + reason, Reason: reason,
+		})
+		if err == nil {
+			t.Fatalf("原因 %q 过短应被拒绝", reason)
+		}
+	}
+}
+
+// TestStatusActionRequiresIdempotencyKey 三个动作缺幂等键都必须 422。
+func TestStatusActionRequiresIdempotencyKey(t *testing.T) {
+	repo := &rwaStubRepo{wd: &ReferralWithdrawalDetail{ID: 11, UserID: 42, StatusDB: 0}}
+	svc := newRWAService(t, repo)
+	ctx := context.Background()
+	if err := svc.Approve(ctx, &ApproveRequest{ID: 11, OperatorID: 1}); err == nil {
+		t.Error("Approce 缺幂等键应被拒绝")
+	}
+	if err := svc.Reject(ctx, &RejectRequest{ID: 11, OperatorID: 1, Reason: "收款信息有误"}); err == nil {
+		t.Error("Reject 缺幂等键应被拒绝")
+	}
+	if err := svc.FailPayment(ctx, &FailPaymentRequest{ID: 11, OperatorID: 1, Reason: "账户已注销"}); err == nil {
+		t.Error("FailPayment 缺幂等键应被拒绝")
+	}
+}
+
+// TestStatusActionCASConflict CAS 返回 0 行必须 409。
+func TestStatusActionCASConflict(t *testing.T) {
+	repo := &rwaStubRepo{
+		wd:      &ReferralWithdrawalDetail{ID: 12, UserID: 42, AmountCents: 100, StatusDB: 0},
+		casZero: true,
+	}
+	svc := newRWAService(t, repo)
+	err := svc.Approve(context.Background(), &ApproveRequest{
+		ID: 12, OperatorID: 1, IdempotencyKey: "key-cas",
+	})
+	if err == nil {
+		t.Fatal("CAS 0 行必须报冲突")
 	}
 }

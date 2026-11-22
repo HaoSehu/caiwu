@@ -7838,7 +7838,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminApproveReferralWithdrawal
-      x-implemented: false
+      x-implemented: true
       summary: 审批提现
       description: '**资金类写操作**，按 ADR-006 必须携带 Idempotency-Key。'
       tags: [referral]
@@ -7855,7 +7855,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminRejectReferralWithdrawal
-      x-implemented: false
+      x-implemented: true
       summary: 驳回提现
       description: '**资金类写操作**，按 ADR-006 必须携带 Idempotency-Key。'
       tags: [referral]
@@ -7915,7 +7915,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminFailReferralWithdrawalPayment
-      x-implemented: false
+      x-implemented: true
       summary: 标记打款失败
       tags: [referral]
       requestBody:

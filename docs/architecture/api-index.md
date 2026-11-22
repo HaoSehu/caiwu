@@ -8,12 +8,12 @@ owner: backend-platform
 
 **契约真源**：[`backend/api/openapi.yaml`](../../backend/api/openapi.yaml)（OpenAPI 3.1，331 个 path）
 
-**已挂路由**：[`backend/cmd/api/routes.go`](../../backend/cmd/api/routes.go) 的 `apiRoutes` 表，**388 条**。
+**已挂路由**：[`backend/cmd/api/routes.go`](../../backend/cmd/api/routes.go) 的 `apiRoutes` 表，**391 条**。
 
 > ⚠️ OpenAPI 里有但 `apiRoutes` 没有的端点 = **未实现**。不要凭 spec 判断功能可用。
 
 > ⚠️ **本文档的逐条清单滞后于代码**：下方按域列出的表格是早期快照
-> （约 83 行），而 `apiRoutes` 已达 388 条。**以 `apiRoutes` 与
+> （约 83 行），而 `apiRoutes` 已达 391 条。**以 `apiRoutes` 与
 > `go run ./cmd/spectest` 的输出为准**；下文清单只用于了解分组结构，
 > 不要据此判断某端点是否已实现。
 >

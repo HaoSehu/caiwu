@@ -272,6 +272,9 @@ var apiRoutes = []apiRoute{
 	// 推荐提现：列表只读 + 打款确认（不动余额）。
 	{http.MethodGet, "/admin/referral_withdrawals", authAdmin, "finance", true, ""},
 	{http.MethodPost, "/admin/referral_withdrawals/{id}/payment_confirmations", authAdmin, "finance", true, ""},
+	{http.MethodPost, "/admin/referral_withdrawals/{id}/approve", authAdmin, "finance", true, ""},
+	{http.MethodPost, "/admin/referral_withdrawals/{id}/reject", authAdmin, "finance", true, ""},
+	{http.MethodPost, "/admin/referral_withdrawals/{id}/payment_failures", authAdmin, "finance", true, ""},
 
 	// ── referral（只读；overview 与 POST withdrawals 待补 referral_accounts 表）──
 	{http.MethodGet, "/client/referral/rewards", authClient, "referral", true, ""},

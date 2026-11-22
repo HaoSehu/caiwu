@@ -215,6 +215,12 @@ func (h *Handler) MountAdminReferralWithdrawals(r chi.Router) {
 	if h.referralWithdrawalActions != nil {
 		r.Post("/admin/referral_withdrawals/{id}/payment_confirmations",
 			h.handleAdminConfirmReferralWithdrawalPayment)
+		r.Post("/admin/referral_withdrawals/{id}/approve",
+			h.handleAdminApproveReferralWithdrawal)
+		r.Post("/admin/referral_withdrawals/{id}/reject",
+			h.handleAdminRejectReferralWithdrawal)
+		r.Post("/admin/referral_withdrawals/{id}/payment_failures",
+			h.handleAdminFailReferralWithdrawalPayment)
 	}
 }
 

@@ -493,6 +493,10 @@ func TestHandlerPathsMatchOpenAPI(t *testing.T) {
 		t.Fatalf("读取 %s 失败: %v", specPath, err)
 	}
 	spec := string(raw)
+	// **统一换行符再匹配**：仓库里的 openapi.yaml 在 Windows 检出后是 CRLF，
+	// 而下面的断言按 `\n` 拼串。不归一化会让本用例在 Windows 上恒失败，
+	// 且失败信息（「spec 缺少路径」）指向完全错误的方向——spec 里明明有。
+	spec = strings.ReplaceAll(spec, "\r\n", "\n")
 	for _, path := range []string{
 		"/api/v1/admin/schedules:",
 		"/api/v1/admin/schedules/{id}/trigger:",

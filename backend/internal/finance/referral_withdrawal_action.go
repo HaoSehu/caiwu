@@ -86,6 +86,13 @@ const (
 	referralWithdrawConfirmScope = "referral.withdrawal.payment_confirm"
 	// ReferralWithdrawalActionPaid 是打款确认的审计动作名（与旧库一致）。
 	ReferralWithdrawalActionPaid = "referral.withdraw.paid"
+
+	// ReferralWithdrawalActionApproved 审核通过（不动余额）。
+	ReferralWithdrawalActionApproved = "referral.withdraw.approved"
+	// ReferralWithdrawalActionRejected 审核拒绝（余额退回可提现）。
+	ReferralWithdrawalActionRejected = "referral.withdraw.rejected"
+	// ReferralWithdrawalActionFailed 打款失败（余额退回可提现）。
+	ReferralWithdrawalActionFailed = "referral.withdraw.failed"
 )
 
 // ErrReferralWithdrawalNotFound 表示提现单不存在。
@@ -130,6 +137,18 @@ type ReferralWithdrawalDetail struct {
 	TraceID string
 }
 
+// MarkWithdrawalStatus 是状态推进的 CAS 更新入参。
+type MarkWithdrawalStatus struct {
+	ID   uint64
+	// From 是 CAS 条件（行锁内读到的当前状态）。
+	From int8
+	To   int8
+	// Reason 非空时写入 remark。
+	Reason      string
+	Operator    string
+	ProcessedAt time.Time
+}
+
 // MarkWithdrawalPaid 是「确认打款」的 CAS 更新入参。
 type MarkWithdrawalPaid struct {
 	ID        uint64
@@ -161,6 +180,16 @@ type ReferralWithdrawalActionRepository interface {
 	// **必须在同一事务内、且已持有目标单据行锁之后调用**：先查重再锁单会让
 	// 两个并发确认各自查空、各自通过。
 	CountByPaymentNo(ctx context.Context, paymentNo string, excludeID uint64) (int64, error)
+	// MarkStatus 以 CAS 推进单据状态（审核通过 / 拒绝 / 打款失败）。
+	//
+	// `From` 是调用方在行锁内读到的当前状态，作为 CAS 条件：0 行 = 已被别人处理。
+	// `Reason` 非空时写入 remark（DB 无独立 reject_reason 列）。
+	MarkStatus(ctx context.Context, p *MarkWithdrawalStatus) (int64, error)
+	// ReturnPendingToAvailable 把 cents 从提现处理中退回可提现。
+	//
+	// **必须在同一事务内、且已持有单据行锁之后调用**：先退钱再改单会让
+	// 并发请求看到「钱已退回但单仍在处理中」的中间态。
+	ReturnPendingToAvailable(ctx context.Context, userID uint64, cents int64) error
 	// MarkPaid 以 CAS 把单据从「已通过」推进到「已打款」，返回受影响行数。
 	//
 	// **0 行 = 状态冲突**（已被别人处理），调用方据此返回 409。

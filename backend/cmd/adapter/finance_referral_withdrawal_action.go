@@ -320,3 +320,69 @@ func (r *FinanceReferralWithdrawalActionRepo) RecordWithdrawal(
 	}
 	return nil
 }
+
+// MarkStatus 以 CAS 推进单据状态（审核通过 / 拒绝 / 打款失败）。
+//
+// `From` 是调用方在行锁内读到的当前状态，作为 CAS 条件——
+// 与调用方的入参分开，避免「CAS 条件」与「刚看到的状态」不一致。
+func (r *FinanceReferralWithdrawalActionRepo) MarkStatus(
+	ctx context.Context, p *finance.MarkWithdrawalStatus,
+) (int64, error) {
+	if err := r.ready(); err != nil {
+		return 0, err
+	}
+	if p == nil {
+		return 0, errors.New("adapter: 状态推进入参不能为 nil")
+	}
+	if p.ID == 0 {
+		return 0, errors.New("adapter: 状态推进必须带提现单 ID")
+	}
+	if p.ProcessedAt.IsZero() {
+		return 0, errors.New("adapter: 状态推进必须带 processed_at（不用 NOW()，见 sql 文件头）")
+	}
+	n, err := r.queries(ctx).MarkAdminReferralWithdrawalStatus(ctx,
+		dbgen.MarkAdminReferralWithdrawalStatusParams{
+			ToStatus:    p.To,
+			Operator:    sql.NullString{String: p.Operator, Valid: p.Operator != ""},
+			Remark:      sql.NullString{String: p.Reason, Valid: p.Reason != ""},
+			ProcessedAt: sql.NullTime{Time: p.ProcessedAt.UTC(), Valid: true},
+			ID:          p.ID,
+			FromStatus:  p.From,
+		})
+	if err != nil {
+		return 0, fmt.Errorf("adapter: 推进提现单 %d 状态失败: %w", p.ID, err)
+	}
+	return n, nil
+}
+
+// ReturnPendingToAvailable 把 cents 从提现处理中退回可提现。
+//
+// 单条原子 UPDATE：`pending_withdrawal_cents >= cents` 作为 WHERE 条件，
+// 保证不会把余额扣成负数。返回 0 行说明余额与单据已漂移（不该发生），
+// 报错而不是静默通过——资金表上「扣不动但也不报错」是最危险的一种。
+func (r *FinanceReferralWithdrawalActionRepo) ReturnPendingToAvailable(
+	ctx context.Context, userID uint64, cents int64,
+) error {
+	if err := r.ready(); err != nil {
+		return err
+	}
+	if userID == 0 {
+		return errors.New("adapter: 退余额缺少 user_id")
+	}
+	if cents <= 0 {
+		return errors.New("adapter: 退余额金额必须大于 0")
+	}
+	// 走 sqlc 生成物（事务作用域内自动绑定事务）：退余额必须与改单同一事务。
+	n, err := r.queries(ctx).ReturnPendingToAvailable(ctx,
+		dbgen.ReturnPendingToAvailableParams{
+			Cents:  cents,
+			UserID: userID,
+		})
+	if err != nil {
+		return fmt.Errorf("adapter: 退回推荐余额失败: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("adapter: 用户 %d 的提现处理中余额不足 %d 分，单据与余额已漂移，需人工核对", userID, cents)
+	}
+	return nil
+}

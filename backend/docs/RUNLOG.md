@@ -2,6 +2,50 @@
 
 ## 2026-11-22
 
+### referral 审核三态接线（路由 388 → 391，未实现 12 → 9）
+
+补上 `referral_accounts` 表后，审核动作的三个端点具备了实现条件。
+
+| 端点 | 语义 | 余额 |
+| --- | --- | --- |
+| `POST .../{id}/approve` | pending/failed → approved | **不动** |
+| `POST .../{id}/reject` | pending/approved → rejected | pending → available |
+| `POST .../{id}/payment_failures` | approved → failed | pending → available |
+
+**`approve` 不动余额是最容易写错的一点**：钱在申请时已从 available 进
+pending_withdrawal，审核通过只是解除打款限制。在这里再扣一次会让同一笔钱
+被扣两次——`TestApproveDoesNotMoveMoney` 把这条钉死。
+
+**三个动作共用一个执行器**（`runStatusAction`）：骨架完全相同（幂等键 →
+行锁读单 → 校验来源状态 → CAS 改单 → 可选退余额 → 审计），差异只有
+「允许的来源状态」「目标状态」「是否退钱」。写三份几乎相同的代码，迟早在
+「来源状态集合」上分叉——而分叉在资金路径上意味着某个动作能处理它不该
+处理的状态。
+
+**退余额用单条原子 UPDATE**（`ReturnPendingToAvailable`，经 sqlc 生成）：
+`WHERE pending_withdrawal_cents >= cents` 把判定放进 SQL。返回 0 行说明
+单据与余额已漂移，报错而不是静默通过——资金表上「扣不动但也不报错」
+是最危险的一种失败。
+
+**被守卫测试拦住并按其要求补齐**：`referral_accounts_gap_test.go` 是建表前
+留下的守卫，要求「建表必须同批实现 overview / create / approve / reject /
+payment_failures 五个端点」。本次五条已全部实现，按守卫自己的指示删除它。
+
+**顺带修了一个既有测试缺陷**：`internal/platform/schedule/http_test.go` 的
+`TestHandlerPathsMatchOpenAPI` 用 `"\n  /path:\n"` 匹配 spec，而
+`api/openapi.yaml` 在 Windows 检出后是 CRLF——该用例在 Windows 上恒失败，
+且失败信息（「spec 缺少路径」）指向完全错误的方向。加了一行换行符归一化。
+
+**实测**：缺幂等键 422、原因过短 422、正常请求 404（测试库无该单据），
+三条都按预期。
+
+剩余 9 条 `x-implemented: false` 全部依赖真实外部能力：对象存储（2）、
+上游短信网关（3）、网关验签（1）、VNC relay（1）、上游供货（1）、
+充值渠道（1）。
+
+验证：`go vet` → `go build` → `go test -count=1 ./...`（带真 Redis）
+→ `go run ./cmd/spectest`（391 条路由 / 331 个 spec 路径一致），全绿。
+
 ### referral 域补 `referral_accounts` 表：接线 3 条（路由 385 → 388）
 
 `referral_accounts` 在 `db/migrations/` 全目录零命中，而 `000021_referral.up.sql`

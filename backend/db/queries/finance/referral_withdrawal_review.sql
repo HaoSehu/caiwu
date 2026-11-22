@@ -1,0 +1,57 @@
+-- 推荐提现的审核三态（通过 / 拒绝 / 打款失败）。
+--
+-- # 与 referral_withdrawal_actions.sql 的分工
+--
+-- 那个文件管「打款确认」（approved → paid，只改单据）；
+-- 本文件管审核动作，其中 reject / fail **还要退回余额**。
+--
+-- # 为什么退余额不在这里
+--
+-- 退余额改的是 `referral_accounts`（四列余额真源），属于另一个仓储
+-- （`finance.ReferralRepository`）。SQL 分文件对应仓储分类型，
+-- 装配层才好在服务层把它们放进同一个事务。
+
+-- name: MarkAdminReferralWithdrawalStatus :execrows
+-- 状态推进的 CAS 更新（审核通过 / 拒绝 / 打款失败）。
+--
+-- **WHERE 同时比对 `status = sqlc.arg('from_status')`**：
+--   · 返回 0 行 = 单据已被别人处理 → 调用方 409；
+--   · 去掉它会让并发审核互相覆盖，第二次调用还会「成功」掩盖第一次的结论。
+--
+-- `from_status` 由调用方在**行锁内**读到后传入，不是调用方的入参——
+-- 这样 CAS 条件与「刚看到的那个状态」严格一致。
+--
+-- **不更新 trace_id**（NOT NULL + UNIQUE，写 null 会 500）。
+-- `processed_at` 由调用方显式传入（UTC），不用 NOW()：一次写操作的多个
+-- 时间戳必须来自同一个时钟。
+--
+-- `remark` 的取值口径由服务层决定（拒绝/失败写原因；通过时保留原值），
+-- 本语句只搬运。
+UPDATE referral_referral_withdrawals
+SET status = sqlc.arg('to_status'),
+    operator = sqlc.arg('operator'),
+    remark = sqlc.arg('remark'),
+    processed_at = sqlc.arg('processed_at')
+WHERE id = sqlc.arg('id') AND status = sqlc.arg('from_status');
+
+-- name: ReturnPendingToAvailable :execrows
+-- 把提现处理中的余额退回可提现（拒绝 / 打款失败时）。
+--
+-- # 为什么是单条原子 UPDATE
+--
+-- 「读余额 → 判够 → 写回」在并发下会丢更新；单条 UPDATE 把判定放进
+-- WHERE 子句，由数据库保证原子性。
+--
+-- **WHERE 里的 `pending_withdrawal_cents >= sqlc.arg('cents')` 是核心**：
+-- 返回 0 行说明单据金额与账户余额已经漂移（不该发生），
+-- 调用方必须报错而不是静默通过——资金表上「扣不动但也不报错」
+-- 是最危险的一种失败。
+--
+-- `version = version + 1`：与别的写路径共用同一把乐观锁，
+-- 任何并发读者都会看到版本前进。
+UPDATE referral_accounts
+SET pending_withdrawal_cents = pending_withdrawal_cents - sqlc.arg('cents'),
+    available_cents = available_cents + sqlc.arg('cents'),
+    version = version + 1
+WHERE user_id = sqlc.arg('user_id')
+  AND pending_withdrawal_cents >= sqlc.arg('cents');
