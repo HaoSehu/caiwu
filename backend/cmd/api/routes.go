@@ -105,6 +105,7 @@ import (
 	"caiwu/reconstruction/internal/notification"
 	platformalerts "caiwu/reconstruction/internal/platform/alerts"
 	"caiwu/reconstruction/internal/platform/archive"
+	"caiwu/reconstruction/internal/platform/audit"
 	"caiwu/reconstruction/internal/platform/authz"
 	"caiwu/reconstruction/internal/platform/background"
 	"caiwu/reconstruction/internal/platform/config"
@@ -1718,10 +1719,25 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		if rerr != nil {
 			return nil, rerr
 		}
+		// 密钥 create / delete 审计：契约要求留痕，此前完全没有。
+		// 审计器等不到（DB 写入器构造失败）时传 nil，服务层会打 WARN——
+		// 审计缺失不该让整个密钥功能不可用。
+		var apiKeyAuditor identity.AuditRecorder
+		if aw, aerr := adapter.NewActivityLogWriter(db); aerr == nil {
+			if rec, rerr2 := audit.New(aw, nil); rerr2 == nil {
+				if bridge, berr := adapter.NewAuditRecorderBridge(rec); berr == nil {
+					apiKeyAuditor = bridge
+				}
+			}
+		} else {
+			slog.Warn("API 密钥审计适配器构造失败，密钥操作将不写审计",
+				slog.String("error", aerr.Error()))
+		}
 		apiKeyAdmin, err = identity.NewAPIKeyService(identity.APIKeyServiceDeps{
-			Repo:   apiKeyAdminRepo,
-			Cipher: apiKeyCipher,
-			IsDup:  adapter.IdentityAPIKeyIsDuplicate,
+			Repo:    apiKeyAdminRepo,
+			Cipher:  apiKeyCipher,
+			IsDup:   adapter.IdentityAPIKeyIsDuplicate,
+			Auditor: apiKeyAuditor,
 		})
 		if err != nil {
 			return nil, err

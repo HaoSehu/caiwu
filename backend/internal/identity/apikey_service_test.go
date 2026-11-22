@@ -670,3 +670,117 @@ func makeIPs(n int) []string {
 	}
 	return out
 }
+
+// ── 审计 ────────────────────────────────────────────────────────────────
+
+// memAudit 记录审计条目。
+type memAudit struct {
+	entries []AuditEntry
+	err     error
+}
+
+func (m *memAudit) Record(_ context.Context, e AuditEntry) error {
+	if m.err != nil {
+		return m.err
+	}
+	m.entries = append(m.entries, e)
+	return nil
+}
+
+// TestAPIKeyCreateWritesAuditWithoutSecret：创建密钥必须留痕，且审计里
+// **不得出现明文 secret 或密文**——审计表长期留存，密钥材料不能进。
+func TestAPIKeyCreateWritesAuditWithoutSecret(t *testing.T) {
+	repo := newMemAPIKeyAdminRepo()
+	aud := &memAudit{}
+	s, err := NewAPIKeyService(APIKeyServiceDeps{
+		Repo: repo, Cipher: &fakeCipher{}, IsDup: testIsDup, Auditor: aud,
+		Clock: func() time.Time { return nowTime() },
+	})
+	if err != nil {
+		t.Fatalf("NewAPIKeyService: %v", err)
+	}
+
+	got, err := s.Create(context.Background(), 508, APIKeyCreateInput{Name: "k", Mode: APIKeyModeRead})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if len(aud.entries) != 1 {
+		t.Fatalf("应写 1 条审计，实际 %d", len(aud.entries))
+	}
+	e := aud.entries[0]
+	if e.Action != "apikey.create" || e.TargetType != "api_key" {
+		t.Fatalf("审计动作/对象错误：%+v", e)
+	}
+	if e.ActorID != "508" {
+		t.Fatalf("操作者错误：%q", e.ActorID)
+	}
+	if strings.Contains(e.Detail, got.Secret) {
+		t.Fatal("审计泄漏了明文 secret")
+	}
+	if strings.Contains(e.Detail, "cipher") {
+		t.Fatal("审计提到了密文")
+	}
+	// api_id 是可追溯标识，应当在审计里（secret 不可恢复时靠它定位）。
+	if !strings.Contains(e.Detail, got.Key.ApiID) {
+		t.Fatalf("审计应含 api_id，实际 %q", e.Detail)
+	}
+}
+
+// TestAPIKeyDeleteWritesAudit：删除同样留痕。
+func TestAPIKeyDeleteWritesAudit(t *testing.T) {
+	repo := newMemAPIKeyAdminRepo()
+	aud := &memAudit{}
+	s, err := NewAPIKeyService(APIKeyServiceDeps{
+		Repo: repo, Cipher: &fakeCipher{}, IsDup: testIsDup, Auditor: aud,
+		Clock: func() time.Time { return nowTime() },
+	})
+	if err != nil {
+		t.Fatalf("NewAPIKeyService: %v", err)
+	}
+	created, err := s.Create(context.Background(), 508, APIKeyCreateInput{Name: "k", Mode: APIKeyModeRead})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	aud.entries = nil
+
+	if err := s.Delete(context.Background(), 508, created.Key.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if len(aud.entries) != 1 || aud.entries[0].Action != "apikey.delete" {
+		t.Fatalf("删除未留痕：%+v", aud.entries)
+	}
+}
+
+// TestAPIKeyAuditFailureDoesNotBreakBusiness：审计写失败不得让创建/删除失败。
+//
+// 审计是旁路。若让它把已经落库的操作变成 500，用户重试会撞配额，
+// 而「操作其实成功了」当场无法向用户解释。
+func TestAPIKeyAuditFailureDoesNotBreakBusiness(t *testing.T) {
+	repo := newMemAPIKeyAdminRepo()
+	aud := &memAudit{err: errors.New("audit down")}
+	s, err := NewAPIKeyService(APIKeyServiceDeps{
+		Repo: repo, Cipher: &fakeCipher{}, IsDup: testIsDup, Auditor: aud,
+		Clock: func() time.Time { return nowTime() },
+	})
+	if err != nil {
+		t.Fatalf("NewAPIKeyService: %v", err)
+	}
+
+	got, err := s.Create(context.Background(), 508, APIKeyCreateInput{Name: "k", Mode: APIKeyModeRead})
+	if err != nil {
+		t.Fatalf("审计失败不得让创建失败: %v", err)
+	}
+	if err := s.Delete(context.Background(), 508, got.Key.ID); err != nil {
+		t.Fatalf("审计失败不得让删除失败: %v", err)
+	}
+}
+
+// TestAPIKeyNilAuditorStillWorks：未装配审计器时业务照常，只打 WARN。
+func TestAPIKeyNilAuditorStillWorks(t *testing.T) {
+	s := newTestAPIKeyService(t, newMemAPIKeyAdminRepo(), nil)
+	if _, err := s.Create(context.Background(), 508,
+		APIKeyCreateInput{Name: "k", Mode: APIKeyModeRead}); err != nil {
+		t.Fatalf("无审计器时创建必须仍可用: %v", err)
+	}
+}

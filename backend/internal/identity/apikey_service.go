@@ -30,6 +30,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -244,11 +246,12 @@ type APIKeyAdmin interface {
 //
 // 无内部可变状态，可并发共享；零值不可用。
 type APIKeyService struct {
-	repo   APIKeyAdminRepository
-	cipher SecretCipher
-	isDup  IsDuplicateAPIID
-	quota  APIKeyQuota
-	clock  func() time.Time
+	repo    APIKeyAdminRepository
+	cipher  SecretCipher
+	isDup   IsDuplicateAPIID
+	quota   APIKeyQuota
+	auditor AuditRecorder
+	clock   func() time.Time
 	// randReader 是可注入的随机源（测试用）；nil 时用 crypto/rand.Reader。
 	//
 	// 生产必须是密码学随机源：**禁止 math/rand**——可预测的密钥等于无密钥。
@@ -271,6 +274,33 @@ type APIKeyServiceDeps struct {
 	Clock func() time.Time
 	// Rand 可为 nil（用 crypto/rand.Reader）。
 	Rand Reader
+	// Auditor 可为 nil：nil 时不写审计（只落 WARN 日志）。
+	//
+	// **为什么允许为 nil**：密钥的 create / delete 是控制台操作，审计缺失
+	// 不该让整个密钥功能不可用；但也不能静默——`auditKeyOp` 在 nil 时
+	// 必打一条 WARN，让运维知道这条部署没有密钥审计。
+	Auditor AuditRecorder
+}
+
+// AuditRecorder 是审计的最小契约（由 platform/audit.Recorder 实现）。
+//
+// 只依赖 Record，不 import platform/audit：域层不引用平台层的具体类型，
+// 与「域之间不互相 import」同一约束。调用方用适配器把 *audit.Recorder
+// 塞进来即可。
+type AuditRecorder interface {
+	Record(ctx context.Context, e AuditEntry) error
+}
+
+// AuditEntry 是一条待写审计（字段与 platform/audit.Entry 一一对应）。
+type AuditEntry struct {
+	ActorType  string
+	ActorID    string
+	Action     string
+	TargetType string
+	TargetID   string
+	Result     string
+	Detail     string
+	RequestID  string
 }
 
 // NewAPIKeyService 构造服务。四个必需依赖缺任一即拒绝（fail-closed）：
@@ -302,9 +332,48 @@ func NewAPIKeyService(deps APIKeyServiceDeps) (*APIKeyService, error) {
 		cipher:     deps.Cipher,
 		isDup:      deps.IsDup,
 		quota:      deps.Quota,
+		auditor:    deps.Auditor,
 		clock:      clock,
 		randReader: randReader,
 	}, nil
+}
+
+// auditKeyOp 写一条密钥操作审计。
+//
+// # 三条语义
+//
+//  1. **旁路**：审计失败只记 WARN，不影响已成功的业务操作。旧实现用
+//     `writeStrict`（审计没落库就回滚），但那要求审计与业务同一事务；
+//     当前仓储不提供跨表事务，强行回滚会造成「密钥已建但 API 返回失败」，
+//     用户重试又撞配额。宁可丢一条审计并告警，也不让业务结果不可解释。
+//  2. **不记 secret / ciphertext**：明文只在 Create 的返回值里出现一次；
+//     审计表长期留存，密文泄露等于长期风险。
+//  3. **auditor 为 nil 时也告警**：静默不写会让运维误以为审计在工作。
+func (s *APIKeyService) auditKeyOp(ctx context.Context, action string,
+	userID, keyID uint64, detail string) {
+	if s.auditor == nil {
+		slog.WarnContext(ctx, "API 密钥操作未写审计（Auditor 未装配）",
+			slog.String("action", action),
+			slog.Uint64("user_id", userID),
+			slog.Uint64("api_key_id", keyID))
+		return
+	}
+	err := s.auditor.Record(ctx, AuditEntry{
+		ActorType:  "client",
+		ActorID:    strconv.FormatUint(userID, 10),
+		Action:     action,
+		TargetType: "api_key",
+		TargetID:   strconv.FormatUint(keyID, 10),
+		Result:     "success",
+		Detail:     detail,
+		RequestID:  errs.RequestIDFromContext(ctx),
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "写 API 密钥审计失败（业务已成功，不回滚）",
+			slog.String("action", action),
+			slog.Uint64("api_key_id", keyID),
+			slog.String("error", err.Error()))
+	}
 }
 
 // cryptoRandReader 把 crypto/rand.Reader 适配成 Reader。
@@ -412,6 +481,12 @@ func (s *APIKeyService) Create(ctx context.Context, userID uint64, in APIKeyCrea
 		id, ierr := s.repo.Create(ctx, key, ciphertext)
 		if ierr == nil {
 			key.ID = id
+			// 审计**不带 secret / ciphertext**：明文只在返回值里出现一次，
+			// 密文也不该进审计表（审计是长期留存，密文泄露等于长期风险）。
+			// 用 api_id 作为可追溯标识（secret 永不出现在任何读路径）。
+			s.auditKeyOp(ctx, "apikey.create", userID, id,
+				fmt.Sprintf("创建 API 密钥 name=%s api_id=%s scopes=%s",
+					name, apiID, strings.Join(scopes, ",")))
 			return &APIKeySecret{Key: key, Secret: secret}, nil
 		}
 		if !s.isDup(ierr) {
@@ -531,6 +606,9 @@ func (s *APIKeyService) Delete(ctx context.Context, userID, keyID uint64) error 
 	if n == 0 {
 		return ErrAPIKeyNotFound
 	}
+	// 删除后 api_id 是唯一还能追溯的标识（行已消失），因此审计里不写 api_id
+	// ——它在删除前就读不到了。留 key id + user id 足够定位「谁删了哪把」。
+	s.auditKeyOp(ctx, "apikey.delete", userID, keyID, "删除 API 密钥")
 	return nil
 }
 
