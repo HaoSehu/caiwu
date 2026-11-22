@@ -63,22 +63,43 @@ func TestFinanceFilesInRange(t *testing.T) {
 		"000002_finance_idempotency.up.sql",
 		"000010_billing.up.sql",
 	)
-	hit := financeFilesInRange(dir, 2)
-	if len(hit) != 2 {
-		t.Fatalf("应识别 2 个财务迁移，实际 %v", hit)
+	// 当前 2，回滚 2 步 → 范围 [1,2]，两步都是 finance。
+	if hit := financeFilesInRange(dir, 2, 2); len(hit) != 2 {
+		t.Fatalf("回滚 2 步应识别 2 个财务迁移，实际 %v", hit)
 	}
-	if got := financeFilesInRange(dir, 1); len(got) != 1 {
-		t.Errorf("当前版本 1 时只应命中 000001，实际 %v", got)
+	// 当前 2，回滚 1 步 → 只回 000002。
+	if got := financeFilesInRange(dir, 2, 1); len(got) != 1 {
+		t.Errorf("回滚 1 步只应命中 000002，实际 %v", got)
 	}
-	if got := financeFilesInRange(dir, -1); len(got) != 0 {
+	if got := financeFilesInRange(dir, -1, 1); len(got) != 0 {
 		t.Errorf("无已应用迁移时不应命中，实际 %v", got)
+	}
+}
+
+// TestFinanceFilesInRangeIgnoresAlreadyAppliedFinance **核心回归**。
+//
+// 历史上执行过 000001_init_finance，但本次只回滚 000042（非财务）——
+// 不得因为「库里有过财务迁移」而拒绝。旧语义会把任何回滚都拒掉。
+func TestFinanceFilesInRangeIgnoresAlreadyAppliedFinance(t *testing.T) {
+	dir := writeMigrations(t,
+		"000001_init_finance.up.sql",
+		"000010_billing.up.sql",
+		"000042_sms_write_path.up.sql",
+	)
+	// 当前 42，回滚 1 步 → 只回 000042，必须放行。
+	if got := financeFilesInRange(dir, 42, 1); len(got) != 0 {
+		t.Fatalf("回滚 000042 不应触发财务红线，实际 %v", got)
+	}
+	// 回滚 3 步 → 含 000001，必须拦截。
+	if got := financeFilesInRange(dir, 42, 3); len(got) != 1 {
+		t.Fatalf("回滚到 000001 必须拦截，实际 %v", got)
 	}
 }
 
 // TestFinanceFilesInRangeIgnoresNonFinance billing 等其它域不触发红线。
 func TestFinanceFilesInRangeIgnoresNonFinance(t *testing.T) {
 	dir := writeMigrations(t, "000010_billing.up.sql", "000019_sms.up.sql")
-	if got := financeFilesInRange(dir, 20); len(got) != 0 {
+	if got := financeFilesInRange(dir, 20, 2); len(got) != 0 {
 		t.Fatalf("非财务域不应命中，实际 %v", got)
 	}
 }
@@ -97,5 +118,36 @@ func TestFlagParsing(t *testing.T) {
 	}
 	if !hasFlag(args, "--dir") || hasFlag(args, "--yes") {
 		t.Error("hasFlag 判定错误")
+	}
+}
+
+// TestRunMigrateForceRequiresConfirmAndVersion：force 必须双确认。
+//
+// dirty 时它是唯一恢复路径——但它直接改写 schema_migrations 而不执行 SQL，
+// 所以在 schema 中间态下误用会把库停在「既非旧版也非新版」。缺 --yes 或
+// 缺 --version 都必须拒绝（**不给默认版本**：猜一个比拒绝更危险）。
+func TestRunMigrateForceRequiresConfirmAndVersion(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		conf bool
+	}{
+		{"缺 --yes", []string{"--version", "46"}, false},
+		{"缺 --version", []string{"--yes"}, true},
+		{"都为缺", []string{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// connector 为 nil：参数校验必须先于任何 mg 调用发生，
+			// 否则这里会 panic —— panic 本身就是回归信号。
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("参数校验不应触碰迁移器: %v", r)
+				}
+			}()
+			if code := runMigrateForce(nil, tc.args, 10, true, tc.conf); code == exitOK {
+				t.Fatalf("%s 仍返回成功", tc.name)
+			}
+		})
 	}
 }
