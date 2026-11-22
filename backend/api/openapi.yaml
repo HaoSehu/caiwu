@@ -17252,7 +17252,12 @@ components:
     # ── 开放 API 密钥 / 实名 ──
     ApiKeyScope:
       type: string
-      enum: [service:read, service:write, network:read, network:write, billing:read, key:manage, sms:read, sms:write]
+      # 与运行期口径逐字对齐（`internal/identity/apikey_service.go` 的
+      # apiKeyScopes + `cmd/api/openapi_wiring.go` 的 openScopeMap），也与旧实现
+      # `StoreApiKeyRequest::SCOPES_BY_MODE` 一致。
+      # `service:write` / `key:manage` / `sms:write` 是历史契约漂移：任何密钥
+      # 都无法取得这三个值，而真正校验的是 service:operate / key:read / sms:send。
+      enum: [service:read, service:operate, network:read, network:write, billing:read, key:read, sms:read, sms:send]
 
     ApiKey:
       type: object
