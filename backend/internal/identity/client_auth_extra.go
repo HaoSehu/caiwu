@@ -1094,8 +1094,10 @@ func (s *ClientAuthService) Register(ctx context.Context, in RegisterInput) (*Us
 
 	var created *User
 	err := s.accounts.InTx(ctx, func(txCtx context.Context) error {
-		// 判重必须在事务内：phone / email 没有唯一索引，两个并发注册各自
-		// 「查到没有」再插入，就会写出同号两个账号。
+		// 判重必须在事务内。**判重不是并发保证**——两个并发注册各自「查到
+		// 没有」再插入仍会双双成功，真正的并发兜底是 000047 加的
+		// uk_phone_unique / uk_email_unique（1062 → ErrPhoneTaken/ErrEmailTaken）。
+		// 这里的预检只为给出更友好的字段级错误，不承担正确性。
 		if terr := s.ensureContactFree(txCtx, in.Channel, account, 0); terr != nil {
 			return terr
 		}
@@ -1105,6 +1107,11 @@ func (s *ClientAuthService) Register(ctx context.Context, in RegisterInput) (*Us
 				return errs.New(errs.CodePLTValidationFailed, "该账号已被注册").
 					WithFields(errs.FieldError{Field: "account", Message: "已被注册"}).
 					WithCause(ierr)
+			}
+			// 并发注册同号/同邮箱：DB 唯一键拦下后，对外口径必须与预检一致
+			// （422 + 对应字段），否则同一业务结果会出现两种状态码。
+			if errors.Is(ierr, ErrPhoneTaken) || errors.Is(ierr, ErrEmailTaken) {
+				return contactTakenProblem("", ierr)
 			}
 			return ierr
 		}
@@ -1169,7 +1176,16 @@ func (s *ClientAuthService) ChangePhone(ctx context.Context, userID uint64,
 		if uerr := s.ensureContactFree(txCtx, ChannelSMS, next, userID); uerr != nil {
 			return uerr
 		}
-		return s.accounts.UpdatePhone(txCtx, userID, next, masked, now)
+		// 预检之后的并发窗口由 uk_phone_unique（000047）兜底：两个用户同时
+		// 改绑同一号码，后提交者在此拿到 ErrPhoneTaken。对外仍是 422 占用，
+		// 与预检命中时完全同形。
+		if uerr := s.accounts.UpdatePhone(txCtx, userID, next, masked, now); uerr != nil {
+			if errors.Is(uerr, ErrPhoneTaken) {
+				return contactTakenProblem(ChannelSMS, uerr)
+			}
+			return uerr
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -1218,7 +1234,14 @@ func (s *ClientAuthService) ChangeEmail(ctx context.Context, userID uint64,
 		if uerr := s.ensureContactFree(txCtx, ChannelEmail, next, userID); uerr != nil {
 			return uerr
 		}
-		return s.accounts.UpdateEmail(txCtx, userID, next, now)
+		// 同 ChangePhone：uk_email_unique（000047）兜并发改绑同一邮箱。
+		if uerr := s.accounts.UpdateEmail(txCtx, userID, next, now); uerr != nil {
+			if errors.Is(uerr, ErrEmailTaken) {
+				return contactTakenProblem(ChannelEmail, uerr)
+			}
+			return uerr
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -1400,12 +1423,38 @@ func (s *ClientAuthService) ensureContactFree(ctx context.Context, channel, valu
 		return err
 	}
 	if n > 0 {
-		// 契约是 409 Conflict；platform/errs 暂无对应 IDN 码，用 422 + 明确 detail
-		// （与 ChangePassword「当前口令错误」的处理同口径：入参性问题不报成 403）。
-		return errs.New(errs.CodePLTValidationFailed, "该联系方式已被其他账号绑定").
-			WithFields(errs.FieldError{Field: contactField(channel), Message: "已被占用"})
+		return contactTakenProblem(channel, nil)
 	}
 	return nil
+}
+
+// contactOccupiedDetail 是联系方式被占用时的对外文案。
+//
+// 契约是 409 Conflict；platform/errs 暂无对应 IDN 码，用 422 + 明确 detail
+// （与 ChangePassword「当前口令错误」同口径：入参性问题不报成 403）。
+//
+// **并发路径与预检路径共用这一条**：用户看到的结果不该因为「恰好撞上并发」
+// 而从 422 变成 500。cause 传的是不含 PII 的哨兵错误。
+const contactOccupiedDetail = "该联系方式已被其他账号绑定"
+
+// contactTakenProblem 构造「手机号/邮箱已被占用」的 422。
+//
+// channel 决定字段名；cause 非 nil 时并入错误链（只含哨兵，不含 PII）。
+// 并发兜底路径没有 channel 上下文，由 cause 推断渠道。
+func contactTakenProblem(channel string, cause error) error {
+	if channel == "" && cause != nil {
+		if errors.Is(cause, ErrEmailTaken) {
+			channel = ChannelEmail
+		} else {
+			channel = ChannelSMS
+		}
+	}
+	e := errs.New(errs.CodePLTValidationFailed, contactOccupiedDetail).
+		WithFields(errs.FieldError{Field: contactField(channel), Message: "已被占用"})
+	if cause != nil {
+		e = e.WithCause(cause)
+	}
+	return e
 }
 
 // findByChannel 按渠道查找会员。

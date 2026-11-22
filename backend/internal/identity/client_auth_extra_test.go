@@ -648,6 +648,89 @@ func TestChangeEmailSuccess(t *testing.T) {
 	}
 }
 
+// TestChangePhoneConcurrentTakeoverRejected：预检通过后，DB 唯一键拦下并发改绑同号。
+//
+// 这是「账号接管」缺陷的回归用例：应用层判重不是并发保证——两个用户同时
+// 改绑同一号码时都能通过预检，真正的兜底是 uk_phone_unique（000047）触发的
+// 1062。适配器把它翻译成 ErrPhoneTaken，服务层必须回 422 占用，
+// **绝不能变成 500**（那会让「正常的业务竞争」看起来像系统故障）。
+func TestChangePhoneConcurrentTakeoverRejected(t *testing.T) {
+	f := newAuthExtraFixture(t)
+	f.codes.accepted[codeKey(PurposeBindPhone, ChannelSMS, "13900002222", "222222")] = true
+	// 预检看到「没人占用」，但写入时另一个事务已提交同号。
+	f.accounts.updatePhoneErr = ErrPhoneTaken
+
+	_, err := f.svc.ChangePhone(context.Background(), 508, "13900002222", "222222",
+		[]byte("old-password"))
+	e := errs.As(err)
+	if e == nil || e.Code != errs.CodePLTValidationFailed {
+		t.Fatalf("并发同号必须 422，实际 %v", err)
+	}
+	if len(e.Fields) != 1 || e.Fields[0].Field != "phone" {
+		t.Fatalf("字段应定位到 phone，实际 %+v", e.Fields)
+	}
+	if len(f.accounts.phoneWrites) != 0 {
+		t.Fatal("被唯一键拒绝时不得记录写入")
+	}
+}
+
+// TestChangeEmailConcurrentTakeoverRejected：邮箱同口径（uk_email_unique）。
+func TestChangeEmailConcurrentTakeoverRejected(t *testing.T) {
+	f := newAuthExtraFixture(t)
+	f.codes.accepted[codeKey(PurposeBindEmail, ChannelEmail, "next@example.com", "333333")] = true
+	f.accounts.updateEmailErr = ErrEmailTaken
+
+	_, err := f.svc.ChangeEmail(context.Background(), 508, "next@example.com", "333333",
+		[]byte("old-password"))
+	e := errs.As(err)
+	if e == nil || e.Code != errs.CodePLTValidationFailed {
+		t.Fatalf("并发同邮箱必须 422，实际 %v", err)
+	}
+	if len(e.Fields) != 1 || e.Fields[0].Field != "email" {
+		t.Fatalf("字段应定位到 email，实际 %+v", e.Fields)
+	}
+}
+
+// TestRegisterContactTakenFromUniqueIndex：并发注册同号被唯一键拦下 → 422（非 500）。
+//
+// 与 TestRegisterAccountTakenFromDB 的区别：那个是 uk_account，这个是 000047 新增的
+// uk_phone_unique。两条路径的对外口径必须一致（422 + phone 字段）。
+func TestRegisterContactTakenFromUniqueIndex(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cause error
+		field string
+	}{
+		{"phone", ErrPhoneTaken, "phone"},
+		{"email", ErrEmailTaken, "email"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAuthExtraFixture(t)
+			account := "13900004444"
+			channel := ChannelSMS
+			purpose := PurposeRegister
+			if tc.field == "email" {
+				account = "race@example.com"
+				channel = ChannelEmail
+			}
+			f.codes.accepted[codeKey(purpose, channel, account, "123456")] = true
+			f.accounts.insertErr = tc.cause
+
+			_, err := f.svc.Register(context.Background(), RegisterInput{
+				Account: account, Password: "brand-new-pass", Channel: channel,
+				Code: "123456", CustomerType: CustomerPersonal,
+			})
+			e := errs.As(err)
+			if e == nil || e.Code != errs.CodePLTValidationFailed {
+				t.Fatalf("必须 422，实际 %v", err)
+			}
+			if len(e.Fields) != 1 || e.Fields[0].Field != tc.field {
+				t.Fatalf("字段应定位到 %s，实际 %+v", tc.field, e.Fields)
+			}
+		})
+	}
+}
+
 // ── 2. 拒绝路径（服务层） ──────────────────────────────────────────────
 
 // TestCodeFailuresAreIndistinguishable：**安全专项**。

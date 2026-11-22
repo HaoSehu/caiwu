@@ -510,6 +510,13 @@ func (r *IdentityAuthExtraRepo) UpdatePhone(ctx context.Context, userID uint64,
 		UpdatedAt:   at,
 		ID:          userID,
 	}); uerr != nil {
+		// uk_phone_unique（000047）兜住并发改绑同号：两个事务各自通过了应用层
+		// 判重后，后提交的那个会在这里拿到 1062。翻译成域哨兵，让服务层回 422
+		// 「已被占用」而不是 500——这是**正常的业务竞争结果**，不是系统故障。
+		// 与 InsertUser 同一口径：不把含 PII 的驱动原文拼进错误。
+		if identityIsDuplicateKey(uerr) {
+			return identity.ErrPhoneTaken
+		}
 		return fmt.Errorf("adapter: 保存会员 %d 手机号失败: %w", userID, uerr)
 	}
 	return nil
@@ -533,6 +540,10 @@ func (r *IdentityAuthExtraRepo) UpdateEmail(ctx context.Context, userID uint64,
 		UpdatedAt: at,
 		ID:        userID,
 	}); uerr != nil {
+		// 同 UpdatePhone：uk_email_unique（000047）兜并发改绑同邮箱。
+		if identityIsDuplicateKey(uerr) {
+			return identity.ErrEmailTaken
+		}
 		return fmt.Errorf("adapter: 保存会员 %d 邮箱失败: %w", userID, uerr)
 	}
 	return nil
@@ -573,8 +584,12 @@ func (r *IdentityAuthExtraRepo) InsertUser(ctx context.Context,
 			// cause 以 slog 落到 WARN 日志——敏感信息就此永久留在日志里。
 			//
 			// 用哨兵错误单独包装，原始原因只保留在**不含 PII** 的类型断言里：
-			// 定位问题只需要知道「是唯一键冲突」，不需要知道冲突的值是什么。
-			return 0, identity.ErrAccountTaken
+			// 定位问题只需要知道「是哪个唯一键冲突」，不需要知道冲突的值。
+			//
+			// 000047 之后建号有三个唯一键可能冲突（此前只有 uk_account）。
+			// 必须按键名区分：注册路径对三者的对外文案不同，而「手机号已占用」
+			// 与「账号已注册」在契约里是两个不同的字段错误。
+			return 0, identityDuplicateSentinel(ierr)
 		}
 		return 0, fmt.Errorf("adapter: 创建会员失败: %w", ierr)
 	}
@@ -803,6 +818,34 @@ func identityIsDuplicateKey(err error) bool {
 		return me.Number == 1062
 	}
 	return false
+}
+
+// identityDuplicateSentinel 把 1062 按**冲突的键名**翻译成对应域哨兵。
+//
+// 建号可能撞三个唯一键：
+//   - `uk_account`        → ErrAccountTaken（登录账号已被注册）
+//   - `uk_phone_unique`   → ErrPhoneTaken（000047 新增）
+//   - `uk_email_unique`   → ErrEmailTaken（000047 新增）
+//
+// 依赖驱动原文里的键名是**唯一可行的判别方式**：1062 只给出「哪个键冲突」，
+// 不给出结构化字段。键名是本仓自己定义的常量，不含用户数据，因此可以安全地
+// 做子串判断——但**绝不能**把原文返回给调用方（原文里还有冲突值）。
+//
+// 无法识别的键名回落到 ErrAccountTaken：注册路径的主导冲突源是 account
+// （它必然被写入），把它作为保守默认值不会误报成「手机号被占用」而误导用户。
+func identityDuplicateSentinel(err error) error {
+	var me *mysql.MySQLError
+	if !errors.As(err, &me) {
+		return identity.ErrAccountTaken
+	}
+	switch {
+	case strings.Contains(me.Message, "uk_phone_unique"):
+		return identity.ErrPhoneTaken
+	case strings.Contains(me.Message, "uk_email_unique"):
+		return identity.ErrEmailTaken
+	default:
+		return identity.ErrAccountTaken
+	}
 }
 
 // identityNullTime 把可空时间转成 sql.NullTime。

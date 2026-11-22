@@ -76,7 +76,7 @@
 | `POST /client/webhooks/payments/{gateway}` 真实验签 | 需网关公钥与签名算法 |
 | 27 个 `open/*` 端点中剩余的 25 条业务投影 | 鉴权已通；缺各域的只读投影（services / orders / ledger / sms）。账单 2 条已完成。当前返回 503 但已验签——集成商可先联调鉴权 |
 | 开放 API 限流的**多实例**正确性 | ~~当前是进程内令牌桶~~ **已闭合（2026-11-22）**：`OpenAPIRateLimiter` 改用 `ratelimit.AllowChecker`，装配层有 Redis 时注入 `DistributedChecker`（Lua 实现 `RedisRateLimitStore` 已有），否则退回进程内。prod 强制 `REDIS_ADDR`，故多实例限额不再放大。 |
-| **改绑手机的判重竞态**（认证红队 高-1） | phone/email 无唯一索引，`CountUsersByPhone` 是纯 `SELECT COUNT(*)` 不持锁，`LockUser` 锁的是自己而非目标号码。两个不同用户并发改绑同一号码可双双成功，之后验证码登录按 `ORDER BY id ASC LIMIT 1` 会路由到先注册的那个账号——**账号接管**。需加唯一索引或独立唯一表 + 加锁策略 |
+| **改绑手机的判重竞态**（认证红队 高-1） | **已闭合（2026-11-23）**：迁移 `000047_identity_contact_unique` 给 `identity_users` 加两个 STORED 生成列 + 唯一索引（`uk_phone_unique` / `uk_email_unique`，仅活跃行参与），DB 兜住并发改绑同号。适配器把 1062 按冲突键名翻译成 `ErrPhoneTaken`/`ErrEmailTaken`，服务层与外层预检一致返回 422（不再可能变成 500）。迁移同时归一存量：空串 → NULL、真实重复保留最早注册的那台（与验证码登录 `ORDER BY id ASC` 同口径），其余置 NULL 待人工补绑 —— **不自动合并账号**。 |
 | **认证链路零限流**（认证红队 高-2） | `CodePLTRateLimited` 已定义但从未使用；验证码允许 4 位、`LIMIT 5` 把爆破预算放大到 5×N；`captcha` 字段收下不校验。发码仍是桩所以风险未开放，但接发送链路前必须补 |
 | **认证安全审计未接线**（认证红队 高-3） | 无通用认证审计表（只有 `platform_archive_audit_logs`），`Auditor` 恒 nil。已补 nil 分支的 user_id 日志、重置密码写审计调用，但落库能力缺失 |
 | **services 剩余 18 个端点**（power/password/reinstall/vnc/nat/security_group/traffic_package/upgrade） | **16 个需要上游插件调用能力**——`internal/upstream` 只有供应商 CRUD，没有「调用插件」的客户端。NAT 规则与安全组在**新库和旧库都没有表**（纯上游实时状态）。另 2 个（流量包下单、升级下单）需 billing 下单 + 上游执行。这是架构缺口，不是缺 handler |

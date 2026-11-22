@@ -453,6 +453,72 @@ func TestSQLInsertUserOtherError(t *testing.T) {
 	mustMet(t, mock)
 }
 
+// TestSQLInsertUserDuplicateContactKey：000047 的两个新唯一键要翻译成对应哨兵。
+//
+// 只看「是 1062」不够：建号路径现在有三个唯一键，必须按键名区分，否则
+// 「手机号已被占用」会被报成「账号已被注册」，用户改账号名也解决不了问题。
+func TestSQLInsertUserDuplicateContactKey(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		message string
+		want    error
+	}{
+		{"phone", "Duplicate entry '13800005678' for key 'identity_users.uk_phone_unique'", identity.ErrPhoneTaken},
+		{"email", "Duplicate entry 'a@b.c' for key 'identity_users.uk_email_unique'", identity.ErrEmailTaken},
+		{"account", "Duplicate entry 'dup' for key 'identity_users.uk_account'", identity.ErrAccountTaken},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, mock := newAuthExtraRepo(t)
+			mock.ExpectExec("INSERT INTO identity_users").
+				WillReturnError(&mysql.MySQLError{Number: 1062, Message: tc.message})
+			_, err := repo.InsertUser(context.Background(), identity.CreateClientUserInput{
+				Account: "dup", PasswordHash: "h", PasswordAlgo: identity.PasswordAlgoBcrypt,
+				CustomerType: identity.CustomerPersonal, CreatedAt: testTime,
+			})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("键 %s 必须翻译成 %v，实际 %v", tc.name, tc.want, err)
+			}
+			// 驱动原文含冲突值（手机号/邮箱明文），绝不能出现在错误链里。
+			if strings.Contains(err.Error(), "13800005678") ||
+				strings.Contains(err.Error(), "a@b.c") {
+				t.Fatalf("错误链泄漏了冲突值：%v", err)
+			}
+			mustMet(t, mock)
+		})
+	}
+}
+
+// TestSQLUpdatePhoneDuplicate：并发改绑同号 → ErrPhoneTaken（不是 500）。
+func TestSQLUpdatePhoneDuplicate(t *testing.T) {
+	repo, mock := newAuthExtraRepo(t)
+	mock.ExpectExec("UPDATE identity_users").
+		WillReturnError(&mysql.MySQLError{Number: 1062,
+			Message: "Duplicate entry '13800005678' for key 'identity_users.uk_phone_unique'"})
+
+	err := repo.UpdatePhone(context.Background(), 508, "13800005678", "138****5678", testTime)
+	if !errors.Is(err, identity.ErrPhoneTaken) {
+		t.Fatalf("必须翻译成 ErrPhoneTaken，实际 %v", err)
+	}
+	if strings.Contains(err.Error(), "13800005678") {
+		t.Fatalf("错误链泄漏了手机号：%v", err)
+	}
+	mustMet(t, mock)
+}
+
+// TestSQLUpdateEmailDuplicate：并发改绑同邮箱 → ErrEmailTaken。
+func TestSQLUpdateEmailDuplicate(t *testing.T) {
+	repo, mock := newAuthExtraRepo(t)
+	mock.ExpectExec("UPDATE identity_users").
+		WillReturnError(&mysql.MySQLError{Number: 1062,
+			Message: "Duplicate entry 'x@y.z' for key 'identity_users.uk_email_unique'"})
+
+	err := repo.UpdateEmail(context.Background(), 508, "x@y.z", testTime)
+	if !errors.Is(err, identity.ErrEmailTaken) {
+		t.Fatalf("必须翻译成 ErrEmailTaken，实际 %v", err)
+	}
+	mustMet(t, mock)
+}
+
 // TestSQLReferrerByCode：命中返回 ID，未命中返回哨兵。
 func TestSQLReferrerByCode(t *testing.T) {
 	repo, mock := newAuthExtraRepo(t)

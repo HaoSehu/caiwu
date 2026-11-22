@@ -47,6 +47,25 @@ MySQL 8.0 · **92 张表**
 
 `identity_users`、`identity_user_accounts`、`identity_admin_users`、`identity_roles`、`identity_admin_user_roles`、`identity_member_levels`、`identity_member_level_group_discounts`、`identity_verification_histories`、`identity_admin_login_logs`、`identity_user_notifications`、`identity_api_keys`（000034）、`identity_verification_challenges`（000035）、`identity_verification_sessions`（000035）、`identity_api_call_logs`（000037）
 
+**联系方式唯一性（000047，认证红队 高-1）**
+
+`identity_users` 新增两个 **STORED 生成列 + 唯一索引**，堵住「并发改绑同一号码 → 账号接管」：
+
+| 列 / 索引 | 定义 | 作用 |
+| --- | --- | --- |
+| `phone_unique` → `uk_phone_unique` | `CASE WHEN deleted_at IS NULL THEN phone ELSE NULL END` | 活跃账号之间手机号唯一；已删行不参与 |
+| `email_unique` → `uk_email_unique` | 同上（email） | 同上 |
+
+原设计（000014 注释）称「冲突检测由应用层加锁完成」，但应用层只锁了改绑者自己那一行
+（`LockClientUser WHERE id = ? FOR UPDATE`），目标号码所在行未加锁 —— 两个用户并发改绑同一号码
+可双双通过 `CountClientUsersByPhone`，之后验证码登录按 `ORDER BY id ASC LIMIT 1` 取行会路由到
+先注册的账号。现在由数据库唯一键兜底，适配器把 1062 按冲突键名翻译成
+`ErrPhoneTaken`/`ErrEmailTaken`，服务层与外层预检一致返回 422。
+
+迁移同时做了存量归一：空串 → NULL；真实重复号码/邮箱保留**最早注册**（`MIN(id)`，与验证码登录
+取行的顺序一致）的一台，其余置 NULL 并需运营人工补绑 —— **不自动合并账号**（涉及余额、
+订单、实名归属）。回滚只撤索引与生成列，不回滚数据修正。
+
 **双因素相关列（`identity_admin_users`，000014 建表，**无需新迁移**）**
 
 | 列 | 类型 | 语义 |
