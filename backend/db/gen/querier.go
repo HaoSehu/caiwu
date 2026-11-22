@@ -97,6 +97,16 @@ type Querier interface {
 	// 只改状态与时间戳，**不动金额列**：取消是状态事实，不是金额调整。
 	CancelUnpaidInvoice(ctx context.Context, arg CancelUnpaidInvoiceParams) (int64, error)
 	CancelUnpaidInvoicesOfOrder(ctx context.Context, arg CancelUnpaidInvoicesOfOrderParams) (int64, error)
+	// 以 CAS 作废未收款的充值账单（预下单失败时的补偿）。
+	//
+	// 三个条件缺一不可：
+	//   - `status = 'unpaid'`：已付/已取消的账单不能被这次补偿改掉；
+	//   - `paid_cents = 0`：并发下用户可能已经付掉，作废一笔真实收款会留下孤儿；
+	//   - `type = 'recharge'`：本仓储只服务充值，误传 ID 不得改到别的账单。
+	//
+	// 返回受影响行数 0 表示状态已被并发推进——调用方必须据此判断是否需要人工核对，
+	// **不得把 0 行当成功**。
+	CancelUnpaidRecharge(ctx context.Context, arg CancelUnpaidRechargeParams) (sql.Result, error)
 	// 取待投递候选：status=pending 且到期（next_attempt_at / queue_after 都 <= DB now）。
 	// 走 idx_due（status, next_attempt_at, queue_after）。
 	// 调用方注意：
@@ -2490,6 +2500,35 @@ type Querier interface {
 	// service_id / assignee_id 可为 NULL（非服务相关工单、尚未指派）。
 	// 返回 sql.Result：调用方用 LastInsertId() 拿新工单 ID 后再落首条回复/写事件。
 	InsertTicket(ctx context.Context, arg InsertTicketParams) (sql.Result, error)
+	// ─────────────────────────────────────────────────────────────
+	// 客户端：发起充值（POST /client/recharges）
+	// ─────────────────────────────────────────────────────────────
+	//
+	// # 写入顺序（三处必须一致）
+	//
+	//   1. 本文件的 `InsertUnpaidRecharge` 写一张 `type='recharge'` 的未付账单；
+	//   2. `billing_payments` 落一张 pending 支付单（由
+	//      `billing.PaymentService.CreatePayment` 完成，本文件**不重复声明**）；
+	//   3. 预下单失败时用 `CancelUnpaidRecharge` 作废第 1 步的账单。
+	//
+	// 第 1、2 步**不得**放进同一事务：第三方预下单不可回滚，放进事务会出现
+	// 「网关已建单、本地回滚」的对账黑洞（FIN-TX-2，与混合支付同一裁决）。
+	//
+	// # 与旧库的差异
+	//
+	// 旧库先把 `payments.invoice_id` 写成 NULL，到账后再补建账单
+	// （`ensureRechargeInvoiceProjection`）。新实现先建未付账单再挂支付，
+	// 使金额与归属在发起时就受账单级校验保护。到账链路接线时必须复用这张
+	// 预建账单（按 `invoice_id` 匹配），不得补建第二张。
+	// 写一张未付充值账单。
+	//
+	// 列集与 `cmd/adapter/billing.go` 的 `insertBillingInvoiceSQL` **必须逐字一致**：
+	// 适配器复用同一条常量 SQL，本声明供 sqlc 生成同形状的查询（两条路径的
+	// 列序与参数序由 `cmd/adapter/billing_recharge_test.go` 的 sqlmock 用例钉死）。
+	//
+	// 调用方已保证：type='recharge'、status='unpaid'、payable = amount > 0、
+	// requires_refund_state='none' 且 requires_refund=0（`ck_refund_state` 要求同向）。
+	InsertUnpaidRecharge(ctx context.Context, arg InsertUnpaidRechargeParams) (sql.Result, error)
 	// 领取写入口。撞 `uk_coupon_user`（1062）表示并发重复领取，
 	// 适配器翻译成 `billing.ErrCouponAlreadyClaimed`。
 	InsertUserCoupon(ctx context.Context, arg InsertUserCouponParams) (sql.Result, error)

@@ -11,6 +11,31 @@ import (
 	"time"
 )
 
+const cancelUnpaidRecharge = `-- name: CancelUnpaidRecharge :execresult
+UPDATE billing_invoices
+SET status = 'cancelled', cancelled_at = ?, updated_at = ?
+WHERE id = ? AND status = 'unpaid' AND paid_cents = 0 AND type = 'recharge'
+`
+
+type CancelUnpaidRechargeParams struct {
+	CancelledAt sql.NullTime `db:"cancelled_at" json:"cancelled_at"`
+	UpdatedAt   time.Time    `db:"updated_at" json:"updated_at"`
+	ID          uint64       `db:"id" json:"id"`
+}
+
+// 以 CAS 作废未收款的充值账单（预下单失败时的补偿）。
+//
+// 三个条件缺一不可：
+//   - `status = 'unpaid'`：已付/已取消的账单不能被这次补偿改掉；
+//   - `paid_cents = 0`：并发下用户可能已经付掉，作废一笔真实收款会留下孤儿；
+//   - `type = 'recharge'`：本仓储只服务充值，误传 ID 不得改到别的账单。
+//
+// 返回受影响行数 0 表示状态已被并发推进——调用方必须据此判断是否需要人工核对，
+// **不得把 0 行当成功**。
+func (q *Queries) CancelUnpaidRecharge(ctx context.Context, arg CancelUnpaidRechargeParams) (sql.Result, error) {
+	return q.db.ExecContext(ctx, cancelUnpaidRecharge, arg.CancelledAt, arg.UpdatedAt, arg.ID)
+}
+
 const countAdminRecharges = `-- name: CountAdminRecharges :one
 SELECT COUNT(*)
 FROM billing_payments p
@@ -93,6 +118,103 @@ func (q *Queries) GetRechargeByPaymentNo(ctx context.Context, paymentNo string) 
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const insertUnpaidRecharge = `-- name: InsertUnpaidRecharge :execresult
+
+INSERT INTO billing_invoices (
+  invoice_no, user_id, order_id, origin_invoice_id, product_id,
+  type, status, currency, billing_cycle, quantity,
+  amount_cents, discount_cents, member_discount_cents,
+  payable_cents, paid_cents, refund_cents,
+  due_at, paid_at, cancelled_at,
+  fulfillment_pending, requires_refund, requires_refund_state,
+  created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertUnpaidRechargeParams struct {
+	InvoiceNo           string         `db:"invoice_no" json:"invoice_no"`
+	UserID              uint64         `db:"user_id" json:"user_id"`
+	OrderID             sql.NullInt64  `db:"order_id" json:"order_id"`
+	OriginInvoiceID     sql.NullInt64  `db:"origin_invoice_id" json:"origin_invoice_id"`
+	ProductID           sql.NullInt64  `db:"product_id" json:"product_id"`
+	Type                string         `db:"type" json:"type"`
+	Status              string         `db:"status" json:"status"`
+	Currency            string         `db:"currency" json:"currency"`
+	BillingCycle        sql.NullString `db:"billing_cycle" json:"billing_cycle"`
+	Quantity            uint32         `db:"quantity" json:"quantity"`
+	AmountCents         int64          `db:"amount_cents" json:"amount_cents"`
+	DiscountCents       int64          `db:"discount_cents" json:"discount_cents"`
+	MemberDiscountCents int64          `db:"member_discount_cents" json:"member_discount_cents"`
+	PayableCents        int64          `db:"payable_cents" json:"payable_cents"`
+	PaidCents           int64          `db:"paid_cents" json:"paid_cents"`
+	RefundCents         int64          `db:"refund_cents" json:"refund_cents"`
+	DueAt               sql.NullTime   `db:"due_at" json:"due_at"`
+	PaidAt              sql.NullTime   `db:"paid_at" json:"paid_at"`
+	CancelledAt         sql.NullTime   `db:"cancelled_at" json:"cancelled_at"`
+	FulfillmentPending  bool           `db:"fulfillment_pending" json:"fulfillment_pending"`
+	RequiresRefund      bool           `db:"requires_refund" json:"requires_refund"`
+	RequiresRefundState string         `db:"requires_refund_state" json:"requires_refund_state"`
+	CreatedAt           time.Time      `db:"created_at" json:"created_at"`
+	UpdatedAt           time.Time      `db:"updated_at" json:"updated_at"`
+}
+
+// ─────────────────────────────────────────────────────────────
+// 客户端：发起充值（POST /client/recharges）
+// ─────────────────────────────────────────────────────────────
+//
+// # 写入顺序（三处必须一致）
+//
+//  1. 本文件的 `InsertUnpaidRecharge` 写一张 `type='recharge'` 的未付账单；
+//  2. `billing_payments` 落一张 pending 支付单（由
+//     `billing.PaymentService.CreatePayment` 完成，本文件**不重复声明**）；
+//  3. 预下单失败时用 `CancelUnpaidRecharge` 作废第 1 步的账单。
+//
+// 第 1、2 步**不得**放进同一事务：第三方预下单不可回滚，放进事务会出现
+// 「网关已建单、本地回滚」的对账黑洞（FIN-TX-2，与混合支付同一裁决）。
+//
+// # 与旧库的差异
+//
+// 旧库先把 `payments.invoice_id` 写成 NULL，到账后再补建账单
+// （`ensureRechargeInvoiceProjection`）。新实现先建未付账单再挂支付，
+// 使金额与归属在发起时就受账单级校验保护。到账链路接线时必须复用这张
+// 预建账单（按 `invoice_id` 匹配），不得补建第二张。
+// 写一张未付充值账单。
+//
+// 列集与 `cmd/adapter/billing.go` 的 `insertBillingInvoiceSQL` **必须逐字一致**：
+// 适配器复用同一条常量 SQL，本声明供 sqlc 生成同形状的查询（两条路径的
+// 列序与参数序由 `cmd/adapter/billing_recharge_test.go` 的 sqlmock 用例钉死）。
+//
+// 调用方已保证：type='recharge'、status='unpaid'、payable = amount > 0、
+// requires_refund_state='none' 且 requires_refund=0（`ck_refund_state` 要求同向）。
+func (q *Queries) InsertUnpaidRecharge(ctx context.Context, arg InsertUnpaidRechargeParams) (sql.Result, error) {
+	return q.db.ExecContext(ctx, insertUnpaidRecharge,
+		arg.InvoiceNo,
+		arg.UserID,
+		arg.OrderID,
+		arg.OriginInvoiceID,
+		arg.ProductID,
+		arg.Type,
+		arg.Status,
+		arg.Currency,
+		arg.BillingCycle,
+		arg.Quantity,
+		arg.AmountCents,
+		arg.DiscountCents,
+		arg.MemberDiscountCents,
+		arg.PayableCents,
+		arg.PaidCents,
+		arg.RefundCents,
+		arg.DueAt,
+		arg.PaidAt,
+		arg.CancelledAt,
+		arg.FulfillmentPending,
+		arg.RequiresRefund,
+		arg.RequiresRefundState,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
 }
 
 const listAdminRecharges = `-- name: ListAdminRecharges :many
