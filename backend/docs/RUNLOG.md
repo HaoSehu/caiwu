@@ -2,6 +2,50 @@
 
 ## 2026-11-22
 
+### 代码审查门禁：从"有没有人读过 diff"改成按后果分级
+
+提交 `8d02f9ec`。仓库此前有 Go 门禁（`reconstruction-ci.yml`）与前端门禁，
+但没有任何东西检验 **PR 描述是否回答了合并前必须回答的问题**，也没有
+路径级的强制人工审查。计费系统里这两块缺口都在最贵的位置上。
+
+**新增五件事**
+
+| 文件 | 作用 |
+| --- | --- |
+| `.github/CODEOWNERS` | 资金（`internal/finance`、`internal/billing` 及对应 adapter/queries）、鉴权、迁移、CI、生成物、`old_backend/` 共 12 条路径必须人工批准 |
+| `.github/REVIEW.md` | 审查者执行规则：强制顶层结论、Important/Nit/Pre-existing、13 条必报项、6 条不报项、收敛硬规则 |
+| `.github/workflows/pr-gate.yml` | 新门禁「PR 描述已填写」 |
+| `.github/scripts/check-pr-body.mjs` | 校验 Testing / Risk / How to revert 三段真填了内容 |
+| `docs/standards/code-review.md` | 七层全景 + 管理员启用清单 |
+
+**判定方式是被测出来的，不是拍脑袋的**
+
+第一版脚本按"去掉复选框和注释后还剩多少字"判断，结果**原样未填的 PR
+模板自己就能通过**——模板表格表头「这次改动最坏会错成什么样？」被当成了
+正文。改为**拿 PR 正文该段与仓库模板该段归一化后比对**：一样即判未填。
+好处是不用维护占位符白名单，模板怎么改都自动跟着走。
+
+脚本内置 `--self-test` 四个用例（原样模板→3 段未填、只勾复选框→判未填、
+三段都写→通过、空正文→3 段未填），CI 里**先跑自检再跑真实校验**——
+否则脚本哪天失效，门禁会静默变成"永远通过"。
+
+**删掉自己写歪的一版**
+
+最初还写了个脚本用 GraphQL 查"审查讨论串是否已解决"，写完发现 GitHub
+分支保护原生就有这个开关（Require conversation resolution）。自研等于重复
+造轮子，恰好违反 `REVIEW.md` 自己定的第 11 条必报项。删了，改成文档里
+写明用原生开关。
+
+**与 Anthropic 实践的差异（必须在文档里说清）**
+
+本仓库没有功能开关、灰度发布与一键回滚，合并后回滚靠 `git revert` 且
+**必须重新部署**。对方能靠"关开关"秒级止血，我们不能——所以审查门槛只能
+更严，不能照搬他们的宽松档位。已写进 `code-review.md`。
+
+**前提未生效**：CODEOWNERS 与 pr-gate 都需要管理员在 GitHub 网页上配置
+分支保护才起作用，代码提交本身不会生效。清单见 `code-review.md` 的
+「启用清单」。
+
 ### 最后 2 条端点接线：`x-implemented: false` 归零（路由 396 → 398）
 
 **短信资源包购买**（`POST /client/sms/packages/orders`）
