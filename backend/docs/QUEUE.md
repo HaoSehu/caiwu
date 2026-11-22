@@ -62,6 +62,25 @@
 
 当前：finance 在 `REVIEW`，因此 `catalog-service-console`（#4）必须等 #1 通过。
 
+## 生产就绪审计（2026-11-23）
+
+四路并行审计共 44 条（10 blocker / 15 high / 15 medium / 4 low），
+处置逐条记录在 [审计报告](reviews/2026-11-23-prod-readiness-audit.md)。
+
+**已修 8 个 blocker**：返利账户开户、migrate force、MFA 回注、APP_ENV 显式化、
+APP_KEY 缺失不再阻断启动、sms nil panic、回调唯一键、验证码链路诚实标注。
+
+**仍未闭合（架构缺口，非代码缺陷）**：
+
+| 项 | 影响 | 解除条件 |
+| --- | --- | --- |
+| ETL 数据迁移 | 切换时新库为空，历史数据全部丢失 | 实现「读老库 → 映射 → 幂等写入 → 对账校验」；`cmd/etl` 目前只有 `migrate` |
+| 后台任务 worker | 插件扫描/升级、媒体迁移、日志清理创建后永久 pending（启动已告警） | 新增 worker 进程或受控 goroutine 去 Claim |
+| 验证码链路 | register / login/code / password/reset / codes 全部 422「未接入」（spec 已翻 false） | 装配 CodeSender + `InsertChallenge` + 发码限流 |
+| 媒体文件 URL | 未配 `MEDIA_BASE_URL` 时上传成功但 URL 不可访问 | Go 侧静态 handler 或 nginx `location /uploads/` |
+| 混付 / 充值网关 | `POST /client/recharges` 与真实支付链路 501 | 注入 `Precreator` + `PaymentGatewayQuerier` |
+| 实名回调验签 | 端点 501 | 实现服务商签名算法，或复用插件运行时 |
+
 ## BLOCKED 清单
 
 | 端点 / 能力 | 解除条件 |
