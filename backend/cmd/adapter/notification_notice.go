@@ -54,6 +54,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 
@@ -262,10 +263,13 @@ WHERE a.id = ? AND` + noticeVisibleWhere
 
 	// 已读行不存在时才需要写：读到的 read_at 为 NULL 说明此前未读。
 	// 先判后写省掉一次无意义的 INSERT（详情页是高频路径）。
-	// 写失败不阻断读取：已读标记失败只影响角标，不应让用户看不到公告。
+	// **写失败不阻断读取**（与注释一致）：已读标记只影响角标，写失败不应让用户
+	// 看不到公告（NTF-NOTICE-GETWRITE）。记日志而非返回错误。
 	if n.ReadAt == nil {
 		if err := r.insertNoticeRead(ctx, conn, userID, noticeID); err != nil {
-			return nil, err
+			slog.WarnContext(ctx, "公告已读标记写入失败（不阻断详情读取）",
+				slog.String("notice_id", strconv.FormatUint(noticeID, 10)),
+				slog.String("error", err.Error()))
 		}
 	}
 	return &n, nil

@@ -128,6 +128,13 @@
 >
 > 均补回归测试。 
 
+> **修复状态（2026-11-22 第九批：公告详情）**：
+>
+> - **NTF-NOTICE-GETWRITE** 公告详情的「读取即已读」写入失败改为记日志、不阻断读取
+>   （与注释承诺一致）；旧实现返回 500、旧测试也断言「必须报错」，两者一并纠正。
+>
+> 回归测试改名为 TestSQLGetNoticeReadWriteFailureDoesNotBlock。 
+
 ### C-1 管理端 RBAC 权限码校验全仓零调用（越权，最高优先级）
 
 - **位置**：[admin.go:518](backend/internal/identity/admin.go:518)（`RequireAdminPermission` 定义）；[routes.go:1044](backend/cmd/api/routes.go:1044)（管理端分组）

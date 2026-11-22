@@ -352,11 +352,12 @@ func TestSQLGetNoticeMarksReadWhenUnread(t *testing.T) {
 	mustMet(t, mock)
 }
 
-// TestSQLGetNoticeReadWriteFailureSurfaces 验证已读写入失败不会被静默吞掉。
+// TestSQLGetNoticeReadWriteFailureDoesNotBlock 已读写入失败不得阻断详情读取。
 //
-// 吞掉错误会让「标记失败」与「标记成功」在调用方看来完全一致，
-// 角标永远清不掉的故障将无从排查。
-func TestSQLGetNoticeReadWriteFailureSurfaces(t *testing.T) {
+// 设计承诺「写失败不阻断读取」：已读标记只影响角标，写失败记日志（可观测）
+// 而非返回错误，否则用户看不到公告（NTF-NOTICE-GETWRITE）。旧实现返回错误、
+// 旧测试也断言「必须报错」，恰好固化了与注释相悖的行为——两者一并纠正。
+func TestSQLGetNoticeReadWriteFailureDoesNotBlock(t *testing.T) {
 	db, mock := newMockDB(t)
 	repo := newNoticeRepoMust(t, db)
 
@@ -371,8 +372,12 @@ func TestSQLGetNoticeReadWriteFailureSurfaces(t *testing.T) {
 		WithArgs(uint64(42), uint64(12)).
 		WillReturnError(errors.New("lock wait timeout"))
 
-	if _, err := repo.GetNotice(context.Background(), 42, 12); err == nil {
-		t.Fatal("已读写入失败必须返回错误")
+	n, err := repo.GetNotice(context.Background(), 42, 12)
+	if err != nil {
+		t.Fatalf("已读写入失败不应阻断详情读取，实际 %v", err)
+	}
+	if n == nil || n.ID != 12 {
+		t.Fatalf("应返回公告详情，实际 %+v", n)
 	}
 	mustMet(t, mock)
 }
