@@ -71,8 +71,15 @@ const (
 	apiPrefix = "/api/v1"
 )
 
-// route 是运行期路由表的条目（只取本程序需要的两个字段）。
-type route struct{ method, path string }
+// route 是运行期路由表的条目（只取本程序需要的字段）。
+//
+// wired 表示该路由的依赖链是否齐备（apiRoute.wired）：wired=false 的路由
+// 在运行期挂的是 503 桩，**不能**在 spec 里标 x-implemented: true——
+// 否则 spec 会谎称功能可用（WIRE-OPEN-SPEC-LIE-03）。
+type route struct {
+	method, path string
+	wired        bool
+}
 
 // key 返回比对用的键（与 `apiRoute.key()` 口径一致，但补上挂载前缀，
 // 因为 spec 里的路径是完整的 `/api/v1/...`）。
@@ -161,7 +168,16 @@ func loadRoutes(root string) ([]route, error) {
 				"请把它写成字面量）", routesRelative, method)
 		}
 		p := strings.Trim(lit.Value, "`\"")
-		out = append(out, route{method: method, path: p})
+		// 第 5 个元素是 wired（bool 字面量）。缺省视为 true（向后兼容旧表）。
+		wired := true
+		if len(entry.Elts) >= 5 {
+			if id, ok := entry.Elts[4].(*ast.Ident); ok {
+				if id.Name == "false" {
+					wired = false
+				}
+			}
+		}
+		out = append(out, route{method: method, path: p, wired: wired})
 	}
 	return out, nil
 }
@@ -248,9 +264,18 @@ func check(routes []route, inv specInventory) []string {
 				r.key(), specRelative))
 			continue
 		}
-		if !inv.implemented[r.key()] {
+		// x-implemented 必须与「运行期是否真的接线」一致：
+		//   wired=true  → spec 必须标 true（否则漏报已完成的能力）；
+		//   wired=false → spec 必须标 false（挂 503 桩却标 true 是谎报，
+		//                 见 WIRE-OPEN-SPEC-LIE-03）。
+		if r.wired && !inv.implemented[r.key()] {
 			problems = append(problems, fmt.Sprintf(
-				"运行期路由在 spec 中未标 %s: true：%s", implementedExt, r.key()))
+				"运行期路由已接线（wired=true）但 spec 未标 %s: true：%s", implementedExt, r.key()))
+		}
+		if !r.wired && inv.implemented[r.key()] {
+			problems = append(problems, fmt.Sprintf(
+				"运行期路由是 503 桩（wired=false）却在 spec 标了 %s: true：%s（要么接线，要么改成 false）",
+				implementedExt, r.key()))
 		}
 	}
 

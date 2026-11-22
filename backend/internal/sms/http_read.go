@@ -114,7 +114,7 @@ func (h *ReadHandler) listPlatformTemplates(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	// 不分页集合：直接给 data，不套分页信封。
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": views})
+	httpx.WriteJSON(w, http.StatusOK, views)
 }
 
 func (h *ReadHandler) getTemplate(w http.ResponseWriter, r *http.Request) {
@@ -220,7 +220,7 @@ func (h *ReadHandler) messageAggregates(w http.ResponseWriter, r *http.Request) 
 		errs.WriteProblem(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": views})
+	httpx.WriteJSON(w, http.StatusOK, views)
 }
 
 // ── 辅助 ──────────────────────────────────────────────────────────

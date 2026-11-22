@@ -868,11 +868,9 @@ func TestHTTPAdminListRequiringRefund(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("应 200，实际 %d（%s）", rec.Code, rec.Body.String())
 	}
-	got := httpDecodeData[struct {
-		Data []invoiceDTO `json:"data"`
-	}](t, rec)
-	if len(got.Data) != 1 || got.Data[0].ID != "1" {
-		t.Fatalf("应只返回 flagged 的账单（按 state 而非 flag）: %+v", got.Data)
+	got := httpDecodeData[[]invoiceDTO](t, rec)
+	if len(got) != 1 || got[0].ID != "1" {
+		t.Fatalf("应只返回 flagged 的账单（按 state 而非 flag）: %+v", got)
 	}
 	// 队列不是通用分页列表：不得伪造 total。
 	if strings.Contains(rec.Body.String(), `"total"`) {

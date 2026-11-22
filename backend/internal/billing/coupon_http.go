@@ -594,7 +594,7 @@ func (h *CouponHandler) listPublic(w http.ResponseWriter, r *http.Request) {
 	for i := range items {
 		views[i] = newCouponDTO(&items[i], now)
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": views})
+	httpx.WriteJSON(w, http.StatusOK, views)
 }
 
 // claim 处理 POST /client/coupons/{id}/claim。

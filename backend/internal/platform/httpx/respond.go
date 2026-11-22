@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -161,6 +162,13 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64)
 	dec.DisallowUnknownFields()
 
 	if err := dec.Decode(dst); err != nil {
+		// 请求体超过 MaxBytesReader 上限 → 413（传输层限制），不是 422。
+		// 实现方（errs 文档）明确要求「超限必须 413」，422 会让客户端以为可修正字段。
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			return errs.Newf(errs.CodePLTPayloadTooLarge,
+				"请求体超过上限 %d 字节", mbe.Limit).WithCause(err)
+		}
 		return errs.New(errs.CodePLTValidationFailed, "请求体格式错误").
 			WithFields(errs.FieldError{Field: "body", Message: sanitizeJSONError(err)}).
 			WithCause(err)

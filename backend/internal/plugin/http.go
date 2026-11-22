@@ -160,7 +160,7 @@ func (h *Handler) handleList(w http.ResponseWriter, r *http.Request) {
 	for i := range summaries {
 		items = append(items, newIntegrationPluginDTO(&summaries[i]))
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": items})
+	httpx.WriteJSON(w, http.StatusOK, items)
 }
 
 // handleGetConfig 处理 GET /admin/integration_plugins/{id}/config。

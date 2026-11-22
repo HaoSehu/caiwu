@@ -300,13 +300,10 @@ func axFirstItem(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
 func axReportRows(t *testing.T, w *httptest.ResponseRecorder) []any {
 	t.Helper()
 	body := finDecode(t, w)
-	data, ok := body["data"].(map[string]any)
+	// 不分页集合：data 直接是数组（经统一信封为 {code,message,data:[...]}）。
+	arr, ok := body["data"].([]any)
 	if !ok {
-		t.Fatalf("data 必须是对象（信封），得到 %T", body["data"])
-	}
-	arr, ok := data["data"].([]any)
-	if !ok {
-		t.Fatalf("data.data 必须是数组，得到 %T", data["data"])
+		t.Fatalf("data 必须是数组，得到 %T", body["data"])
 	}
 	return arr
 }

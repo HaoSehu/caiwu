@@ -102,14 +102,9 @@ func TestAggregatesAcceptsValidRange(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("解析失败: %v", err)
 	}
-	data, ok := body["data"].(map[string]any)
-	if !ok {
-		t.Fatalf("data 不是对象：%s", rec.Body.String())
-	}
-	for _, forbidden := range []string{"total", "page", "page_size", "total_pages"} {
-		if _, exists := data[forbidden]; exists {
-			t.Errorf("不分页集合不应含 %q：%s", forbidden, rec.Body.String())
-		}
+	// 不分页集合：data 直接是数组。
+	if _, ok := body["data"].([]any); !ok {
+		t.Fatalf("data 应为数组，实际：%s", rec.Body.String())
 	}
 }
 
@@ -220,12 +215,9 @@ func TestPlatformTemplatesNotPaged(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("解析失败: %v", err)
 	}
-	data, ok := body["data"].(map[string]any)
-	if !ok {
-		t.Fatalf("data 不是对象：%s", rec.Body.String())
-	}
-	if _, exists := data["total"]; exists {
-		t.Errorf("平台模板不应含 total：%s", rec.Body.String())
+	// 不分页集合：data 直接是数组（不含 total/page）。
+	if _, ok := body["data"].([]any); !ok {
+		t.Fatalf("data 应为数组，实际：%s", rec.Body.String())
 	}
 }
 

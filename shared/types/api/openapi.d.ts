@@ -6966,12 +6966,21 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * @description 统一成功信封 + 分页。**形状以实现为准**（`httpx.pageEnvelope`）：
+         *     `{code:0, message:"ok", data:{list:[...], total, page, page_size, total_pages}, links:{...}}`。
+         *     `links` 与 `data` 平级；列表在 `data.list`，分页元数据平铺进 `data`（**无独立 meta**）。
+         *     前端共享类型 `PagedList<T>` 即 `data` 的形状。
+         */
         PagedEnvelope: {
-            data: unknown[];
-            meta: components["schemas"]["PageMeta"];
+            /** @enum {integer} */
+            code: 0;
+            message: string;
+            data: components["schemas"]["PageData"];
             links?: components["schemas"]["PageLinks"];
         };
-        PageMeta: {
+        PageData: {
+            list: unknown[];
             page: number;
             page_size: number;
             total: number;
@@ -6981,6 +6990,17 @@ export interface components {
             self?: string;
             next?: string | null;
             prev?: string | null;
+        };
+        /**
+         * @description 统一成功信封。**形状以实现为准**（`httpx.SuccessEnvelope`）：
+         *     `{code:0, message:"ok", data:<业务载荷>}`。所有 2xx JSON 响应都由
+         *     `httpx.WriteJSON` 包这一层；错误走 problem+json（HTTP 状态码为准），不用 code。
+         */
+        SuccessEnvelope: {
+            /** @enum {integer} */
+            code: 0;
+            message: string;
+            data: unknown;
         };
         /**
          * @description 最小货币单位（分）。**禁止 float。**
@@ -9107,9 +9127,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        version: string;
-                        commit: string;
-                        build_time: string;
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            version: string;
+                            commit: string;
+                            build_time: string;
+                        };
                     };
                 };
             };
@@ -9131,8 +9156,13 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
-                        status: "ok";
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            /** @constant */
+                            status: "ok";
+                        };
                     };
                 };
             };
@@ -9154,10 +9184,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
-                        status: "ok";
-                        checks: {
-                            [key: string]: "ok" | "fail";
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            /** @constant */
+                            status: "ok";
+                            checks: {
+                                [key: string]: "ok" | "fail";
+                            };
                         };
                     };
                 };
@@ -9218,7 +9253,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TokenPair"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["TokenPair"];
+                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -9266,7 +9306,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TokenPair"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["TokenPair"];
+                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -9287,7 +9332,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ClientProfile"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ClientProfile"];
+                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -9316,7 +9366,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ClientProfile"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ClientProfile"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -9409,7 +9464,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["Invoice"][];
+                        data?: {
+                            list?: components["schemas"]["Invoice"][];
+                        };
                     };
                 };
             };
@@ -9439,7 +9496,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Invoice"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Invoice"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -9463,7 +9525,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Invoice"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Invoice"];
+                    };
                 };
             };
             403: components["responses"]["Forbidden"];
@@ -9496,7 +9563,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Payment"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Payment"];
+                    };
                 };
             };
             /**
@@ -9534,7 +9606,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ReconciliationDiff"][];
+                        data?: {
+                            list?: components["schemas"]["ReconciliationDiff"][];
+                        };
                     };
                 };
             };
@@ -9560,7 +9634,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["FinanceOperation"][];
+                        data?: {
+                            list?: components["schemas"]["FinanceOperation"][];
+                        };
                     };
                 };
             };
@@ -9677,7 +9753,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TokenPair"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["TokenPair"];
+                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -9720,7 +9801,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TokenPair"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["TokenPair"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -9833,7 +9919,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NotificationPreferences"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["NotificationPreferences"];
+                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -9858,7 +9949,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NotificationPreferences"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["NotificationPreferences"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -9879,7 +9975,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AlipayAccountUpdate"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["AlipayAccountUpdate"];
+                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -9904,7 +10005,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AlipayAccount"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["AlipayAccount"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -9984,7 +10090,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CaptchaConfig"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["CaptchaConfig"];
+                    };
                 };
             };
         };
@@ -10031,7 +10142,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Payment"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Payment"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -10059,7 +10175,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["Order"][];
+                        data?: {
+                            list?: components["schemas"]["Order"][];
+                        };
                     };
                 };
             };
@@ -10084,7 +10202,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Order"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Order"];
+                    };
                 };
             };
             403: components["responses"]["Forbidden"];
@@ -10135,7 +10258,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["Payment"][];
+                        data?: {
+                            list?: components["schemas"]["Payment"][];
+                        };
                     };
                 };
             };
@@ -10159,7 +10284,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Payment"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Payment"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -10181,6 +10311,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["RechargeChannel"][];
                     };
                 };
@@ -10216,7 +10349,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Recharge"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Recharge"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -10253,7 +10391,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Recharge"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Recharge"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -10280,7 +10423,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ServiceLedgerEntry"][];
+                        data?: {
+                            list?: components["schemas"]["ServiceLedgerEntry"][];
+                        };
                         summary: components["schemas"]["ServiceLedgerSummary"];
                     };
                 };
@@ -10315,7 +10460,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["LedgerEntry"][];
+                        data?: {
+                            list?: components["schemas"]["LedgerEntry"][];
+                        };
                     };
                 };
             };
@@ -10341,7 +10488,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ServiceInstance"][];
+                        data?: {
+                            list?: components["schemas"]["ServiceInstance"][];
+                        };
                     };
                 };
             };
@@ -10364,6 +10513,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["ServiceGroupOverview"][];
                     };
                 };
@@ -10389,7 +10541,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ServiceInstance"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ServiceInstance"];
+                    };
                 };
             };
             403: components["responses"]["Forbidden"];
@@ -10421,7 +10578,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ServiceInstance"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ServiceInstance"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -10445,7 +10607,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PowerState"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["PowerState"];
+                    };
                 };
             };
             /** @description 上游控制台不可达 */
@@ -10484,7 +10651,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ServiceOperation"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ServiceOperation"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -10524,8 +10696,13 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        username: string;
-                        password: string;
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            username: string;
+                            password: string;
+                        };
                     };
                 };
             };
@@ -10560,6 +10737,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["OsImage"][];
                     };
                 };
@@ -10596,7 +10776,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ServiceOperation"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ServiceOperation"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -10622,9 +10807,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        ticket: string;
-                        /** Format: date-time */
-                        expires_at: string;
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            ticket: string;
+                            /** Format: date-time */
+                            expires_at: string;
+                        };
                     };
                 };
             };
@@ -10656,7 +10846,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VncConnection"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["VncConnection"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -10694,7 +10889,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MetricSeries"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["MetricSeries"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -10718,7 +10918,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ServiceConnection"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ServiceConnection"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -10746,7 +10951,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ServiceOperation"][];
+                        data?: {
+                            list?: components["schemas"]["ServiceOperation"][];
+                        };
                     };
                 };
             };
@@ -10771,6 +10978,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["ServiceModuleStatus"][];
                     };
                 };
@@ -10796,6 +11006,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["NatRule"][];
                     };
                 };
@@ -10832,7 +11045,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NatRule"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["NatRule"];
+                    };
                 };
             };
             /** @description 端口冲突或配额耗尽 */
@@ -10889,6 +11107,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["SecurityGroup"][];
                     };
                 };
@@ -10922,7 +11143,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SecurityGroup"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SecurityGroup"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -10947,7 +11173,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ServiceOperation"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ServiceOperation"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -10973,6 +11204,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["SecurityGroupRule"][];
                     };
                 };
@@ -11004,7 +11238,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SecurityGroupRule"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SecurityGroupRule"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -11029,6 +11268,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["TrafficPackageOption"][];
                     };
                 };
@@ -11065,7 +11307,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Invoice"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Invoice"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -11097,7 +11344,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PriceQuote"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["PriceQuote"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -11124,7 +11376,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RenewalQuote"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["RenewalQuote"];
+                    };
                 };
             };
         };
@@ -11159,7 +11416,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Invoice"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Invoice"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -11189,7 +11451,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ServiceInstance"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ServiceInstance"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -11215,7 +11482,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UpgradeQuote"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["UpgradeQuote"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -11252,7 +11524,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Invoice"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Invoice"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -11279,7 +11556,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["Ticket"][];
+                        data?: {
+                            list?: components["schemas"]["Ticket"][];
+                        };
                     };
                 };
             };
@@ -11320,7 +11599,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CreatedId"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["CreatedId"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -11345,7 +11629,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Ticket"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Ticket"];
+                    };
                 };
             };
             403: components["responses"]["Forbidden"];
@@ -11374,7 +11663,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["TicketReply"][];
+                        data?: {
+                            list?: components["schemas"]["TicketReply"][];
+                        };
                     };
                 };
             };
@@ -11411,7 +11702,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CreatedId"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["CreatedId"];
+                    };
                 };
             };
             /** @description 工单已关闭 */
@@ -11494,7 +11790,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Attachment"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Attachment"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -11520,7 +11821,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["Notice"][];
+                        data?: {
+                            list?: components["schemas"]["Notice"][];
+                        };
                     };
                 };
             };
@@ -11545,7 +11848,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Notice"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Notice"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -11610,7 +11918,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["Notification"][];
+                        data?: {
+                            list?: components["schemas"]["Notification"][];
+                        };
                     };
                 };
             };
@@ -11636,7 +11946,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["Notification"][];
+                        data?: {
+                            list?: components["schemas"]["Notification"][];
+                        };
                     };
                 };
             };
@@ -11658,9 +11970,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        notifications: number;
-                        notices: number;
-                        total: number;
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            notifications: number;
+                            notices: number;
+                            total: number;
+                        };
                     };
                 };
             };
@@ -11709,7 +12026,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["HelpArticle"][];
+                        data?: {
+                            list?: components["schemas"]["HelpArticle"][];
+                        };
                     };
                 };
             };
@@ -11733,7 +12052,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HelpArticle"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["HelpArticle"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -11754,7 +12078,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ResolvedMenu"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ResolvedMenu"];
+                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -11775,7 +12104,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsAccount"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsAccount"];
+                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -11810,7 +12144,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsMessage"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsMessage"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -11838,7 +12177,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["SmsSignature"][];
+                        data?: {
+                            list?: components["schemas"]["SmsSignature"][];
+                        };
                     };
                 };
             };
@@ -11865,7 +12206,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsSignature"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsSignature"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -11890,7 +12236,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsSignature"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsSignature"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -11940,7 +12291,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsSignature"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsSignature"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -11965,7 +12321,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsSignature"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsSignature"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -11989,7 +12350,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsSignature"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsSignature"];
+                    };
                 };
             };
             /** @description 上游不可达 */
@@ -12045,7 +12411,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["SmsTemplate"][];
+                        data?: {
+                            list?: components["schemas"]["SmsTemplate"][];
+                        };
                     };
                 };
             };
@@ -12072,7 +12440,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsTemplate"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsTemplate"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -12095,6 +12468,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["SmsTemplate"][];
                     };
                 };
@@ -12119,7 +12495,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsTemplate"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsTemplate"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -12169,7 +12550,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsTemplate"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsTemplate"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -12193,7 +12579,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsTemplate"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsTemplate"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -12217,7 +12608,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsTemplate"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsTemplate"];
+                    };
                 };
             };
             /** @description 上游不可达 */
@@ -12253,7 +12649,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["SmsMessage"][];
+                        data?: {
+                            list?: components["schemas"]["SmsMessage"][];
+                        };
                     };
                 };
             };
@@ -12277,7 +12675,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsMessage"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsMessage"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -12305,7 +12708,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["SmsMessageRecipient"][];
+                        data?: {
+                            list?: components["schemas"]["SmsMessageRecipient"][];
+                        };
                     };
                 };
             };
@@ -12331,6 +12736,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["SmsAggregateBucket"][];
                     };
                 };
@@ -12354,6 +12762,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["SmsPackageSku"][];
                     };
                 };
@@ -12379,7 +12790,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["SmsPackage"][];
+                        data?: {
+                            list?: components["schemas"]["SmsPackage"][];
+                        };
                     };
                 };
             };
@@ -12413,7 +12826,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Invoice"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Invoice"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -12442,7 +12860,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["SmsPackageTransaction"][];
+                        data?: {
+                            list?: components["schemas"]["SmsPackageTransaction"][];
+                        };
                     };
                 };
             };
@@ -12463,7 +12883,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsAntiAbuseSettings"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsAntiAbuseSettings"];
+                    };
                 };
             };
         };
@@ -12487,7 +12912,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsAntiAbuseSettings"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsAntiAbuseSettings"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -12514,7 +12944,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["SmsGuardEvent"][];
+                        data?: {
+                            list?: components["schemas"]["SmsGuardEvent"][];
+                        };
                     };
                 };
             };
@@ -12535,7 +12967,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsSmartCheckSettings"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsSmartCheckSettings"];
+                    };
                 };
             };
         };
@@ -12559,7 +12996,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsSmartCheckSettings"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsSmartCheckSettings"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -12584,7 +13026,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["SmsAnomalyEvent"][];
+                        data?: {
+                            list?: components["schemas"]["SmsAnomalyEvent"][];
+                        };
                     };
                 };
             };
@@ -12605,7 +13049,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsAccessInfo"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsAccessInfo"];
+                    };
                 };
             };
         };
@@ -12630,7 +13079,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["UserCoupon"][];
+                        data?: {
+                            list?: components["schemas"]["UserCoupon"][];
+                        };
                     };
                 };
             };
@@ -12652,6 +13103,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["Coupon"][];
                     };
                 };
@@ -12678,7 +13132,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UserCoupon"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["UserCoupon"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -12700,7 +13159,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReferralOverview"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ReferralOverview"];
+                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -12725,7 +13189,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ReferralReward"][];
+                        data?: {
+                            list?: components["schemas"]["ReferralReward"][];
+                        };
                     };
                 };
             };
@@ -12750,7 +13216,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ReferralLedgerEntry"][];
+                        data?: {
+                            list?: components["schemas"]["ReferralLedgerEntry"][];
+                        };
                     };
                 };
             };
@@ -12776,7 +13244,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ReferralWithdrawal"][];
+                        data?: {
+                            list?: components["schemas"]["ReferralWithdrawal"][];
+                        };
                     };
                 };
             };
@@ -12809,7 +13279,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReferralWithdrawal"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ReferralWithdrawal"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -12836,7 +13311,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ApiKey"][];
+                        data?: {
+                            list?: components["schemas"]["ApiKey"][];
+                        };
                     };
                 };
             };
@@ -12867,7 +13344,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiKeyCreated"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ApiKeyCreated"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -12921,7 +13403,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiKey"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ApiKey"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -12993,7 +13480,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ApiCallLog"][];
+                        data?: {
+                            list?: components["schemas"]["ApiCallLog"][];
+                        };
                     };
                 };
             };
@@ -13014,7 +13503,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VerificationStatus"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["VerificationStatus"];
+                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -13035,7 +13529,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VerificationFeeConfig"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["VerificationFeeConfig"];
+                    };
                 };
             };
         };
@@ -13071,7 +13570,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VerificationSession"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["VerificationSession"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -13096,7 +13600,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VerificationSession"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["VerificationSession"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -13120,7 +13629,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VerificationSession"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["VerificationSession"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -13239,7 +13753,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["AdminOrder"][];
+                        data?: {
+                            list?: components["schemas"]["AdminOrder"][];
+                        };
                     };
                 };
             };
@@ -13264,7 +13780,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminOrder"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["AdminOrder"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -13297,7 +13818,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Refund"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Refund"];
+                    };
                 };
             };
             /** @description 订单状态不允许退款，或权益回收失败 */
@@ -13354,7 +13880,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["AdminInvoice"][];
+                        data?: {
+                            list?: components["schemas"]["AdminInvoice"][];
+                        };
                     };
                 };
             };
@@ -13379,7 +13907,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminInvoice"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["AdminInvoice"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -13412,7 +13945,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Refund"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Refund"];
+                    };
                 };
             };
             /** @description 账单状态不允许退款、权益回收失败或重复退款 */
@@ -13450,7 +13988,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["AdminRecharge"][];
+                        data?: {
+                            list?: components["schemas"]["AdminRecharge"][];
+                        };
                     };
                 };
             };
@@ -13477,7 +14017,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["StuckPayment"][];
+                        data?: {
+                            list?: components["schemas"]["StuckPayment"][];
+                        };
                     };
                 };
             };
@@ -13552,7 +14094,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["LedgerEntry"][];
+                        data?: {
+                            list?: components["schemas"]["LedgerEntry"][];
+                        };
                     };
                 };
             };
@@ -13623,7 +14167,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LedgerEntry"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["LedgerEntry"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -13650,6 +14199,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["IncomeReportRow"][];
                     };
                 };
@@ -13675,6 +14227,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["NewCustomerDailyRow"][];
                     };
                 };
@@ -13704,7 +14259,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["AdminUser"][];
+                        data?: {
+                            list?: components["schemas"]["AdminUser"][];
+                        };
                     };
                 };
             };
@@ -13729,7 +14286,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminUser"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["AdminUser"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -13761,7 +14323,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminUser"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["AdminUser"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -13789,9 +14356,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        exchange_code: string;
-                        /** Format: date-time */
-                        expires_at: string;
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            exchange_code: string;
+                            /** Format: date-time */
+                            expires_at: string;
+                        };
                     };
                 };
             };
@@ -13819,7 +14391,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TokenPair"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["TokenPair"];
+                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -13862,7 +14439,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminOrder"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["AdminOrder"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -13899,7 +14481,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminInvoice"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["AdminInvoice"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -13923,7 +14510,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FinanceAccount"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["FinanceAccount"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -13952,7 +14544,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ServiceInstance"][];
+                        data?: {
+                            list?: components["schemas"]["ServiceInstance"][];
+                        };
                     };
                 };
             };
@@ -13985,7 +14579,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ServiceOperation"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ServiceOperation"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -14015,7 +14614,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ServiceTrackingRecord"][];
+                        data?: {
+                            list?: components["schemas"]["ServiceTrackingRecord"][];
+                        };
                     };
                 };
             };
@@ -14049,7 +14650,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ServiceTrackingRecord"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ServiceTrackingRecord"];
+                    };
                 };
             };
         };
@@ -14077,7 +14683,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ServiceOperation"][];
+                        data?: {
+                            list?: components["schemas"]["ServiceOperation"][];
+                        };
                     };
                 };
             };
@@ -14102,9 +14710,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        accepted: number;
-                        rejected: number;
-                        rejected_service_ids?: string[];
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            accepted: number;
+                            rejected: number;
+                            rejected_service_ids?: string[];
+                        };
                     };
                 };
             };
@@ -14135,9 +14748,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        accepted: number;
-                        rejected: number;
-                        errors?: components["schemas"]["Problem"][];
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            accepted: number;
+                            rejected: number;
+                            errors?: components["schemas"]["Problem"][];
+                        };
                     };
                 };
             };
@@ -14164,7 +14782,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["StaffMember"][];
+                        data?: {
+                            list?: components["schemas"]["StaffMember"][];
+                        };
                     };
                 };
             };
@@ -14199,7 +14819,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StaffMember"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["StaffMember"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -14255,7 +14880,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StaffMember"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["StaffMember"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -14338,7 +14968,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["Role"][];
+                        data?: {
+                            list?: components["schemas"]["Role"][];
+                        };
                     };
                 };
             };
@@ -14365,7 +14997,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Role"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Role"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -14416,7 +15053,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Role"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Role"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -14448,7 +15090,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Role"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Role"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -14470,6 +15117,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["PermissionGroup"][];
                     };
                 };
@@ -14497,7 +15147,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["Product"][];
+                        data?: {
+                            list?: components["schemas"]["Product"][];
+                        };
                     };
                 };
             };
@@ -14525,7 +15177,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Product"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Product"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -14550,7 +15207,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Product"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Product"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -14600,7 +15262,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Product"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Product"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -14624,7 +15291,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Product"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Product"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -14648,6 +15320,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["ProductGroupNode"][];
                     };
                 };
@@ -14675,7 +15350,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProductGroupNode"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ProductGroupNode"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -14725,7 +15405,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProductGroupNode"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ProductGroupNode"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -14747,6 +15432,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["ProductType"][];
                     };
                 };
@@ -14778,7 +15466,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProductType"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ProductType"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -14805,7 +15498,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ProductRelease"][];
+                        data?: {
+                            list?: components["schemas"]["ProductRelease"][];
+                        };
                     };
                 };
             };
@@ -14838,7 +15533,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProductRelease"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ProductRelease"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -14868,7 +15568,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProductRelease"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ProductRelease"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -14977,6 +15682,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["AttributeSchema"][];
                     };
                 };
@@ -15004,7 +15712,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AttributeSchema"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["AttributeSchema"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -15026,6 +15739,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["ConsoleTemplate"][];
                     };
                 };
@@ -15057,7 +15773,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConsoleTemplate"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ConsoleTemplate"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -15079,6 +15800,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["MenuProfile"][];
                     };
                 };
@@ -15108,7 +15832,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MenuProfile"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["MenuProfile"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -15130,6 +15859,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["MemberLevel"][];
                     };
                 };
@@ -15157,7 +15889,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MemberLevel"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["MemberLevel"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -15179,6 +15916,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["MarketingGroup"][];
                     };
                 };
@@ -15209,7 +15949,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MarketingGroup"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["MarketingGroup"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -15236,7 +15981,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["Supplier"][];
+                        data?: {
+                            list?: components["schemas"]["Supplier"][];
+                        };
                     };
                 };
             };
@@ -15263,7 +16010,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Supplier"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Supplier"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -15287,7 +16039,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Supplier"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Supplier"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -15315,7 +16072,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Supplier"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Supplier"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -15339,7 +16101,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SupplierBalance"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SupplierBalance"];
+                    };
                 };
             };
             /** @description 上游不可达 */
@@ -15375,7 +16142,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["UpstreamProduct"][];
+                        data?: {
+                            list?: components["schemas"]["UpstreamProduct"][];
+                        };
                     };
                 };
             };
@@ -15406,7 +16175,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["AdminTicket"][];
+                        data?: {
+                            list?: components["schemas"]["AdminTicket"][];
+                        };
                     };
                 };
             };
@@ -15428,7 +16199,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TicketSummary"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["TicketSummary"];
+                    };
                 };
             };
         };
@@ -15451,7 +16227,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminTicket"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["AdminTicket"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -15517,7 +16298,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TicketReply"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["TicketReply"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -15589,7 +16375,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ContentArticle"][];
+                        data?: {
+                            list?: components["schemas"]["ContentArticle"][];
+                        };
                     };
                 };
             };
@@ -15616,7 +16404,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContentArticle"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ContentArticle"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -15640,7 +16433,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContentArticle"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ContentArticle"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -15690,7 +16488,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContentArticle"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ContentArticle"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -15712,6 +16515,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["ContentCategory"][];
                     };
                 };
@@ -15745,7 +16551,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContentCategory"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ContentCategory"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -15771,7 +16582,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["MediaFile"][];
+                        data?: {
+                            list?: components["schemas"]["MediaFile"][];
+                        };
                     };
                 };
             };
@@ -15802,7 +16615,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MediaFile"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["MediaFile"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -15824,6 +16642,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["MediaStorageDriver"][];
                     };
                 };
@@ -15855,7 +16676,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MediaMigration"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["MediaMigration"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -15876,7 +16702,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HomeHero"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["HomeHero"];
+                    };
                 };
             };
         };
@@ -15900,7 +16731,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HomeHero"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["HomeHero"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -15929,7 +16765,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["NotificationTemplate"][];
+                        data?: {
+                            list?: components["schemas"]["NotificationTemplate"][];
+                        };
                     };
                 };
             };
@@ -15954,7 +16792,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["MessageScene"][];
+                        data?: {
+                            list?: components["schemas"]["MessageScene"][];
+                        };
                     };
                 };
             };
@@ -15981,7 +16821,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MessageScene"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["MessageScene"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -16008,7 +16853,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["SmsAccount"][];
+                        data?: {
+                            list?: components["schemas"]["SmsAccount"][];
+                        };
                     };
                 };
             };
@@ -16032,7 +16879,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminSmsAccount"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["AdminSmsAccount"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -16066,7 +16918,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminSmsAccount"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["AdminSmsAccount"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -16104,7 +16961,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsPackage"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsPackage"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -16131,7 +16993,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["AdminSmsSignature"][];
+                        data?: {
+                            list?: components["schemas"]["AdminSmsSignature"][];
+                        };
                     };
                 };
             };
@@ -16162,7 +17026,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminSmsSignature"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["AdminSmsSignature"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -16192,7 +17061,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminSmsSignature"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["AdminSmsSignature"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -16247,7 +17121,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["AdminSmsTemplate"][];
+                        data?: {
+                            list?: components["schemas"]["AdminSmsTemplate"][];
+                        };
                     };
                 };
             };
@@ -16277,7 +17153,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminSmsTemplate"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["AdminSmsTemplate"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -16307,7 +17188,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminSmsTemplate"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["AdminSmsTemplate"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -16331,7 +17217,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsMonitorOverview"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsMonitorOverview"];
+                    };
                 };
             };
         };
@@ -16356,7 +17247,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["SmsMonitorEvent"][];
+                        data?: {
+                            list?: components["schemas"]["SmsMonitorEvent"][];
+                        };
                     };
                 };
             };
@@ -16381,6 +17274,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["SmsChannel"][];
                     };
                 };
@@ -16409,7 +17305,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsChannel"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsChannel"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -16434,7 +17335,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsChannel"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsChannel"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -16484,7 +17390,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsChannel"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsChannel"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -16510,6 +17421,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["SmsChannelRoute"][];
                     };
                 };
@@ -16538,7 +17452,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsChannelRoute"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsChannelRoute"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -16589,7 +17508,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsChannelRoute"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsChannelRoute"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -16617,7 +17541,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsChannelResolution"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsChannelResolution"];
+                    };
                 };
             };
             /** @description 无可用通道（解析链硬失败） */
@@ -16646,7 +17575,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsPricing"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsPricing"];
+                    };
                 };
             };
         };
@@ -16670,7 +17604,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SmsPricing"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsPricing"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -16696,7 +17635,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["Coupon"][];
+                        data?: {
+                            list?: components["schemas"]["Coupon"][];
+                        };
                     };
                 };
             };
@@ -16723,7 +17664,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Coupon"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Coupon"];
+                    };
                 };
             };
             403: components["responses"]["Forbidden"];
@@ -16752,7 +17698,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Coupon"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Coupon"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -16806,7 +17757,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["CouponCampaign"][];
+                        data?: {
+                            list?: components["schemas"]["CouponCampaign"][];
+                        };
                     };
                 };
             };
@@ -16833,7 +17786,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CouponCampaign"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["CouponCampaign"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -16857,7 +17815,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReferralOverview"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ReferralOverview"];
+                    };
                 };
             };
         };
@@ -16882,7 +17845,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ReferralWithdrawal"][];
+                        data?: {
+                            list?: components["schemas"]["ReferralWithdrawal"][];
+                        };
                     };
                 };
             };
@@ -17024,7 +17989,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["PromotionAmbassador"][];
+                        data?: {
+                            list?: components["schemas"]["PromotionAmbassador"][];
+                        };
                     };
                 };
             };
@@ -17055,7 +18022,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PromotionAmbassador"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["PromotionAmbassador"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -17077,6 +18049,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["IntegrationPlugin"][];
                     };
                 };
@@ -17102,7 +18077,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PluginConfig"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["PluginConfig"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -17134,7 +18114,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PluginConfig"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["PluginConfig"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -17192,7 +18177,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BackgroundTask"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["BackgroundTask"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -17216,7 +18206,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BackgroundTask"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["BackgroundTask"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -17245,7 +18240,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["PluginRuntimeLog"][];
+                        data?: {
+                            list?: components["schemas"]["PluginRuntimeLog"][];
+                        };
                     };
                 };
             };
@@ -17269,6 +18266,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["SettingGroup"][];
                     };
                 };
@@ -17300,7 +18300,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SettingGroup"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SettingGroup"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -17358,7 +18363,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["LogEntry"][];
+                        data?: {
+                            list?: components["schemas"]["LogEntry"][];
+                        };
                     };
                 };
             };
@@ -17385,7 +18392,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LogSummary"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["LogSummary"];
+                    };
                 };
             };
         };
@@ -17409,7 +18421,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["LogCleanup"][];
+                        data?: {
+                            list?: components["schemas"]["LogCleanup"][];
+                        };
                     };
                 };
             };
@@ -17440,7 +18454,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LogCleanup"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["LogCleanup"];
+                    };
                 };
             };
             /** @description 容量守卫拒绝 */
@@ -17474,7 +18493,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["LogArchiveBatch"][];
+                        data?: {
+                            list?: components["schemas"]["LogArchiveBatch"][];
+                        };
                     };
                 };
             };
@@ -17497,7 +18518,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RestoreCheckResult"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["RestoreCheckResult"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -17518,7 +18544,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DatabaseStatus"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["DatabaseStatus"];
+                    };
                 };
             };
             403: components["responses"]["Forbidden"];
@@ -17545,7 +18576,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BackgroundTask"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["BackgroundTask"];
+                    };
                 };
             };
             403: components["responses"]["Forbidden"];
@@ -17571,7 +18607,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["DatabaseBackup"][];
+                        data?: {
+                            list?: components["schemas"]["DatabaseBackup"][];
+                        };
                     };
                 };
             };
@@ -17602,7 +18640,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DatabaseBackup"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["DatabaseBackup"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -17626,7 +18669,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RestoreCheckResult"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["RestoreCheckResult"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -17666,7 +18714,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BackgroundTask"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["BackgroundTask"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -17700,10 +18753,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** Format: uri */
-                        url: string;
-                        /** Format: date-time */
-                        expires_at: string;
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            /** Format: uri */
+                            url: string;
+                            /** Format: date-time */
+                            expires_at: string;
+                        };
                     };
                 };
             };
@@ -17730,7 +18788,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ScheduleTask"][];
+                        data?: {
+                            list?: components["schemas"]["ScheduleTask"][];
+                        };
                     };
                 };
             };
@@ -17754,7 +18814,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ScheduleRun"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ScheduleRun"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -17783,7 +18848,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ScheduleRun"][];
+                        data?: {
+                            list?: components["schemas"]["ScheduleRun"][];
+                        };
                     };
                 };
             };
@@ -17810,7 +18877,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["QueueJob"][];
+                        data?: {
+                            list?: components["schemas"]["QueueJob"][];
+                        };
                     };
                 };
             };
@@ -17859,7 +18928,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["Alert"][];
+                        data?: {
+                            list?: components["schemas"]["Alert"][];
+                        };
                     };
                 };
             };
@@ -17931,7 +19002,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DashboardSummary"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["DashboardSummary"];
+                    };
                 };
             };
         };
@@ -17953,7 +19029,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SiteConfig"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SiteConfig"];
+                    };
                 };
             };
             /** @description 未修改 */
@@ -17982,7 +19063,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SiteHome"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SiteHome"];
+                    };
                 };
             };
         };
@@ -18005,6 +19091,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["SiteProductGroup"][];
                     };
                 };
@@ -18030,6 +19119,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["SiteProductGroup"][];
                     };
                 };
@@ -18059,7 +19151,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["SiteProduct"][];
+                        data?: {
+                            list?: components["schemas"]["SiteProduct"][];
+                        };
                     };
                 };
             };
@@ -18084,7 +19178,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["SiteProduct"][];
+                        data?: {
+                            list?: components["schemas"]["SiteProduct"][];
+                        };
                     };
                 };
             };
@@ -18108,7 +19204,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SiteProduct"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SiteProduct"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -18132,7 +19233,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProductStock"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ProductStock"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -18167,7 +19273,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PriceQuote"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["PriceQuote"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -18191,7 +19302,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PurchaseContext"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["PurchaseContext"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -18213,6 +19329,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["SmsPackageSku"][];
                     };
                 };
@@ -18235,6 +19354,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["ProductType"][];
                     };
                 };
@@ -18260,7 +19382,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["Notice"][];
+                        data?: {
+                            list?: components["schemas"]["Notice"][];
+                        };
                     };
                 };
             };
@@ -18284,7 +19408,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Notice"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Notice"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -18310,7 +19439,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["HelpArticle"][];
+                        data?: {
+                            list?: components["schemas"]["HelpArticle"][];
+                        };
                     };
                 };
             };
@@ -18334,7 +19465,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HelpArticle"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["HelpArticle"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -18355,7 +19491,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SiteContentOverview"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SiteContentOverview"];
+                    };
                 };
             };
         };
@@ -18377,7 +19518,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SeoLandingPage"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SeoLandingPage"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -18402,7 +19548,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ServiceInstance"][];
+                        data?: {
+                            list?: components["schemas"]["ServiceInstance"][];
+                        };
                     };
                 };
             };
@@ -18429,7 +19577,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ServiceInstance"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ServiceInstance"];
+                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -18457,8 +19610,13 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** @enum {string} */
-                        state?: "on" | "off" | "unknown";
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            /** @enum {string} */
+                            state?: "on" | "off" | "unknown";
+                        };
                     };
                 };
             };
@@ -18552,10 +19710,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        options?: {
-                            os_id?: string;
-                            name?: string;
-                        }[];
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            options?: {
+                                os_id?: string;
+                                name?: string;
+                            }[];
+                        };
                     };
                 };
             };
@@ -18617,7 +19780,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data?: {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
                             [key: string]: unknown;
                         }[];
                     };
@@ -18680,7 +19846,12 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        [key: string]: unknown;
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            [key: string]: unknown;
+                        };
                     };
                 };
             };
@@ -18797,7 +19968,12 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        [key: string]: unknown;
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            [key: string]: unknown;
+                        };
                     };
                 };
             };
@@ -18887,7 +20063,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["Invoice"][];
+                        data?: {
+                            list?: components["schemas"]["Invoice"][];
+                        };
                     };
                 };
             };
@@ -18914,7 +20092,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Invoice"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Invoice"];
+                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -18943,8 +20126,10 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
                         data?: {
-                            [key: string]: unknown;
-                        }[];
+                            list?: {
+                                [key: string]: unknown;
+                            }[];
+                        };
                     };
                 };
             };
@@ -18972,7 +20157,12 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        [key: string]: unknown;
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            [key: string]: unknown;
+                        };
                     };
                 };
             };
@@ -19002,8 +20192,10 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
                         data?: {
-                            [key: string]: unknown;
-                        }[];
+                            list?: {
+                                [key: string]: unknown;
+                            }[];
+                        };
                     };
                 };
             };
@@ -19033,8 +20225,10 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
                         data?: {
-                            [key: string]: unknown;
-                        }[];
+                            list?: {
+                                [key: string]: unknown;
+                            }[];
+                        };
                     };
                 };
             };
@@ -19064,8 +20258,10 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
                         data?: {
-                            [key: string]: unknown;
-                        }[];
+                            list?: {
+                                [key: string]: unknown;
+                            }[];
+                        };
                     };
                 };
             };
@@ -19136,7 +20332,12 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        [key: string]: unknown;
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            [key: string]: unknown;
+                        };
                     };
                 };
             };
@@ -19162,7 +20363,12 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        [key: string]: unknown;
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            [key: string]: unknown;
+                        };
                     };
                 };
             };
@@ -19188,7 +20394,12 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        [key: string]: unknown;
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            [key: string]: unknown;
+                        };
                     };
                 };
             };
@@ -19222,21 +20433,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** @description MFA 两步登录（C-IDN-006）未接入，当前恒为 false */
-                        mfa_required: boolean;
-                        access_token: string;
-                        /** @description 恒为 Bearer */
-                        token_type: string;
-                        /** @description access token 有效期（**秒**，非绝对时刻） */
-                        expires_in: number;
-                        admin: {
-                            id: string;
-                            username: string;
-                            display_name: string;
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            /** @description MFA 两步登录（C-IDN-006）未接入，当前恒为 false */
+                            mfa_required: boolean;
+                            access_token: string;
+                            /** @description 恒为 Bearer */
+                            token_type: string;
+                            /** @description access token 有效期（**秒**，非绝对时刻） */
+                            expires_in: number;
+                            admin: {
+                                id: string;
+                                username: string;
+                                display_name: string;
+                            };
+                            roles: string[];
+                            /** @description 角色权限码并集（去重，保序）；前端 `can()` 用的就是它 */
+                            scopes: string[];
                         };
-                        roles: string[];
-                        /** @description 角色权限码并集（去重，保序）；前端 `can()` 用的就是它 */
-                        scopes: string[];
                     };
                 };
             };
@@ -19267,7 +20483,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TokenPair"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["TokenPair"];
+                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -19289,9 +20510,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        secret?: string;
-                        qr_code_url?: string;
-                        recovery_codes?: string[];
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            secret?: string;
+                            qr_code_url?: string;
+                            recovery_codes?: string[];
+                        };
                     };
                 };
             };
@@ -19377,7 +20603,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Invoice"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Invoice"];
+                    };
                 };
             };
             409: components["responses"]["Conflict"];
@@ -19399,7 +20630,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data?: {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
                             id?: string;
                             name?: string;
                             vendor?: string;
@@ -19506,7 +20740,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["AdminVerificationRecord"][];
+                        data?: {
+                            list?: components["schemas"]["AdminVerificationRecord"][];
+                        };
                     };
                 };
             };
@@ -19592,8 +20828,10 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
                         data?: {
-                            [key: string]: unknown;
-                        }[];
+                            list?: {
+                                [key: string]: unknown;
+                            }[];
+                        };
                     };
                 };
             };
@@ -19617,7 +20855,12 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        [key: string]: unknown;
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            [key: string]: unknown;
+                        };
                     };
                 };
             };
@@ -19669,10 +20912,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        rows?: {
-                            [key: string]: unknown;
-                        }[];
-                        truncated?: boolean;
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            rows?: {
+                                [key: string]: unknown;
+                            }[];
+                            truncated?: boolean;
+                        };
                     };
                 };
             };
@@ -19711,7 +20959,12 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        task_id?: string;
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            task_id?: string;
+                        };
                     };
                 };
             };
@@ -19780,7 +21033,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Balance"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Balance"];
+                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -19808,7 +21066,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Invoice"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Invoice"];
+                    };
                 };
             };
             403: components["responses"]["Forbidden"];
@@ -19835,6 +21098,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["Invoice"][];
                     };
                 };
@@ -19996,7 +21262,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["ContentArticle"][];
+                        data?: {
+                            list?: components["schemas"]["ContentArticle"][];
+                        };
                     };
                 };
             };
@@ -20020,7 +21288,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContentArticle"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ContentArticle"];
+                    };
                 };
             };
             404: components["responses"]["NotFound"];
@@ -20042,8 +21315,13 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        notice: components["schemas"]["ContentCategory"][];
-                        help: components["schemas"]["ContentCategory"][];
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            notice: components["schemas"]["ContentCategory"][];
+                            help: components["schemas"]["ContentCategory"][];
+                        };
                     };
                 };
             };
@@ -20067,7 +21345,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContentArticle"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["ContentArticle"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -20094,7 +21377,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
-                        data?: components["schemas"]["NotificationDelivery"][];
+                        data?: {
+                            list?: components["schemas"]["NotificationDelivery"][];
+                        };
                     };
                 };
             };
@@ -20118,7 +21403,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NotificationDelivery"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["NotificationDelivery"];
+                    };
                 };
             };
             /** @description 重试已受理但服务未返回投递快照（实现缺陷） */
@@ -20152,9 +21442,11 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
                         data?: {
-                            article_id: string;
-                            read_at: components["schemas"]["Timestamp"];
-                        }[];
+                            list?: {
+                                article_id: string;
+                                read_at: components["schemas"]["Timestamp"];
+                            }[];
+                        };
                     };
                 };
             };
@@ -20214,7 +21506,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MenuProfile"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["MenuProfile"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -20248,7 +21545,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Supplier"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["Supplier"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];
@@ -20273,6 +21575,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
                         data: components["schemas"]["SupplierPluginBinding"][];
                     };
                 };
@@ -20312,7 +21617,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SupplierPluginBinding"];
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SupplierPluginBinding"];
+                    };
                 };
             };
             422: components["responses"]["UnprocessableEntity"];

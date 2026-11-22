@@ -812,7 +812,7 @@ func (h *AdminExtraHandler) handleProductIncomeReport(w http.ResponseWriter, r *
 	// 结构体：顶层 data 会被 httpx.WriteJSON 的信封再包一层，最终形状
 	// `{code,message,data:{data:[...]}}`——与 spec 的嵌套一致，也与
 	// billing 的 requiring_refund 队列端点保持一致。
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": items})
+	httpx.WriteJSON(w, http.StatusOK, items)
 }
 
 // handleNewCustomerDailyReport 处理 GET /admin/finance/reports/new_customer_daily。
@@ -842,7 +842,7 @@ func (h *AdminExtraHandler) handleNewCustomerDailyReport(w http.ResponseWriter, 
 			IncomeCents: rows[i].IncomeCents,
 		})
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": items})
+	httpx.WriteJSON(w, http.StatusOK, items)
 }
 
 // ── 身份与参数 ─────────────────────────────────────────────────

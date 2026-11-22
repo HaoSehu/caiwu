@@ -263,26 +263,22 @@ func TestHTTPListPublicShape(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("期望 200，实际 %d：%s", rec.Code, rec.Body.String())
 	}
-	// 契约的响应 schema 是 `{data: [...]}`（不分页），经统一成功信封后
-	// 最终为 `{code, message, data: {data: [...]}}`——与 sms 的「平台模板」
-	// 同一形状（见 internal/sms/http_read.go 的 listPlatformTemplates）。
+	// 不分页集合：直接传 slice，经统一成功信封后为 `{code, message, data: [...]}`。
 	var out struct {
-		Code int `json:"code"`
-		Data struct {
-			Data []map[string]any `json:"data"`
-		} `json:"data"`
+		Code int              `json:"code"`
+		Data []map[string]any `json:"data"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("解析失败: %v\n%s", err, rec.Body.String())
 	}
-	if out.Code != 0 || len(out.Data.Data) != 1 {
+	if out.Code != 0 || len(out.Data) != 1 {
 		t.Fatalf("期望 code=0 且 1 条，实际 %+v", out)
 	}
-	if out.Data.Data[0]["claim_limit_per_user"] != float64(1) {
-		t.Fatalf("claim_limit_per_user 必须固定回 1，实际 %v", out.Data.Data[0]["claim_limit_per_user"])
+	if out.Data[0]["claim_limit_per_user"] != float64(1) {
+		t.Fatalf("claim_limit_per_user 必须固定回 1，实际 %v", out.Data[0]["claim_limit_per_user"])
 	}
-	if out.Data.Data[0]["status"] != "active" {
-		t.Fatalf("启用且在窗口内应为 active，实际 %v", out.Data.Data[0]["status"])
+	if out.Data[0]["status"] != "active" {
+		t.Fatalf("启用且在窗口内应为 active，实际 %v", out.Data[0]["status"])
 	}
 }
 

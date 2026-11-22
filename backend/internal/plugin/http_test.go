@@ -252,18 +252,16 @@ func TestListReturnsDataArray(t *testing.T) {
 	}
 
 	var env struct {
-		Code int `json:"code"`
-		Data struct {
-			Data []integrationPluginDTO `json:"data"`
-		} `json:"data"`
+		Code int                    `json:"code"`
+		Data []integrationPluginDTO `json:"data"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
 		t.Fatalf("解析失败: %v\nbody=%s", err, rec.Body.String())
 	}
-	if len(env.Data.Data) != 1 {
-		t.Fatalf("期望 1 条，实际 %d（body=%s）", len(env.Data.Data), rec.Body.String())
+	if len(env.Data) != 1 {
+		t.Fatalf("期望 1 条，实际 %d（body=%s）", len(env.Data), rec.Body.String())
 	}
-	got := env.Data.Data[0]
+	got := env.Data[0]
 	if got.ID != "7" {
 		t.Fatalf("ID 应为字符串 \"7\"，实际 %q", got.ID)
 	}
@@ -310,15 +308,13 @@ func TestListFiltersByDomain(t *testing.T) {
 		t.Fatalf("状态码 = %d", rec.Code)
 	}
 	var env struct {
-		Data struct {
-			Data []integrationPluginDTO `json:"data"`
-		} `json:"data"`
+		Data []integrationPluginDTO `json:"data"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
 		t.Fatal(err)
 	}
-	if len(env.Data.Data) != 1 || env.Data.Data[0].ID != "1" {
-		t.Fatalf("domain 过滤未生效: %+v", env.Data.Data)
+	if len(env.Data) != 1 || env.Data[0].ID != "1" {
+		t.Fatalf("domain 过滤未生效: %+v", env.Data)
 	}
 
 	rec = f.do(t, http.MethodGet, testPluginsPath+"?domain=billing", "", adminClaims())
