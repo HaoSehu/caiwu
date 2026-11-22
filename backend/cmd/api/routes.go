@@ -210,6 +210,9 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/site/product_types", authPublic, "catalog", true, ""},
 	{http.MethodGet, "/site/product_groups/{id}/children", authPublic, "catalog", true, ""},
 	{http.MethodGet, "/site/product_groups/{id}/products", authPublic, "catalog", true, ""},
+	{http.MethodGet, "/site/products/{id}/stock", authPublic, "content", true, ""},
+	{http.MethodPost, "/site/products/{id}/quotes", authPublic, "content", true, ""},
+	{http.MethodGet, "/site/sms_packages", authPublic, "content", true, ""},
 	{http.MethodGet, "/site/help_articles", authPublic, "content", true, ""},
 	{http.MethodGet, "/site/help_articles/{id}", authPublic, "content", true, ""},
 	{http.MethodGet, "/site/notices", authPublic, "content", true, ""},
@@ -223,6 +226,8 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/client/services/{id}/operation_logs", authClient, "catalog", true, ""},
 	{http.MethodGet, "/admin/catalog/products", authAdmin, "catalog", true, ""},
 	{http.MethodGet, "/admin/product_groups", authAdmin, "catalog", true, ""},
+	{http.MethodGet, "/admin/marketing_groups", authAdmin, "catalog", true, ""},
+	{http.MethodPost, "/admin/marketing_groups", authAdmin, "catalog", true, ""},
 	{http.MethodGet, "/admin/product_types", authAdmin, "catalog", true, ""},
 	{http.MethodGet, "/admin/product_releases", authAdmin, "catalog", true, ""},
 	{http.MethodGet, "/admin/catalog/products/{id}", authAdmin, "catalog", true, ""},
@@ -261,6 +266,11 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/admin/finance/ledger", authAdmin, "finance", true, ""},
 	{http.MethodGet, "/admin/finance/stuck_payments", authAdmin, "finance", true, ""},
 	{http.MethodGet, "/admin/finance/reports/new_customer_daily", authAdmin, "finance", true, ""},
+	// 财务写路径：重放在无回补记录时拒绝，调账到「参数校验 + 501」（见 BLOCKED）。
+	{http.MethodPost, "/admin/finance/stuck_payments/{id}/replay", authAdmin, "finance", true, ""},
+	{http.MethodPost, "/admin/finance/accounts/{id}/manual_adjustments", authAdmin, "finance", true, ""},
+	// 推荐提现：列表只读 + 打款确认（不动余额）。
+	{http.MethodGet, "/admin/referral_withdrawals", authAdmin, "finance", true, ""},
 
 	// ── referral（只读；overview 与 POST withdrawals 待补 referral_accounts 表）──
 	{http.MethodGet, "/client/referral/rewards", authClient, "referral", true, ""},
@@ -271,10 +281,12 @@ var apiRoutes = []apiRoute{
 	// ── billing（退款链路已接线；权益回收是报错桩，见文件头）──────────────
 	{http.MethodGet, "/client/billing/orders", authClient, "billing", true, ""},
 	{http.MethodGet, "/client/billing/orders/{id}", authClient, "billing", true, ""},
+	{http.MethodPost, "/client/billing/orders/{id}/cancel", authClient, "billing", true, ""},
 	{http.MethodGet, "/client/billing/invoices", authClient, "billing", true, ""},
 	{http.MethodGet, "/client/billing/invoices/{id}", authClient, "billing", true, ""},
 	{http.MethodPost, "/client/billing/invoices/{id}/pay/balance", authClient, "billing", true, ""},
 	{http.MethodGet, "/admin/billing/invoices/requiring_refund", authAdmin, "billing", true, ""},
+	{http.MethodDelete, "/admin/billing/invoices/{id}/refund_requirement", authAdmin, "billing", true, ""},
 	{http.MethodGet, "/admin/billing/orders", authAdmin, "billing", true, ""},
 	{http.MethodGet, "/admin/billing/orders/{id}", authAdmin, "billing", true, ""},
 	{http.MethodPost, "/admin/billing/orders/{id}/refunds", authAdmin, "billing", true, ""},
@@ -350,6 +362,8 @@ var apiRoutes = []apiRoute{
 	{http.MethodPut, "/client/notices/{id}/read_state", authClient, "notification", true, ""},
 	{http.MethodPost, "/client/notices/read_all", authClient, "notification", true, ""},
 	{http.MethodGet, "/client/notifications", authClient, "notification", true, ""},
+	{http.MethodGet, "/client/notifications/feed", authClient, "notification", true, ""},
+	{http.MethodPut, "/client/notifications/{id}/read_state", authClient, "notification", true, ""},
 	{http.MethodGet, "/client/notifications/unread_count", authClient, "notification", true, ""},
 	{http.MethodGet, "/client/help_articles", authClient, "content", true, ""},
 
@@ -380,6 +394,7 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/client/tickets/{id}", authClient, "ticket", true, ""},
 	{http.MethodPost, "/client/tickets/{id}/replies", authClient, "ticket", true, ""},
 	{http.MethodPost, "/client/tickets/{id}/close", authClient, "ticket", true, ""},
+	{http.MethodPost, "/client/tickets/{id}/reopen", authClient, "ticket", true, ""},
 	{http.MethodGet, "/admin/tickets", authAdmin, "ticket", true, ""},
 	{http.MethodPost, "/admin/tickets/{id}/assign", authAdmin, "ticket", true, ""},
 	{http.MethodPost, "/admin/tickets/{id}/transition", authAdmin, "ticket", true, ""},
@@ -387,6 +402,7 @@ var apiRoutes = []apiRoute{
 	// ── serviceconsole ──────────────────────────────────────────────────
 	{http.MethodGet, "/client/console/menu", authClient, "serviceconsole", true, ""},
 	{http.MethodGet, "/admin/serviceconsole/menu_profiles", authAdmin, "serviceconsole", true, ""},
+	{http.MethodPut, "/admin/serviceconsole/menu_profiles", authAdmin, "catalog", true, ""},
 	{http.MethodPut, "/admin/serviceconsole/menu_profiles/{customerType}", authAdmin, "serviceconsole", true, ""},
 
 	// ── upstream ────────────────────────────────────────────────────────
@@ -403,9 +419,14 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/client/sms/packages", authClient, "sms", true, ""},
 	{http.MethodGet, "/client/sms/packages/catalog", authClient, "sms", true, ""},
 	{http.MethodGet, "/client/sms/packages/{id}/transactions", authClient, "sms", true, ""},
+	// 上游提审（签名/模板）——需要上游供应商客户端，已接线但能力未就绪时返回 503。
+	{http.MethodPost, "/client/sms/signatures/{id}/sync", authClient, "sms", true, ""},
+	{http.MethodPost, "/client/sms/templates/{id}/sync", authClient, "sms", true, ""},
 	// 账户与签名：数据全在本库，不依赖上游网关。
 	// 平台运维：归档 4 + 日志查询 2 + 仪表盘 1 + 菜单模板 1
 	{http.MethodGet, "/admin/log_archives", authAdmin, "platform", true, ""},
+	{http.MethodGet, "/admin/log_cleanups", authAdmin, "platform", true, ""},
+	{http.MethodPost, "/admin/log_cleanups", authAdmin, "platform", true, ""},
 	{http.MethodPost, "/admin/log_archives/{batch}/restore_requests", authAdmin, "platform", true, ""},
 	{http.MethodPost, "/admin/log_archives/{batch}/restore_check", authAdmin, "platform", true, ""},
 	{http.MethodGet, "/admin/log_archives/{batch}/sample", authAdmin, "platform", true, ""},
@@ -527,6 +548,7 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/admin/tickets/{id}", authAdmin, "ticket", true, ""},
 	{http.MethodPost, "/admin/tickets/{id}/replies", authAdmin, "ticket", true, ""},
 	{http.MethodPost, "/admin/tickets/{id}/close", authAdmin, "ticket", true, ""},
+	{http.MethodPost, "/admin/tickets/{id}/reopen", authAdmin, "ticket", true, ""},
 	// 管理端角色（5 条）
 	{http.MethodGet, "/admin/roles", authAdmin, "identity", true, ""},
 	{http.MethodPost, "/admin/roles", authAdmin, "identity", true, ""},
@@ -796,6 +818,12 @@ type apiHandlers struct {
 	referral *referral.Handler
 	// openBilling 是开放 API 的账单投影（open/*，HMAC 鉴权）。
 	openBilling *billing.OpenBillingHandler
+	// marketingGroups 是管理端营销组（列表 + 新建，2 条）。
+	//
+	// 与 catalogExtra 分开：后者是只读投影，营销组带写路径与独立仓储约束。
+	marketingGroups *catalog.MarketingGroupHandler
+	// siteSmsPackages 是站点短信资源包货架（公开 1 条）。
+	siteSmsPackages *content.SiteSmsPackageHandler
 }
 
 // mountAPIRoutes 按路由表挂载，并按类别套鉴权中间件（API-DESIGN.md §1.7）。
@@ -853,6 +881,12 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		}
 		if handlers.contentSite != nil {
 			handlers.contentSite.MountSite(r)
+			// 商品库存/实时报价：与 MountSite 分开，因为后者是纯读投影，
+			// 商务动作（库存查询、报价）有各自的限流与错误语义。
+			handlers.contentSite.MountSiteProductCommerce(r)
+		}
+		if handlers.siteSmsPackages != nil {
+			handlers.siteSmsPackages.MountSiteSmsPackages(r)
 		}
 		registerLeftovers(r, authPublic, covered)
 	})
@@ -899,6 +933,18 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		}
 		if handlers.recharge != nil {
 			handlers.recharge.MountClientRecharges(r)
+		}
+		if handlers.billingClient != nil {
+			handlers.billingClient.MountClientOrderCancel(r)
+		}
+		if handlers.ticketExtra != nil {
+			handlers.ticketExtra.MountClientReopen(r)
+		}
+		if handlers.notice != nil {
+			handlers.notice.MountClientNoticeFeed(r)
+		}
+		if handlers.smsWrite != nil {
+			handlers.smsWrite.MountClientProviderSync(r)
 		}
 		// MountReceipt 不在这里：它要 HMAC 身份，归开放 API 分组（见下）。
 		if handlers.contentHelp != nil {
@@ -959,12 +1005,22 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		handlers.billing.MountAdmin(r)
 		if handlers.billingAdmin != nil {
 			handlers.billingAdmin.MountAdminExtra(r)
+			// 清除退款要求：与上面同组，但独立 mount 以便将来单独摘除。
+			handlers.billingAdmin.MountAdminRefundRequirement(r)
 		}
 		if handlers.financeAdmin != nil {
 			handlers.financeAdmin.MountAdmin(r)
 		}
+		// 财务写路径（滞留支付重放 / 手工调账）。两者在能力缺失时返回
+		// 显式 501，而不是 404——「路由存在但能力未就绪」对运维含义不同。
+		handlers.finance.MountAdminFinanceWrites(r)
+		// 推荐提现管理端（列表 + 打款确认）。
+		handlers.finance.MountAdminReferralWithdrawals(r)
 		if handlers.catalogExtra != nil {
 			handlers.catalogExtra.MountAdminExtra(r)
+		}
+		if handlers.marketingGroups != nil {
+			handlers.marketingGroups.MountAdminMarketingGroups(r)
 		}
 		if handlers.catalogWrite != nil {
 			handlers.catalogWrite.MountAdminWrite(r)
@@ -977,6 +1033,7 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		}
 		if handlers.ticketExtra != nil {
 			handlers.ticketExtra.MountAdminExtra(r)
+			handlers.ticketExtra.MountAdminReopen(r)
 		}
 		if handlers.database != nil {
 			handlers.database.MountAdmin(r)
@@ -1037,6 +1094,12 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		}
 		if handlers.platformDashboard != nil {
 			handlers.platformDashboard.MountAdmin(r)
+		}
+		if handlers.platformLogClean != nil {
+			handlers.platformLogClean.MountAdmin(r)
+		}
+		if handlers.menuProfiles != nil {
+			handlers.menuProfiles.MountAdmin(r)
 		}
 		if handlers.marketing != nil {
 			handlers.marketing.MountAdminMarketing(r)
@@ -1977,6 +2040,21 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
+	// ── 管理端营销组（列表 + 新建）──────────────────────────────────
+	marketingGroupRepo, err := adapter.NewCatalogMarketingGroupRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	marketingGroupSvc, err := catalog.NewMarketingGroupService(marketingGroupRepo, marketingGroupRepo)
+	if err != nil {
+		return nil, err
+	}
+	h.marketingGroups, err = catalog.NewMarketingGroupHandler(catalog.MarketingGroupDeps{
+		Groups: marketingGroupSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
 	// ── 管理端 catalog 写（商品 CRUD / 属性 Schema / 控制台模板）──────────
 	catalogWriteRepo, err := adapter.NewCatalogWriteRepo(db)
 	if err != nil {
@@ -2540,6 +2618,24 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
+	// ── 日志清理（列表 + 受理清理任务）────────────────────────────
+	logCleanRepo, err := adapter.NewLogCleanupRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	logCleanSvc, err := logcleanup.NewService(logcleanup.ServiceDeps{
+		Repository: logCleanRepo,
+		Tasks:      bgSvc,
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.platformLogClean, err = logcleanup.NewHandler(logcleanup.Deps{
+		Service: logCleanSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
 	dbSvc, err := platformdb.NewService(platformdb.ServiceDeps{
 		Repository: dbRepo,
 		Tasks:      bgSvc,
@@ -2957,6 +3053,11 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
+	// 站点短信资源包货架：ContentSiteRepo 同时实现 SiteSmsPackageReader。
+	h.siteSmsPackages, err = content.NewSiteSmsPackageHandler(siteRepo)
+	if err != nil {
+		return nil, err
+	}
 	mediaRepo, err := adapter.NewMediaOpsRepo(db)
 	if err != nil {
 		return nil, err
@@ -3163,16 +3264,27 @@ func probeCovered(h *apiHandlers) map[string]bool {
 	if h.notice != nil {
 		h.notice.MountClientNotice(probe)
 	}
+	if h.notice != nil {
+		h.notice.MountClientNoticeFeed(probe)
+	}
 	h.billing.MountAdmin(probe)
 	if h.billingAdmin != nil {
 		h.billingAdmin.MountAdminExtra(probe)
 	}
+	if h.billingAdmin != nil {
+		h.billingAdmin.MountAdminRefundRequirement(probe)
+	}
 	if h.financeAdmin != nil {
 		h.financeAdmin.MountAdmin(probe)
 	}
+	h.finance.MountAdminFinanceWrites(probe)
+	h.finance.MountAdminReferralWithdrawals(probe)
 	if h.catalogExtra != nil {
 		h.catalogExtra.MountAdminExtra(probe)
 		h.catalogExtra.MountSiteExtra(probe)
+	}
+	if h.marketingGroups != nil {
+		h.marketingGroups.MountAdminMarketingGroups(probe)
 	}
 	if h.catalogWrite != nil {
 		h.catalogWrite.MountAdminWrite(probe)
@@ -3195,6 +3307,9 @@ func probeCovered(h *apiHandlers) map[string]bool {
 		h.smsWrite.MountClient(probe)
 		h.smsWrite.MountAdmin(probe)
 	}
+	if h.smsWrite != nil {
+		h.smsWrite.MountClientProviderSync(probe)
+	}
 	if h.services != nil {
 		h.services.MountClient(probe)
 		h.services.MountAdmin(probe)
@@ -3206,6 +3321,10 @@ func probeCovered(h *apiHandlers) map[string]bool {
 	if h.ticketExtra != nil {
 		h.ticketExtra.MountClientExtra(probe)
 		h.ticketExtra.MountAdminExtra(probe)
+	}
+	if h.ticketExtra != nil {
+		h.ticketExtra.MountClientReopen(probe)
+		h.ticketExtra.MountAdminReopen(probe)
 	}
 	if h.database != nil {
 		h.database.MountAdmin(probe)
@@ -3268,6 +3387,12 @@ func probeCovered(h *apiHandlers) map[string]bool {
 	if h.platformDashboard != nil {
 		h.platformDashboard.MountAdmin(probe)
 	}
+	if h.platformLogClean != nil {
+		h.platformLogClean.MountAdmin(probe)
+	}
+	if h.menuProfiles != nil {
+		h.menuProfiles.MountAdmin(probe)
+	}
 	if h.marketing != nil {
 		h.marketing.MountAdminMarketing(probe)
 		h.marketing.MountReceipt(probe)
@@ -3279,6 +3404,12 @@ func probeCovered(h *apiHandlers) map[string]bool {
 		h.contentSite.MountSite(probe)
 		h.contentSite.MountAdmin(probe)
 	}
+	if h.contentSite != nil {
+		h.contentSite.MountSiteProductCommerce(probe)
+	}
+	if h.siteSmsPackages != nil {
+		h.siteSmsPackages.MountSiteSmsPackages(probe)
+	}
 	if h.contentHelp != nil {
 		h.contentHelp.MountClient(probe)
 	}
@@ -3287,6 +3418,7 @@ func probeCovered(h *apiHandlers) map[string]bool {
 	}
 	if h.billingClient != nil {
 		h.billingClient.MountClientExtra(probe)
+		h.billingClient.MountClientOrderCancel(probe)
 	}
 	if h.paymentList != nil {
 		h.paymentList.MountClientPaymentRecords(probe)

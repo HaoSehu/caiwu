@@ -2,6 +2,67 @@
 
 ## 2026-11-22
 
+### 接线回收：19 条已实现未挂载的端点（路由 366 → 385）
+
+对照 spec 的 `x-implemented: false` 逐条核查「handler 是否其实已就绪」。
+结论：**34 条未实现里有 21 条的 handler 早已写好**，只是从未在
+`cmd/api/routes.go` 里挂载——纯接线缺口，不是能力缺口。
+
+接线的 19 条（另 2 条只差 spec 标记）：
+
+| 端点 | 所属 Mount |
+| --- | --- |
+| `GET /site/products/{id}/stock` | `content.MountSiteProductCommerce` |
+| `POST /site/products/{id}/quotes` | 同上 |
+| `GET /site/sms_packages` | `content.MountSiteSmsPackages` |
+| `GET /admin/marketing_groups` | `catalog.MountAdminMarketingGroups` |
+| `POST /admin/marketing_groups` | 同上 |
+| `PUT /admin/serviceconsole/menu_profiles` | `menuprofiles.MountAdmin` |
+| `GET /admin/log_cleanups` | `logcleanup.MountAdmin` |
+| `POST /admin/log_cleanups` | 同上 |
+| `GET /admin/referral_withdrawals` | `finance.MountAdminReferralWithdrawals` |
+| `POST /admin/finance/stuck_payments/{id}/replay` | `finance.MountAdminFinanceWrites` |
+| `POST /admin/finance/accounts/{id}/manual_adjustments` | 同上 |
+| `GET /client/notifications/feed` | `notice.MountClientNoticeFeed` |
+| `PUT /client/notifications/{id}/read_state` | 同上 |
+| `POST /client/tickets/{id}/reopen` | `ticketExtra.MountClientReopen` |
+| `POST /admin/tickets/{id}/reopen` | `ticketExtra.MountAdminReopen` |
+| `POST /client/billing/orders/{id}/cancel` | `billingClient.MountClientOrderCancel` |
+| `POST /client/sms/signatures/{id}/sync` | `smsWrite.MountClientProviderSync` |
+| `POST /client/sms/templates/{id}/sync` | 同上 |
+| `DELETE /admin/billing/invoices/{id}/refund_requirement` | `billingAdmin.MountAdminRefundRequirement` |
+
+新增两个 handler 的构造：`catalog.NewMarketingGroupHandler`（复用已有的
+`CatalogMarketingGroupRepo`）与 `logcleanup.NewHandler`（`LogCleanupRepo` +
+`bgSvc`）；`SiteSmsPackageHandler` 直接复用 `ContentSiteRepo`。
+
+**过程中被自检挡下的两个错误判断**（`verifyRouteTable` 在装配期 panic，
+两次都拦住了）：
+
+1. 我误以为 `POST /admin/media_files` 由 `mediaOps.MountAdmin` 提供，
+   实际它注册的是 `/admin/media/migrations` 与 `/admin/media/storage_drivers`
+   ——**同前缀不同路径**。表项已移除、spec 改回 `false`。
+2. `POST /admin/referral_withdrawals/{id}/payment_confirmations` 依赖
+   `referralWithdrawalActions`（未装配），`MountAdminReferralWithdrawals`
+   内部条件不成立时不注册。同样移除并改回 `false`。
+
+这两条说明「handler 存在」不等于「Mount 会注册它」——`Mount` 内部可能有
+能力条件，接表前必须实际 Walk 一遍。
+
+**结果**：`wired` 341 → 360，`not_registered_503` 2 → 0，
+`x-implemented: false` 34 → 15，运行期路由 366 → 385。
+
+**实测**（真库 + Redis）：新接的端点全部不再是 503/405；
+`stock`/`quotes`/`sms_packages`/`marketing_groups`/`feed` 返回 200，
+`replay`/`manual_adjustments`/`menu_profiles` 返回 422（校验器就位），
+带资源的端点返回 404（测试库无数据）。
+
+剩余 15 条 `false` 均为真能力缺口（对象存储、上游短信网关、网关验签、
+`referral_accounts` 表、时序指标），已在 QUEUE 的 BLOCKED 中登记。
+
+验证：`go vet` → `go build` → `go test -count=1 ./...`（带真 Redis）
+→ `go run ./cmd/spectest`（385 条路由 / 331 个 spec 路径一致），全绿。
+
 ### 全量端点实测：366 条路由逐条打，修复 5 个真实缺陷
 
 用一个脚本按域打遍全部路由（跳过 DELETE 与会自毁会话的登出/改密/刷新），

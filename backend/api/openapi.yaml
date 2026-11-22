@@ -1123,7 +1123,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientCancelOrder
-      x-implemented: false
+      x-implemented: true
       summary: 取消订单
       description: 仅未支付订单可取消；关联账单同时取消。
       tags: [orders]
@@ -2441,7 +2441,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientReopenTicket
-      x-implemented: false
+      x-implemented: true
       summary: 重开工单
       tags: [tickets]
       responses:
@@ -2595,7 +2595,7 @@ paths:
   /api/v1/client/notifications/feed:
     get:
       operationId: clientGetNotificationsFeed
-      x-implemented: false
+      x-implemented: true
       summary: 通知 Feed
       description: 聚合通知与公告的混合时间线，用于 App 首页消息流。
       tags: [notifications]
@@ -2649,7 +2649,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     put:
       operationId: clientUpdateNotificationReadState
-      x-implemented: false
+      x-implemented: true
       summary: 标记通知已读
       tags: [notifications]
       responses:
@@ -2929,7 +2929,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientSyncSmsSignature
-      x-implemented: false
+      x-implemented: true
       summary: 同步上游审核状态
       tags: [sms]
       responses:
@@ -3108,7 +3108,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: clientSyncSmsTemplate
-      x-implemented: false
+      x-implemented: true
       summary: 同步模板上游状态
       tags: [sms]
       responses:
@@ -4395,7 +4395,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/IdempotencyKeyRequired'
       operationId: adminReplayStuckPayment
-      x-implemented: false
+      x-implemented: true
       summary: 重放滞留回补
       description: 重放预扣余额回补；同幂等键重复重放返回首次结果。
       tags: [finance-ops]
@@ -4517,7 +4517,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminAdjustFinanceAccount
-      x-implemented: false
+      x-implemented: true
       summary: 手工调增/调减余额
       description: |
         **高风险操作**：必须留操作人、原因与审计；走账本 + 批次 + 余额同事务，
@@ -6060,7 +6060,7 @@ paths:
                       $ref: '#/components/schemas/MenuProfile'
     put:
       operationId: adminUpdateMenuProfiles
-      x-implemented: false
+      x-implemented: true
       summary: 更新菜单模板
       tags: [catalog]
       requestBody:
@@ -6137,7 +6137,7 @@ paths:
   /api/v1/admin/marketing_groups:
     get:
       operationId: adminListMarketingGroups
-      x-implemented: false
+      x-implemented: true
       summary: 营销组
       tags: [catalog]
       responses:
@@ -6155,7 +6155,7 @@ paths:
                       $ref: '#/components/schemas/MarketingGroup'
     post:
       operationId: adminCreateMarketingGroup
-      x-implemented: false
+      x-implemented: true
       summary: 新建营销组
       tags: [catalog]
       requestBody:
@@ -6501,7 +6501,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminReopenTicket
-      x-implemented: false
+      x-implemented: true
       summary: 重开工单
       tags: [tickets]
       responses:
@@ -7807,7 +7807,7 @@ paths:
   /api/v1/admin/referral_withdrawals:
     get:
       operationId: adminListReferralWithdrawals
-      x-implemented: false
+      x-implemented: true
       summary: 提现列表
       tags: [referral]
       parameters:
@@ -8341,7 +8341,7 @@ paths:
   /api/v1/admin/log_cleanups:
     get:
       operationId: adminListLogCleanups
-      x-implemented: false
+      x-implemented: true
       summary: 日志清理记录
       tags: [logs]
       parameters:
@@ -8363,7 +8363,7 @@ paths:
                           $ref: '#/components/schemas/LogCleanup'
     post:
       operationId: adminCreateLogCleanup
-      x-implemented: false
+      x-implemented: true
       summary: 执行日志清理
       description: 受容量守卫约束；超过阈值时拒绝并要求先归档。
       tags: [logs]
@@ -9052,7 +9052,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     get:
       operationId: siteGetProductStock
-      x-implemented: false
+      x-implemented: true
       summary: 实时库存
       description: '不缓存（`Cache-Control: no-store`），库存不可用时不返回 0 冒充有货。'
       tags: [site]
@@ -9072,7 +9072,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: siteCreateProductQuote
-      x-implemented: false
+      x-implemented: true
       summary: 询价
       description: 按配置项计算价格；匿名可达，IP 级限流。
       tags: [site]
@@ -9132,7 +9132,7 @@ paths:
   /api/v1/site/sms_packages:
     get:
       operationId: siteListSmsPackages
-      x-implemented: false
+      x-implemented: true
       summary: 短信资源包货架
       description: 未登录可见价格与条数。
       tags: [site]
@@ -10883,7 +10883,7 @@ paths:
           type: string
     delete:
       operationId: adminClearRefundRequirement
-      x-implemented: false
+      x-implemented: true
       summary: 清除账单的 requires_refund 标记
       description: |
         **生命周期闭环端点（红队 P1 H2）**。旧系统只写不读、无清除点
