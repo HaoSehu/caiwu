@@ -173,32 +173,32 @@ type GetSmsAccountByUserRow struct {
 //     是「分」。
 //     两套量纲不得在 SQL 里相加或换算；余额 ÷ 单价的折算在 Go 侧完成
 //     （`AccountService.Overview`），因为它依赖账户状态判断。
-//     2. **SUM(BIGINT) 在 MySQL 里是 DECIMAL**：金额/条数聚合一律
+//  2. **SUM(BIGINT) 在 MySQL 里是 DECIMAL**：金额/条数聚合一律
 //     `CAST(COALESCE(SUM(...), 0) AS SIGNED)`，让生成物直接得到 int64
 //     （若 CAST 成 CHAR，生成物是 `interface{}`，适配器还要做文本解析）。
 //     禁止让 DECIMAL 经 float64 中转。
-//     3. **签名可见性**：
-//   - 会员端只看 `user_id = ? AND is_platform = 0`——平台预留签名
+//  3. **签名可见性**：
+//     - 会员端只看 `user_id = ? AND is_platform = 0`——平台预留签名
 //     （user_id=0）不得出现在任何租户的列表里，也不可被单个 GET 读到；
-//   - 管理端可跨租户：全站用 ListSmsSignaturesForAdmin（含平台预留行），
+//     - 管理端可跨租户：全站用 ListSmsSignaturesForAdmin（含平台预留行），
 //     按租户过滤用 ListSmsSignaturesForAdminByUser。
-//     4. **状态值域**（库注释，逐字）：
-//   - `sms_accounts.status`: active / suspended
-//   - `sms_accounts.billing_status`: ok / insufficient
-//   - `sms_signatures.status`: draft / pending / approved / rejected / offline
+//  4. **状态值域**（库注释，逐字）：
+//     - `sms_accounts.status`: active / suspended
+//     - `sms_accounts.billing_status`: ok / insufficient
+//     - `sms_signatures.status`: draft / pending / approved / rejected / offline
 //     查询**不过滤未知状态**（历史数据可能有契约外的值），按状态过滤时才用等值。
-//     5. 本域 13 张表**均无 deleted_at**（迁移头部原则 5），不要加软删条件。
-//     6. `sms_payg_charges.status` 的合法值是 charged / refunded / waived / failed；
+//  5. 本域 13 张表**均无 deleted_at**（迁移头部原则 5），不要加软删条件。
+//  6. `sms_payg_charges.status` 的合法值是 charged / refunded / waived / failed；
 //     本月用量只算 charged + waived（与旧库 `SmsQueryService::monthlyMetered` 一致：
 //     refunded 已冲销，failed 没有扣钱）。
-//     7. 资源包可用余量口径与旧库 `SmsPackageService::summaryForUser` 一致：
+//  7. 资源包可用余量口径与旧库 `SmsPackageService::summaryForUser` 一致：
 //     `status='active' AND expires_at > ? AND remaining_count > 0`。
 //     注意：资源包**列表**端点的可用性判据是「只看 expires_at、不看 status」
 //     （见 sms_package.sql）；这里统计「可用余量」时按旧库口径同时看 status，
 //     因为 depleted/expired 行的 remaining_count 未保证归零（DDL 注释说
 //     「过期后归零」是由扣减链路保证的，不保证历史 ETL 行），只看 expires_at
 //     会把已耗尽的包重复计入。
-//     8. 所有租户侧查询都带 `user_id = ?`：越权行在 SQL 层就不可见，
+//  8. 所有租户侧查询都带 `user_id = ?`：越权行在 SQL 层就不可见，
 //     仓储返回 `sms.ErrSignatureNotFound`，handler 统一 404（不泄露主键存在性）。
 //
 // ─────────────────────────────────────────────────────────────
