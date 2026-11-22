@@ -32,6 +32,7 @@ type Config struct {
 	Proxy    ProxyConfig
 	OTel     OTelConfig
 	Site     SiteConfig
+	Media    MediaConfig
 }
 
 // SiteConfig 是「对外的站点地址」配置。
@@ -58,6 +59,34 @@ type SiteConfig struct {
 	// 不带路径、查询串、片段或 userinfo。带路径的地址拼 `/register?ref=`
 	// 会得到 `https://x.com/app/register?ref=` 这类能通过但指向错误页面的链接。
 	FrontendURL string `env:"FRONTEND_URL"`
+}
+
+// MediaConfig 是媒体文件的本地存储配置。
+//
+// # 为什么需要它
+//
+// 两个上传端点（工单图片、管理端媒体）需要知道「把文件写到哪」和
+// 「对外 URL 前缀是什么」。这两者不能从请求推断：反代部署下真实域名不在
+// `RemoteAddr` 里，Host 头可被伪造（会把 URL 指向攻击者域名）。
+//
+// # 单实例限制
+//
+// 本地盘实现只适合单实例部署：多实例时用户可能被路由到没有该文件的实例。
+// 多实例应把 `MediaRoot` 指向共享挂载，或改用 S3 兼容实现（接口相同）。
+type MediaConfig struct {
+	// Root 是落盘根目录（相对路径按进程工作目录解析）。
+	Root string `env:"MEDIA_ROOT"`
+	// RelayURL 是 VNC relay 的公网 WebSocket 地址（ws:// 或 wss://）。
+	//
+	// 空 = 未部署 relay，`GET /client/vnc_tickets/{ticket}` 不挂载。
+	// 若非空但不是 ws(s):// 地址，构造失败并记 WARN——拼错的地址会让
+	// 前端「连上了但一直转圈」，故障现场离配置项很远。
+	RelayURL string `env:"VNC_RELAY_URL"`
+	// BaseURL 是 `url` 列的前缀，如 `https://example.com/uploads`。
+	//
+	// 为空时降级：上传仍成功，但 `url` 是站内绝对路径（`/uploads/...`），
+	// 由前端按当前站点拼接。这比编造一个域名安全。
+	BaseURL string `env:"MEDIA_BASE_URL"`
 }
 
 // CryptoConfig 是历史数据的解密配置。
@@ -355,6 +384,13 @@ func LoadFor(role Role) (*Config, error) {
 			Endpoint:    get("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
 			ServiceName: get("OTEL_SERVICE_NAME", "caiwu-api"),
 			SampleRatio: getFloat("OTEL_SAMPLE_RATIO", 0.1),
+		},
+		Media: MediaConfig{
+			// 默认写到进程工作目录下的 storage/media：开箱可用，
+			// 且不会因为漏配而让上传端点整组不可用。
+			Root:     get("MEDIA_ROOT", "storage/media"),
+			BaseURL:  get("MEDIA_BASE_URL", ""),
+			RelayURL: get("VNC_RELAY_URL", ""),
 		},
 		Site: SiteConfig{
 			// 不 require：未配置时推荐概览的 invite_url 输出空串（见 SiteConfig）。

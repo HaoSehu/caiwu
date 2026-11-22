@@ -136,6 +136,7 @@ func run() error {
 		JWT:            cfg.JWT,
 		Crypto:         cfg.Crypto,
 		FrontendURL:    cfg.Site.FrontendURL,
+		Media:          cfg.Media,
 		Revoker:        authRevoker,
 	})
 	if err != nil {

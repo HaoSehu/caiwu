@@ -144,7 +144,11 @@ func TestBuildHandlersWithLazyDB(t *testing.T) {
 	// 用空配置会让本用例把「有意的降级」误判成「装配缺口」。
 	h, err := buildHandlers(db, authMgr, testJWTConfig(), authRev, config.CryptoConfig{
 		AppKey: "base64:Y2Fpd3UtdGVzdC1rZXktY2Fpd3UtdGVzdC1rZXktYWI=",
-	}, nil, "https://console.example.com")
+	}, nil, "https://console.example.com", config.MediaConfig{
+		// 用临时目录而不是空配置：空 Root 会让媒体存储初始化失败，
+		// 上传端点不挂载，本用例会把「配置缺失」误判成「装配缺口」。
+		Root: t.TempDir(),
+	})
 	if err != nil {
 		t.Fatalf("buildHandlers: %v", err)
 	}
@@ -172,6 +176,11 @@ func TestBuildHandlersWithLazyDB(t *testing.T) {
 		// 角色端点依赖 `RoleStore`（测试 fixture 未注入）。
 		// 两者都是「能力缺失时不挂载」的有意设计，不是装配遗漏。
 		if rt.path == "/client/tickets/attachments" || strings.HasPrefix(rt.path, "/admin/roles") {
+			continue
+		}
+		// VNC 兑换依赖 Redis（一次性语义）+ relay 地址；本测试两者都没有，
+		// handler 按设计不挂载。生产装配两者齐备时由 `probeCovered` 覆盖。
+		if rt.path == "/client/vnc_tickets/{ticket}" {
 			continue
 		}
 		if !covered[rt.key()] {

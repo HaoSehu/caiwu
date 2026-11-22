@@ -110,6 +110,7 @@ import (
 	"caiwu/reconstruction/internal/platform/logquery"
 	"caiwu/reconstruction/internal/platform/dashboard"
 	"caiwu/reconstruction/internal/platform/menuprofiles"
+	"caiwu/reconstruction/internal/platform/mediafiles"
 	"caiwu/reconstruction/internal/platform/background"
 	"caiwu/reconstruction/internal/platform/config"
 	platformdb "caiwu/reconstruction/internal/platform/database"
@@ -127,6 +128,7 @@ import (
 	"caiwu/reconstruction/internal/sms"
 	"caiwu/reconstruction/internal/ticket"
 	"caiwu/reconstruction/internal/upstream"
+	"caiwu/reconstruction/internal/vnc"
 )
 
 // codeNotWired 是「路由未接线」的对外错误码。
@@ -234,6 +236,7 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/admin/content/categories", authAdmin, "content", true, ""},
 	{http.MethodGet, "/admin/content/articles/{id}", authAdmin, "content", true, ""},
 	{http.MethodGet, "/admin/media_files", authAdmin, "content", true, ""},
+	{http.MethodPost, "/admin/media_files", authAdmin, "content", true, ""},
 	// 管理端商品 CRUD / 属性 Schema / 控制台模板
 	{http.MethodPost, "/admin/catalog/products", authAdmin, "catalog", true, ""},
 	{http.MethodPatch, "/admin/catalog/products/{id}", authAdmin, "catalog", true, ""},
@@ -549,6 +552,7 @@ var apiRoutes = []apiRoute{
 	// 不注册它，因此这条路径会落回 `/client/tickets/{id}` 的解析。
 	// 放在表里会让 spectest 要求 spec 标 `x-implemented: true`——
 	// 那就是注释里点名的「假绿」：路由存在、检查全绿、能力并不存在。
+	{http.MethodPost, "/client/tickets/attachments", authClient, "ticket", true, ""},
 	{http.MethodGet, "/client/tickets/{id}/replies", authClient, "ticket", true, ""},
 	{http.MethodGet, "/admin/tickets/summary", authAdmin, "ticket", true, ""},
 	{http.MethodGet, "/admin/tickets/{id}", authAdmin, "ticket", true, ""},
@@ -575,6 +579,7 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/client/services/{id}/reinstall_options", authClient, "services", true, ""},
 	{http.MethodPost, "/client/services/{id}/reinstallations", authClient, "services", true, ""},
 	{http.MethodGet, "/client/services/{id}/vnc_ticket", authClient, "services", true, ""},
+	{http.MethodGet, "/client/vnc_tickets/{ticket}", authClient, "services", true, ""},
 	{http.MethodGet, "/client/services/{id}/nat_rules", authClient, "services", true, ""},
 	{http.MethodPost, "/client/services/{id}/nat_rules", authClient, "services", true, ""},
 	{http.MethodDelete, "/client/services/{id}/nat_rules/{rule_id}", authClient, "services", true, ""},
@@ -722,6 +727,10 @@ type apiDeps struct {
 	// FrontendURL 是会员端站点根地址（`FRONTEND_URL`），代登录链接用它拼。
 	// 未配置时签发端点返回 503，而不是生成指向不存在页面的链接。
 	FrontendURL string
+	// Media 是本地媒体存储配置（根目录 + URL 前缀）。
+	//
+	// 两个上传端点（工单图片、管理端媒体）共用同一个存储实现。
+	Media config.MediaConfig
 }
 
 // apiHandlers 持有九个域的 handler（billing 在退款链路接通后已可构造）。
@@ -808,6 +817,17 @@ type apiHandlers struct {
 	contentSite        *content.SiteHandler
 	contentHelp        *content.ClientHelpHandler
 	mediaOps           *content.MediaOpsHandler
+	// mediaFiles 是管理端媒体上传（POST /admin/media_files，multipart）。
+	//
+	// 与 mediaOps 分开：后者是媒体库的运维视图（驱动/用量/迁移），
+	// 前者是写入路径，依赖存储实现。混在一个 handler 里会让「存储不可用」
+	// 连带把只读的运维视图也关掉。
+	mediaFiles *mediafiles.Handler
+	// vnc 是 VNC 票据兑换（`GET /client/vnc_tickets/{ticket}`）。
+	//
+	// 依赖 Redis（一次性语义必须由存储保证）与 relay 地址；
+	// 任一缺失则不挂载——挂一条「签出票但连不上」的路由比不挂更糟。
+	vnc *vnc.Handler
 	// 批次 8：客户端支付
 	billingClient *billing.ClientExtraHandler
 	billingPay    *billing.PayHandler
@@ -855,7 +875,7 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		return nil
 	}
 
-	handlers, err := buildHandlers(deps.DB, authMgr, deps.JWT, deps.Revoker, deps.Crypto, deps.Redis, deps.FrontendURL)
+	handlers, err := buildHandlers(deps.DB, authMgr, deps.JWT, deps.Revoker, deps.Crypto, deps.Redis, deps.FrontendURL, deps.Media)
 	if err != nil {
 		return fmt.Errorf("域 handler 装配失败: %w", err)
 	}
@@ -948,6 +968,9 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		}
 		if handlers.notice != nil {
 			handlers.notice.MountClientNoticeFeed(r)
+		}
+		if handlers.vnc != nil {
+			handlers.vnc.MountClient(r)
 		}
 		if handlers.smsWrite != nil {
 			handlers.smsWrite.MountClientProviderSync(r)
@@ -1118,6 +1141,9 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		}
 		if handlers.mediaOps != nil {
 			handlers.mediaOps.MountAdmin(r)
+		}
+		if handlers.mediaFiles != nil {
+			handlers.mediaFiles.MountAdmin(r)
 		}
 		if handlers.adminStaff != nil {
 			handlers.adminStaff.MountAdmin(r)
@@ -1341,7 +1367,7 @@ func claimsFromContext(ctx context.Context) (*authz.Claims, bool) {
 //
 // 单独作参数而不是整个 *config.Config：本函数只需要这一个站点值，
 // 传整个 Config 会让「哪些配置真正影响 handler 装配」变得不可见。
-func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, revokerStore authz.Revoker, cryptoCfg config.CryptoConfig, redisClient *redis.Client, frontendURL string) (*apiHandlers, error) {
+func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, revokerStore authz.Revoker, cryptoCfg config.CryptoConfig, redisClient *redis.Client, frontendURL string, mediaCfg config.MediaConfig) (*apiHandlers, error) {
 	h := &apiHandlers{}
 	// cipher 被多处复用：MFA 的 TOTP 密钥、settings 的密钥字段、
 	// 插件凭据解密。APP_KEY 缺失时这三处各自降级（不挂载/503），
@@ -3129,6 +3155,62 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
+	// 本地媒体存储：同时服务工单图片与管理端媒体上传。
+	//
+	// 构造失败（目录不可写）不阻断启动：把 nil 传进两个 handler，
+	// 对应端点不挂载。上传能力不是核心链路，让它拖垮整个 API 不划算；
+	// 但必须记 WARN，否则运维会以为「上传应该能用」。
+	var mediaStore *adapter.LocalMediaStore
+	mediaStore, mediaErr := adapter.NewLocalMediaStore(db, mediaCfg.Root, mediaCfg.BaseURL)
+	if mediaErr != nil {
+		slog.Warn("媒体上传不可用：本地存储初始化失败",
+			slog.String("root", mediaCfg.Root), slog.String("error", mediaErr.Error()))
+		mediaStore = nil
+	}
+	// VNC 票据兑换：需要 Redis（一次性）+ relay 地址。
+	//
+	// 两者缺一都不挂载：没有 Redis 就没有一次性语义（重放风险），
+	// 没有 relay 地址则签出的票据无处可用。两种情况下端点都应是 404
+	// 而不是「返回一张废票」。
+	if redisClient != nil && strings.TrimSpace(mediaCfg.RelayURL) != "" {
+		vncStore, vncStoreErr := adapter.NewRedisVNCStore(redisClient)
+		if vncStoreErr != nil {
+			slog.Warn("VNC 兑换不可用：Redis 存储构造失败",
+				slog.String("error", vncStoreErr.Error()))
+		} else {
+			redeemSvc, redeemErr := vnc.NewRedeemService(&vnc.RedeemDeps{
+				Store:    vncStore,
+				RelayURL: mediaCfg.RelayURL,
+			})
+			if redeemErr != nil {
+				// relay 地址格式错（不是 ws/wss）属于部署配置错误：
+				// 记 WARN 而不是让整个 API 起不来——VNC 不是核心链路。
+				slog.Warn("VNC 兑换不可用：relay 地址配置非法",
+					slog.String("relay_url", mediaCfg.RelayURL),
+					slog.String("error", redeemErr.Error()))
+			} else {
+				h.vnc, err = vnc.NewHandler(vnc.HandlerDeps{
+					Redeem: redeemSvc, ClaimsFrom: claimsFromContext,
+				})
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+
+	if mediaStore != nil {
+		mediafilesSvc, mfErr := mediafiles.NewService(mediafiles.ServiceDeps{Storage: mediaStore})
+		if mfErr != nil {
+			return nil, mfErr
+		}
+		h.mediaFiles, err = mediafiles.NewHandler(mediafiles.Deps{
+			Service: mediafilesSvc, ClaimsFrom: claimsFromContext,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
 	h.mediaOps, err = content.NewMediaOpsHandler(content.MediaOpsDeps{
 		Storage: mediaStorageSvc, Migrations: mediaMigrSvc, ClaimsFrom: claimsFromContext,
 	})
@@ -3245,11 +3327,12 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		return nil, err
 	}
 	h.ticketExtra, err = ticket.NewExtraHandler(ticket.ExtraDeps{
-		Base:    h.ticket,
-		Replies: ticketExtraRepo,
-		Fetcher: ticketExtraRepo,
-		People:  ticketExtraRepo,
-		Summary: ticketExtraRepo,
+		Base:     h.ticket,
+		Replies:  ticketExtraRepo,
+		Fetcher:  ticketExtraRepo,
+		People:   ticketExtraRepo,
+		Summary:  ticketExtraRepo,
+		Uploader: mediaStore,
 	})
 	if err != nil {
 		return nil, err
@@ -3325,6 +3408,9 @@ func probeCovered(h *apiHandlers) map[string]bool {
 	}
 	if h.notice != nil {
 		h.notice.MountClientNoticeFeed(probe)
+	}
+	if h.vnc != nil {
+		h.vnc.MountClient(probe)
 	}
 	h.billing.MountAdmin(probe)
 	if h.billingAdmin != nil {
@@ -3474,6 +3560,9 @@ func probeCovered(h *apiHandlers) map[string]bool {
 	}
 	if h.mediaOps != nil {
 		h.mediaOps.MountAdmin(probe)
+	}
+	if h.mediaFiles != nil {
+		h.mediaFiles.MountAdmin(probe)
 	}
 	if h.billingClient != nil {
 		h.billingClient.MountClientExtra(probe)

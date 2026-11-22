@@ -115,6 +115,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"caiwu/reconstruction/internal/platform/errs"
+	"caiwu/reconstruction/internal/platform/mediafiles"
 	"caiwu/reconstruction/internal/platform/httpx"
 )
 
@@ -573,6 +574,12 @@ func (h *ExtraHandler) handleClientUploadAttachment(w http.ResponseWriter, r *ht
 		Data:        data,
 	})
 	if uerr != nil {
+		// 类型不受支持是**用户输入错误**（422）：存储实现返回 mediafiles 的
+		// 哨兵，这里翻成字段级错误。其它错误（写盘失败、DB 故障）保持 500。
+		if errors.Is(uerr, mediafiles.ErrUnsupportedMediaType) {
+			h.base.writeError(w, r, errs.New(errs.CodePLTValidationFailed, uerr.Error()))
+			return
+		}
 		h.base.writeError(w, r, fmt.Errorf("ticket: 上传附件失败: %w", uerr))
 		return
 	}

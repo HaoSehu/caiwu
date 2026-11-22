@@ -133,6 +133,12 @@ type Storage interface {
 	StoreMedia(ctx context.Context, in Upload) (*File, error)
 }
 
+// ErrUnsupportedMediaType 表示上传文件的类型不在允许范围内。
+//
+// 由存储实现返回（它按白名单校验扩展名），handler 翻译成 422：
+// 这是**用户输入错误**，不是服务端故障——返回 500 会让调用方以为重试有用。
+var ErrUnsupportedMediaType = errors.New("mediafiles: 不支持的文件类型")
+
 // ErrStorageNotWired 是「存储未接入」的哨兵。
 //
 // 对外错误用 `errs.CodePLTNotImplemented`（501）表达，不定义一个

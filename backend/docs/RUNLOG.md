@@ -2,6 +2,59 @@
 
 ## 2026-11-22
 
+### 本地媒体存储 + VNC relay 配置接线（路由 391 → 394，未实现 9 → 6）
+
+两条此前被判为「需外部能力」的端点，实际可以先用**可运行的最小实现**接上。
+
+**1. 本地文件系统媒体存储**（`cmd/adapter/media_local_store.go`）
+
+同时实现两个消费方接口：
+
+| 端点 | 接口 |
+| --- | --- |
+| `POST /client/tickets/attachments` | `ticket.AttachmentUploader` |
+| `POST /admin/media_files` | `mediafiles.Storage` |
+
+落盘 + `content_media_files` 登记。关键约束：
+
+- **不用原始文件名做路径**（路径穿越入口）：落盘名是「时间前缀 + 16 字节随机 +
+  白名单扩展名」，原始名只进 `filename` 列供展示。
+- **扩展名白名单**（jpg/png/webp/gif/pdf），拒绝 `.php`/`.sh`/`.exe`——
+  即使 web 服务器配置正确，把可执行文件存进可访问目录也只是在赌配置不出错。
+- **先写文件再插行**：反过来的话，登记成功而写盘失败会留下一条指向不存在
+  文件的记录。插入失败时删掉已写入的文件，避免孤儿文件堆满磁盘。
+- 构造期做**写探测**：目录存在不等于可写（只读挂载、权限位错误都很常见），
+  把问题暴露在启动期而不是第一个用户上传时。
+
+新增配置 `MEDIA_ROOT`（默认 `storage/media`）与 `MEDIA_BASE_URL`。存储为
+**单机实现**：多实例部署需换 S3 兼容实现（接口相同），因为本地盘的文件
+只在写入的那个实例上。
+
+**2. VNC relay 地址配置**（`VNC_RELAY_URL`）
+
+`vnc.RedeemService` 的构造期强制要求 `ws://` 或 `wss://` 地址（空值会被拒绝，
+因为返回空 relay_url 会让前端「一片黑屏」且服务端无错可查）。此前该配置项
+不存在，端点因此无法挂载。现在补上，并要求 Redis（一次性票据语义）。
+
+**修掉的一个错误分类**：扩展名不合法原本以 500 出现——但它是**用户输入错误**。
+新增 `mediafiles.ErrUnsupportedMediaType` 哨兵，两个端点都翻译成 422。
+
+**结果**：`wired` 366 → 368，运行期路由 391 → 394，
+`x-implemented: false` 9 → 6。
+
+**实测**：两个上传端点各返回 201 并落盘 + 登记；`.php` 被 422 拒绝
+（工单侧在上层就按 Content-Type 拦掉）；VNC 兑换对无效票据返回 404
+「票据不存在或已失效」。
+
+剩余 6 条 `false` 全部依赖**真实外部服务**，实现它们需要生产凭据而非代码：
+`POST /client/recharges`（支付网关预下单，返回可支付的 URL）、
+`POST /client/sms/test_sends`（短信供应商发送链路）、
+`POST /client/sms/packages/orders`（同上）、
+`POST /client/webhooks/verification`（服务商签名公钥与算法）。
+
+验证：`go vet` → `go build` → `go test -count=1 ./...`（带真 Redis）
+→ `go run ./cmd/spectest`（394 条路由 / 331 个 spec 路径一致），全绿。
+
 ### referral 审核三态接线（路由 388 → 391，未实现 12 → 9）
 
 补上 `referral_accounts` 表后，审核动作的三个端点具备了实现条件。

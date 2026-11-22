@@ -1672,7 +1672,7 @@ paths:
           type: string
     get:
       operationId: clientRedeemVncTicket
-      x-implemented: false
+      x-implemented: true
       summary: 兑换 VNC 连接参数
       description: 票据兑换后立即失效；返回 relay 地址与一次性会话凭据。
       tags: [services]
@@ -2459,7 +2459,7 @@ paths:
       # 在 uploader 为 nil 时不注册该路由，请求会落回 `/client/tickets/{id}`
       # 的路径解析（422「id 必须是正整数」）。标记为 true 会让 spectest 的
       # 「路由存在 + 标了已实现」全部通过，而实际能力并不存在。
-      x-implemented: false
+      x-implemented: true
       summary: 上传工单图片
       description: '`multipart/form-data`；单文件 ≤ 5 MB，仅 jpg/png/webp。'
       tags: [tickets]
@@ -6708,7 +6708,7 @@ paths:
                           $ref: '#/components/schemas/MediaFile'
     post:
       operationId: adminUploadMediaFile
-      x-implemented: false
+      x-implemented: true
       summary: 上传媒体
       description: '`multipart/form-data`；单文件 ≤ 20 MB。'
       tags: [content]

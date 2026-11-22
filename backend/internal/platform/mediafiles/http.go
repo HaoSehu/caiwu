@@ -48,6 +48,7 @@ package mediafiles
 // 直接调用即可，见 writeCreated。
 
 import (
+	"errors"
 	"context"
 	"fmt"
 	"io"
@@ -174,6 +175,12 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 		Group:       group,
 	})
 	if uerr != nil {
+		// 类型不受支持是**用户输入错误**（422），不是服务端故障。
+		// 存储实现返回哨兵，这里翻译——否则调用方看到一个 500 会以为重试有用。
+		if errors.Is(uerr, ErrUnsupportedMediaType) {
+			errs.WriteProblem(w, r, fieldError(formFieldFile, uerr.Error()))
+			return
+		}
 		errs.WriteProblem(w, r, uerr)
 		return
 	}
