@@ -1927,13 +1927,20 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
-	// **账单锁：单实例用内存实现**。
-	//
-	// 内存锁只在单进程内串行化同一张账单的并发支付。多实例部署必须换成
-	// RedisBillingLock（cmd/adapter/billing_lock.go 已实现），否则两台机器
-	// 会同时给同一张账单扣款。当前 main.go 尚未创建 Redis 客户端，
-	// 这个切换留到引入 Redis 客户端时一并做（见 docs/AUDIT-DEBT.md）。
-	billingLocks := adapter.NewMemoryBillingLock()
+	// **账单锁**：注入 Redis 客户端时必须用跨实例的 RedisBillingLock，否则多实例
+	// 会同时给同一张账单扣款（ADP-LOCK-03）。仅在未配置 Redis（local）时退回进程内锁。
+	var billingLocks billing.LockManager
+	if redisClient != nil {
+		rl, lErr := adapter.NewRedisBillingLock(redisClient)
+		if lErr != nil {
+			return nil, lErr
+		}
+		billingLocks = rl
+		slog.Info("账单锁：使用 Redis（多实例正确）")
+	} else {
+		billingLocks = adapter.NewMemoryBillingLock()
+		slog.Warn("账单锁：使用进程内实现（单实例有效，多实例会重复扣款）")
+	}
 	// 台账仓储与 LedgerService：余额变动**必须**写台账，
 	// 否则「钱动了、流水没动」，对账时无法追溯。
 	ledgerRepoForWrite, err := adapter.NewFinanceLedgerRepo(db)
@@ -3498,7 +3505,8 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	// 服务商需要能区分「路径写错」与「能力没做」，后者说明该配密钥了。
 	// 实名回调是公开入口（无鉴权），限流必须在验签之前生效：
 	// 先限流能挡住「用错签名刷爆 CPU」这类攻击，验签本身要算 HMAC。
-	webhookLimiter := ratelimit.NewLimiter(nil)
+	// 有 Redis 时用分布式限流（多实例一致），否则进程内。
+	webhookLimiter := rateChecker
 	var webhookVerifier webhooks.SignatureVerifier
 	if strings.TrimSpace(mediaCfg.WebhookSecret) != "" {
 		hv, hvErr := adapter.NewHMACVerifier(adapter.HMACVerifierConfig{

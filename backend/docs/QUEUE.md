@@ -67,7 +67,7 @@
 | 端点 / 能力 | 解除条件 |
 | --- | --- |
 | `POST /admin/finance/accounts/{id}/manual_adjustments` | **已实现到「参数校验 + 显式 501」**（`internal/finance/manual_adjustment_http.go`）。仍未落库，解除条件：① 迁移补 `finance_adjustment_requests`（含 status 闭集 + approved_by + ledger_entry_id）并接 `ManualAdjustmentService`；② 或产品书面确认免审批并在 `docs/architecture/` 记录偏离。接线时把 501 那一行替换成落单即可（校验器已就位）。 |
-| `POST /admin/finance/stuck_payments/{id}/replay` | **已实现到「参数校验 + 显式 501」**（`internal/finance/stuck_replay.go`，服务层 + 适配器 + 测试齐备）。解除条件：① `cmd/api` 装配 `adapter.NewFinanceStuckReplayRepo` + `adapter.NewFinanceBalanceReplayer` 并注入 `HandlerDeps.StuckReplay`；② **前置**：混付链路先落地 `finance_pending_restores` 的写入方（现网无写入方，队列恒为空）。另：`BalanceBridge.refs` 是进程内内存，重启即丢 → 多实例/重启后重放会报「凭据不存在」，需 `finance_deduct_refs` 持久化表才能产生真实回补。 |
+| `POST /admin/finance/stuck_payments/{id}/replay` | **已实现到「参数校验 + 显式 501」**（`internal/finance/stuck_replay.go`，服务层 + 适配器 + 测试齐备）。解除条件：① `cmd/api` 装配 `adapter.NewFinanceStuckReplayRepo` + `adapter.NewFinanceBalanceReplayer` 并注入 `HandlerDeps.StuckReplay`；② **前置**：混付链路先落地 `finance_pending_restores` 的写入方（现网无写入方，队列恒为空）。~~另：`BalanceBridge.refs` 是进程内内存~~ **已闭合（2026-11-22，C-3）**：回补凭据落 `finance_deduct_refs` 表（迁移 000046），多实例/重启后重放不再丢凭据。 |
 | `GET /client/vnc_tickets/{ticket}`（VNC 兑换） | **已实现到「完整实现 + 显式 501」**（`internal/vnc/` 域 + `cmd/adapter/vnc_store.go` Redis 存储 + 22 条测试）。服务与 HTTP 层已通，缺的是**上游供给方与 relay**：① `GET /client/services/{id}/vnc_ticket`（services 域）目前直接返回**上游**票据，尚未经 `vnc.TicketIssuer` 签发（协调者在 services 批次收口时注入跨域桥接）；② 仓库内**没有 `cmd/vnc-relay`**（`config.RoleVNCRelay` 只有角色常量），响应里的 `token` 没有消费方；③ relay 公网地址在 `platform/config` 中不存在，需装配层作构造参数传入。解除后可撕掉 `internal/vnc/doc.go` 顶部的 BLOCKED 说明并翻 `x-implemented: true`。 |
 | `POST /client/webhooks/verification`（实名回调验签） | **已实现到「限流 + 读报文 + 显式 501」**（`internal/webhooks/` 域，14 条测试）。缺的是**验签能力**——旧系统经 `PluginVerificationDriver::verifyCallback` 调**进程内 PHP 插件**，Go 侧没有插件运行时（`internal/plugin` 只管理注册/配置，`platform/plugincall` 是 HTTP 客户端、不执行插件代码）。解除条件：① 在 Go 侧实现服务商签名算法（需公钥 + 算法文档）；或 ② 把 old_backend 的插件运行时包成内部服务，由适配器实现 `webhooks.SignatureVerifier` 并注入。注入后端点自动上线，域代码无需改动。另：该入口**永不写认证状态**（与旧系统一致：回跳参数可伪造，状态同步走已鉴权的 `GET /client/verification`）。 |
 | `GET /client/services/{id}/metrics` | 需时序表或上游 metrics API |
@@ -75,7 +75,7 @@
 | `POST /client/billing/invoices/{id}/payments` 真实链路 | 需 `Precreator`（网关预下单）与 `PaymentGatewayQuerier`（状态查询）实现 |
 | `POST /client/webhooks/payments/{gateway}` 真实验签 | 需网关公钥与签名算法 |
 | 27 个 `open/*` 端点中剩余的 25 条业务投影 | 鉴权已通；缺各域的只读投影（services / orders / ledger / sms）。账单 2 条已完成。当前返回 503 但已验签——集成商可先联调鉴权 |
-| 开放 API 限流的**多实例**正确性 | 当前是进程内令牌桶。需 `platform/ratelimit.Store` 的 Redis Lua 实现；否则 N 实例 = N 倍限额 |
+| 开放 API 限流的**多实例**正确性 | ~~当前是进程内令牌桶~~ **已闭合（2026-11-22）**：`OpenAPIRateLimiter` 改用 `ratelimit.AllowChecker`，装配层有 Redis 时注入 `DistributedChecker`（Lua 实现 `RedisRateLimitStore` 已有），否则退回进程内。prod 强制 `REDIS_ADDR`，故多实例限额不再放大。 |
 | **改绑手机的判重竞态**（认证红队 高-1） | phone/email 无唯一索引，`CountUsersByPhone` 是纯 `SELECT COUNT(*)` 不持锁，`LockUser` 锁的是自己而非目标号码。两个不同用户并发改绑同一号码可双双成功，之后验证码登录按 `ORDER BY id ASC LIMIT 1` 会路由到先注册的那个账号——**账号接管**。需加唯一索引或独立唯一表 + 加锁策略 |
 | **认证链路零限流**（认证红队 高-2） | `CodePLTRateLimited` 已定义但从未使用；验证码允许 4 位、`LIMIT 5` 把爆破预算放大到 5×N；`captcha` 字段收下不校验。发码仍是桩所以风险未开放，但接发送链路前必须补 |
 | **认证安全审计未接线**（认证红队 高-3） | 无通用认证审计表（只有 `platform_archive_audit_logs`），`Auditor` 恒 nil。已补 nil 分支的 user_id 日志、重置密码写审计调用，但落库能力缺失 |
@@ -92,7 +92,7 @@
 | **调用记录的 90 天保留清理** | Go 侧无 scheduler（grep 只在 config 与 gen 里命中 cron）。需新建 cmd 命令或接入定时任务，对齐旧 `open-api:prune-call-logs` |
 | **API 密钥的创建/删除审计** | `internal/platform/audit.Writer` 在 `cmd/adapter` 下没有适配器，而旧实现用 `writeStrict`（审计没落库整笔回滚）。接 `platform_activity_logs` 的适配器落地前，密钥的 create / delete 无审计行 |
 | **`ApiKeyScope` 契约枚举与运行期不一致** | 契约是 `service:write` / `key:manage` / `sms:write`，运行期 `openScopeMap` 实际校验 `service:operate` / `key:read` / `sms:send`。改契约会连带 `internal/gen` 与 `shared/types`（生成物），需单独立项；在此之前创建密钥一律按运行期口径 |
-| **MFA / 代登录限流的多实例正确性** | `internal/identity/mfa_http.go` 用进程内 `ratelimit.Limiter`（Burst=10、每 6 秒补 1）。多实例部署时实际限额放大 N 倍，6 位动态码的枚举预算随之放大。与「开放 API 限流的多实例正确性」同一根因，需 `platform/ratelimit.Store` 的 Redis Lua 实现后一并替换 |
+| **MFA / 代登录限流的多实例正确性** | ~~`internal/identity/mfa_http.go` 用进程内 limiter~~ **已改走 `AllowChecker`**：`MFAHandler` 注入的 Limiter 类型即 `ratelimit.AllowChecker`，装配层传 `rateChecker`（prod 为 Redis 分布式）。登录端点同样接入。与「开放 API 限流」同一机制已对齐。 |
 | **代登录令牌 TTL 与 scope** | 旧库签发 30 分钟专用令牌（`client:read` + `client:service-actions`）；`platform/authz` 只按统一 `AccessTTL`（默认 15 分钟）签发，**不支持 per-issue TTL**。若产品要求 30 分钟，需给 authz 增加 per-issue TTL 能力。scope 两码也需在 authz 的白名单里登记（当前不校验未知 scope） |
 | ~~**代登录签发端未接线**~~ | **已解除（2026-11-22）**：`MountAdminLoginAs` 已在 admin 分组与 `probeCovered` 两处挂载。同时修掉装配里硬编码 `NewStaticConsoleURL("")` 的缺陷——改为复用 `FRONTEND_URL`（`SiteConfig.FrontendURL`）。复验 201 + 兑换码 + 正确 `target_url`。部署时必须配置 `FRONTEND_URL`，否则签发端点会以 500「CLIENT_CONSOLE_URL 未配置」失败 |
 | **MFA 审计为 fail-open** | 审计写失败只记 ERROR 日志，不阻断绑定/解绑/代登录。契约只写「写审计」未规定 fail-closed；若要求强一致（旧库 `writeStrict` 口径），改 `MFAService.audit` / `LoginAsService.audit` 的返回即可 |

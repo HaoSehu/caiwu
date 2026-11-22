@@ -117,7 +117,7 @@ func TestNewOpenAPINonceStoreRejectsNil(t *testing.T) {
 // TestOpenAPIRateLimiterIsolatesKeys 不同密钥的配额互相独立。
 func TestOpenAPIRateLimiterIsolatesKeys(t *testing.T) {
 	clock := func() time.Time { return time.Unix(1700000000, 0) }
-	rl, err := NewOpenAPIRateLimiter(ratelimit.NewLimiter(clock))
+	rl, err := NewOpenAPIRateLimiter(ratelimit.NewMemoryChecker(ratelimit.NewLimiter(clock)))
 	if err != nil {
 		t.Fatalf("构造失败: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestOpenAPIRateLimiterIsolatesKeys(t *testing.T) {
 // TestOpenAPIRateLimiterRetryAfter 拒绝时给出正的重试等待。
 func TestOpenAPIRateLimiterRetryAfter(t *testing.T) {
 	clock := func() time.Time { return time.Unix(1700000000, 0) }
-	rl, _ := NewOpenAPIRateLimiter(ratelimit.NewLimiter(clock))
+	rl, _ := NewOpenAPIRateLimiter(ratelimit.NewMemoryChecker(ratelimit.NewLimiter(clock)))
 	ctx := context.Background()
 
 	// 耗尽配额
@@ -163,7 +163,7 @@ func TestOpenAPIRateLimiterRetryAfter(t *testing.T) {
 
 // TestOpenAPIRateLimiterInvalidConfig 配置为 0 时拒绝（fail-closed）。
 func TestOpenAPIRateLimiterInvalidConfig(t *testing.T) {
-	rl, _ := NewOpenAPIRateLimiter(ratelimit.NewLimiter(nil))
+	rl, _ := NewOpenAPIRateLimiter(ratelimit.NewMemoryChecker(ratelimit.NewLimiter(nil)))
 	allowed, retryAfter, err := rl.Allow(context.Background(), 1, 0)
 	if err != nil {
 		t.Fatalf("不应返回错误: %v", err)
@@ -180,7 +180,7 @@ func TestOpenAPIRateLimiterInvalidConfig(t *testing.T) {
 func TestOpenAPIRateLimiterRefills(t *testing.T) {
 	now := time.Unix(1700000000, 0)
 	clock := func() time.Time { return now }
-	rl, _ := NewOpenAPIRateLimiter(ratelimit.NewLimiter(clock))
+	rl, _ := NewOpenAPIRateLimiter(ratelimit.NewMemoryChecker(ratelimit.NewLimiter(clock)))
 	ctx := context.Background()
 
 	// 配额 60/分钟 = 每秒补 1 个。耗尽后等 2 秒应恢复 2 个。
@@ -208,7 +208,7 @@ func TestOpenAPIRateLimiterRefills(t *testing.T) {
 // 叠加「限流是进程内」后放大幅度 = 65535 × 实例数。
 func TestOpenAPIRateLimiterClamps(t *testing.T) {
 	clock := func() time.Time { return time.Unix(1700000000, 0) }
-	rl, err := NewOpenAPIRateLimiter(ratelimit.NewLimiter(clock))
+	rl, err := NewOpenAPIRateLimiter(ratelimit.NewMemoryChecker(ratelimit.NewLimiter(clock)))
 	if err != nil {
 		t.Fatalf("构造失败: %v", err)
 	}
@@ -233,7 +233,7 @@ func TestOpenAPIRateLimiterClamps(t *testing.T) {
 // TestOpenAPIRateLimiterNoClampBelowMax 低于上限的值不被修改。
 func TestOpenAPIRateLimiterNoClampBelowMax(t *testing.T) {
 	clock := func() time.Time { return time.Unix(1700000000, 0) }
-	rl, _ := NewOpenAPIRateLimiter(ratelimit.NewLimiter(clock))
+	rl, _ := NewOpenAPIRateLimiter(ratelimit.NewMemoryChecker(ratelimit.NewLimiter(clock)))
 	ctx := context.Background()
 
 	// 配置 30/分钟：应恰好允许 30 次，不应被钳到 600。

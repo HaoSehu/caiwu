@@ -78,7 +78,7 @@ type whFixture struct {
 //
 // limiter 传 nil 会让 handler 用兜底限流器；需要精确控制限额的用例
 // 传一个自定义 Limiter 并经 opts 设置 Limit。
-func newWHFixture(t *testing.T, verifier SignatureVerifier, limiter *ratelimit.Limiter) *whFixture {
+func newWHFixture(t *testing.T, verifier SignatureVerifier, limiter ratelimit.AllowChecker) *whFixture {
 	t.Helper()
 	return newWHFixtureWith(t, HandlerDeps{Limiter: limiter}, verifier)
 }
@@ -260,7 +260,7 @@ func TestCallbackBodyTooLarge422(t *testing.T) {
 func TestCallbackRateLimited429BeforeVerify(t *testing.T) {
 	sv := &stubVerifier{}
 	// 时钟固定 + Burst=1：第一次放行、第二次必被拒（不会因真实时间流逝补满）。
-	limiter := ratelimit.NewLimiter(func() time.Time { return fixedNow })
+	limiter := ratelimit.NewMemoryChecker(ratelimit.NewLimiter(func() time.Time { return fixedNow }))
 	f := newWHFixtureWith(t, HandlerDeps{
 		Limiter: limiter,
 		Limit:   ratelimit.Limit{Burst: 1, Interval: time.Hour},
@@ -291,7 +291,7 @@ func TestCallbackRateLimited429BeforeVerify(t *testing.T) {
 // 若按全局计数，一个攻击者就能耗光所有人的配额，真实服务商的回调全部 429。
 func TestCallbackRateLimitPerIP(t *testing.T) {
 	sv := &stubVerifier{}
-	limiter := ratelimit.NewLimiter(func() time.Time { return fixedNow })
+	limiter := ratelimit.NewMemoryChecker(ratelimit.NewLimiter(func() time.Time { return fixedNow }))
 	f := newWHFixtureWith(t, HandlerDeps{
 		Limiter: limiter,
 		Limit:   ratelimit.Limit{Burst: 1, Interval: time.Hour},

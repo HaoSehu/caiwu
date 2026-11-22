@@ -129,7 +129,26 @@ func buildOpenAPIMiddleware(deps apiDeps, authMgr *authz.Manager) (*apauth.Middl
 	if err != nil {
 		return nil, fmt.Errorf("构造 nonce 守卫失败: %w", err)
 	}
-	limiter, err := adapter.NewOpenAPIRateLimiter(ratelimit.NewLimiter(nil))
+	// 开放 API 限流：有 Redis 时用分布式（多实例一致），否则进程内。
+	var limiter ratelimit.AllowChecker
+	if deps.Redis != nil {
+		store, sErr := adapter.NewRedisRateLimitStore(deps.Redis)
+		if sErr != nil {
+			return nil, fmt.Errorf("构造限流存储失败: %w", sErr)
+		}
+		dist, dErr := ratelimit.NewDistributed(store, nil)
+		if dErr != nil {
+			return nil, fmt.Errorf("构造分布式限流失败: %w", dErr)
+		}
+		dc, dcErr := ratelimit.NewDistributedChecker(dist)
+		if dcErr != nil {
+			return nil, fmt.Errorf("构造分布式限流检查器失败: %w", dcErr)
+		}
+		limiter = dc
+	} else {
+		limiter = ratelimit.NewMemoryChecker(nil)
+	}
+	openapiLimiter, err := adapter.NewOpenAPIRateLimiter(limiter)
 	if err != nil {
 		return nil, fmt.Errorf("构造限流器失败: %w", err)
 	}
@@ -138,7 +157,7 @@ func buildOpenAPIMiddleware(deps apiDeps, authMgr *authz.Manager) (*apauth.Middl
 		Keys:    keyRepo,
 		Decrypt: decrypter,
 		Nonces:  nonceGuard,
-		Limiter: limiter,
+		Limiter: openapiLimiter,
 		Usage:   keyRepo,
 		// **取 RemoteAddr 而不是重读请求头**：上游的 `httpx.RealIP`
 		// 已经按可信代理把 RemoteAddr 改写成真实客户端 IP。

@@ -65,17 +65,17 @@ func (s *OpenAPINonceStore) SetNX(ctx context.Context, key, value string, ttl ti
 // 固定窗口在边界允许 2× 突发（窗口末尾打满 + 下窗口开头再打满）。
 // 令牌桶以恒定速率补充，长期平均严格等于配置值，同时允许受控突发。
 //
-// # 单实例限制
+// # 多实例
 //
-// 当前用进程内 `ratelimit.Limiter`：**多实例部署时每个实例独立计数，
-// 实际限额会被放大 N 倍**。多实例必须换成 `ratelimit.Store` 的 Redis
-// 实现（接口已定义，Lua 尚未写）。这不是遗漏，已在 QUEUE 记录。
+// 通过 `ratelimit.AllowChecker` 抽象：装配层有 Redis 时注入 DistributedChecker
+// （跨实例一致），否则退回 MemoryChecker。不再硬绑进程内实现
+// （RATELIMIT-OPENAPI-INPROCESS-01）。
 type OpenAPIRateLimiter struct {
-	limiter *ratelimit.Limiter
+	limiter ratelimit.AllowChecker
 }
 
-// NewOpenAPIRateLimiter 构造。limiter 由装配层传入，便于测试注入固定时钟。
-func NewOpenAPIRateLimiter(limiter *ratelimit.Limiter) (*OpenAPIRateLimiter, error) {
+// NewOpenAPIRateLimiter 构造。limiter 由装配层传入（Redis 或进程内），便于测试注入。
+func NewOpenAPIRateLimiter(limiter ratelimit.AllowChecker) (*OpenAPIRateLimiter, error) {
 	if limiter == nil {
 		return nil, errors.New("adapter: 限流器不能为 nil")
 	}
@@ -108,7 +108,7 @@ const maxPerMinute = 600
 // key 里带 `openapi:` 前缀与密钥 ID：不带前缀会与其它限流器的键空间
 // 混在一起；不带密钥 ID 会让所有集成商共享一份配额，一把密钥的滥用
 // 会拖垮其它人。
-func (l *OpenAPIRateLimiter) Allow(_ context.Context, keyID uint64, perMinute int) (bool, time.Duration, error) {
+func (l *OpenAPIRateLimiter) Allow(ctx context.Context, keyID uint64, perMinute int) (bool, time.Duration, error) {
 	if perMinute <= 0 {
 		// 配置异常（列有 CHECK > 0，理论不可达）：拒绝而不是放行。
 		return false, time.Minute, nil
@@ -122,6 +122,10 @@ func (l *OpenAPIRateLimiter) Allow(_ context.Context, keyID uint64, perMinute in
 		Burst:    perMinute,
 		Interval: time.Duration(int64(time.Minute) / int64(perMinute)),
 	}
-	res := l.limiter.Allow(fmt.Sprintf("openapi:key:%d", keyID), lim)
+	res, err := l.limiter.Allow(ctx, fmt.Sprintf("openapi:key:%d", keyID), lim)
+	if err != nil {
+		// 存储故障 fail-closed：放行会让限流形同虚设。
+		return false, time.Minute, err
+	}
 	return res.Allowed, res.RetryAfter, nil
 }

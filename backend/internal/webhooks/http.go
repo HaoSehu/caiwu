@@ -54,12 +54,12 @@ type HandlerDeps struct {
 	// （零副作用），而不是从路由表消失——后者会让服务商看到 404，
 	// 无法区分「路径写错」与「能力没做」。
 	Verifier SignatureVerifier
-	// Limiter 是进程内限流器。**可为 nil**：nil 时以 WARN 记录并**仍限流**
-	// （用 handler 自带的兜底限流器，见 NewHandler）。
+	// Limiter 是限流器（AllowChecker：内存或分布式）。**可为 nil**：nil 时以 WARN
+	// 记录并**仍限流**（用 handler 自带的兜底进程内限流器，见 NewHandler）。
 	//
 	// 为什么 nil 也要限流：这是公开入口，无鉴权即可发请求。宁可多一层进程内
 	// 限额，也不能让「限流未装配」变成「完全不限流」。
-	Limiter *ratelimit.Limiter
+	Limiter ratelimit.AllowChecker
 	// Limit 是限额参数。零值用 DefaultVerificationCallbackLimit。
 	//
 	// 可注入是为了让「限流先于验签」这条顺序能被**确定性地**测试：
@@ -73,7 +73,7 @@ type HandlerDeps struct {
 // 无内部可变状态，可并发共享；零值不可用，必须以 NewHandler 构造。
 type Handler struct {
 	verifier SignatureVerifier
-	limiter  *ratelimit.Limiter
+	limiter  ratelimit.AllowChecker
 	limit    ratelimit.Limit
 }
 
@@ -87,7 +87,7 @@ func NewHandler(deps HandlerDeps) (*Handler, error) {
 	if limiter == nil {
 		// 兜底限流器：进程内、独立桶。未注入时也**不允许**无限流运行。
 		slog.Warn("webhooks: 限流器未装配，实名回调使用进程内兜底限流（多实例下限额放大）")
-		limiter = ratelimit.NewLimiter(time.Now)
+		limiter = ratelimit.NewMemoryChecker(ratelimit.NewLimiter(time.Now))
 	}
 	limit := deps.Limit
 	if limit.Burst <= 0 || limit.Interval <= 0 {
@@ -171,9 +171,14 @@ const unconfiguredDetail = "实名回调验签尚未接线：Go 侧没有可执�
 //
 // key 带端点名与客户端 IP：不带 IP 会让一个攻击者耗光所有人的配额；
 // 不带端点名会让将来的第二个回调入口与它共用一份配额。
-func (h *Handler) allow(_ context.Context, w http.ResponseWriter, r *http.Request) bool {
+func (h *Handler) allow(ctx context.Context, w http.ResponseWriter, r *http.Request) bool {
 	key := "webhooks:rl:verification:" + clientIP(r)
-	res := h.limiter.Allow(key, h.limit)
+	res, rlErr := h.limiter.Allow(ctx, key, h.limit)
+	if rlErr != nil {
+		// 存储故障 fail-closed：放行会让公开入口完全失去限流保护。
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTInternal, "限流服务暂时不可用"))
+		return false
+	}
 	if res.Allowed {
 		return true
 	}
