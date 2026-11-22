@@ -101,7 +101,6 @@ type ClientWriteGuards interface {
 	CountTemplatesBySignature(ctx context.Context, signatureID uint64) (int64, error)
 }
 
-
 // requireGuards 拒绝未装配守卫的服务。
 //
 // 见文件头「nil 守卫是调用期 fail-closed」：这里返回 500 而不是放行。

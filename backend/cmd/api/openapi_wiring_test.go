@@ -57,19 +57,19 @@ func TestOpenScopeMapHasNoOrphans(t *testing.T) {
 
 // TestOpenScopesAreKnown 所有 scope 必须来自 openapi.yaml 声明的 8 个值。
 //
-// 列出的 8 个来自 spec 的 `需要 scope \`xxx\`` 汇总。出现新值时：
+// 列出的 8 个来自 spec 中「需要 scope xxx」的汇总。出现新值时：
 // 要么是拼写错误（会让所有密钥被 403），要么是 spec 新增了 scope
 // （那就该同步更新本清单与 spec，而不是在这里悄悄放行）。
 func TestOpenScopesAreKnown(t *testing.T) {
 	known := map[string]bool{
-		"service:read":  true,
+		"service:read":    true,
 		"service:operate": true,
-		"network:read":  true,
-		"network:write": true,
-		"billing:read":  true,
-		"sms:read":      true,
-		"sms:send":      true,
-		"key:read":      true,
+		"network:read":    true,
+		"network:write":   true,
+		"billing:read":    true,
+		"sms:read":        true,
+		"sms:send":        true,
+		"key:read":        true,
 	}
 	var unknown []string
 	for key, scopes := range openScopeMap {

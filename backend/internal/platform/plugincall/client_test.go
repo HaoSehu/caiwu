@@ -278,7 +278,7 @@ func TestURLEncodingRFC3986(t *testing.T) {
 	c := newTestClient(t, ts, &stubSecrets{})
 	_, err := c.Do(context.Background(), testConfig(ts), &Request{
 		Method: "GET", Path: "/x",
-		Query:  map[string]string{"q": "a b", "z": "1"},
+		Query: map[string]string{"q": "a b", "z": "1"},
 	})
 	if err != nil {
 		t.Fatalf("Do: %v", err)

@@ -43,38 +43,38 @@ import (
 //
 // 空切片表示「只要密钥有效，不需要额外 scope」（本批无此情况）。
 var openScopeMap = map[string][]string{
-	"GET /open/services":              {"service:read"},
-	"GET /open/services/{id}":         {"service:read"},
-	"GET /open/services/{id}/power_status": {"service:read"},
-	"POST /open/services/{id}/power_actions": {"service:operate"},
-	"POST /open/services/{id}/password_resets": {"service:operate"},
+	"GET /open/services":                              {"service:read"},
+	"GET /open/services/{id}":                         {"service:read"},
+	"GET /open/services/{id}/power_status":            {"service:read"},
+	"POST /open/services/{id}/power_actions":          {"service:operate"},
+	"POST /open/services/{id}/password_resets":        {"service:operate"},
 	"GET /open/services/{id}/reinstallations/options": {"service:read"},
 	"POST /open/services/{id}/reinstallations":        {"service:operate"},
 
-	"GET /open/services/{id}/security_groups": {"network:read"},
-	"POST /open/services/{id}/security_groups": {"network:write"},
-	"GET /open/services/{id}/security_groups/{group_id}/rules":    {"network:read"},
-	"POST /open/services/{id}/security_groups/{group_id}/rules":   {"network:write"},
+	"GET /open/services/{id}/security_groups":                               {"network:read"},
+	"POST /open/services/{id}/security_groups":                              {"network:write"},
+	"GET /open/services/{id}/security_groups/{group_id}/rules":              {"network:read"},
+	"POST /open/services/{id}/security_groups/{group_id}/rules":             {"network:write"},
 	"DELETE /open/services/{id}/security_groups/{group_id}/rules/{rule_id}": {"network:write"},
-	"POST /open/services/{id}/security_groups/{group_id}/apply":   {"network:write"},
+	"POST /open/services/{id}/security_groups/{group_id}/apply":             {"network:write"},
 
-	"GET /open/services/{id}/nat_forwardings": {"network:read"},
-	"POST /open/services/{id}/nat_forwardings": {"network:write"},
+	"GET /open/services/{id}/nat_forwardings":                    {"network:read"},
+	"POST /open/services/{id}/nat_forwardings":                   {"network:write"},
 	"DELETE /open/services/{id}/nat_forwardings/{forwarding_id}": {"network:write"},
 
-	"GET /open/invoices":      {"billing:read"},
-	"GET /open/invoices/{id}": {"billing:read"},
-	"GET /open/orders":        {"billing:read"},
-	"GET /open/orders/{id}":   {"billing:read"},
+	"GET /open/invoices":       {"billing:read"},
+	"GET /open/invoices/{id}":  {"billing:read"},
+	"GET /open/orders":         {"billing:read"},
+	"GET /open/orders/{id}":    {"billing:read"},
 	"GET /open/ledger_entries": {"billing:read"},
 
 	"GET /open/call_logs": {"key:read"},
 
-	"GET /open/sms/messages":                {"sms:read"},
-	"POST /open/sms/messages":               {"sms:send"},
-	"GET /open/sms/messages/{message_id}":   {"sms:read"},
-	"GET /open/sms/signatures":              {"sms:read"},
-	"GET /open/sms/packages":                {"sms:read"},
+	"GET /open/sms/messages":              {"sms:read"},
+	"POST /open/sms/messages":             {"sms:send"},
+	"GET /open/sms/messages/{message_id}": {"sms:read"},
+	"GET /open/sms/signatures":            {"sms:read"},
+	"GET /open/sms/packages":              {"sms:read"},
 
 	// 消息投递回执（契约 security: hmacAuth，路径虽在 /client 下但归开放 API）。
 	// 它回写的是「投递任务的状态」，与发短信同属发送链路，故要求 sms:send。

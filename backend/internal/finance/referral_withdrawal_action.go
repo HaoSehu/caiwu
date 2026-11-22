@@ -139,7 +139,7 @@ type ReferralWithdrawalDetail struct {
 
 // MarkWithdrawalStatus 是状态推进的 CAS 更新入参。
 type MarkWithdrawalStatus struct {
-	ID   uint64
+	ID uint64
 	// From 是 CAS 条件（行锁内读到的当前状态）。
 	From int8
 	To   int8

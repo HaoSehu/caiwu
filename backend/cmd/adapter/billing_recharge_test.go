@@ -466,13 +466,13 @@ func TestSQLInsertUnpaidRechargeShape(t *testing.T) {
 	}
 	inv := rechargeWriteInvoice()
 
-	mock.ExpectExec("INSERT INTO billing_invoices (" +
-		"invoice_no, user_id, order_id, origin_invoice_id, product_id, " +
-		"type, status, currency, billing_cycle, quantity, " +
-		"amount_cents, discount_cents, member_discount_cents, " +
-		"payable_cents, paid_cents, refund_cents, " +
-		"due_at, paid_at, cancelled_at, " +
-		"fulfillment_pending, requires_refund, requires_refund_state, " +
+	mock.ExpectExec("INSERT INTO billing_invoices ("+
+		"invoice_no, user_id, order_id, origin_invoice_id, product_id, "+
+		"type, status, currency, billing_cycle, quantity, "+
+		"amount_cents, discount_cents, member_discount_cents, "+
+		"payable_cents, paid_cents, refund_cents, "+
+		"due_at, paid_at, cancelled_at, "+
+		"fulfillment_pending, requires_refund, requires_refund_state, "+
 		"created_at, updated_at").
 		WithArgs(
 			inv.InvoiceNo,

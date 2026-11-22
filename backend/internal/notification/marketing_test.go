@@ -49,9 +49,9 @@ type stubMarketing struct {
 	campaignsErr   error
 	gotCampaignQ   *CouponCampaignQuery
 
-	createdCampaign  *CouponCampaign
+	createdCampaign   *CouponCampaign
 	createCampaignErr error
-	gotCampaignInput *CouponCampaignCreate
+	gotCampaignInput  *CouponCampaignCreate
 
 	ambassadors      []PromotionAmbassador
 	ambassadorsTotal int64
@@ -63,7 +63,6 @@ type stubMarketing struct {
 	receiptOutcome notificationReceiptOutcomeAlias
 	receiptErr     error
 	gotReceipt     *ReceiptInput
-
 }
 
 // notificationReceiptOutcomeAlias 避免与域内类型名冲突时的可读性别名。
@@ -108,8 +107,8 @@ func (s *stubMarketing) ApplyReceipt(_ context.Context, in *ReceiptInput) (Recei
 // 刻意**不**在桩里做真加密：本测试断言的是「是否调用了加密器、明文载荷对不对」。
 // 失败注入用一个开关而不是让人配坏密钥——真加密由 adapter 的加密器测试覆盖。
 type stubCipher struct {
-	fail   bool
-	plain  []string
+	fail  bool
+	plain []string
 }
 
 func (c *stubCipher) Encrypt(plaintext string) (string, error) {

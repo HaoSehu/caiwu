@@ -338,11 +338,11 @@ func TestNewMixPaymentServiceRejectsNil(t *testing.T) {
 		"locked": func() (*MixPaymentService, error) {
 			return NewMixPaymentService(plainMixedInvoices{repo}, bal, gw, pend, lk, au, txn)
 		},
-		"balance":  func() (*MixPaymentService, error) { return NewMixPaymentService(repo, nil, gw, pend, lk, au, txn) },
-		"gateway":  func() (*MixPaymentService, error) { return NewMixPaymentService(repo, bal, nil, pend, lk, au, txn) },
-		"pending":  func() (*MixPaymentService, error) { return NewMixPaymentService(repo, bal, gw, nil, lk, au, txn) },
-		"locks":    func() (*MixPaymentService, error) { return NewMixPaymentService(repo, bal, gw, pend, nil, au, txn) },
-		"auditor":  func() (*MixPaymentService, error) { return NewMixPaymentService(repo, bal, gw, pend, lk, nil, txn) },
+		"balance": func() (*MixPaymentService, error) { return NewMixPaymentService(repo, nil, gw, pend, lk, au, txn) },
+		"gateway": func() (*MixPaymentService, error) { return NewMixPaymentService(repo, bal, nil, pend, lk, au, txn) },
+		"pending": func() (*MixPaymentService, error) { return NewMixPaymentService(repo, bal, gw, nil, lk, au, txn) },
+		"locks":   func() (*MixPaymentService, error) { return NewMixPaymentService(repo, bal, gw, pend, nil, au, txn) },
+		"auditor": func() (*MixPaymentService, error) { return NewMixPaymentService(repo, bal, gw, pend, lk, nil, txn) },
 		// 没有事务，余额预扣的 ApplyDeltaWithLock 必然失败：必须装配期拒绝。
 		"txRunner": func() (*MixPaymentService, error) { return NewMixPaymentService(repo, bal, gw, pend, lk, au, nil) },
 	}

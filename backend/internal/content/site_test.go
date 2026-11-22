@@ -166,7 +166,7 @@ func siteDeps(t *testing.T) SiteDeps {
 		Settings:   newMemSettings(),
 		Catalog:    newMemCatalog(),
 		ClaimsFrom: claimsFromCtx,
-		Limiter: ratelimit.NewMemoryChecker(ratelimit.NewLimiter(fixedNow)),
+		Limiter:    ratelimit.NewMemoryChecker(ratelimit.NewLimiter(fixedNow)),
 		Now:        fixedNow,
 	}
 }

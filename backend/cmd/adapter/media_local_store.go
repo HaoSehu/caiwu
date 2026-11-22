@@ -155,12 +155,12 @@ type storeInput struct {
 
 // storedFile 是落盘 + 登记后的结果。
 type storedFile struct {
-	ID         uint64
-	URL        string
-	Filename   string
-	MimeType   string
-	SizeBytes  int64
-	RelPath    string
+	ID        uint64
+	URL       string
+	Filename  string
+	MimeType  string
+	SizeBytes int64
+	RelPath   string
 }
 
 // store 落盘并登记。

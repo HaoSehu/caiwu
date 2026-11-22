@@ -168,12 +168,12 @@ type MixPaymentService struct {
 	// **为什么不能直接用普通读**：`LockManager` 在多实例（进程内实现）
 	// 或 Redis 租约丢失时失去互斥；行锁把「读到 unpaid」与「扣余额」之间的
 	// 窗口关死。混付还会在事务提交后创建网关单，CAS 兜不住。
-	locked   InvoiceLockedReader
-	balance  BalanceOperator
-	gateway  MixGateway
-	pending  PendingRestoreRepository
-	locks    LockManager
-	auditor  Auditor
+	locked  InvoiceLockedReader
+	balance BalanceOperator
+	gateway MixGateway
+	pending PendingRestoreRepository
+	locks   LockManager
+	auditor Auditor
 	// tx 提供数据库事务边界（FIN-TX-2）。
 	//
 	// 余额预扣走 `ApplyDeltaWithLock`，要求 ctx 带活跃事务；`LockManager`
@@ -233,14 +233,14 @@ func NewMixPaymentService(
 		return nil, errors.New("billing: TxRunner 不能为 nil（余额预扣必须与滞留记录同事务）")
 	}
 	return &MixPaymentService{
-		locked:   locked,
-		balance:  balance,
-		gateway:  gateway,
-		pending:  pending,
-		locks:    locks,
-		auditor:  auditor,
-		tx:       tx,
-		now:      time.Now,
+		locked:  locked,
+		balance: balance,
+		gateway: gateway,
+		pending: pending,
+		locks:   locks,
+		auditor: auditor,
+		tx:      tx,
+		now:     time.Now,
 	}, nil
 }
 

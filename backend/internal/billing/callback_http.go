@@ -1,11 +1,12 @@
 // 本文件把支付回调的服务层（callback.go 的 CallbackService）接到 HTTP 上。
 //
 // 契约依据：api/openapi.yaml 的 `paymentWebhook`
-//   POST /api/v1/client/webhooks/payments/{gateway}
-//   - `security: []`，即**未认证入口**：没有任何 JWT，身份由网关签名证明；
-//   - 200 已受理 / 401 验签失败 / 404 网关不存在或非第三方网关；
-//   - 「限流在验签之前」（C-BIL-012）——由**装配层的中间件**负责，本层不实现
-//     （限流要用 Redis 计数，属于 platform/ratelimit 的职责，见文件末尾的接线说明）。
+//
+//	POST /api/v1/client/webhooks/payments/{gateway}
+//	- `security: []`，即**未认证入口**：没有任何 JWT，身份由网关签名证明；
+//	- 200 已受理 / 401 验签失败 / 404 网关不存在或非第三方网关；
+//	- 「限流在验签之前」（C-BIL-012）——由**装配层的中间件**负责，本层不实现
+//	  （限流要用 Redis 计数，属于 platform/ratelimit 的职责，见文件末尾的接线说明）。
 //
 // 本层的职责边界与其他域一致（《重构任务文档》）：**解析请求 → 调服务 → 写响应**。
 // 这里不出现状态机、不访问仓储、不拼 SQL，也**不做验签**（验签是服务层通过

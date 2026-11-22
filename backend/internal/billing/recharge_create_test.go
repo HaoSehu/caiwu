@@ -31,9 +31,9 @@ import (
 
 // memRechargeInvoiceWriter 记录充值账单的写入与作废。
 type memRechargeInvoiceWriter struct {
-	inserted []Invoice
+	inserted  []Invoice
 	insertErr error
-	nextID   uint64
+	nextID    uint64
 
 	cancelledIDs []uint64
 	cancelRows   int64
@@ -73,9 +73,9 @@ type memPlacer struct {
 	// zeroID 模拟「实现违约」：err=nil 但 paymentID=0
 	zeroID bool
 
-	calls     int
-	lastPay   *Payment
-	lastKey   string
+	calls   int
+	lastPay *Payment
+	lastKey string
 }
 
 func (m *memPlacer) CreatePendingPayment(_ context.Context, p *Payment, key string) (uint64, string, error) {
@@ -114,7 +114,7 @@ func (m *memRechargePaymentReader) GetByID(_ context.Context, id uint64) (*Payme
 // memRechargeIdempotency 是充值幂等替身。
 type memRechargeIdempotency struct {
 	// replay 非 nil 时表示命中重放
-	replay *RechargeReplay
+	replay   *RechargeReplay
 	beginErr error
 
 	succeedCalls int
@@ -727,7 +727,7 @@ func TestRechargeChannelEnabledChannelsFiltersUnsupported(t *testing.T) {
 	reader := &memChannelReader{items: []RechargeChannel{
 		{Code: "alipay", Name: "支付宝", Enabled: true},
 		{Code: "wechat", Name: "微信", Enabled: true},
-		{Code: "stripe", Name: "Stripe", Enabled: true},   // 契约枚举内但不支持
+		{Code: "stripe", Name: "Stripe", Enabled: true},  // 契约枚举内但不支持
 		{Code: "alipay_f2f", Name: "当面付", Enabled: true}, // 同上
 		{Code: "bogus", Name: "未登记", Enabled: true},      // 枚举外
 	}}

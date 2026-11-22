@@ -59,10 +59,10 @@ import (
 //
 // 三者都是小 JSON（最多几十个字段），256 KiB 留足余量并挡住畸形请求。
 const (
-	sceneMaxBodyBytes     = 256 << 10
-	campaignMaxBodyBytes  = 256 << 10
+	sceneMaxBodyBytes      = 256 << 10
+	campaignMaxBodyBytes   = 256 << 10
 	ambassadorMaxBodyBytes = 64 << 10
-	receiptMaxBodyBytes   = 64 << 10
+	receiptMaxBodyBytes    = 64 << 10
 )
 
 // Location 前缀（新建资源后的 201 头）。
@@ -470,13 +470,13 @@ func (in *messageSceneInput) toCreate() (*MessageSceneCreate, error) {
 
 // couponCampaignInput 是 `CouponCampaignInput` 的请求体映射。
 type couponCampaignInput struct {
-	Name            string  `json:"name"`
-	CouponID        string  `json:"coupon_id"`
-	Weekdays        []int   `json:"weekdays"`
-	TriggerTime     string  `json:"trigger_time"`
-	Audience        *string `json:"audience"`
+	Name            string   `json:"name"`
+	CouponID        string   `json:"coupon_id"`
+	Weekdays        []int    `json:"weekdays"`
+	TriggerTime     string   `json:"trigger_time"`
+	Audience        *string  `json:"audience"`
 	AudienceUserIDs []string `json:"audience_user_ids"`
-	Enabled         *bool   `json:"enabled"`
+	Enabled         *bool    `json:"enabled"`
 }
 
 // toCreate 归一请求体为域输入。

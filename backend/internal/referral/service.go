@@ -137,10 +137,10 @@ type MemberOverviewRepository interface {
 
 // MemberAccount 是一个会员的四列推荐余额（全部为分）。
 type MemberAccount struct {
-	FrozenCents             int64
-	AvailableCents          int64
-	PendingWithdrawalCents  int64
-	WithdrawnCents          int64
+	FrozenCents            int64
+	AvailableCents         int64
+	PendingWithdrawalCents int64
+	WithdrawnCents         int64
 }
 
 // AdminAggregateRepository 是**全站**聚合的只读契约（admin 概览专用）。
@@ -226,11 +226,11 @@ func NewService(deps ServiceDeps) (*Service, error) {
 		return nil, errors.New("referral: AdminAggregateRepository 不能为 nil（否则 admin 概览无数据）")
 	}
 	return &Service{
-		rewards:     deps.Rewards,
-		ledger:      deps.Ledger,
-		withdrawals: deps.Withdrawals,
-		admin:       deps.Admin,
-		member:      deps.Member,
+		rewards:        deps.Rewards,
+		ledger:         deps.Ledger,
+		withdrawals:    deps.Withdrawals,
+		admin:          deps.Admin,
+		member:         deps.Member,
 		memberWrite:    deps.MemberWrite,
 		withdrawLedger: deps.WithdrawLedger,
 	}, nil
@@ -415,7 +415,7 @@ func (s *Service) MemberOverview(ctx context.Context, userID uint64) (*Overview,
 	}
 
 	return &Overview{
-		InviteCode:        inviteCode,
+		InviteCode: inviteCode,
 		// InviteURL 由 handler 用配置的站点地址拼：服务层不读配置，
 		// 否则同一个服务在不同部署下行为不同且难以测试。
 		ReferredCount:     referredCount,

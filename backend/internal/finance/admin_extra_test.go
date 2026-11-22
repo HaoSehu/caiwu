@@ -158,9 +158,9 @@ func newAxFixture(t *testing.T) *axFixture {
 	t.Helper()
 
 	f := &axFixture{
-		diffs: &axStubDiffs{total: 1, list: []ReconciliationDiff{axSampleDiff()}},
+		diffs:   &axStubDiffs{total: 1, list: []ReconciliationDiff{axSampleDiff()}},
 		resolve: &axStubResolve{},
-		acks: &axStubAck{total: 1, ops: []Operation{axSampleOperation()}, resolveN: 1},
+		acks:    &axStubAck{total: 1, ops: []Operation{axSampleOperation()}, resolveN: 1},
 		reports: &axStubReports{
 			income:   []IncomeReportRow{axSampleIncomeRow()},
 			newUsers: []DayNewUsers{},

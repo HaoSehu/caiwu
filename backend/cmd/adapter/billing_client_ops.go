@@ -503,4 +503,3 @@ func decodeCreateReplay(raw []byte) (uint64, error) {
 	}
 	return payload.InvoiceID, nil
 }
-

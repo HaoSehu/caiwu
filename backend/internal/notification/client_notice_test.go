@@ -37,17 +37,17 @@ import (
 // 每个方法的调用次数单独记录：身份/参数被拒绝时**不得调用服务**，
 // 「没调用」与「调用了但参数错」是两种完全不同的缺陷。
 type stubInbox struct {
-	notices       []Notice
-	noticesTotal  int64
-	noticesErr    error
-	gotNoticeQ    *NoticeQuery
-	noticeCalls   int
+	notices      []Notice
+	noticesTotal int64
+	noticesErr   error
+	gotNoticeQ   *NoticeQuery
+	noticeCalls  int
 
-	notice      *Notice
-	noticeErr   error
-	gotNoticeID uint64
+	notice       *Notice
+	noticeErr    error
+	gotNoticeID  uint64
 	gotNoticeUID uint64
-	getCalls    int
+	getCalls     int
 
 	markReadErr   error
 	markReadUID   uint64
@@ -61,11 +61,11 @@ type stubInbox struct {
 	notifications      []InboxMessage
 	notificationsTotal int64
 	notificationsErr   error
-	gotNotificationQ  *InboxQuery
+	gotNotificationQ   *InboxQuery
 	notificationCalls  int
 
-	counts     UnreadCounts
-	countErr   error
+	counts      UnreadCounts
+	countErr    error
 	gotCountUID uint64
 	countCalls  int
 

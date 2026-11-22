@@ -137,8 +137,8 @@ func TestNewCustomerServiceNilRepoFailsClosed(t *testing.T) {
 
 // stubNewCustomerRepo 是日报仓储替身。
 type stubNewCustomerRepo struct {
-	days   []NewCustomerDay
-	err    error
+	days           []NewCustomerDay
+	err            error
 	gotFrom, gotTo time.Time
 }
 

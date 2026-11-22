@@ -178,15 +178,15 @@ const (
 //
 // Content 只在详情端点填充：列表不取 LONGTEXT 正文（与 content 域公开列表同口径）。
 type Notice struct {
-	ID      uint64
-	Title   string
-	Summary string
-	Excerpt string
-	Content string
+	ID       uint64
+	Title    string
+	Summary  string
+	Excerpt  string
+	Content  string
 	IsPinned bool
 	// PublishAt 为 nil 表示「未设置发布时间」，可见性与展示时间回落到 CreatedAt。
-	PublishAt       *time.Time
-	CreatedAt       time.Time
+	PublishAt *time.Time
+	CreatedAt time.Time
 	// RequireRereadAt 非 nil 时，早于它的已读记录不再算已读（强制复读）。
 	RequireRereadAt *time.Time
 	// ReadAt 是已读行的时间；nil 表示未读。may be 早于 RequireRereadAt。

@@ -405,8 +405,8 @@ func LoadFor(role Role) (*Config, error) {
 		Media: MediaConfig{
 			// 默认写到进程工作目录下的 storage/media：开箱可用，
 			// 且不会因为漏配而让上传端点整组不可用。
-			Root:     get("MEDIA_ROOT", "storage/media"),
-			BaseURL:  get("MEDIA_BASE_URL", ""),
+			Root:                     get("MEDIA_ROOT", "storage/media"),
+			BaseURL:                  get("MEDIA_BASE_URL", ""),
 			RelayURL:                 get("VNC_RELAY_URL", ""),
 			WebhookSecret:            get("WEBHOOK_HMAC_SECRET", ""),
 			WebhookSignatureHeader:   get("WEBHOOK_SIGNATURE_HEADER", "X-Signature"),

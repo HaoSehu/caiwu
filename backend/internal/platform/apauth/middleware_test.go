@@ -135,15 +135,15 @@ func signedRequest(t *testing.T, method, path, body string, mutate func(*http.Re
 	req.Host = "api.example.com"
 
 	input := &signInput{
-		method:  method,
-		path:    req.URL.Path,
-		rawQ:    req.URL.RawQuery,
-		host:    "api.example.com",
-		ts:      fixedClock().Unix(),
-		nonce:   "nonce-1",
-		body:    body,
-		apiID:   testAPIID,
-		secret:  testSecret,
+		method: method,
+		path:   req.URL.Path,
+		rawQ:   req.URL.RawQuery,
+		host:   "api.example.com",
+		ts:     fixedClock().Unix(),
+		nonce:  "nonce-1",
+		body:   body,
+		apiID:  testAPIID,
+		secret: testSecret,
 	}
 	if mutate != nil {
 		mutate(req, input)

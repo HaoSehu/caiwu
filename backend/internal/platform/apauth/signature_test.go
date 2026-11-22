@@ -48,13 +48,13 @@ func TestParseAuthorizationRejectsMalformed(t *testing.T) {
 		"Basic abc",
 		"CAIWU-HMAC-SHA256",
 		"CAIWU-HMAC-SHA256 ",
-		"caiwu-hmac-sha256 api_id=K, timestamp=1, nonce=n, signature=" + sig, // scheme 大小写
-		"CAIWU-HMAC-SHA256 api_id=, timestamp=1, nonce=n, signature=" + sig,   // 空 api_id
-		"CAIWU-HMAC-SHA256 api_id=K, timestamp=abc, nonce=n, signature=" + sig, // 非数字时间戳
-		"CAIWU-HMAC-SHA256 api_id=K, timestamp=-1, nonce=n, signature=" + sig,  // 负时间戳
-		"CAIWU-HMAC-SHA256 api_id=K, timestamp=1, nonce=n, signature=short",    // 签名太短
+		"caiwu-hmac-sha256 api_id=K, timestamp=1, nonce=n, signature=" + sig,                     // scheme 大小写
+		"CAIWU-HMAC-SHA256 api_id=, timestamp=1, nonce=n, signature=" + sig,                      // 空 api_id
+		"CAIWU-HMAC-SHA256 api_id=K, timestamp=abc, nonce=n, signature=" + sig,                   // 非数字时间戳
+		"CAIWU-HMAC-SHA256 api_id=K, timestamp=-1, nonce=n, signature=" + sig,                    // 负时间戳
+		"CAIWU-HMAC-SHA256 api_id=K, timestamp=1, nonce=n, signature=short",                      // 签名太短
 		"CAIWU-HMAC-SHA256 api_id=K, timestamp=1, nonce=n, signature=" + strings.Repeat("z", 64), // 非 hex
-		"CAIWU-HMAC-SHA256 api_id=K timestamp=1 nonce=n signature=" + sig, // 缺逗号
+		"CAIWU-HMAC-SHA256 api_id=K timestamp=1 nonce=n signature=" + sig,                        // 缺逗号
 	}
 	for _, h := range cases {
 		if _, err := ParseAuthorization(h); err == nil {
