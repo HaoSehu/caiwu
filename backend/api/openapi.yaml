@@ -773,7 +773,13 @@ paths:
   /api/v1/client/auth/login/code:
     post:
       operationId: clientLoginByCode
-      x-implemented: true
+      x-implemented: false
+      x-unimplemented-reason: >-
+        验证码链路缺写入方：发码端点未装配 CodeSender，且没有任何代码
+        向 identity_verification_challenges 写入挑战行（只有读/消费/累加）。
+        解除条件：① 装配 VerificationCodeSender（短信/邮件网关）；
+        ② 实现 InsertChallenge 并在发码成功后写入；③ 补发码限流与
+        防爆破用例。在此之前调用返回 422「未接入」。
       summary: 验证码登录
       description: |
         用短信或邮箱验证码登录。验证码一次性消费，错误计数按 `target` 粒度限流。
@@ -824,7 +830,13 @@ paths:
   /api/v1/client/auth/register:
     post:
       operationId: clientRegister
-      x-implemented: true
+      x-implemented: false
+      x-unimplemented-reason: >-
+        验证码链路缺写入方：发码端点未装配 CodeSender，且没有任何代码
+        向 identity_verification_challenges 写入挑战行（只有读/消费/累加）。
+        解除条件：① 装配 VerificationCodeSender（短信/邮件网关）；
+        ② 实现 InsertChallenge 并在发码成功后写入；③ 补发码限流与
+        防爆破用例。在此之前调用返回 422「未接入」。
       summary: 注册
       description: "注册成功直接签发令牌对；`customer_type` 决定控制台菜单下发键。"
       tags: [auth]
@@ -891,7 +903,13 @@ paths:
   /api/v1/client/auth/password/reset:
     post:
       operationId: clientResetPassword
-      x-implemented: true
+      x-implemented: false
+      x-unimplemented-reason: >-
+        验证码链路缺写入方：发码端点未装配 CodeSender，且没有任何代码
+        向 identity_verification_challenges 写入挑战行（只有读/消费/累加）。
+        解除条件：① 装配 VerificationCodeSender（短信/邮件网关）；
+        ② 实现 InsertChallenge 并在发码成功后写入；③ 补发码限流与
+        防爆破用例。在此之前调用返回 422「未接入」。
       summary: 重置密码（凭验证码）
       description: 重置成功后**吊销该用户全部会话**，并写安全审计。
       tags: [auth]
@@ -1100,7 +1118,13 @@ paths:
   /api/v1/client/auth/codes/sms:
     post:
       operationId: clientSendSmsCode
-      x-implemented: true
+      x-implemented: false
+      x-unimplemented-reason: >-
+        验证码链路缺写入方：发码端点未装配 CodeSender，且没有任何代码
+        向 identity_verification_challenges 写入挑战行（只有读/消费/累加）。
+        解除条件：① 装配 VerificationCodeSender（短信/邮件网关）；
+        ② 实现 InsertChallenge 并在发码成功后写入；③ 补发码限流与
+        防爆破用例。在此之前调用返回 422「未接入」。
       summary: 发短信验证码
       description: 按手机号 + 用途限流；验证码一次性有效（默认 5 分钟）。
       tags: [auth]
@@ -1132,7 +1156,13 @@ paths:
   /api/v1/client/auth/codes/email:
     post:
       operationId: clientSendEmailCode
-      x-implemented: true
+      x-implemented: false
+      x-unimplemented-reason: >-
+        验证码链路缺写入方：发码端点未装配 CodeSender，且没有任何代码
+        向 identity_verification_challenges 写入挑战行（只有读/消费/累加）。
+        解除条件：① 装配 VerificationCodeSender（短信/邮件网关）；
+        ② 实现 InsertChallenge 并在发码成功后写入；③ 补发码限流与
+        防爆破用例。在此之前调用返回 422「未接入」。
       summary: 发邮件验证码
       tags: [auth]
       security: []

@@ -8627,7 +8627,7 @@ export interface components {
             enabled?: boolean;
         };
         /** @enum {string} */
-        ApiKeyScope: "service:read" | "service:write" | "network:read" | "network:write" | "billing:read" | "key:manage" | "sms:read" | "sms:write";
+        ApiKeyScope: "service:read" | "service:operate" | "network:read" | "network:write" | "billing:read" | "key:read" | "sms:read" | "sms:send";
         ApiKey: {
             id: string;
             name: string;

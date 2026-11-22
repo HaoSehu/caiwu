@@ -36,8 +36,13 @@ package adapter
 //   - 无法为「还没匹配到支付单的回调」落凭证（payment_id 无处可填）；
 //   - 单靠 NOT EXISTS 在**多实例并发**下不是严格互斥的（少了唯一键兜底）。
 //
-// 本适配器不改迁移（迁移是共享文件，且不属于本批范围）。它把「已验签但
-// 未匹配到支付单」判为**可重试的集成错误**向上抛（fail-closed：让网关重试，
+// **2026-11-23 更新**：迁移 000048 已把唯一键扩成
+// `uk_payment_type_sig (payment_id, callback_type, signature_ok)`，于是
+// 「一单一条已验签 + 任意多条未通过」各自独立成行，`insertRejected` 不再与
+// 已验证行冲突。适配器仍在 1062 处做了降级（见 insertRejected），兼容
+// 迁移尚未执行的部署。
+//
+// 它把「已验签但未匹配到支付单」判为**可重试的集成错误**向上抛（fail-closed：让网关重试，
 // 并在日志里暴露集成缺陷），而不是伪造一个 payment_id 把无主凭证塞进表里。
 // 补齐唯一键 + 允许 payment_id 为空的迁移应作为后续独立任务处理；届时
 // `isDuplicateKey` 分支会自动生效，本文件无需再改。
@@ -48,6 +53,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 
@@ -153,6 +159,16 @@ func (r *BillingCallbackRepo) insertRejected(ctx context.Context, rec *billing.C
 		rec.ReceivedAt.UTC(),
 	)
 	if err != nil {
+		// 纵深防御：000048 已把唯一键扩成 (payment_id, callback_type, signature_ok)，
+		// 正常不再与已验证行冲突。但若线上仍是旧键（迁移未执行），一次伪签名
+		// 回调就会撞 1062——而本函数按设计「可重复、不参与幂等」，没有 1062 分支，
+		// 于是上抛成 500。这里把它降级为「没写进去」：验签失败本身已经
+		// 拒绝了请求，少一条审计远好过让端点可被稳定打成 500。
+		if isDuplicateKey(err) {
+			slog.WarnContext(ctx, "失败回调凭证与已有行冲突（疑似旧唯一键），放弃留痕",
+				slog.Uint64("payment_id", paymentID))
+			return 0, nil
+		}
 		return 0, fmt.Errorf("adapter: 写入失败回调凭证失败: %w", err)
 	}
 	return lastInsertID(res, "失败回调凭证")

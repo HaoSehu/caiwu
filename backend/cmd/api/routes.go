@@ -380,11 +380,21 @@ var apiRoutes = []apiRoute{
 	// ── identity：认证剩余端点 ────────────────────────────────────────
 	// 公开端 7 条（刷新、验证码登录、注册、重置密码、发码 x2、验证码配置）
 	{http.MethodPost, "/client/auth/token/refresh", authPublic, "identity", true, ""},
-	{http.MethodPost, "/client/auth/login/code", authPublic, "identity", true, ""},
-	{http.MethodPost, "/client/auth/register", authPublic, "identity", true, ""},
-	{http.MethodPost, "/client/auth/password/reset", authPublic, "identity", true, ""},
-	{http.MethodPost, "/client/auth/codes/sms", authPublic, "identity", true, ""},
-	{http.MethodPost, "/client/auth/codes/email", authPublic, "identity", true, ""},
+	// wired=false：发码能力（CodeSender）与挑战行写入均未实现，这些端点
+	// 目前返回 422「未接入」。翻 true 前须先补 InsertChallenge 与发码链路。
+	{http.MethodPost, "/client/auth/login/code", authPublic, "identity", false, "验证码链路未接入（缺发码与挑战行写入）"},
+	// wired=false：发码能力（CodeSender）与挑战行写入均未实现，这些端点
+	// 目前返回 422「未接入」。翻 true 前须先补 InsertChallenge 与发码链路。
+	{http.MethodPost, "/client/auth/register", authPublic, "identity", false, "验证码链路未接入（缺发码与挑战行写入）"},
+	// wired=false：发码能力（CodeSender）与挑战行写入均未实现，这些端点
+	// 目前返回 422「未接入」。翻 true 前须先补 InsertChallenge 与发码链路。
+	{http.MethodPost, "/client/auth/password/reset", authPublic, "identity", false, "验证码链路未接入（缺发码与挑战行写入）"},
+	// wired=false：发码能力（CodeSender）与挑战行写入均未实现，这些端点
+	// 目前返回 422「未接入」。翻 true 前须先补 InsertChallenge 与发码链路。
+	{http.MethodPost, "/client/auth/codes/sms", authPublic, "identity", false, "验证码链路未接入（缺发码与挑战行写入）"},
+	// wired=false：发码能力（CodeSender）与挑战行写入均未实现，这些端点
+	// 目前返回 422「未接入」。翻 true 前须先补 InsertChallenge 与发码链路。
+	{http.MethodPost, "/client/auth/codes/email", authPublic, "identity", false, "验证码链路未接入（缺发码与挑战行写入）"},
 	{http.MethodGet, "/client/auth/captcha/config", authPublic, "identity", true, ""},
 	// 会员端 6 条
 	{http.MethodPatch, "/client/auth/me/phone", authClient, "identity", true, ""},
@@ -1497,6 +1507,12 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		actionGuard = rg
 		slog.Info("限流与动作闸门：使用 Redis（多实例正确）")
 	} else {
+		// 走到这里说明 redisClient 为 nil，即本环境未接 Redis（local / staging）。
+		//
+		// **prod 不可达此处**：newRevoker 在 cfg.Env == "prod" 时强制连接，
+		// 连不上直接启动失败；ApiDeps.Redis 的注释也写明「prod 必非 nil」。
+		// 因此不需要在这里再判一次 env —— 一个永远为 false 的分支只会
+		// 给人「这里已经防住了」的错觉。真正守住 prod 的是那个连接失败。
 		rateChecker = ratelimit.NewMemoryChecker(nil)
 		actionGuard = svcs.NewMemoryActionGuard(time.Now)
 		slog.Warn("限流与动作闸门：使用进程内实现（单实例有效，多实例会放大 N 倍）")

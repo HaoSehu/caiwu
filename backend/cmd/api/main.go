@@ -128,6 +128,19 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("可信代理配置失败: %w", err)
 	}
+	// prod 且没配可信代理：RealIP 是 no-op，所有客户端 IP 都会退化成代理
+	// 地址（127.0.0.1）。后果不是「少记一个 IP」——
+	//   - 按 IP 的限流（登录、实名回调、开放 API）全站共享一个桶，
+	//     一个攻击者即可耗尽所有人的配额；
+	//   - 审计日志与服务商回调日志里的 IP 全部失真，事后无法追责。
+	//
+	// **不阻断启动**：排查期间「服务能起来」比「IP 精确」更紧急。
+	// 但必须显著告警，否则这条配置会永远没人配（本仓部署文档此前也没写）。
+	if cfg.Env == "prod" && len(trustedNets) == 0 {
+		slog.Warn("prod 环境未配置 TRUSTED_PROXIES：真实客户端 IP 不会被采信，" +
+			"审计 IP 将全部是代理地址、按 IP 的限流退化为全站共享一个桶。" +
+			"请设置为反向代理所在网段（如 127.0.0.1/32）")
+	}
 	router, err := newRouterWithDeps(obs.New(), authMgr, apiDeps{
 		DB:             pool,
 		Redis:          redisClient,
