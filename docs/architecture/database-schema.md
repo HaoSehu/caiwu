@@ -87,7 +87,7 @@ MySQL 8.0 · **92 张表**
 | provisioning | `provisioning_service_provision_attempts`、`*_runtime_snapshots`、`*_connection_snapshots` |
 | serviceconsole | `serviceconsole_customer_menu_profiles` |
 | upstream | `upstream_suppliers`、`upstream_supplier_plugin_bindings` |
-| referral | `referral_referral_rewards`、`referral_referral_withdrawals`、`referral_referral_account_logs`（**缺 `referral_accounts`**，见下） |
+| referral | `referral_referral_rewards`、`referral_referral_withdrawals`、`referral_referral_account_logs`、`referral_accounts`（000045 补建） |
 | marketing | `marketing_promotion_ambassadors`、`marketing_release_events`、`marketing_release_rollouts` |
 | plugin | `plugin_integration_plugins`、`*_configs`、`*_bindings`、`*_runtime_logs` |
 
@@ -132,7 +132,7 @@ MySQL 8.0 · **92 张表**
 （`cmd/adapter/referral_read.go`，覆盖奖励/流水/提现列表与 admin 全站概览）。
 写路径（提现申请、管理端审核）仍未实现。
 
-### referral 域的缺失表（阻塞两个端点）
+### referral 域的表（`referral_accounts` 已于 000045 补建）
 
 `referral_accounts`（推荐账户余额真源：frozen/available/pending_withdrawal/withdrawn
 四列 + version）在 `db/migrations/` **全目录零命中**。
@@ -142,12 +142,12 @@ MySQL 8.0 · **92 张表**
 
 | 端点 | 状态 |
 | --- | --- |
-| `GET /client/referral/overview` | 未实现（四个必填余额字段无真源） |
-| `POST /client/referral/withdrawals` | 未实现（需行锁记账） |
+| `GET /client/referral/overview` | **已实现**：`referral.Service.MemberOverview` + `cmd/adapter/referral_member_overview.go` |
+| `POST /client/referral/withdrawals` | **已实现**：事务内「搬余额（finance 行锁）→ 建单」，见 `internal/referral/withdrawal_create.go` |
 | `GET /admin/referral/overview` | **已实现**（全站聚合不依赖该表，见下） |
 | `GET /admin/referral_withdrawals` | **已实现（只读）**：`db/queries/finance/referral_withdrawals.sql` + `internal/finance/referral_withdrawal.go`。路由由 `finance.Handler.MountAdminReferralWithdrawals` 提供，尚待协调者并入 `cmd/api/routes.go` |
 | `POST /admin/referral_withdrawals/{id}/payment_confirmations` | **已实现（不动余额）**：`db/queries/finance/referral_withdrawal_actions.sql` + `internal/finance/referral_withdrawal_action.go`。审核通过时资金已从 `pending_withdrawal` 记入 `withdrawn`，确认动作只回填凭证并把状态 approved → paid，因此不依赖本表 |
-| `POST /admin/referral_withdrawals/{id}/{approve,reject,payment_failures}` | 未实现（三者都要改本表四列，缺表即无行锁/version，会产出「单状态变了、余额没动」的资金事故） |
+| `POST /admin/referral_withdrawals/{id}/{approve,reject,payment_failures}` | 未实现（三者都要改本表四列，属独立批次；表与承载接口已就绪） |
 
 `admin` 概览的四个余额字段用等价推导，不依赖 `referral_accounts`：
 

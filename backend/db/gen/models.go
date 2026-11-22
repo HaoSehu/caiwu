@@ -2232,6 +2232,25 @@ type ProvisioningServiceRuntimeSnapshot struct {
 	UpdatedAt sql.NullTime `db:"updated_at" json:"updated_at"`
 }
 
+// 推荐账户余额真源：四列余额 + 乐观锁版本
+type ReferralAccount struct {
+	ID uint64 `db:"id" json:"id"`
+	// 会员 ID（identity 域，跨域只存 ID 不建 FK）
+	UserID uint64 `db:"user_id" json:"user_id"`
+	// 冻结（分）
+	FrozenCents int64 `db:"frozen_cents" json:"frozen_cents"`
+	// 可提现（分）
+	AvailableCents int64 `db:"available_cents" json:"available_cents"`
+	// 提现处理中（分）
+	PendingWithdrawalCents int64 `db:"pending_withdrawal_cents" json:"pending_withdrawal_cents"`
+	// 已提现（分）
+	WithdrawnCents int64 `db:"withdrawn_cents" json:"withdrawn_cents"`
+	// 乐观锁版本
+	Version   uint64    `db:"version" json:"version"`
+	CreatedAt time.Time `db:"created_at" json:"created_at"`
+	UpdatedAt time.Time `db:"updated_at" json:"updated_at"`
+}
+
 // 推荐账户流水表，记录奖励冻结/释放/反转与提现各事件后的余额快照
 type ReferralReferralAccountLog struct {
 	ID uint64 `db:"id" json:"id"`

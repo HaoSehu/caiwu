@@ -71,6 +71,57 @@ func (q *Queries) CountWithdrawalsByUser(ctx context.Context, arg CountWithdrawa
 	return count, err
 }
 
+const insertReferralWithdrawal = `-- name: InsertReferralWithdrawal :execlastid
+INSERT INTO referral_referral_withdrawals
+    (user_id, amount_cents, method, account_name, account_no, trace_id, remark, operator, created_at)
+VALUES
+    (?, ?, ?, ?, ?, ?, ?, 'client', NOW(3))
+`
+
+type InsertReferralWithdrawalParams struct {
+	UserID      uint64         `db:"user_id" json:"user_id"`
+	AmountCents int64          `db:"amount_cents" json:"amount_cents"`
+	Method      string         `db:"method" json:"method"`
+	AccountName string         `db:"account_name" json:"account_name"`
+	AccountNo   string         `db:"account_no" json:"account_no"`
+	TraceID     string         `db:"trace_id" json:"trace_id"`
+	Remark      sql.NullString `db:"remark" json:"remark"`
+}
+
+// 新建提现申请单（会员端 POST /client/referral/withdrawals）。
+//
+// # 为什么 trace_id 由调用方生成
+//
+// 该列是 NOT NULL + UNIQUE，且不能为 NULL（写 NULL 会直接 500）。
+// 由 Go 侧生成随机串，使「同一请求重试」能撞上唯一键——这正是幂等的
+// 第二道防线（第一道是 finance_operations 的幂等键）。
+//
+// # 为什么 status 不在这里写
+//
+// 列默认值是 0（待处理），与业务语义一致。显式写 0 只是重复默认值，
+// 反而让「默认值被改过」这件事不可见。
+//
+// # uk_pending_user 的并发语义
+//
+// (CASE WHEN status = 0 THEN user_id END) 上的唯一键保证同一会员
+// 最多只有一张待处理单。并发重复提交会撞 1062，适配器翻译成
+// ErrWithdrawalPendingExists（409），而不是让两张单都进队列。
+func (q *Queries) InsertReferralWithdrawal(ctx context.Context, arg InsertReferralWithdrawalParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertReferralWithdrawal,
+		arg.UserID,
+		arg.AmountCents,
+		arg.Method,
+		arg.AccountName,
+		arg.AccountNo,
+		arg.TraceID,
+		arg.Remark,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
+}
+
 const listAccountLogsByUser = `-- name: ListAccountLogsByUser :many
 SELECT id, user_id, event_type, change_cents,
        frozen_cents, available_cents, pending_withdrawal_cents, withdrawn_cents,

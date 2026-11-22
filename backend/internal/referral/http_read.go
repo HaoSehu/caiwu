@@ -42,8 +42,11 @@ package referral
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +68,8 @@ type Deps struct {
 	// ClaimsFrom 从 context 读取已校验的 claims（装配层注入
 	// `cmd/api` 的 `claimsFromContext`）。
 	ClaimsFrom func(ctx context.Context) (*authz.Claims, bool)
+	// InviteBaseURL 是会员端站点根地址（可选）：为空时邀请链接输出空串。
+	InviteBaseURL string
 }
 
 // Handler 是 referral 域的 HTTP 处理器。
@@ -73,6 +78,11 @@ type Deps struct {
 type Handler struct {
 	svc        *Service
 	claimsFrom func(ctx context.Context) (*authz.Claims, bool)
+	// inviteBaseURL 是会员端站点根地址，用于拼邀请链接。
+	//
+	// 为空时概览的 invite_url 输出空串（前端隐藏「复制邀请链接」），
+	// 而不是从 Host 头推断——后者是开放重定向的入口。
+	inviteBaseURL string
 }
 
 // NewHandler 构造 Handler；任一依赖为 nil 即拒绝（fail-closed）。
@@ -83,16 +93,28 @@ func NewHandler(deps Deps) (*Handler, error) {
 	case deps.ClaimsFrom == nil:
 		return nil, errors.New("referral: Deps.ClaimsFrom 不能为 nil（否则无法取当前用户）")
 	}
-	return &Handler{svc: deps.Service, claimsFrom: deps.ClaimsFrom}, nil
+	return &Handler{
+		svc: deps.Service, claimsFrom: deps.ClaimsFrom, inviteBaseURL: deps.InviteBaseURL,
+	}, nil
 }
 
 // MountClient 注册客户端路由。
 //
 // 装配层负责套 `requireAuth(manager, authz.TypClient)`；路径相对 `/api/v1`。
 func (h *Handler) MountClient(r chi.Router) {
+	// 概览依赖 `referral_accounts`（迁移 000045）。服务未注入该仓储时
+	// 不注册，让它落回 404——挂一条恒 500 的路由比不挂更难排查。
+	if h.svc.member != nil {
+		r.Get("/client/referral/overview", h.handleClientOverview)
+	}
 	r.Get("/client/referral/rewards", h.handleClientListRewards)
 	r.Get("/client/referral/ledger_entries", h.handleClientListLedgerEntries)
 	r.Get("/client/referral/withdrawals", h.handleClientListWithdrawals)
+	// 提现申请要同时有「建单」与「搬余额」两种能力才挂载；
+	// 只挂一半会造出资金事实不一致的窗口（见 withdrawal_create.go）。
+	if h.svc.memberWrite != nil && h.svc.withdrawLedger != nil {
+		r.Post("/client/referral/withdrawals", h.handleClientCreateWithdrawal)
+	}
 }
 
 // MountAdmin 注册管理端路由。
@@ -376,6 +398,43 @@ func (h *Handler) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, toOverviewDTO(ov))
 }
 
+// handleClientOverview 处理 GET /client/referral/overview。
+//
+// 身份只来自 claims（`Deps.ClaimsFrom`）；**不接受** user_id 查询参数。
+func (h *Handler) handleClientOverview(w http.ResponseWriter, r *http.Request) {
+	claims, ok := h.claimsFrom(r.Context())
+	if !ok || claims == nil || claims.Subject == "" {
+		errs.WriteProblem(w, r, errs.New(errs.CodeIDNUnauthenticated, "缺少有效的访问令牌"))
+		return
+	}
+	if claims.Type != authz.TypClient {
+		errs.WriteProblem(w, r, errs.New(errs.CodeIDNForbidden, "该端点仅限会员端令牌"))
+		return
+	}
+	userID, err := strconv.ParseUint(claims.Subject, 10, 64)
+	if err != nil || userID == 0 {
+		errs.WriteProblem(w, r, errs.New(errs.CodeIDNForbidden, "令牌主体非法"))
+		return
+	}
+	if r.URL.Query().Get("user_id") != "" {
+		errs.WriteProblem(w, r, errs.New(errs.CodeREFUnsupportedFilter,
+			"推荐概览不接受 user_id 参数：身份只来自访问令牌"))
+		return
+	}
+
+	ov, overErr := h.svc.MemberOverview(r.Context(), userID)
+	if overErr != nil {
+		writeError(w, r, overErr)
+		return
+	}
+	dto := toOverviewDTO(ov)
+	// 邀请链接由装配层配置的站点根地址拼（服务层不读配置）。
+	if ov.InviteCode != "" && h.inviteBaseURL != "" {
+		dto.InviteURL = strings.TrimRight(h.inviteBaseURL, "/") + "/register?ref=" + url.QueryEscape(ov.InviteCode)
+	}
+	httpx.WriteJSON(w, http.StatusOK, dto)
+}
+
 // parseDateParam 解析 `format: date` 的查询参数（YYYY-MM-DD，UTC 零点）。
 //
 // 空串返回 nil（不过滤）。**非法值必须 422**：回退成零值时间会让查询
@@ -483,4 +542,63 @@ func nullableString(s string) *string {
 	}
 	v := s
 	return &v
+}
+
+// handleClientCreateWithdrawal 处理 POST /client/referral/withdrawals。
+//
+// 幂等键（`Idempotency-Key`）在这里只用于派生 trace_id：真正的幂等由
+// 外层 finance 的 OperationService 承担。派生而不是直接使用，是因为
+// trace_id 会落进唯一列，需要一个固定长度、无特殊字符的形态。
+func (h *Handler) handleClientCreateWithdrawal(w http.ResponseWriter, r *http.Request) {
+	claims, ok := h.claimsFrom(r.Context())
+	if !ok || claims == nil || claims.Subject == "" {
+		errs.WriteProblem(w, r, errs.New(errs.CodeIDNUnauthenticated, "缺少有效的访问令牌"))
+		return
+	}
+	if claims.Type != authz.TypClient {
+		errs.WriteProblem(w, r, errs.New(errs.CodeIDNForbidden, "该端点仅限会员端令牌"))
+		return
+	}
+	userID, err := strconv.ParseUint(claims.Subject, 10, 64)
+	if err != nil || userID == 0 {
+		errs.WriteProblem(w, r, errs.New(errs.CodeIDNForbidden, "令牌主体非法"))
+		return
+	}
+	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if idemKey == "" {
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTValidationFailed,
+			"缺少 Idempotency-Key 请求头（资金写操作必须幂等）"))
+		return
+	}
+
+	var body struct {
+		AmountCents int64  `json:"amount_cents"`
+		Remark      string `json:"remark"`
+	}
+	if derr := httpx.DecodeJSON(w, r, &body, 0); derr != nil {
+		errs.WriteProblem(w, r, derr)
+		return
+	}
+	if verr := ValidateWithdrawalAmount(body.AmountCents); verr != nil {
+		errs.WriteProblem(w, r, verr)
+		return
+	}
+
+	created, createErr := h.svc.CreateWithdrawal(r.Context(), userID, WithdrawalRequest{
+		AmountCents: body.AmountCents,
+		Remark:      body.Remark,
+		TraceID:     "ref-wd-" + traceDigest(idemKey),
+	})
+	if createErr != nil {
+		writeError(w, r, createErr)
+		return
+	}
+	httpx.Created(w, "/api/v1/client/referral/withdrawals/"+strconv.FormatUint(created.ID, 10),
+		toWithdrawalDTO(created))
+}
+
+// traceDigest 把幂等键收敛成定长十六进制串（trace_id 列宽 64）。
+func traceDigest(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:16])
 }

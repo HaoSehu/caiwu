@@ -271,11 +271,14 @@ var apiRoutes = []apiRoute{
 	{http.MethodPost, "/admin/finance/accounts/{id}/manual_adjustments", authAdmin, "finance", true, ""},
 	// 推荐提现：列表只读 + 打款确认（不动余额）。
 	{http.MethodGet, "/admin/referral_withdrawals", authAdmin, "finance", true, ""},
+	{http.MethodPost, "/admin/referral_withdrawals/{id}/payment_confirmations", authAdmin, "finance", true, ""},
 
 	// ── referral（只读；overview 与 POST withdrawals 待补 referral_accounts 表）──
 	{http.MethodGet, "/client/referral/rewards", authClient, "referral", true, ""},
 	{http.MethodGet, "/client/referral/ledger_entries", authClient, "referral", true, ""},
+	{http.MethodGet, "/client/referral/overview", authClient, "referral", true, ""},
 	{http.MethodGet, "/client/referral/withdrawals", authClient, "referral", true, ""},
+	{http.MethodPost, "/client/referral/withdrawals", authClient, "referral", true, ""},
 	{http.MethodGet, "/admin/referral/overview", authAdmin, "referral", true, ""},
 
 	// ── billing（退款链路已接线；权益回收是报错桩，见文件头）──────────────
@@ -1501,12 +1504,33 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
+	// 推荐提现写动作（打款确认）：需要仓储 + 幂等外壳 + 审计。
+	// 三件缺一不可（fail-closed），因此任一构造失败都应让 API 起不来，
+	// 而不是挂一条点了就 500 的端点。
+	referralWdRepo, err := adapter.NewFinanceReferralWithdrawalActionRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	financeOps, err := adapter.NewFinanceOperationRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	financeOpSvc, err := finance.NewOperationService(financeOps)
+	if err != nil {
+		return nil, err
+	}
+	referralWdActions, err := finance.NewReferralWithdrawalActionService(
+		referralWdRepo, financeOpSvc, referralWdRepo, nil)
+	if err != nil {
+		return nil, err
+	}
 	h.finance, err = finance.NewHandler(finance.HandlerDeps{
-		Accounts:     accounts,
-		Ledger:       ledgerQuery,
-		ClaimsFrom:   claimsFromContext,
-		Stuck:        stuckSvc,
-		NewCustomers: newCustomerSvc,
+		Accounts:                  accounts,
+		Ledger:                    ledgerQuery,
+		ClaimsFrom:                claimsFromContext,
+		Stuck:                     stuckSvc,
+		NewCustomers:              newCustomerSvc,
+		ReferralWithdrawalActions: referralWdActions,
 	})
 	if err != nil {
 		return nil, err
@@ -2188,18 +2212,50 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
+	// 会员概览与提现申请依赖 `referral_accounts`（迁移 000045）。
+	// 三件能力各自独立构造：任一环节缺失时对应端点不挂载（404），
+	// 而不是让整个 referral 域起不来。
+	referralMemberRepo, err := adapter.NewReferralMemberOverviewRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	referralWriteRepo, err := adapter.NewReferralWithdrawalWriteRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	referralAccountRepo, err := adapter.NewReferralAccountRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	referralBalanceAuditor, err := adapter.NewReferralBalanceAuditor(db)
+	if err != nil {
+		return nil, err
+	}
+	// finance 侧的推荐余额服务：提现申请要它搬「可提现 → 处理中」。
+	financeReferralSvc, err := finance.NewReferralService(referralAccountRepo, referralBalanceAuditor)
+	if err != nil {
+		return nil, err
+	}
+	referralLedgerBridge, err := adapter.NewReferralLedgerBridge(financeReferralSvc)
+	if err != nil {
+		return nil, err
+	}
 	referralSvc, err := referral.NewService(referral.ServiceDeps{
-		Rewards:     referralRepo,
-		Ledger:      referralRepo,
-		Withdrawals: referralRepo,
-		Admin:       referralRepo,
+		Rewards:        referralRepo,
+		Ledger:         referralRepo,
+		Withdrawals:    referralRepo,
+		Admin:          referralRepo,
+		Member:         referralMemberRepo,
+		MemberWrite:    referralWriteRepo,
+		WithdrawLedger: referralLedgerBridge,
 	})
 	if err != nil {
 		return nil, err
 	}
 	h.referral, err = referral.NewHandler(referral.Deps{
-		Service:    referralSvc,
-		ClaimsFrom: claimsFromContext,
+		Service:       referralSvc,
+		ClaimsFrom:    claimsFromContext,
+		InviteBaseURL: frontendURL,
 	})
 	if err != nil {
 		return nil, err

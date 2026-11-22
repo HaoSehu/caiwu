@@ -3587,7 +3587,7 @@ paths:
   /api/v1/client/referral/overview:
     get:
       operationId: clientGetReferralOverview
-      x-implemented: false
+      x-implemented: true
       summary: 推荐概览
       tags: [referral]
       responses:
@@ -3678,7 +3678,7 @@ paths:
                           $ref: '#/components/schemas/ReferralWithdrawal'
     post:
       operationId: clientCreateReferralWithdrawal
-      x-implemented: false
+      x-implemented: true
       summary: 申请提现
       description: 资金类写操作，需幂等键；限流；收款账号取自已绑定的支付宝账号。
       tags: [referral]
@@ -7886,7 +7886,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/IdempotencyKeyRequired'
       operationId: adminConfirmReferralWithdrawalPayment
-      x-implemented: false
+      x-implemented: true
       summary: 确认打款
       description: 需提供打款凭证；写审计并计入推荐账户流水。
       tags: [referral]

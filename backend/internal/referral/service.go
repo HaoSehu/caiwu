@@ -118,6 +118,31 @@ type WithdrawalRepository interface {
 // admin 全站聚合能力
 // ─────────────────────────────────────────────────────────────
 
+// MemberOverviewRepository 是**单个会员**推荐概览的只读契约。
+//
+// 与 AdminAggregateRepository 分开的理由同上一节：会员端查询必须带 user_id，
+// admin 端不带；混在一个接口里会让「忘了传 user_id」变成越权面。
+//
+// 数据来源是 `referral_accounts`（四列余额真源）与两处只读投影：
+// 邀请码/已邀请人数来自 identity 域（`identity_users`），账户行不存在时
+// 四列按 0 处理——「还没拿过奖励」不是错误。
+type MemberOverviewRepository interface {
+	// MemberAccount 返回该会员的四列余额；账户行不存在时返回零值（不是错误）。
+	MemberAccount(ctx context.Context, userID uint64) (MemberAccount, error)
+	// MemberInvite 返回邀请码与已邀请人数。邀请码为空表示尚未生成。
+	MemberInvite(ctx context.Context, userID uint64) (inviteCode string, referredCount int, err error)
+	// MemberRewardTotals 返回该会员的累计奖励（所有状态求和）。
+	MemberRewardTotals(ctx context.Context, userID uint64) (int64, error)
+}
+
+// MemberAccount 是一个会员的四列推荐余额（全部为分）。
+type MemberAccount struct {
+	FrozenCents             int64
+	AvailableCents          int64
+	PendingWithdrawalCents  int64
+	WithdrawnCents          int64
+}
+
 // AdminAggregateRepository 是**全站**聚合的只读契约（admin 概览专用）。
 //
 // 与会员侧的三个仓储分开的理由：会员端查询一律带 user_id 限定，admin 端不带；
@@ -157,6 +182,13 @@ type Service struct {
 	ledger      LedgerRepository
 	withdrawals WithdrawalRepository
 	admin       AdminAggregateRepository
+	member      MemberOverviewRepository
+	// memberWrite 与 ledger 支撑提现申请（写路径）。
+	//
+	// 两者**同时**非 nil 才挂载该端点：只搬余额不建单、或只建单不搬余额，
+	// 都会造成资金事实不一致（见 withdrawal_create.go 文件头）。
+	memberWrite    WithdrawalWriteRepository
+	withdrawLedger WithdrawalLedger
 }
 
 // ServiceDeps 是 Service 的依赖集合。
@@ -168,6 +200,17 @@ type ServiceDeps struct {
 	Ledger      LedgerRepository
 	Withdrawals WithdrawalRepository
 	Admin       AdminAggregateRepository
+	// MemberWrite 与 Ledger 支撑提现申请（`POST /client/referral/withdrawals`）。
+	//
+	// 两者可为 nil（不挂载该端点）；非 nil 时必须在同一事务内协作。
+	MemberWrite    WithdrawalWriteRepository
+	WithdrawLedger WithdrawalLedger
+	// Member 支撑会员概览（`GET /client/referral/overview`）。
+	//
+	// 可为 nil：为 nil 时会员概览不挂载（路由不存在），其余端点照常工作。
+	// 这与 Admin 必填不同——会员概览依赖 `referral_accounts` 表，
+	// 而该表是后补的（迁移 000045），旧部署可能尚未迁移。
+	Member MemberOverviewRepository
 }
 
 // NewService 构造只读服务；任一仓储为 nil 即拒绝。
@@ -187,6 +230,9 @@ func NewService(deps ServiceDeps) (*Service, error) {
 		ledger:      deps.Ledger,
 		withdrawals: deps.Withdrawals,
 		admin:       deps.Admin,
+		member:      deps.Member,
+		memberWrite:    deps.MemberWrite,
+		withdrawLedger: deps.WithdrawLedger,
 	}, nil
 }
 
@@ -326,5 +372,57 @@ func (s *Service) AdminOverview(ctx context.Context) (*Overview, error) {
 		PendingWithdrawal: pending,
 		WithdrawnCents:    withdrawals.PaidCents,
 		TotalRewardCents:  rewards.FrozenCents + rewards.ReleasedCents + rewards.ReversedCents,
+	}, nil
+}
+
+// MemberOverview 返回单个会员的推荐概览。
+//
+// # 数据来源与「账户行不存在」的处理
+//
+// 四列余额读 `referral_accounts`（真源）。该表是「用时开户」：会员首次
+// 产生推荐奖励才有行。因此**行不存在返回零值余额**，不是 404——否则每个
+// 还没拿过奖励的会员打开推荐页都会看到「资源不存在」。
+//
+// `TotalRewardCents` 用「四列之和」而不是另算一遍奖励表：四列之和恒等于
+// 累计奖励（`ReferralAccount.Total()` 的不变量），从同一处推导可以保证
+// 概览里「可提现 + 冻结 + 处理中 + 已提现 == 累计奖励」对前端自洽。
+//
+// # 为什么不复用 AdminOverview 的推导口径
+//
+// admin 概览是**全站**聚合，只能从 rewards/withdrawals 两表推导；
+// 会员概览有账户行可读，必须用真源——两套口径同时存在会漂移
+// （见 internal/finance/doc.go 不变量第 7 条）。
+func (s *Service) MemberOverview(ctx context.Context, userID uint64) (*Overview, error) {
+	if s == nil || s.member == nil {
+		return nil, errs.New(errs.CodePLTInternal,
+			"referral: 会员概览未接线（MemberOverviewRepository 为 nil）")
+	}
+	if userID == 0 {
+		return nil, errs.New(errs.CodeIDNForbidden, "缺少有效的用户身份")
+	}
+
+	account, err := s.member.MemberAccount(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("referral: 读取推荐账户失败: %w", err)
+	}
+	inviteCode, referredCount, err := s.member.MemberInvite(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("referral: 读取邀请信息失败: %w", err)
+	}
+	total, err := s.member.MemberRewardTotals(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("referral: 统计累计奖励失败: %w", err)
+	}
+
+	return &Overview{
+		InviteCode:        inviteCode,
+		// InviteURL 由 handler 用配置的站点地址拼：服务层不读配置，
+		// 否则同一个服务在不同部署下行为不同且难以测试。
+		ReferredCount:     referredCount,
+		FrozenCents:       account.FrozenCents,
+		AvailableCents:    account.AvailableCents,
+		PendingWithdrawal: account.PendingWithdrawalCents,
+		WithdrawnCents:    account.WithdrawnCents,
+		TotalRewardCents:  total,
 	}, nil
 }

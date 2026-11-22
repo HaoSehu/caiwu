@@ -95,6 +95,14 @@ const (
 // 区别对待只会把提现单 ID 变成可枚举资源。
 var ErrReferralWithdrawalNotFound = errors.New("finance: 推荐提现单不存在")
 
+// ErrReferralAccountNotFound 表示会员尚无推荐账户。
+//
+// 新库的推荐账户是「用时开户」：会员首次产生推荐奖励时才建行。
+// 因此「没有行」在业务上等价于「四个余额全为 0」，读路径应据此
+// 返回零值账户而不是 404——否则每个还没拿过奖励的会员，打开推荐页
+// 都会看到「资源不存在」。
+var ErrReferralAccountNotFound = errors.New("finance: 推荐账户不存在")
+
 // ReferralWithdrawalDetail 是写端点需要的提现单完整视图。
 //
 // 与只读列表的 `ReferralWithdrawal` 分开定义，因为两者口径不同：

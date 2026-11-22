@@ -2,6 +2,52 @@
 
 ## 2026-11-22
 
+### referral 域补 `referral_accounts` 表：接线 3 条（路由 385 → 388）
+
+`referral_accounts` 在 `db/migrations/` 全目录零命中，而 `000021_referral.up.sql`
+的文件头明确写着「该缺口需主会话裁决后单独补迁移」。本次作出裁决并落地。
+
+**迁移 000045**：四列余额（frozen / available / pending_withdrawal / withdrawn）
++ `version` 乐观锁 + `uk_user` + 四个非负 CHECK。与 `finance_accounts` 同口径，
+两表互不引用——推荐余额归 finance 域的 `ReferralService` 管，本表只是落脚点。
+
+**接线的 3 条**：
+
+| 端点 | 实现 |
+| --- | --- |
+| `GET /client/referral/overview` | 新增 `referral.Service.MemberOverview` + `MemberOverviewRepository`（3 个只读方法） |
+| `POST /client/referral/withdrawals` | 新增 `referral.Service.CreateWithdrawal`（事务内：搬余额 → 建单） |
+| `POST /admin/referral_withdrawals/{id}/payment_confirmations` | 已有实现，本次补齐装配 |
+
+**关键设计**：
+
+1. **提现必须「先锁余额、再建单」**。反过来会让两个并发请求都先建成单、
+   再各自扣余额，第二个因余额不足失败时**单已经建了**，需要额外补偿。
+   先锁余额则第二个在判定处就失败，无残留。
+2. **搬余额走 finance 的行锁**（`ReferralService.RequestWithdrawal`），
+   经 `ReferralLedgerBridge` 注入——referral 域不 import finance。
+   桥接不开事务，必须加入调用方的事务，否则「钱动了但单没建」。
+3. **`referral_accounts` 无行时返回零值**，不是 404：账户是「用时开户」的，
+   还没拿过奖励的会员打开推荐页不应看到「资源不存在」。
+4. **新增 `ReferralBalanceAuditor`**：旧系统这条路径完全没有审计
+   （四列直改无留痕）。旁路写 `platform_activity_logs`，失败不回滚资金事实。
+
+**实测踩到并修掉的缺陷**：`MemberRewardTotals` 第一版写成
+`SUM(amount_cents)`，而奖励表的列名是 `reward_amount_cents`
+（另有 `order_amount_cents` 是订单额）——概览直接 500 + 1054。
+用真库逐条跑 SQL 才暴露，单测的 sqlmock 不会校验列名真实性。
+
+**结果**：`wired` 360 → 363，迁移 44 → 45，`x-implemented: false` 15 → 12，
+运行期路由 385 → 388。会员概览实测 200 且四列余额为零（该用户无账户行，
+语义正确）；提现申请在无幂等键 / 未绑支付宝时返回 422。
+
+剩余 12 条均为真外部依赖：对象存储（2）、上游短信网关（3）、网关验签（2）、
+VNC relay（1）、referral 的审批/拒绝/打款失败三态（3）、消息回执相关的
+上游供给（1）。
+
+验证：`go vet` → `go build` → `go test -count=1 ./...`（带真 Redis）
+→ `go run ./cmd/spectest`（388 条路由 / 331 个 spec 路径一致），全绿。
+
 ### 接线回收：19 条已实现未挂载的端点（路由 366 → 385）
 
 对照 spec 的 `x-implemented: false` 逐条核查「handler 是否其实已就绪」。
