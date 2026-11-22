@@ -4568,7 +4568,9 @@ paths:
               properties:
                 name:
                   type: string
-                  maxLength: 64
+                  # 上限取列宽 `identity_api_keys.name VARCHAR(50)`：契约写 64
+                  # 会让 51..64 字符的合法请求在 MySQL 严格模式下以 1406 变成 500。
+                  maxLength: 50
                 scopes:
                   type: array
                   minItems: 1
@@ -4620,7 +4622,8 @@ paths:
               properties:
                 name:
                   type: string
-                  maxLength: 64
+                  # 同 POST：对齐列宽 50（见 clientCreateApiKey）。
+                  maxLength: 50
                 scopes:
                   type: array
                   items:
