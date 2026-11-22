@@ -1890,6 +1890,13 @@ type clientRefreshTokenRequest struct {
 //
 // 不读 claims：刷新本身就是「用旧凭据换新凭据」，此时 access token 可能已过期。
 func (h *AuthExtraHandler) handleRefreshToken(w http.ResponseWriter, r *http.Request) {
+	// **刷新端点必须限流**：它无鉴权即可调用（令牌本身就是凭据），
+	// 且每次尝试都是一次「猜令牌」+ 一次（命中时的）轮换。
+	// 复用 base 的 allowAuth（与 /client/auth/login 同一个 AuthAttempt 桶口径），
+	// 不另建桶——同一个攻击面用同一份预算更简单，也不会互相放大。
+	if !h.base.allowAuth(w, r, "client-refresh") {
+		return
+	}
 	var body clientRefreshTokenRequest
 	if err := httpx.DecodeJSON(w, r, &body, authCodeBodyLimit); err != nil {
 		h.base.writeError(w, r, err)
@@ -2186,6 +2193,11 @@ type clientChangePhoneRequest struct {
 
 // handleChangePhone 处理 PATCH /client/auth/me/phone。
 func (h *AuthExtraHandler) handleChangePhone(w http.ResponseWriter, r *http.Request) {
+	// 换绑需要「当前口令 + 验证码」双凭据，是可被离线/在线爆破的口令校验点，
+	// 与登录同口径限流。
+	if !h.base.allowAuth(w, r, "client-change-phone") {
+		return
+	}
 	userID, err := h.base.clientUserID(r.Context())
 	if err != nil {
 		h.base.writeError(w, r, err)
@@ -2220,6 +2232,10 @@ type clientChangeEmailRequest struct {
 
 // handleChangeEmail 处理 PATCH /client/auth/me/email。
 func (h *AuthExtraHandler) handleChangeEmail(w http.ResponseWriter, r *http.Request) {
+	// 同 handleChangePhone：口令校验点必须限流。
+	if !h.base.allowAuth(w, r, "client-change-email") {
+		return
+	}
 	userID, err := h.base.clientUserID(r.Context())
 	if err != nil {
 		h.base.writeError(w, r, err)

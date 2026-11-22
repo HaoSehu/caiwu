@@ -1657,6 +1657,21 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
+	// 推荐提现审批**队列**（GET /admin/referral_withdrawals）。
+	//
+	// 与上面的三个动作（打款确认 / 审核三态）是**不同的仓储**：
+	// 动作走 FinanceReferralWithdrawalActionRepo，列表走
+	// FinanceReferralWithdrawalRepo。此前只装配了前者，后者恒为 nil，
+	// `MountAdminReferralWithdrawals` 因此在 handler 里返回 404——
+	// 而后台列表看不了，运营就无法知道有哪些提现待审，三个动作也就无从使用。
+	referralWdListRepo, err := adapter.NewFinanceReferralWithdrawalRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	referralWdList, err := finance.NewReferralWithdrawalService(referralWdListRepo)
+	if err != nil {
+		return nil, err
+	}
 	h.finance, err = finance.NewHandler(finance.HandlerDeps{
 		Accounts:                  accounts,
 		Ledger:                    ledgerQuery,
@@ -1664,6 +1679,7 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		Stuck:                     stuckSvc,
 		NewCustomers:              newCustomerSvc,
 		ReferralWithdrawalActions: referralWdActions,
+		ReferralWithdrawals:       referralWdList,
 	})
 	if err != nil {
 		return nil, err
@@ -2082,7 +2098,12 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
-	h.callback, err = billing.NewCallbackHandler(billing.CallbackDeps{Callbacks: billingCallbackSvc})
+	// 限流器与实名回调同源（prod 为 Redis 分布式）：
+	// 支付回调是公开入口，不限流等于让伪造请求免费消耗验签与审计写入。
+	h.callback, err = billing.NewCallbackHandler(billing.CallbackDeps{
+		Callbacks: billingCallbackSvc,
+		Limiter:   rateChecker,
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -116,6 +116,11 @@ var catalog = []Permission{
 	{Code: "user.login_as", Group: "customer_profile", Name: "代登录用户", Risk: RiskHigh},
 	{Code: "privacy.view_raw", Group: "customer_profile", Name: "查看原始隐私信息", Risk: RiskHigh},
 	{Code: "verification.list", Group: "customer_verification", Name: "查看实名认证", Risk: RiskLow},
+	// **审核（通过/驳回）是写操作，必须与「查看」分开授权**：
+	// 此前 approve / reject 映射到 verification.list（RiskLow 只读），
+	// 于是任何能看实名列表的人都能替客户通过实名审核 —— 实名校验是
+	// 风控与合规的关卡，不应与「能否看一眼」同权限。
+	{Code: "verification.review", Group: "customer_verification", Name: "审核实名认证", Risk: RiskHigh},
 	{Code: "verification.unbind", Group: "customer_verification", Name: "驳回解绑实名", Risk: RiskHigh},
 
 	// ── 财务：订单 / 账单 / 资金 / 报表 ──

@@ -22,12 +22,17 @@ package billing
 import (
 	"errors"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"caiwu/reconstruction/internal/platform/errs"
+	"caiwu/reconstruction/internal/platform/ratelimit"
 )
 
 const (
@@ -65,6 +70,10 @@ var callbackChannels = map[string]PaymentChannel{
 // 验签与留痕都已在服务层内完成，这里多注入一样就多一个绕过服务层的口子。
 type CallbackDeps struct {
 	Callbacks *CallbackService
+	// Limiter 是 IP 级限流（AllowChecker：内存或分布式）。**可为 nil**：
+	// nil 时以 WARN 记录并仍限流（用进程内兜底），绝不让「未装配」变成
+	// 「完全不限流」——这是公开入口，网关与伪造者共用同一条路径。
+	Limiter ratelimit.AllowChecker
 }
 
 // CallbackHandler 是支付回调的 HTTP 处理器。
@@ -72,6 +81,7 @@ type CallbackDeps struct {
 // 无内部可变状态，可并发共享。
 type CallbackHandler struct {
 	callbacks *CallbackService
+	limiter   ratelimit.AllowChecker
 }
 
 // NewCallbackHandler 构造回调处理器；依赖为 nil 即拒绝（fail-closed）。
@@ -82,7 +92,12 @@ func NewCallbackHandler(deps CallbackDeps) (*CallbackHandler, error) {
 	if deps.Callbacks == nil {
 		return nil, errors.New("billing: CallbackDeps.Callbacks 不能为 nil")
 	}
-	return &CallbackHandler{callbacks: deps.Callbacks}, nil
+	limiter := deps.Limiter
+	if limiter == nil {
+		slog.Warn("billing: 回调限流器未装配，使用进程内兜底限流（多实例下限额放大）")
+		limiter = ratelimit.NewMemoryChecker(ratelimit.NewLimiter(time.Now))
+	}
+	return &CallbackHandler{callbacks: deps.Callbacks, limiter: limiter}, nil
 }
 
 // MountWebhook 注册回调路由（路径相对 `/api/v1`）。
@@ -97,11 +112,60 @@ func (h *CallbackHandler) MountWebhook(r chi.Router) {
 	r.Post("/client/webhooks/payments/{gateway}", h.handlePaymentWebhook)
 }
 
+// callbackLimit 是回调的默认限额（与实名回调同口径：容量 30、每 2 秒补 1）。
+//
+// 令牌桶允许前 30 次瞬时突发——网关重投积压通知时不该被逐个卡住。
+var callbackLimit = ratelimit.Limit{Burst: 30, Interval: 2 * time.Second}
+
+// allow 做 IP 级限流；超限写 429 + Retry-After 并返回 false。
+func (h *CallbackHandler) allow(w http.ResponseWriter, r *http.Request) bool {
+	// 只用 RemoteAddr：转发头已由 httpx.RealIP 按可信代理改写，
+	// 在这里重读头会让客户端自填的 X-Real-IP 绕过限流。
+	key := "billing:webhook:" + callbackPathGateway(r) + ":" + remoteHost(r.RemoteAddr)
+	res, err := h.limiter.Allow(r.Context(), key, callbackLimit)
+	if err != nil {
+		// 存储故障 fail-closed：放行会让公开入口完全失去限流。
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTInternal, "限流服务暂时不可用"))
+		return false
+	}
+	if res.Allowed {
+		return true
+	}
+	retry := int(res.RetryAfter.Seconds())
+	if retry < 1 {
+		retry = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(retry))
+	errs.WriteProblem(w, r, errs.New(errs.CodePLTRateLimited, "请求过于频繁，请稍后重试"))
+	return false
+}
+
+// callbackPathGateway 取路径里的网关名（限流键用；取不到用占位）。
+func callbackPathGateway(r *http.Request) string {
+	if g := chi.URLParam(r, WebhookGatewayParam); g != "" {
+		return g
+	}
+	return "-"
+}
+
+// remoteHost 从 RemoteAddr 取主机（去端口；IPv6 去方括号）。
+func remoteHost(addr string) string {
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		return strings.Trim(host, "[]")
+	}
+	return strings.Trim(strings.TrimSpace(addr), "[]")
+}
+
 // handlePaymentWebhook 处理 POST /client/webhooks/payments/{gateway}。
 //
 // 顺序是不可调换的：**通道白名单 → 读报文 → 验签/幂等（服务层）→ 应答**。
 // 把通道校验放在读报文之前，是为了让伪造的网关名不产生任何读取与验签开销。
 func (h *CallbackHandler) handlePaymentWebhook(w http.ResponseWriter, r *http.Request) {
+	// **限流先于一切**（C-BIL-012）：伪造请求不该先付出读报文与验签的代价。
+	// key 带网关名与客户端 IP：不带 IP 会让一个来源耗光全站配额。
+	if !h.allow(w, r) {
+		return
+	}
 	channel, ok := callbackChannelFromPath(r)
 	if !ok {
 		// 404 而不是 422/400：契约要求「网关不存在或非第三方网关」返回 404，

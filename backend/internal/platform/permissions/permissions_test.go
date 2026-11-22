@@ -94,12 +94,20 @@ func problemCode(t *testing.T, rec *httptest.ResponseRecorder, wantStatus int) s
 // codePattern 是权限码格式（与 identity.permissionCodeRe 同口径）。
 var codePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$`)
 
-// TestCatalogSizeMatchesLegacy 目录规模与旧库一致（80 个码）。
+// TestCatalogSizeMatchesLegacy 目录规模 = 旧库 80 个码 + 1 个**有意新增**。
+//
+// 新增的是 `verification.review`（审核实名认证，RiskHigh）。原因：旧库把
+// approve / reject 挂在 `verification.list`（低风险只读）上，等于「能看实名
+// 列表就能替客户通过审核」——实名校验是风控与合规关卡，必须单独授权。
+//
+// 这是**显式偏离**，不是漂移：任何后续新增都必须在这里显式 +1 并写明理由，
+// 否则该测试会红。数量本身不是目的，「每一处偏离都被看见」才是。
 func TestCatalogSizeMatchesLegacy(t *testing.T) {
-	if got, want := len(catalog), 80; got != want {
-		t.Fatalf("权限码数量应为 %d（旧库 AdminPermissions 的常量数），实际 %d", want, got)
+	const want = 81 // 旧库 80 + verification.review
+	if got := len(catalog); got != want {
+		t.Fatalf("权限码数量应为 %d（旧库 80 + 1 项有意新增），实际 %d", want, got)
 	}
-	if got, want := len(All()), 80; got != want {
+	if got := len(All()); got != want {
 		t.Fatalf("All() 应返回 %d 个码，实际 %d", want, got)
 	}
 }
@@ -194,6 +202,8 @@ func TestHighRiskSetMatchesLegacy(t *testing.T) {
 		"finance.refund",
 		"order.manual_entry", "invoice.manual_entry",
 		"verification.unbind",
+		// 有意新增：审核实名是写操作，必须与「查看」分开授权。
+		"verification.review",
 		"coupon.grant", "coupon.high_value_grant",
 		"user.login_as",
 		"release.publish", "release.rollback", "release.approve",
