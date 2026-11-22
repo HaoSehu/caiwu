@@ -52,12 +52,12 @@ type stubOrderRepo struct {
 
 var _ OrderRepository = (*stubOrderRepo)(nil)
 
-func (s *stubOrderRepo) ListByUser(ctx context.Context, userID uint64, limit, offset int32) ([]Order, error) {
+func (s *stubOrderRepo) ListByUser(ctx context.Context, userID uint64, _ string, _ bool, limit, offset int32) ([]Order, error) {
 	s.lastUser, s.lastSize = userID, limit
 	if s.listErr != nil {
 		return nil, s.listErr
 	}
-	return s.memOrders.ListByUser(ctx, userID, limit, offset)
+	return s.memOrders.ListByUser(ctx, userID, "", true, limit, offset)
 }
 
 func (s *stubOrderRepo) CountByUser(ctx context.Context, userID uint64) (int64, error) {
@@ -79,12 +79,12 @@ type stubInvoiceRepo struct {
 
 var _ InvoiceRepository = (*stubInvoiceRepo)(nil)
 
-func (s *stubInvoiceRepo) ListByUser(ctx context.Context, userID uint64, limit, offset int32) ([]Invoice, error) {
+func (s *stubInvoiceRepo) ListByUser(ctx context.Context, userID uint64, _ string, _ bool, limit, offset int32) ([]Invoice, error) {
 	s.lastUser = userID
 	if s.listErr != nil {
 		return nil, s.listErr
 	}
-	return s.memInvoices.ListByUser(ctx, userID, limit, offset)
+	return s.memInvoices.ListByUser(ctx, userID, "", true, limit, offset)
 }
 
 func (s *stubInvoiceRepo) CountByUser(ctx context.Context, userID uint64) (int64, error) {

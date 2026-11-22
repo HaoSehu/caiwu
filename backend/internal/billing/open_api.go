@@ -123,7 +123,8 @@ func (h *OpenBillingHandler) handleList(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	result, err := h.invoices.ListByUser(r.Context(), userID, page, size)
+	// 开放 API 的账单投影固定按 id DESC（不暴露 sort 参数给集成方）。
+	result, err := h.invoices.ListByUser(r.Context(), userID, "id", true, page, size)
 	if err != nil {
 		errs.WriteProblem(w, r, err)
 		return

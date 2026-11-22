@@ -45,7 +45,7 @@ func (f *fakeInvoiceRepo) Get(_ context.Context, id uint64) (*Invoice, error) {
 	return inv, nil
 }
 
-func (f *fakeInvoiceRepo) ListByUser(_ context.Context, userID uint64, _, _ int32) ([]Invoice, error) {
+func (f *fakeInvoiceRepo) ListByUser(_ context.Context, userID uint64, _ string, _ bool, _, _ int32) ([]Invoice, error) {
 	if f.err != nil {
 		return nil, f.err
 	}

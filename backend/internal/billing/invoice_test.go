@@ -47,7 +47,7 @@ func (m *memInvoices) GetForUpdate(ctx context.Context, id uint64) (*Invoice, er
 	return m.Get(ctx, id)
 }
 
-func (m *memInvoices) ListByUser(_ context.Context, userID uint64, limit, offset int32) ([]Invoice, error) {
+func (m *memInvoices) ListByUser(_ context.Context, userID uint64, _ string, _ bool, limit, offset int32) ([]Invoice, error) {
 	if m.listErr != nil {
 		return nil, m.listErr
 	}
@@ -155,7 +155,7 @@ func TestListInvoicesPaging(t *testing.T) {
 	}
 	s := newInvoiceSvc(t, items...)
 
-	page, err := s.ListByUser(context.Background(), 508, 1, 2)
+	page, err := s.ListByUser(context.Background(), 508, "", true, 1, 2)
 	if err != nil {
 		t.Fatal(err)
 	}

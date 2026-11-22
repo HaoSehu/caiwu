@@ -129,11 +129,11 @@ func (r *BillingOrderRepo) Get(ctx context.Context, id uint64) (*billing.Order, 
 }
 
 // ListByUser 按用户分页列订单（主键倒序）。
-func (r *BillingOrderRepo) ListByUser(ctx context.Context, userID uint64, limit, offset int32) ([]billing.Order, error) {
+func (r *BillingOrderRepo) ListByUser(ctx context.Context, userID uint64, sortField string, desc bool, limit, offset int32) ([]billing.Order, error) {
 	if r == nil || r.db == nil {
 		return nil, errBillingAdapterNotReady
 	}
-	rows, err := billingConn(ctx, r.db).QueryContext(ctx, listBillingOrdersByUserSQL, userID, limit, offset)
+	rows, err := billingConn(ctx, r.db).QueryContext(ctx, listBillingOrdersByUserSQL(sortField, desc), userID, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("adapter: 查询用户 %d 的订单失败: %w", userID, err)
 	}
@@ -365,11 +365,11 @@ func (r *BillingInvoiceRepo) Get(ctx context.Context, id uint64) (*billing.Invoi
 }
 
 // ListByUser 按用户分页列账单（主键倒序）。
-func (r *BillingInvoiceRepo) ListByUser(ctx context.Context, userID uint64, limit, offset int32) ([]billing.Invoice, error) {
+func (r *BillingInvoiceRepo) ListByUser(ctx context.Context, userID uint64, sortField string, desc bool, limit, offset int32) ([]billing.Invoice, error) {
 	if r == nil || r.db == nil {
 		return nil, errBillingAdapterNotReady
 	}
-	return r.queryInvoices(ctx, listBillingInvoicesByUserSQL, userID, limit, offset)
+	return r.queryInvoices(ctx, listBillingInvoicesByUserSQL(sortField, desc), userID, limit, offset)
 }
 
 // CountByUser 统计用户账单数。
@@ -1002,12 +1002,28 @@ SELECT ` + billingOrderColumns + `
 FROM billing_orders
 WHERE id = ?`
 
-const listBillingOrdersByUserSQL = `
-SELECT ` + billingOrderColumns + `
+// billingListOrderBy 按白名单拼 ORDER BY 片段（订单/账单列表共用）。
+//
+// 只接受 created_at / id 两个字段与方向；未知字段回落到默认 id，**绝不**把
+// 原始输入拼进 SQL（杜绝注入）。
+func billingListOrderBy(sortField string, desc bool) string {
+	col := "id"
+	if sortField == "created_at" {
+		col = "created_at"
+	}
+	dir := "DESC"
+	if !desc {
+		dir = "ASC"
+	}
+	return " ORDER BY " + col + " " + dir
+}
+
+func listBillingOrdersByUserSQL(sortField string, desc bool) string {
+	return `SELECT ` + billingOrderColumns + `
 FROM billing_orders
-WHERE user_id = ?
-ORDER BY id DESC
+WHERE user_id = ?` + billingListOrderBy(sortField, desc) + `
 LIMIT ? OFFSET ?`
+}
 
 // insertBillingOrderSQL 写入订单，**product_snapshot 由域模型搬运**。
 //
@@ -1026,12 +1042,12 @@ SELECT ` + billingInvoiceColumns + `
 FROM billing_invoices
 WHERE id = ?`
 
-const listBillingInvoicesByUserSQL = `
-SELECT ` + billingInvoiceColumns + `
+func listBillingInvoicesByUserSQL(sortField string, desc bool) string {
+	return `SELECT ` + billingInvoiceColumns + `
 FROM billing_invoices
-WHERE user_id = ?
-ORDER BY id DESC
+WHERE user_id = ?` + billingListOrderBy(sortField, desc) + `
 LIMIT ? OFFSET ?`
+}
 
 const listBillingInvoicesByOrderSQL = `
 SELECT ` + billingInvoiceColumns + `

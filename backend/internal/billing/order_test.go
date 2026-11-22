@@ -36,7 +36,7 @@ func (m *memOrders) Get(_ context.Context, id uint64) (*Order, error) {
 	return &c, nil
 }
 
-func (m *memOrders) ListByUser(_ context.Context, userID uint64, limit, offset int32) ([]Order, error) {
+func (m *memOrders) ListByUser(_ context.Context, userID uint64, _ string, _ bool, limit, offset int32) ([]Order, error) {
 	var all []Order
 	for id := uint64(1); id <= 100; id++ {
 		if o, ok := m.items[id]; ok && o.UserID == userID {
@@ -115,7 +115,7 @@ func TestListOrdersPaging(t *testing.T) {
 	}
 	s := newOrderSvc(t, items...)
 
-	page, err := s.ListByUser(context.Background(), 508, 1, 2)
+	page, err := s.ListByUser(context.Background(), 508, "", true, 1, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestListOrdersNormalizesPaging(t *testing.T) {
 	s := newOrderSvc(t, testOrder(1, 508, OrderPaid))
 
 	// page=0 → 1；size=0 → 默认；size=999 → 上限
-	page, err := s.ListByUser(context.Background(), 508, 0, 0)
+	page, err := s.ListByUser(context.Background(), 508, "", true, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestListOrdersNormalizesPaging(t *testing.T) {
 		t.Errorf("pageSize = %d，期望默认 %d", page.Meta.PageSize, DefaultPageSize)
 	}
 
-	page, err = s.ListByUser(context.Background(), 508, 1, 999)
+	page, err = s.ListByUser(context.Background(), 508, "", true, 1, 999)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestListOrdersNormalizesPaging(t *testing.T) {
 // TestListOrdersEmptyReturnsEmptySlice 空结果返回空切片而非 nil（JSON 序列化为 []）。
 func TestListOrdersEmptyReturnsEmptySlice(t *testing.T) {
 	s := newOrderSvc(t)
-	page, err := s.ListByUser(context.Background(), 508, 1, 20)
+	page, err := s.ListByUser(context.Background(), 508, "", true, 1, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestListOrdersEmptyReturnsEmptySlice(t *testing.T) {
 // TestListOrdersRejectsZeroUserID 客户端查询必须带 userID。
 func TestListOrdersRejectsZeroUserID(t *testing.T) {
 	s := newOrderSvc(t)
-	if _, err := s.ListByUser(context.Background(), 0, 1, 20); err == nil {
+	if _, err := s.ListByUser(context.Background(), 0, "", true, 1, 20); err == nil {
 		t.Fatal("userID 为 0 应报错")
 	}
 }

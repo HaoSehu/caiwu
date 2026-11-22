@@ -270,7 +270,7 @@ type noopInvoiceRepo struct{}
 func (noopInvoiceRepo) Get(context.Context, uint64) (*billing.Invoice, error) {
 	return nil, billing.ErrInvoiceNotFound
 }
-func (noopInvoiceRepo) ListByUser(context.Context, uint64, int32, int32) ([]billing.Invoice, error) {
+func (noopInvoiceRepo) ListByUser(context.Context, uint64, string, bool, int32, int32) ([]billing.Invoice, error) {
 	return nil, nil
 }
 func (noopInvoiceRepo) CountByUser(context.Context, uint64) (int64, error) { return 0, nil }

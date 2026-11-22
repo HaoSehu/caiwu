@@ -245,7 +245,7 @@ func TestSQLBillingInvoiceListingScanOrder(t *testing.T) {
 		WithArgs(uint64(508), int32(20), int32(0)).
 		WillReturnRows(billingInvoiceTestRow())
 
-	list, err := repo.ListByUser(context.Background(), 508, 20, 0)
+	list, err := repo.ListByUser(context.Background(), 508, "", true, 20, 0)
 	if err != nil {
 		t.Fatalf("ListByUser: %v", err)
 	}
@@ -305,7 +305,7 @@ func TestSQLBillingOrderListAndCount(t *testing.T) {
 		WithArgs(uint64(508)).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(1)))
 
-	list, err := repo.ListByUser(context.Background(), 508, 20, 0)
+	list, err := repo.ListByUser(context.Background(), 508, "", true, 20, 0)
 	if err != nil {
 		t.Fatalf("ListByUser: %v", err)
 	}
@@ -406,12 +406,35 @@ func TestSQLBillingListsReturnEmptySlice(t *testing.T) {
 			"product_snapshot", "service_id", "paid_at", "refunded_at", "cancelled_at", "created_at",
 		}))
 
-	list, err := orders.ListByUser(context.Background(), 508, 20, 0)
+	list, err := orders.ListByUser(context.Background(), 508, "", true, 20, 0)
 	if err != nil {
 		t.Fatalf("ListByUser: %v", err)
 	}
 	if list == nil || len(list) != 0 {
 		t.Fatalf("必须返回非 nil 空切片，实际 %#v", list)
+	}
+	mustMet(t, mock)
+}
+
+// TestSQLBillingListSortOrderApplied sort=created_at 必须真正改变 ORDER BY。
+//
+// 契约声明支持 sort（created_at/id），旧实现解析后丢弃、恒 ORDER BY id DESC
+// （CONTRACT-SORT-IGNORED-04）。此用例钉死白名单排序真正生效。
+func TestSQLBillingListSortOrderApplied(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo := newBillingOrderRepoMust(t, db)
+
+	mock.ExpectQuery("FROM billing_orders WHERE user_id = ? ORDER BY created_at ASC LIMIT ? OFFSET ?").
+		WithArgs(uint64(508), int32(20), int32(0)).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"id", "order_no", "user_id", "product_id", "type", "status", "currency",
+			"amount_cents", "discount_cents", "member_discount_cents",
+			"paid_cents", "refund_cents", "billing_cycle", "quantity",
+			"product_snapshot", "service_id", "paid_at", "refunded_at", "cancelled_at", "created_at",
+		}))
+
+	if _, err := repo.ListByUser(context.Background(), 508, "created_at", false, 20, 0); err != nil {
+		t.Fatalf("ListByUser: %v", err)
 	}
 	mustMet(t, mock)
 }

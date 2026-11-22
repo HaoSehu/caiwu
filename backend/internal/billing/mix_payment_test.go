@@ -51,7 +51,7 @@ func (m *mpInvoices) GetForUpdate(ctx context.Context, id uint64) (*Invoice, err
 	return m.Get(ctx, id)
 }
 
-func (m *mpInvoices) ListByUser(context.Context, uint64, int32, int32) ([]Invoice, error) {
+func (m *mpInvoices) ListByUser(context.Context, uint64, string, bool, int32, int32) ([]Invoice, error) {
 	return nil, errors.New("未使用")
 }
 
@@ -618,8 +618,8 @@ func (m *mpShiftedInvoices) GetForUpdate(ctx context.Context, id uint64) (*Invoi
 	return m.Get(ctx, id)
 }
 
-func (m *mpShiftedInvoices) ListByUser(ctx context.Context, userID uint64, limit, offset int32) ([]Invoice, error) {
-	return m.inner.ListByUser(ctx, userID, limit, offset)
+func (m *mpShiftedInvoices) ListByUser(ctx context.Context, userID uint64, _ string, _ bool, limit, offset int32) ([]Invoice, error) {
+	return m.inner.ListByUser(ctx, userID, "", true, limit, offset)
 }
 
 func (m *mpShiftedInvoices) CountByUser(ctx context.Context, userID uint64) (int64, error) {

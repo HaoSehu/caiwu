@@ -459,7 +459,7 @@ paths:
       tags: [invoices]
       parameters:
         - $ref: '#/components/parameters/Page'
-        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/ClientPageSize'
         - $ref: '#/components/parameters/Sort'
       responses:
         '200':
@@ -1240,7 +1240,7 @@ paths:
       tags: [orders]
       parameters:
         - $ref: '#/components/parameters/Page'
-        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/ClientPageSize'
         - $ref: '#/components/parameters/Sort'
         - name: status
           in: query
@@ -1549,7 +1549,7 @@ paths:
       tags: [finance-ops]
       parameters:
         - $ref: '#/components/parameters/Page'
-        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/ClientPageSize'
         - name: account_type
           in: query
           schema:
@@ -13832,6 +13832,15 @@ components:
         minimum: 1
         maximum: 100
         default: 20
+    ClientPageSize:
+      name: page_size
+      in: query
+      description: 会员端列表默认每页 15 条（API-DESIGN §1.2：client 15 / admin 20）。
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 15
     Sort:
       name: sort
       in: query

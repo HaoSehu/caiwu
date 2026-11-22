@@ -11,7 +11,7 @@ import (
 // InvoiceRepository 是账单的持久化契约（只读）。
 type InvoiceRepository interface {
 	Get(ctx context.Context, id uint64) (*Invoice, error)
-	ListByUser(ctx context.Context, userID uint64, limit, offset int32) ([]Invoice, error)
+	ListByUser(ctx context.Context, userID uint64, sortField string, desc bool, limit, offset int32) ([]Invoice, error)
 	CountByUser(ctx context.Context, userID uint64) (int64, error)
 	ListByOrder(ctx context.Context, orderID uint64) ([]Invoice, error)
 	// ListRequiringRefund 返回 `requires_refund_state = 'flagged'` 的账单。
@@ -43,7 +43,7 @@ func (s *InvoiceService) Get(ctx context.Context, id uint64) (*Invoice, error) {
 }
 
 // ListByUser 按用户分页列账单。
-func (s *InvoiceService) ListByUser(ctx context.Context, userID uint64, page, size int32) (*Page[Invoice], error) {
+func (s *InvoiceService) ListByUser(ctx context.Context, userID uint64, sortField string, desc bool, page, size int32) (*Page[Invoice], error) {
 	return paginate(ctx, userID, page, size,
 		func(c context.Context) (int64, error) {
 			n, cerr := s.repo.CountByUser(c, userID)
@@ -53,7 +53,7 @@ func (s *InvoiceService) ListByUser(ctx context.Context, userID uint64, page, si
 			return n, nil
 		},
 		func(c context.Context, limit, offset int32) ([]Invoice, error) {
-			list, lerr := s.repo.ListByUser(c, userID, limit, offset)
+			list, lerr := s.repo.ListByUser(c, userID, sortField, desc, limit, offset)
 			if lerr != nil {
 				return nil, fmt.Errorf("billing: 查询账单失败: %w", lerr)
 			}

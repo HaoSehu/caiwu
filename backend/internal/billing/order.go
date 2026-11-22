@@ -13,8 +13,9 @@ import (
 // 由 `cmd/` 用 `dbgen.Queries` 适配注入，域内不出现 SQL 细节。
 type OrderRepository interface {
 	Get(ctx context.Context, id uint64) (*Order, error)
-	// ListByUser 按用户列出订单（主键倒序）。
-	ListByUser(ctx context.Context, userID uint64, limit, offset int32) ([]Order, error)
+	// ListByUser 按用户列出订单。sortField 仅接受 created_at/id（白名单在适配器），
+	// 空串回落到默认 id DESC；desc 指定方向。
+	ListByUser(ctx context.Context, userID uint64, sortField string, desc bool, limit, offset int32) ([]Order, error)
 	CountByUser(ctx context.Context, userID uint64) (int64, error)
 }
 
@@ -72,7 +73,7 @@ func (s *OrderService) Get(ctx context.Context, id uint64) (*Order, error) {
 //
 // page 从 1 开始；超出范围的参数被归一化而非报错——
 // 用户翻到不存在的页应看到空列表，而不是 422。
-func (s *OrderService) ListByUser(ctx context.Context, userID uint64, page, pageSize int32) (*Page[Order], error) {
+func (s *OrderService) ListByUser(ctx context.Context, userID uint64, sortField string, desc bool, page, pageSize int32) (*Page[Order], error) {
 	return paginate(ctx, userID, page, pageSize,
 		func(c context.Context) (int64, error) {
 			n, cerr := s.repo.CountByUser(c, userID)
@@ -82,7 +83,7 @@ func (s *OrderService) ListByUser(ctx context.Context, userID uint64, page, page
 			return n, nil
 		},
 		func(c context.Context, limit, offset int32) ([]Order, error) {
-			list, lerr := s.repo.ListByUser(c, userID, limit, offset)
+			list, lerr := s.repo.ListByUser(c, userID, sortField, desc, limit, offset)
 			if lerr != nil {
 				return nil, fmt.Errorf("billing: 查询订单失败: %w", lerr)
 			}

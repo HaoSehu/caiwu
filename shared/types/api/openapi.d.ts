@@ -9092,6 +9092,8 @@ export interface components {
     parameters: {
         Page: number;
         PageSize: number;
+        /** @description 会员端列表默认每页 15 条（API-DESIGN §1.2：client 15 / admin 20）。 */
+        ClientPageSize: number;
         /** @description `-` 前缀表示降序，多字段逗号分隔，如 `-created_at,id` */
         Sort: string;
         /** @description 资金类写操作必填，格式 `^[A-Za-z0-9_-]{16,128}$` */
@@ -9447,7 +9449,8 @@ export interface operations {
         parameters: {
             query?: {
                 page?: components["parameters"]["Page"];
-                page_size?: components["parameters"]["PageSize"];
+                /** @description 会员端列表默认每页 15 条（API-DESIGN §1.2：client 15 / admin 20）。 */
+                page_size?: components["parameters"]["ClientPageSize"];
                 /** @description `-` 前缀表示降序，多字段逗号分隔，如 `-created_at,id` */
                 sort?: components["parameters"]["Sort"];
             };
@@ -10157,7 +10160,8 @@ export interface operations {
         parameters: {
             query?: {
                 page?: components["parameters"]["Page"];
-                page_size?: components["parameters"]["PageSize"];
+                /** @description 会员端列表默认每页 15 条（API-DESIGN §1.2：client 15 / admin 20）。 */
+                page_size?: components["parameters"]["ClientPageSize"];
                 /** @description `-` 前缀表示降序，多字段逗号分隔，如 `-created_at,id` */
                 sort?: components["parameters"]["Sort"];
                 status?: components["schemas"]["OrderStatus"];
@@ -10439,7 +10443,8 @@ export interface operations {
         parameters: {
             query?: {
                 page?: components["parameters"]["Page"];
-                page_size?: components["parameters"]["PageSize"];
+                /** @description 会员端列表默认每页 15 条（API-DESIGN §1.2：client 15 / admin 20）。 */
+                page_size?: components["parameters"]["ClientPageSize"];
                 account_type?: string;
                 event_type?: components["schemas"]["LedgerEventType"];
                 source_type?: string;

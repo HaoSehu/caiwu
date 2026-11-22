@@ -425,7 +425,7 @@ func serveClientPage[T any, D any](
 	w http.ResponseWriter,
 	r *http.Request,
 	sortFields map[string]bool,
-	list func(ctx context.Context, userID uint64, page, size int32) (*Page[T], error),
+	list func(ctx context.Context, userID uint64, sortField string, desc bool, page, size int32) (*Page[T], error),
 	toDTO func(*T) D,
 ) {
 	ctx := r.Context()
@@ -448,7 +448,8 @@ func serveClientPage[T any, D any](
 		return
 	}
 
-	result, err := list(ctx, userID, page, size)
+	sortField, sortDesc := primarySort(req)
+	result, err := list(ctx, userID, sortField, sortDesc, page, size)
 	if err != nil {
 		errs.WriteProblem(w, r, err)
 		return
@@ -460,6 +461,17 @@ func serveClientPage[T any, D any](
 	}
 	httpx.WriteJSON(w, http.StatusOK,
 		httpx.NewPage(req, pageTotal(result.Meta.Total), items, r))
+}
+
+// primarySort 从分页请求里取首个排序字段与方向（多字段只取第一个）。
+//
+// 列表 SQL 只支持单键排序（created_at / id 白名单）；契约允许多字段，但实现
+// 取首个即可覆盖实际用法。无 sort 时回落默认 (id, DESC)——与旧固定行为一致。
+func primarySort(req httpx.PageRequest) (field string, desc bool) {
+	if len(req.Sort) == 0 {
+		return "id", true
+	}
+	return req.Sort[0].Field, req.Sort[0].Desc
 }
 
 // subjectID 返回当前操作人的 ID（claims.sub）。

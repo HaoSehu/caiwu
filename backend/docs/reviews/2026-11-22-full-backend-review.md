@@ -135,6 +135,17 @@
 >
 > 回归测试改名为 TestSQLGetNoticeReadWriteFailureDoesNotBlock。 
 
+> **修复状态（2026-11-22 第十批：契约细化）**：
+>
+> - **CONTRACT-SORT-IGNORED-04** 账单/订单列表的 `sort` 真正生效：贯穿
+>   http→service→repo→SQL，适配器按白名单（created_at/id）拼接 ORDER BY，
+>   未知字段回落 id，杜绝注入。开放 API 投影固定 id DESC。
+> - **CONTRACT-PAGESIZE-DEFAULT-07** 新增 `ClientPageSize` 参数组件（默认 15），
+>   用于会员端账单/订单/流水三个列表端点；与实现 client 默认 15 对齐
+>  （管理端仍用 `PageSize` 默认 20）。
+>
+> 补 sqlmock 断言「sort 改变 ORDER BY」。 
+
 ### C-1 管理端 RBAC 权限码校验全仓零调用（越权，最高优先级）
 
 - **位置**：[admin.go:518](backend/internal/identity/admin.go:518)（`RequireAdminPermission` 定义）；[routes.go:1044](backend/cmd/api/routes.go:1044)（管理端分组）

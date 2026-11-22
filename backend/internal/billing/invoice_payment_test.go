@@ -481,8 +481,8 @@ func (r *shiftedInvoiceRepo) GetForUpdate(ctx context.Context, id uint64) (*Invo
 	return r.Get(ctx, id)
 }
 
-func (r *shiftedInvoiceRepo) ListByUser(ctx context.Context, userID uint64, limit, offset int32) ([]Invoice, error) {
-	return r.inner.ListByUser(ctx, userID, limit, offset)
+func (r *shiftedInvoiceRepo) ListByUser(ctx context.Context, userID uint64, _ string, _ bool, limit, offset int32) ([]Invoice, error) {
+	return r.inner.ListByUser(ctx, userID, "", true, limit, offset)
 }
 
 func (r *shiftedInvoiceRepo) CountByUser(ctx context.Context, userID uint64) (int64, error) {
