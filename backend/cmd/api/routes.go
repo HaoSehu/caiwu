@@ -95,41 +95,41 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/redis/go-redis/v9"
 
-	dbgen "caiwu/reconstruction/db/gen"
 	"caiwu/reconstruction/cmd/adapter"
+	dbgen "caiwu/reconstruction/db/gen"
 	"caiwu/reconstruction/internal/billing"
 	"caiwu/reconstruction/internal/catalog"
 	"caiwu/reconstruction/internal/content"
 	"caiwu/reconstruction/internal/finance"
 	"caiwu/reconstruction/internal/identity"
 	"caiwu/reconstruction/internal/notification"
-	"caiwu/reconstruction/internal/plugin"
-	"caiwu/reconstruction/internal/platform/authz"
+	platformalerts "caiwu/reconstruction/internal/platform/alerts"
 	"caiwu/reconstruction/internal/platform/archive"
-	"caiwu/reconstruction/internal/platform/logcleanup"
-	"caiwu/reconstruction/internal/platform/logquery"
-	"caiwu/reconstruction/internal/platform/dashboard"
-	"caiwu/reconstruction/internal/platform/menuprofiles"
-	"caiwu/reconstruction/internal/platform/mediafiles"
+	"caiwu/reconstruction/internal/platform/authz"
 	"caiwu/reconstruction/internal/platform/background"
 	"caiwu/reconstruction/internal/platform/config"
+	"caiwu/reconstruction/internal/platform/dashboard"
 	platformdb "caiwu/reconstruction/internal/platform/database"
-	platformalerts "caiwu/reconstruction/internal/platform/alerts"
+	"caiwu/reconstruction/internal/platform/errs"
+	"caiwu/reconstruction/internal/platform/logcleanup"
+	"caiwu/reconstruction/internal/platform/logquery"
+	"caiwu/reconstruction/internal/platform/mediafiles"
+	"caiwu/reconstruction/internal/platform/menuprofiles"
 	platformperm "caiwu/reconstruction/internal/platform/permissions"
 	"caiwu/reconstruction/internal/platform/plugincall"
+	"caiwu/reconstruction/internal/platform/ratelimit"
 	platformschedule "caiwu/reconstruction/internal/platform/schedule"
 	platformqueue "caiwu/reconstruction/internal/platform/schedulequeue"
 	platformsettings "caiwu/reconstruction/internal/platform/settings"
-	"caiwu/reconstruction/internal/platform/errs"
-	"caiwu/reconstruction/internal/platform/ratelimit"
+	"caiwu/reconstruction/internal/plugin"
 	"caiwu/reconstruction/internal/referral"
 	"caiwu/reconstruction/internal/serviceconsole"
 	svcs "caiwu/reconstruction/internal/services"
 	"caiwu/reconstruction/internal/sms"
 	"caiwu/reconstruction/internal/ticket"
 	"caiwu/reconstruction/internal/upstream"
-	"caiwu/reconstruction/internal/webhooks"
 	"caiwu/reconstruction/internal/vnc"
+	"caiwu/reconstruction/internal/webhooks"
 )
 
 // codeNotWired 是「路由未接线」的对外错误码。
@@ -261,8 +261,6 @@ var apiRoutes = []apiRoute{
 	{http.MethodPost, "/admin/auth/mfa/enable", authAdmin, "identity", true, ""},
 	{http.MethodPost, "/admin/auth/mfa/disable", authAdmin, "identity", true, ""},
 
-
-
 	// ── finance ─────────────────────────────────────────────────────────
 	{http.MethodGet, "/client/finance/balance", authClient, "finance", true, ""},
 	{http.MethodGet, "/client/finance/ledger", authClient, "finance", true, ""},
@@ -377,7 +375,6 @@ var apiRoutes = []apiRoute{
 	{http.MethodPut, "/client/notifications/{id}/read_state", authClient, "notification", true, ""},
 	{http.MethodGet, "/client/notifications/unread_count", authClient, "notification", true, ""},
 	{http.MethodGet, "/client/help_articles", authClient, "content", true, ""},
-
 
 	// ── identity：认证剩余端点 ────────────────────────────────────────
 	// 公开端 7 条（刷新、验证码登录、注册、重置密码、发码 x2、验证码配置）
@@ -752,15 +749,15 @@ type apiHandlers struct {
 	// 新增能力的 handler。它们**不并入**各自的域 Handler：
 	// 域 Handler 的 Deps 把依赖都设成必填（fail-closed），把这些可选能力塞进去
 	// 会让「未接线」变成「整个域起不来」。
-	callback      *billing.CallbackHandler
-	mixPay        *billing.MixPayHandler
-	verification  *identity.VerificationHandler
-	notice        *notification.NoticeHandler
-	ticketExtra   *ticket.ExtraHandler
-	billingAdmin  *billing.AdminExtraHandler
-	financeAdmin  *finance.AdminExtraHandler
-	catalogExtra  *catalog.AdminExtraHandler
-	contentExtra  *content.AdminExtraHandler
+	callback     *billing.CallbackHandler
+	mixPay       *billing.MixPayHandler
+	verification *identity.VerificationHandler
+	notice       *notification.NoticeHandler
+	ticketExtra  *ticket.ExtraHandler
+	billingAdmin *billing.AdminExtraHandler
+	financeAdmin *finance.AdminExtraHandler
+	catalogExtra *catalog.AdminExtraHandler
+	contentExtra *content.AdminExtraHandler
 	// smsPackages 只有资源包三个只读端点（不依赖上游网关）。
 	// 其余 sms 端点等 `internal/sms` 的其它 handler 落地后再加。
 	smsPackages *sms.PackageHandler
@@ -805,23 +802,23 @@ type apiHandlers struct {
 	// cpuModels 是 CPU 型号目录（4 条）。
 	cpuModels *catalog.AdminCpuModelHandler
 	// 批次 7/8 新增：catalog 写 / 通知营销 / 内容站点 / 媒体 / 帮助
-	catalogGroupWrite  *catalog.AdminGroupWriteHandler
+	catalogGroupWrite   *catalog.AdminGroupWriteHandler
 	catalogReleaseWrite *catalog.ReleaseWriteHandler
-	catalogApproval    *catalog.ProductApprovalHandler
-	catalogProductType *catalog.AdminProductTypeHandler
-	identityExt        *identity.AdminExtensionHandler
-	upstreamExtra      *upstream.ExtraHandler
-	plugin             *plugin.Handler
-	platformArchive    *archive.Handler
-	platformLogQuery   *logquery.Handler
-	platformLogClean   *logcleanup.Handler
-	platformDashboard  *dashboard.Handler
-	menuProfiles       *menuprofiles.Handler
-	marketing          *notification.MarketingHandler
-	contentAdminWrite  *content.AdminWriteHandler
-	contentSite        *content.SiteHandler
-	contentHelp        *content.ClientHelpHandler
-	mediaOps           *content.MediaOpsHandler
+	catalogApproval     *catalog.ProductApprovalHandler
+	catalogProductType  *catalog.AdminProductTypeHandler
+	identityExt         *identity.AdminExtensionHandler
+	upstreamExtra       *upstream.ExtraHandler
+	plugin              *plugin.Handler
+	platformArchive     *archive.Handler
+	platformLogQuery    *logquery.Handler
+	platformLogClean    *logcleanup.Handler
+	platformDashboard   *dashboard.Handler
+	menuProfiles        *menuprofiles.Handler
+	marketing           *notification.MarketingHandler
+	contentAdminWrite   *content.AdminWriteHandler
+	contentSite         *content.SiteHandler
+	contentHelp         *content.ClientHelpHandler
+	mediaOps            *content.MediaOpsHandler
 	// mediaFiles 是管理端媒体上传（POST /admin/media_files，multipart）。
 	//
 	// 与 mediaOps 分开：后者是媒体库的运维视图（驱动/用量/迁移），
@@ -1433,7 +1430,6 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		actionGuard = svcs.NewMemoryActionGuard(time.Now)
 		slog.Warn("限流与动作闸门：使用进程内实现（单实例有效，多实例会放大 N 倍）")
 	}
-
 
 	var err error
 
@@ -2100,7 +2096,6 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		return nil, err
 	}
 
-
 	// ── 管理端目录/内容补全 ──────────────────────────────────────────
 	catalogExtraRepo, err := adapter.NewCatalogAdminExtraRepo(db)
 	if err != nil {
@@ -2404,13 +2399,13 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		return nil, err
 	}
 	svcRenewal, err := svcs.NewRenewalUseCase(&svcs.RenewalDeps{
-		Services: svcRepo,
-		Pricing:  svcPricing,
-		Coupons:  svcCoupon,
+		Services:  svcRepo,
+		Pricing:   svcPricing,
+		Coupons:   svcCoupon,
 		Discounts: svcCoupon,
-		First:    svcFirstOrder,
-		Placer:   svcPlacer,
-		Clock:    time.Now,
+		First:     svcFirstOrder,
+		Placer:    svcPlacer,
+		Clock:     time.Now,
 	})
 	if err != nil {
 		return nil, err
@@ -3088,13 +3083,13 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		return nil, err
 	}
 	h.identityExt, err = identity.NewAdminExtensionHandler(identity.AdminExtensionDeps{
-		Base:               h.identity,
-		MemberLevels:       memberLevelRepo,
-		RefreshStore:       refreshRepo,
+		Base:                 h.identity,
+		MemberLevels:         memberLevelRepo,
+		RefreshStore:         refreshRepo,
 		VerificationSessions: verifSessionRepo,
-		VerificationUsers:  userRepo,
-		VerificationAdmin:  verifAdminRepo,
-		Auditor:            serviceOpsRepo,
+		VerificationUsers:    userRepo,
+		VerificationAdmin:    verifAdminRepo,
+		Auditor:              serviceOpsRepo,
 	})
 	if err != nil {
 		return nil, err
@@ -3185,11 +3180,11 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 			return nil, mErr
 		}
 		marketingSvc, mErr := notification.NewMarketingService(&notification.MarketingServiceDeps{
-			Scenes:    marketingRepo,
-			Campaigns: marketingRepo,
+			Scenes:      marketingRepo,
+			Campaigns:   marketingRepo,
 			Ambassadors: marketingRepo,
-			Receipts:  marketingRepo,
-			Cipher:    cipher,
+			Receipts:    marketingRepo,
+			Cipher:      cipher,
 		})
 		if mErr != nil {
 			return nil, mErr
@@ -3393,7 +3388,7 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 
 	// 支付：balance 分支复用 billingPaySvc；mix 分支未接网关时为 nil（返回 409）。
 	h.billingPay, err = billing.NewPayHandler(billing.PayDeps{
-		Base:     h.billing,
+		Base:    h.billing,
 		Balance: billingPaySvc,
 	})
 	if err != nil {
@@ -3500,6 +3495,7 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 
 	return h, nil
 }
+
 // probeCovered 在一个一次性 router 上注册全部 handler，收集「handler 实际覆盖的
 // 方法 + 路径」。
 //
