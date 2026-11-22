@@ -587,7 +587,7 @@ func (h *Handler) handleClientCreateWithdrawal(w http.ResponseWriter, r *http.Re
 	created, createErr := h.svc.CreateWithdrawal(r.Context(), userID, WithdrawalRequest{
 		AmountCents: body.AmountCents,
 		Remark:      body.Remark,
-		TraceID:     "ref-wd-" + traceDigest(idemKey),
+		TraceID:     "ref-wd-" + traceDigest(userID, idemKey),
 	})
 	if createErr != nil {
 		writeError(w, r, createErr)
@@ -597,8 +597,12 @@ func (h *Handler) handleClientCreateWithdrawal(w http.ResponseWriter, r *http.Re
 		toWithdrawalDTO(created))
 }
 
-// traceDigest 把幂等键收敛成定长十六进制串（trace_id 列宽 64）。
-func traceDigest(key string) string {
-	sum := sha256.Sum256([]byte(key))
+// traceDigest 把 (用户, 幂等键) 收敛成定长十六进制串（trace_id 列宽 64）。
+//
+// **必须包含 userID**：trace_id 是唯一列，只按幂等键派生时，两个不同用户用
+// 相同键会撞同一条 trace_id——第二个用户被误判为「已有待审核提现」或被当成
+// 别人的重复单（REF-WD-IDEM-03）。加用户维度后不同用户互不干扰。
+func traceDigest(userID uint64, key string) string {
+	sum := sha256.Sum256([]byte(strconv.FormatUint(userID, 10) + "\x00" + key))
 	return hex.EncodeToString(sum[:16])
 }

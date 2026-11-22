@@ -758,3 +758,22 @@ func TestRoutesIncludeExactlyDocumentedEndpoints(t *testing.T) {
 		}
 	}
 }
+
+// TestTraceDigestIncludesUser trace_id 派生必须含用户维度。
+//
+// 只按幂等键派生时，不同用户用相同键会撞同一条 trace_id（唯一列），
+// 第二个用户被误判为重复单（REF-WD-IDEM-03）。
+func TestTraceDigestIncludesUser(t *testing.T) {
+	a := traceDigest(1, "same-key-abcdefghij")
+	b := traceDigest(2, "same-key-abcdefghij")
+	if a == b {
+		t.Fatalf("不同用户同幂等键应得到不同 trace_id，实际都是 %q", a)
+	}
+	// 同用户同键必须稳定（重放要命中同一条）。
+	if traceDigest(1, "same-key-abcdefghij") != a {
+		t.Fatal("同用户同幂等键必须稳定派生")
+	}
+	if len(a) != 32 {
+		t.Fatalf("traceDigest 应为 32 位十六进制，实际 %d", len(a))
+	}
+}
