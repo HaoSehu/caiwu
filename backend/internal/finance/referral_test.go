@@ -27,7 +27,7 @@ func (m *memReferral) GetByUser(_ context.Context, userID uint64) (*ReferralAcco
 	defer m.mu.Unlock()
 	a, ok := m.accts[userID]
 	if !ok {
-		return nil, ErrAccountNotFound
+		return nil, ErrReferralAccountNotFound
 	}
 	c := *a
 	return &c, nil
@@ -35,6 +35,16 @@ func (m *memReferral) GetByUser(_ context.Context, userID uint64) (*ReferralAcco
 
 func (m *memReferral) GetForUpdate(ctx context.Context, userID uint64) (*ReferralAccount, error) {
 	return m.GetByUser(ctx, userID)
+}
+
+// EnsureAccount 幂等开户（与适配器的 INSERT IGNORE 同语义）。
+func (m *memReferral) EnsureAccount(_ context.Context, userID uint64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.accts[userID]; !ok {
+		m.accts[userID] = &ReferralAccount{UserID: userID}
+	}
+	return nil
 }
 
 func (m *memReferral) UpdateWithVersion(_ context.Context, a *ReferralAccount) (int64, error) {
@@ -45,7 +55,7 @@ func (m *memReferral) UpdateWithVersion(_ context.Context, a *ReferralAccount) (
 	}
 	cur, ok := m.accts[a.UserID]
 	if !ok {
-		return 0, ErrAccountNotFound
+		return 0, ErrReferralAccountNotFound
 	}
 	if cur.Version != a.Version-1 {
 		return 0, nil
@@ -362,12 +372,17 @@ func TestReferralTotalSum(t *testing.T) {
 	}
 }
 
-// TestGetReferralNotFound 不存在的账户返回 ErrAccountNotFound。
+// TestGetReferralNotFound 不存在的账户返回 ErrReferralAccountNotFound。
+//
+// **不能用现金账户的 ErrAccountNotFound**：两者是不同的哨兵。
+// 断言错哨兵的测试在以前能过，只是因为桩当时返回的也是错的那个——
+// 而真实适配器（GetByUser）返回的是 ErrReferralAccountNotFound，
+// 于是「桩通过、生产失败」。这正是该测试此前盖住的缺口。
 func TestGetReferralNotFound(t *testing.T) {
 	s, _, _ := newReferralSvc(t)
 	_, err := s.Get(context.Background(), 999)
-	if !errors.Is(err, ErrAccountNotFound) {
-		t.Fatalf("应返回 ErrAccountNotFound，实际 %v", err)
+	if !errors.Is(err, ErrReferralAccountNotFound) {
+		t.Fatalf("应返回 ErrReferralAccountNotFound，实际 %v", err)
 	}
 }
 
@@ -381,5 +396,48 @@ func TestReferralTotalOverflowRejected(t *testing.T) {
 	}
 	if _, err := a.Total(); err == nil {
 		t.Fatal("四列合计溢出必须报错（裸 + 会静默回绕）")
+	}
+}
+
+// TestAddRewardOpensAccountOnFirstReward：账户不存在时首次入账**必须成功**。
+//
+// 这是返利链路的核心回归：`referral_accounts` 此前全仓没有任何 INSERT，
+// 而 mutate → GetForUpdate 在账户不存在时直接报 ErrReferralAccountNotFound，
+// 于是 AddReward / Unfreeze 对「从未有返利账户」的会员永远失败——
+// 佣金没有入口，提现链路无钱可提。
+func TestAddRewardOpensAccountOnFirstReward(t *testing.T) {
+	repo := newMemReferral() // 刻意不预置账户
+	aud := newMemReferralAuditor()
+	s, err := NewReferralService(repo, aud)
+	if err != nil {
+		t.Fatalf("NewReferralService: %v", err)
+	}
+
+	a, err := s.AddReward(context.Background(), 999, 2500, "首笔推荐奖励")
+	if err != nil {
+		t.Fatalf("首次入账必须成功（开户在 mutate 内完成）: %v", err)
+	}
+	if a.FrozenCents != 2500 {
+		t.Fatalf("冻结 = %d，期望 2500", a.FrozenCents)
+	}
+	if repo.accts[999] == nil {
+		t.Fatal("必须落库（开户 + 入账）")
+	}
+	if len(aud.calls) != 1 {
+		t.Fatalf("必须留痕 1 次，实际 %d", len(aud.calls))
+	}
+}
+
+// TestEnsureAccountIdempotent：重复开户无副作用（不重置已有余额）。
+func TestEnsureAccountIdempotent(t *testing.T) {
+	repo := newMemReferral()
+	repo.accts[700] = &ReferralAccount{UserID: 700, FrozenCents: 800, AvailableCents: 200, Version: 5}
+
+	if err := repo.EnsureAccount(context.Background(), 700); err != nil {
+		t.Fatalf("EnsureAccount: %v", err)
+	}
+	a := repo.accts[700]
+	if a.FrozenCents != 800 || a.AvailableCents != 200 || a.Version != 5 {
+		t.Fatalf("重复开户不得改动已有余额：%+v", a)
 	}
 }

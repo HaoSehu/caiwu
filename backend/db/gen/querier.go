@@ -686,6 +686,21 @@ type Querier interface {
 	// 已确认（committed=1）的扣款是真实资金变动，删掉会让回补失去依据——
 	// 0 行说明凭据已确认或不存在，调用方据此区分「已清理」与「调用方误用」。
 	DeleteUncommittedDeductRef(ctx context.Context, ref string) (int64, error)
+	// 幂等开户：不存在即建（四列余额全 0），存在则**什么都不做**。
+	//
+	// 用 `INSERT IGNORE` 依赖 `uk_user`：并发开户时后到者静默跳过，
+	// 不抛 1062 让调用方去处理——「开户」在业务上是幂等的
+	// （见 000045 迁移注释：「不存在即建、存在即读」）。
+	//
+	// **为什么必须有它**：`referral_accounts` 此前只有提现三态的三个 UPDATE，
+	// 全仓没有任何 INSERT。`ReferralService.AddReward/Unfreeze` 都走
+	// `mutate` → `GetForUpdate`，账户不存在时直接返回
+	// `ErrReferralAccountNotFound`，于是返利佣金永远无法入账——
+	// 钱没有入口，提现链路是空中楼阁。
+	//
+	// 注意：`INSERT IGNORE` 也会忽略其它约束错误（如 CHECK 失败）。
+	// 这里四列都是字面量 0，不会触发非负 CHECK；version 也是 0。
+	EnsureReferralAccount(ctx context.Context, userID uint64) error
 	// catalog 域：商品分组写路径（新建 / 修改 / 删除）
 	//
 	// # 对应端点

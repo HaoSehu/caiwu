@@ -96,6 +96,25 @@ func (r *ReferralAccountRepo) GetForUpdate(ctx context.Context, userID uint64) (
 	return acc, nil
 }
 
+// EnsureAccount 幂等开户（uk_user + INSERT IGNORE）。
+//
+// 契约要求本方法可安全重复调用与并发调用：已存在即无副作用。
+// 不需要事务作用域——单条 INSERT IGNORE 自身原子。
+func (r *ReferralAccountRepo) EnsureAccount(ctx context.Context, userID uint64) error {
+	if userID == 0 {
+		return errors.New("adapter: userID 不能为 0")
+	}
+	exec, err := r.executor(ctx)
+	if err != nil {
+		return err
+	}
+	if _, eerr := exec.ExecContext(ctx,
+		`INSERT IGNORE INTO referral_accounts (user_id, version) VALUES (?, 0)`, userID); eerr != nil {
+		return fmt.Errorf("adapter: 推荐账户开户失败: %w", eerr)
+	}
+	return nil
+}
+
 // UpdateWithVersion 以乐观锁写回四列余额。
 //
 // 比对的是 **`a.Version - 1`**：调用方已把 Version 自增过，DB 里还是旧值。

@@ -57,6 +57,12 @@ type ReferralRepository interface {
 	GetByUser(ctx context.Context, userID uint64) (*ReferralAccount, error)
 	// GetForUpdate 行锁读，必须在事务内。
 	GetForUpdate(ctx context.Context, userID uint64) (*ReferralAccount, error)
+	// EnsureAccount 幂等开户：不存在即建（四列余额全 0），存在则无副作用。
+	//
+	// **这是返利钱能进来的前提**：`mutate` → `GetForUpdate` 在账户不存在时
+	// 返回 ErrReferralAccountNotFound，而所有奖励入账都走 mutate。没有开户，
+	// AddReward / Unfreeze 全部失败，提现链路无钱可提。
+	EnsureAccount(ctx context.Context, userID uint64) error
 	// UpdateWithVersion 以乐观锁更新：仅当 DB 中 version 等于 **a.Version-1**
 	// （即调用方已自增后的前值）时才写入并保留 a.Version。
 	// 返回受影响行数：0 表示 CAS 失败。
@@ -136,6 +142,23 @@ func (s *ReferralService) mutate(ctx context.Context, userID uint64, action Refe
 	for attempt := 0; attempt <= s.maxCASRetries; attempt++ {
 		err := s.repo.InTx(ctx, func(txCtx context.Context) error {
 			acc, rerr := s.repo.GetForUpdate(txCtx, userID)
+			if errors.Is(rerr, ErrReferralAccountNotFound) {
+				// 首次入账：在同一事务内开户再重读，否则奖励无处可落。
+				//
+				// 开户必须在**本事务内**：并发首笔奖励时，两个事务都会走到这里，
+				// EnsureAccount 是幂等的（uk_user + INSERT IGNORE），但只有先建
+				// 的那一方能让 GetForUpdate 看到行；后到者在本事务的快照里可能
+				// 仍看不到，此时返回 errCASRetry 让外层开新事务重来——
+				// 新事务能看到已提交的账户。
+				if eerr := s.repo.EnsureAccount(txCtx, userID); eerr != nil {
+					return eerr
+				}
+				acc, rerr = s.repo.GetForUpdate(txCtx, userID)
+				if errors.Is(rerr, ErrReferralAccountNotFound) {
+					// 同事务内看不到别人刚提交的行（可重复读快照）：重试。
+					return errCASRetry
+				}
+			}
 			if rerr != nil {
 				return rerr
 			}
