@@ -17,6 +17,8 @@ func setEnv(t *testing.T, kv map[string]string) {
 // minimalEnv 是「刚好够用」的必填项集合。
 func minimalEnv() map[string]string {
 	return map[string]string{
+		// API 角色现在要求显式 APP_ENV（缺省会静默跳过 prod 相关的安全校验）。
+		"APP_ENV":      "local",
 		"DB_HOST":     "127.0.0.1",
 		"DB_USER":     "caiwu",
 		"DB_PASSWORD": "secret",
@@ -307,5 +309,37 @@ func TestTrustedProxiesMustBeCIDR(t *testing.T) {
 	setEnv(t, env)
 	if _, err := Load(); err == nil {
 		t.Fatal("非法 TRUSTED_PROXIES 应导致启动失败")
+	}
+}
+
+// TestAPIRequiresExplicitAppEnv：API 角色缺 APP_ENV 必须拒绝启动。
+//
+// 缺省为 local 会让生产漏配时静默跳过 JWT 强度与 Redis 强制校验，
+// 吊销列表退回进程内 —— 多实例下「禁用账号即下线」整体失效且无报错。
+func TestAPIRequiresExplicitAppEnv(t *testing.T) {
+	env := minimalEnv()
+	delete(env, "APP_ENV")
+	setEnv(t, env)
+
+	_, err := Load()
+	if err == nil {
+		t.Fatal("API 角色缺 APP_ENV 必须拒绝启动")
+	}
+	if !strings.Contains(err.Error(), "APP_ENV") {
+		t.Fatalf("错误信息应指明 APP_ENV: %v", err)
+	}
+}
+
+// TestNonAuthRoleToleratesMissingAppEnv：不参与鉴权的角色不受此约束。
+//
+// 对 scheduler / vnc-relay 强制声明 APP_ENV 是无意义的必填项——
+// env 分支对它们没有安全语义。
+func TestNonAuthRoleToleratesMissingAppEnv(t *testing.T) {
+	for _, k := range []string{"APP_ENV", "DB_HOST", "DB_USER", "DB_PASSWORD",
+		"DB_NAME", "REDIS_ADDR", "JWT_SECRET"} {
+		t.Setenv(k, "")
+	}
+	if _, err := LoadFor(RoleVNCRelay); err != nil {
+		t.Fatalf("vnc-relay 缺 APP_ENV 应可启动: %v", err)
 	}
 }

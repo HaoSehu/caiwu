@@ -2698,6 +2698,14 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 			if laErr != nil {
 				return nil, laErr
 			}
+			// **把 MFA 回注进 AdminService**：否则已启用双因素的管理员走
+			// POST /admin/auth/login 时，Login 会在「MFAEnabled 但 mfa==nil」
+			// 分支以 500 拒绝（按设计不降级为单因子）——等于远程锁死了
+			// 启用了 MFA 的管理员。MFA 依赖 Redis 与 APP_KEY，构造晚于
+			// AdminService，因此只能在此处补装。
+			if aerr := admins.AttachMFA(mfaSvc, mfaStore); aerr != nil {
+				return nil, aerr
+			}
 			h.mfa, err = identity.NewMFAHandler(identity.MFAHandlerDeps{
 				Base:         h.identity,
 				MFA:          mfaSvc,
@@ -2750,115 +2758,137 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		slog.Warn("services 插件端点将返回 503：APP_KEY 未配置（插件凭据无法解密）")
 	}
 
-	powerUC, err := svcs.NewPowerUseCase(&svcs.PowerDeps{
-		Services: svcRepo, Targets: upstreamTargetRepo, Recorder: opRecorder,
-		Client: pluginClient, Guard: actionGuard, Clock: time.Now,
-	})
-	if err != nil {
-		return nil, err
-	}
-	passwordUC, err := svcs.NewPasswordResetUseCase(&svcs.PasswordResetDeps{
-		Services: svcRepo, Targets: upstreamTargetRepo, Recorder: opRecorder,
-		Client: pluginClient, Clock: time.Now,
-	})
-	if err != nil {
-		return nil, err
-	}
-	h.servicesPower, err = svcs.NewPowerHandler(svcs.PowerHandlerDeps{
-		Power: powerUC, PasswordReset: passwordUC, ClaimsFrom: claimsFromContext,
-	})
-	if err != nil {
-		return nil, err
+	// **APP_KEY 缺失时整块跳过 services 插件用例的构造**。
+	//
+	// 这些用例对 plugincall.Client 是 fail-closed 的（Client 为 nil 直接拒绝
+	// 构造，见 internal/services/power.go），而此前装配层仍然传 nil 去构造——
+	// 于是「APP_KEY 是可选项、缺了只让相关端点降级」的设计意图被推翻：
+	// 整个 API 在 buildHandlers 阶段返回错误、run() 直接退出。
+	//
+	// 正确形态：handler 保持 nil（挂载处已有 nil 判断），未注册的路由在
+	// mountAPIRoutes 里落到 503 桩。这样既守住了 fail-closed（不伪造成功），
+	// 又保住了「其它端点照常可用」。
+	if pluginClient == nil {
+		// APP_KEY 缺失：services 的插件类端点不构造（handler 保持 nil，
+		// 挂载处判空后落到 503 桩），其余端点照常可用。
+		slog.Warn("services 插件类端点将返回 503：跳过构造（APP_KEY 未配置）")
 	}
 
-	reinstallOptsUC, err := svcs.NewReinstallOptionsUseCase(&svcs.ReinstallOptionsDeps{
-		Services: svcRepo, Targets: upstreamTargetRepo, Client: pluginClient, Clock: time.Now,
-	})
-	if err != nil {
-		return nil, err
-	}
-	reinstallUC, err := svcs.NewReinstallUseCase(&svcs.ReinstallDeps{
-		Services: svcRepo, Targets: upstreamTargetRepo, Recorder: opRecorder,
-		Client: pluginClient, Guard: actionGuard, Clock: time.Now,
-	})
-	if err != nil {
-		return nil, err
-	}
-	h.servicesReinstall, err = svcs.NewReinstallHandler(svcs.ReinstallHandlerDeps{
-		Options: reinstallOptsUC, Reinstall: reinstallUC, ClaimsFrom: claimsFromContext,
-	})
-	if err != nil {
-		return nil, err
-	}
+	// APP_KEY 缺失时（pluginClient == nil）整块跳过：这些用例对
+	// plugincall.Client 是 fail-closed 的，传 nil 会直接构造失败，
+	// 让「APP_KEY 可选」的设计意图变成「整个 API 起不来」。
+	// 跳过时 handler 保持 nil，挂载处判空后落到 503 桩。
+	if pluginClient != nil {
+		powerUC, err := svcs.NewPowerUseCase(&svcs.PowerDeps{
+			Services: svcRepo, Targets: upstreamTargetRepo, Recorder: opRecorder,
+			Client: pluginClient, Guard: actionGuard, Clock: time.Now,
+		})
+		if err != nil {
+			return nil, err
+		}
+		passwordUC, err := svcs.NewPasswordResetUseCase(&svcs.PasswordResetDeps{
+			Services: svcRepo, Targets: upstreamTargetRepo, Recorder: opRecorder,
+			Client: pluginClient, Clock: time.Now,
+		})
+		if err != nil {
+			return nil, err
+		}
+		h.servicesPower, err = svcs.NewPowerHandler(svcs.PowerHandlerDeps{
+			Power: powerUC, PasswordReset: passwordUC, ClaimsFrom: claimsFromContext,
+		})
+		if err != nil {
+			return nil, err
+		}
 
-	vncUC, err := svcs.NewVncTicketUseCase(&svcs.VncTicketDeps{
-		Services: svcRepo, Targets: upstreamTargetRepo, Client: pluginClient, Clock: time.Now,
-	})
-	if err != nil {
-		return nil, err
-	}
-	natUC, err := svcs.NewNatRuleUseCase(&svcs.NatRuleDeps{
-		Services: svcRepo, Targets: upstreamTargetRepo, Client: pluginClient, Clock: time.Now,
-	})
-	if err != nil {
-		return nil, err
-	}
-	h.servicesVncNat, err = svcs.NewVncNatHandler(svcs.VncNatHandlerDeps{
-		VncTicket: vncUC, NatRules: natUC, ClaimsFrom: claimsFromContext,
-	})
-	if err != nil {
-		return nil, err
-	}
+		reinstallOptsUC, err := svcs.NewReinstallOptionsUseCase(&svcs.ReinstallOptionsDeps{
+			Services: svcRepo, Targets: upstreamTargetRepo, Client: pluginClient, Clock: time.Now,
+		})
+		if err != nil {
+			return nil, err
+		}
+		reinstallUC, err := svcs.NewReinstallUseCase(&svcs.ReinstallDeps{
+			Services: svcRepo, Targets: upstreamTargetRepo, Recorder: opRecorder,
+			Client: pluginClient, Guard: actionGuard, Clock: time.Now,
+		})
+		if err != nil {
+			return nil, err
+		}
+		h.servicesReinstall, err = svcs.NewReinstallHandler(svcs.ReinstallHandlerDeps{
+			Options: reinstallOptsUC, Reinstall: reinstallUC, ClaimsFrom: claimsFromContext,
+		})
+		if err != nil {
+			return nil, err
+		}
 
-	sgUC, err := svcs.NewSecurityGroupUseCase(&svcs.SecurityGroupDeps{
-		Services: svcRepo, Targets: upstreamTargetRepo, Recorder: opRecorder,
-		Client: pluginClient, Clock: time.Now,
-	})
-	if err != nil {
-		return nil, err
-	}
-	h.servicesSecGroup, err = svcs.NewSecurityGroupHandler(svcs.SecurityGroupHandlerDeps{
-		SecurityGroups: sgUC, ClaimsFrom: claimsFromContext,
-	})
-	if err != nil {
-		return nil, err
-	}
+		vncUC, err := svcs.NewVncTicketUseCase(&svcs.VncTicketDeps{
+			Services: svcRepo, Targets: upstreamTargetRepo, Client: pluginClient, Clock: time.Now,
+		})
+		if err != nil {
+			return nil, err
+		}
+		natUC, err := svcs.NewNatRuleUseCase(&svcs.NatRuleDeps{
+			Services: svcRepo, Targets: upstreamTargetRepo, Client: pluginClient, Clock: time.Now,
+		})
+		if err != nil {
+			return nil, err
+		}
+		h.servicesVncNat, err = svcs.NewVncNatHandler(svcs.VncNatHandlerDeps{
+			VncTicket: vncUC, NatRules: natUC, ClaimsFrom: claimsFromContext,
+		})
+		if err != nil {
+			return nil, err
+		}
 
-	trafficCatalog, err := adapter.NewTrafficPackageSettingsRepo(db)
-	if err != nil {
-		return nil, err
-	}
-	trafficUC, err := svcs.NewTrafficUseCase(&svcs.TrafficDeps{
-		Services: svcRepo, Targets: upstreamTargetRepo, Client: pluginClient,
-		Catalog: trafficCatalog,
-		// 券与首单资格与续费共用同一套桥接（servers 域的下单逻辑必须一致）
-		Coupons:   svcCoupon,
-		Discounts: svcCoupon,
-		First:     svcFirstOrder,
-		Placer:    svcPlacer,
-		Clock:     time.Now,
-	})
-	if err != nil {
-		return nil, err
-	}
-	upgradeSpecs, err := adapter.NewServicesUpgradeSpecRepo(db)
-	if err != nil {
-		return nil, err
-	}
-	upgradeUC, err := svcs.NewUpgradeUseCase(&svcs.UpgradeDeps{
-		Services: svcRepo, Targets: upstreamTargetRepo, UpgradeSpecs: upgradeSpecs,
-		Pricing: svcPricing, Client: pluginClient,
-		Coupons: svcCoupon, Discounts: svcCoupon, First: svcFirstOrder,
-		Placer: svcPlacer, Clock: time.Now,
-	})
-	if err != nil {
-		return nil, err
-	}
-	h.servicesBilling, err = svcs.NewBillingHandler(svcs.BillingHandlerDeps{
-		Traffic: trafficUC, Upgrade: upgradeUC, ClaimsFrom: claimsFromContext,
-	})
-	if err != nil {
-		return nil, err
+		sgUC, err := svcs.NewSecurityGroupUseCase(&svcs.SecurityGroupDeps{
+			Services: svcRepo, Targets: upstreamTargetRepo, Recorder: opRecorder,
+			Client: pluginClient, Clock: time.Now,
+		})
+		if err != nil {
+			return nil, err
+		}
+		h.servicesSecGroup, err = svcs.NewSecurityGroupHandler(svcs.SecurityGroupHandlerDeps{
+			SecurityGroups: sgUC, ClaimsFrom: claimsFromContext,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		trafficCatalog, err := adapter.NewTrafficPackageSettingsRepo(db)
+		if err != nil {
+			return nil, err
+		}
+		trafficUC, err := svcs.NewTrafficUseCase(&svcs.TrafficDeps{
+			Services: svcRepo, Targets: upstreamTargetRepo, Client: pluginClient,
+			Catalog: trafficCatalog,
+			// 券与首单资格与续费共用同一套桥接（servers 域的下单逻辑必须一致）
+			Coupons:   svcCoupon,
+			Discounts: svcCoupon,
+			First:     svcFirstOrder,
+			Placer:    svcPlacer,
+			Clock:     time.Now,
+		})
+		if err != nil {
+			return nil, err
+		}
+		upgradeSpecs, err := adapter.NewServicesUpgradeSpecRepo(db)
+		if err != nil {
+			return nil, err
+		}
+		upgradeUC, err := svcs.NewUpgradeUseCase(&svcs.UpgradeDeps{
+			Services: svcRepo, Targets: upstreamTargetRepo, UpgradeSpecs: upgradeSpecs,
+			Pricing: svcPricing, Client: pluginClient,
+			Coupons: svcCoupon, Discounts: svcCoupon, First: svcFirstOrder,
+			Placer: svcPlacer, Clock: time.Now,
+		})
+		if err != nil {
+			return nil, err
+		}
+		h.servicesBilling, err = svcs.NewBillingHandler(svcs.BillingHandlerDeps{
+			Traffic: trafficUC, Upgrade: upgradeUC, ClaimsFrom: claimsFromContext,
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	dbRepo, err := adapter.NewDatabaseRepo(db)

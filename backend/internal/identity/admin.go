@@ -161,6 +161,49 @@ func NewAdminService(repo AdminRepository, passwords *PasswordVerifier, revoker 
 	return s, nil
 }
 
+// AttachMFA 在**构造之后**补装双因素登录能力。
+//
+// # 为什么需要它（而不是只用 WithAdminMFA）
+//
+// 装配顺序被外部条件钉死了：MFA 服务依赖 Redis（挑战存储）与 APP_KEY（动态
+// 密钥加密），而 `AdminService` 在更早的阶段就已经构造好并被注入 Handler。
+// 用 Option 只能在构造时一次性给定，拿不到那时还不存在的 MFA 服务。
+//
+// 于是此前 `AdminService.mfa / challenges` 恒为 nil，而
+// `Login` 在 `admin.MFAEnabled == true` 时**按设计拒绝降级**
+// （见 Login 的注释：跳过等于开一条「不用动态码就能进」的后门）——
+// 结果是：任何启用了双因素的管理员都无法登录，且 `/admin/auth/login/mfa`
+// 也走不通，等于远程锁死了自己。
+//
+// # 约束
+//
+//   - 只允许装配一次：重复补装会静默覆盖，两次不同的 MFA 实现混用会让
+//     挑战签发与校验落在不同存储上（表现为「码永远不对」）。第二次调用报错。
+//   - 参数必须成对：与 WithAdminMFA 同一校验（mfaWiringError）。
+//   - 已装配时是**幂等无操作**（同一实现重复注入不报错），便于装配层
+//     在多个分支里调用而无需自己判断。
+func (s *AdminService) AttachMFA(m AdminMFA, challenges MFALoginChallengeStore) error {
+	if s == nil {
+		return errs.New(errs.CodePLTInternal, "identity: AdminService 为 nil")
+	}
+	if m == nil && challenges == nil {
+		return nil // 未启用 MFA 的部署：无操作
+	}
+	if werr := mfaWiringError(m, challenges); werr != nil {
+		return werr
+	}
+	if s.mfa != nil && s.challenges != nil {
+		// 已完整装配：拒绝改写，避免两个 MFA 实现混用导致
+		// 「挑战签发在 A 存储、校验在 B 存储」。
+		return errs.New(errs.CodePLTInternal,
+			"identity: 双因素登录已装配，不允许重复改写（会让挑战签发与校验落到不同存储）")
+	}
+	s.mfa = m
+	s.challenges = challenges
+	s.mfaWiringErr = nil
+	return nil
+}
+
 // Login 校验管理员口令、写审计并汇总权限码。
 //
 // **审计写入失败会让登录失败**（与会员侧不同）：管理员登录审计是安全事件的

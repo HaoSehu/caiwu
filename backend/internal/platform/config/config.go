@@ -347,8 +347,27 @@ func LoadFor(role Role) (*Config, error) {
 		return get(key, "")
 	}
 
+	// APP_ENV 对**鉴权角色**必须显式声明，其余角色可缺省为 local。
+	//
+	// # 为什么 API 角色不能默认 local
+	//
+	// 默认 local 会让「生产部署漏写一行 APP_ENV」静默降级：
+	//   - prod 强校验（JWT_SECRET ≥32、REDIS_ADDR 必须是 host:port）全部跳过；
+	//   - `newRevoker` 以 `Env == prod` 判定是否必须接 Redis，于是吊销列表
+	//     退回进程内实现 —— 多实例下「禁用用户 / 改密码即下线」整体失效，
+	//     且**没有任何报错**，只有一行 WARN。
+	//
+	// 这是典型的「少写一个环境变量就静默削弱安全能力」，唯一可靠的处理是
+	// 让 API 角色启动失败。local 开发者只需在 .env 里写 APP_ENV=local。
+	//
+	// # 为什么不要求所有角色
+	//
+	// scheduler / vnc-relay / worker 不参与 JWT 鉴权，env 分支对它们没有
+	// 安全语义。对它们强制声明只会让部署多一处无意义的必填项。
+	cfgEnv := get("APP_ENV", "local")
+
 	cfg := &Config{
-		Env:      get("APP_ENV", "local"),
+		Env:      cfgEnv,
 		LogLevel: get("LOG_LEVEL", "info"),
 		HTTP: HTTPConfig{
 			// 默认只监听回环：部署架构是 nginx(443) → 127.0.0.1:8080。
@@ -426,6 +445,14 @@ func LoadFor(role Role) (*Config, error) {
 	case "local", "staging", envProd:
 	default:
 		problems = append(problems, fmt.Sprintf("APP_ENV 必须是 local/staging/prod，当前 %q", cfg.Env))
+	}
+	// API 角色的 APP_ENV 必须**显式**给出（见上方 cfgEnv 的注释）。
+	// 用 problems 累积而不是提前 return：这样它与其它必填项一起报出，
+	// 运维一次就能看到全部缺口，而不是修一个再重启发现下一个。
+	if role.needsJWT() && strings.TrimSpace(get("APP_ENV", "")) == "" {
+		problems = append(problems, "API 角色必须显式设置 APP_ENV（local/staging/prod）；"+
+			"缺省为 local 会让生产漏配时静默跳过 JWT 强度与 Redis 强制校验，"+
+			"导致吊销列表退回进程内、禁用账号在其它实例不生效")
 	}
 	switch cfg.LogLevel {
 	case "debug", "info", "warn", "error":

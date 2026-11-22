@@ -170,6 +170,24 @@ func (s *WriteService) SendTest(ctx context.Context, userID uint64, in TestSendI
 		return 0, errs.New(errs.CodePLTNotImplemented,
 			"sms: 测试发送能力未接入（未配置上游短信网关）")
 	}
+	// **号码加密/哈希能力同样必须显式检查**。
+	//
+	// 二者分别来自 APP_KEY（phoneCipher）与 APP_KEY 派生的 HMAC 密钥
+	// （phoneHasher）。APP_KEY 缺失或格式非法时装配层会把它们置 nil，
+	// 而在下面 `phoneCipher.Encrypt` / `phoneHasher.Hash` 处直接解引用
+	// 会 panic —— 被 httpx.Recover 兜成 500 + 栈，对会员是「点了就报错」，
+	// 对运维是一条毫无指向性的 panic 日志。
+	//
+	// 为什么要两个分开检查而不是合并：它们的缺失原因不同（一个是加密器
+	// 构造失败，一个是哈希器构造失败），提示分开才能让人知道该配什么。
+	if s.phoneCipher == nil {
+		return 0, errs.New(errs.CodePLTNotImplemented,
+			"sms: 测试发送不可用（APP_KEY 未配置，号码无法加密落库）")
+	}
+	if s.phoneHasher == nil {
+		return 0, errs.New(errs.CodePLTNotImplemented,
+			"sms: 测试发送不可用（APP_KEY 未配置，号码无法计算哈希）")
+	}
 	if userID == 0 {
 		return 0, errs.New(errs.CodeIDNForbidden, "缺少有效的用户身份")
 	}
