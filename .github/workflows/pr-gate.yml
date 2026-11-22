@@ -1,0 +1,47 @@
+name: PR Gate
+
+# PR 描述门禁：Testing / Risk / How to revert 三段必须填写实际内容。
+#
+# 为什么在 CI 里做：模板里留空的段落等于没写，而这三段是合并前必须回答的
+# 问题——怎么验证过、最坏会错成什么样、出事怎么退回。GitHub 原生无法强制，
+# 只能挂 CI。规则见 .github/REVIEW.md。
+#
+# 注意：GitHub 只在 PR 正文变化时重新触发 pull_request:edited，所以本门禁
+# 在作者补完描述后会立刻重跑变绿。
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  description:
+    name: PR 描述已填写
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 脚本自检
+        # 先用内置用例断言判定逻辑本身没坏（原样模板必须判为未填），
+        # 否则脚本失效会让门禁变成"永远通过"。
+        run: node .github/scripts/check-pr-body.mjs --self-test
+
+      - name: 校验 Testing / Risk / How to revert
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node .github/scripts/check-pr-body.mjs

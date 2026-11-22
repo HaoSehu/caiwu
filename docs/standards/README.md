@@ -4,7 +4,7 @@
 
 ## 本目录职责
 
-统一 Go、Vue、API、数据库、Redis、Nginx、安全、Git 与 AI 协作的实践标准，并提供**提交前自检清单**。
+统一 Go、Vue、API、数据库、Redis、Nginx、安全、Git、代码审查与 AI 协作的实践标准，并提供**提交前自检清单**。
 
 ## 文件清单与阅读顺序
 
@@ -18,7 +18,8 @@
 | 6 | [nginx.md](nginx.md) | 改网关、代理 |
 | 7 | [security.md](security.md) | 涉及凭据、权限、用户输入 |
 | 8 | [git.md](git.md) | 提交、分支、PR |
-| 9 | [ai-collaboration.md](ai-collaboration.md) | 用 MCP / Skills 时 |
+| 9 | [code-review.md](code-review.md) | 提交 PR、审查代码 |
+| 10 | [ai-collaboration.md](ai-collaboration.md) | 用 MCP / Skills 时 |
 
 ## 本目录硬规则
 
@@ -65,3 +66,12 @@
 - [ ] `docs/architecture/database-schema.md` 已更新（若改表）
 - [ ] `docs/planning/tasks/` 对应任务状态已更新
 - [ ] 未删除 docs/ 下任何文件
+
+## 审查
+
+详见 [code-review.md](code-review.md)。审查者的可执行规则在仓库根 `.github/REVIEW.md`。
+
+- [ ] 审查报告有顶层结论（问题数或「无问题」），没有未解决的 Important 项
+- [ ] 讨论串已解决或已说明理由（分支保护「Require conversation resolution」会校验）
+- [ ] 触碰 CODEOWNERS 高危路径（资金 / 鉴权 / 迁移 / CI）时，已取得**人工**批准
+- [ ] 首轮之后只审新增 diff；三轮后仍有关键问题则重评方案，不继续打补丁

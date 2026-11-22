@@ -1,0 +1,66 @@
+# 代码负责人
+
+本文件声明每个路径的**最终负责审查人**，由 GitHub 分支保护规则（Require review from Code Owners）强制执行。
+
+生效前提：仓库 Settings → Branches → 分支保护规则里勾选 **Require review from Code Owners**，本文件才会阻断合并。仅添加本文件不会自动生效。
+
+## 规则
+
+- 最后一条匹配的规则生效（GitHub 的匹配语义是"最后一个命中"，不是"最具体的那个"），因此**收紧的规则必须写在文件末尾**。
+- 资金、鉴权、CI 工作流、迁移、生成物**永远需要人工批准**，不接受机器人或 AI 审查替代。
+- 一个人不能批准自己的 PR：GitHub 默认行为，不要用绕过开关规避。
+
+## 默认负责人
+
+```
+*                       @HaoSehu
+```
+
+## 高危路径（必须人工批准，AI 批准无效）
+
+资金与账务——金额错误不可回滚，是本文档里优先级最高的部分：
+
+```
+/backend/internal/finance/**     @HaoSehu
+/backend/internal/billing/**     @HaoSehu
+/backend/cmd/adapter/finance*.go @HaoSehu
+/backend/cmd/adapter/billing*.go @HaoSehu
+/backend/cmd/adapter/service_ledger*.go @HaoSehu
+/backend/cmd/adapter/referral_ledger_bridge.go @HaoSehu
+/backend/db/queries/finance/**   @HaoSehu
+/backend/db/queries/billing/**   @HaoSehu
+```
+
+鉴权与身份：
+
+```
+/backend/internal/identity/**    @HaoSehu
+/backend/internal/webhooks/**    @HaoSehu
+/backend/db/queries/identity/**  @HaoSehu
+```
+
+数据库迁移——写错可能不可逆，与资金同等级：
+
+```
+/backend/db/migrations/**        @HaoSehu
+```
+
+CI 与发布——被攻破等于全仓库失守：
+
+```
+/.github/**                      @HaoSehu
+```
+
+生成物——禁止手改，出现 diff 说明生成器或声明漂移：
+
+```
+/backend/internal/gen/**         @HaoSehu
+/backend/db/gen/**               @HaoSehu
+/backend/api/openapi.yaml        @HaoSehu
+```
+
+旧后端只读——任何改动都应被质疑：
+
+```
+/old_backend/**                  @HaoSehu
+```

@@ -56,9 +56,11 @@ refactor(adapter): 抽出统一的响应信封
 ## PR
 
 - 标题与提交信息同格式
-- 描述包含：改了什么、为什么、怎么验证
+- 描述按模板填写四段：**如何测试（Testing）/ 风险（Risk）/ 如何回滚（How to revert）/ 改动摘要**
 - 涉及 API/DB 变更的，必须列出同步更新的文档
 - 不自动 merge，等人工确认
+- 审查规则见 [code-review.md](code-review.md)；路径负责人见 `.github/CODEOWNERS`
+- 资金、鉴权、迁移、CI 路径的改动**必须人工批准**，AI 审查不能替代
 
 ## 回滚
 
