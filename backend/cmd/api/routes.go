@@ -128,6 +128,7 @@ import (
 	"caiwu/reconstruction/internal/sms"
 	"caiwu/reconstruction/internal/ticket"
 	"caiwu/reconstruction/internal/upstream"
+	"caiwu/reconstruction/internal/webhooks"
 	"caiwu/reconstruction/internal/vnc"
 )
 
@@ -316,6 +317,7 @@ var apiRoutes = []apiRoute{
 	// ── identity ────────────────────────────────────────────────────────
 	// 公开端：登录（不读 claims）
 	{http.MethodPost, "/client/webhooks/payments/{gateway}", authPublic, "billing", true, ""},
+	{http.MethodPost, "/client/webhooks/verification", authPublic, "notification", true, ""},
 	{http.MethodPost, "/client/auth/login", authPublic, "identity", true, ""},
 	{http.MethodPost, "/admin/auth/login", authPublic, "identity", true, ""},
 	// 会员端
@@ -430,6 +432,7 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/client/sms/packages/{id}/transactions", authClient, "sms", true, ""},
 	// 上游提审（签名/模板）——需要上游供应商客户端，已接线但能力未就绪时返回 503。
 	{http.MethodPost, "/client/sms/signatures/{id}/sync", authClient, "sms", true, ""},
+	{http.MethodPost, "/client/sms/test_sends", authClient, "sms", true, ""},
 	{http.MethodPost, "/client/sms/templates/{id}/sync", authClient, "sms", true, ""},
 	// 账户与签名：数据全在本库，不依赖上游网关。
 	// 平台运维：归档 4 + 日志查询 2 + 仪表盘 1 + 菜单模板 1
@@ -828,6 +831,10 @@ type apiHandlers struct {
 	// 依赖 Redis（一次性语义必须由存储保证）与 relay 地址；
 	// 任一缺失则不挂载——挂一条「签出票但连不上」的路由比不挂更糟。
 	vnc *vnc.Handler
+	// webhooks 是实名回调（`POST /client/webhooks/verification`）。
+	//
+	// 与 billing 的支付回调分开：两者验签来源不同、报文格式不同。
+	webhooks *webhooks.Handler
 	// 批次 8：客户端支付
 	billingClient *billing.ClientExtraHandler
 	billingPay    *billing.PayHandler
@@ -905,6 +912,9 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		if handlers.mfa != nil {
 			handlers.mfa.MountPublic(r)
 		}
+		if handlers.webhooks != nil {
+			handlers.webhooks.MountPublic(r)
+		}
 		if handlers.contentSite != nil {
 			handlers.contentSite.MountSite(r)
 			// 商品库存/实时报价：与 MountSite 分开，因为后者是纯读投影，
@@ -974,6 +984,7 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		}
 		if handlers.smsWrite != nil {
 			handlers.smsWrite.MountClientProviderSync(r)
+			handlers.smsWrite.MountTestSend(r)
 		}
 		// MountReceipt 不在这里：它要 HMAC 身份，归开放 API 分组（见下）。
 		if handlers.contentHelp != nil {
@@ -2403,13 +2414,45 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
+	// 控制台测试发送的三件依赖：仓储 / 上游网关 / 号码加密与哈希。
+	//
+	// 三者任一缺失时该端点 501「能力未接入」，其余短信端点照常——
+	// 测试发送不是核心链路，不该因为它拖垮 40+ 条已有端点。
+	smsTestRepo, err := adapter.NewSmsTestSendRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	var smsTestSender sms.TestSender
+	if strings.TrimSpace(mediaCfg.SmsGatewayURL) != "" {
+		sender, senderErr := adapter.NewGatewayTestSender(adapter.SMSSenderConfig{
+			URL:   mediaCfg.SmsGatewayURL,
+			Token: mediaCfg.SmsGatewayToken,
+		})
+		if senderErr != nil {
+			slog.Warn("短信测试发送不可用：网关配置非法（端点将以 501 拒绝）",
+				slog.String("error", senderErr.Error()))
+		} else {
+			smsTestSender = sender
+		}
+	}
+	var smsPhoneHasher sms.PhoneHasher
+	if hasher, hasherErr := adapter.NewPhoneHMACHasher(cryptoCfg.AppKey); hasherErr != nil {
+		slog.Warn("短信测试发送不可用：号码哈希密钥不可用",
+			slog.String("error", hasherErr.Error()))
+	} else {
+		smsPhoneHasher = hasher
+	}
 	smsWriteSvc, err := sms.NewWriteService(sms.WriteDeps{
-		Signatures: smsWriteRepo,
-		Templates:  smsWriteRepo,
-		Channels:   smsWriteRepo,
-		Grants:     smsWriteRepo,
-		Accounts:   smsWriteRepo,
-		Pricing:    smsWriteRepo,
+		Signatures:  smsWriteRepo,
+		Templates:   smsWriteRepo,
+		Channels:    smsWriteRepo,
+		Grants:      smsWriteRepo,
+		Accounts:    smsWriteRepo,
+		Pricing:     smsWriteRepo,
+		TestStore:   smsTestRepo,
+		TestSender:  smsTestSender,
+		PhoneHasher: smsPhoneHasher,
+		PhoneCipher: cipher,
 	})
 	if err != nil {
 		return nil, err
@@ -3338,6 +3381,35 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		return nil, err
 	}
 
+	// 实名回调：验签器按配置构造。未配密钥时**仍挂载**并以 501 拒绝——
+	// 服务商需要能区分「路径写错」与「能力没做」，后者说明该配密钥了。
+	// 实名回调是公开入口（无鉴权），限流必须在验签之前生效：
+	// 先限流能挡住「用错签名刷爆 CPU」这类攻击，验签本身要算 HMAC。
+	webhookLimiter := ratelimit.NewLimiter(nil)
+	var webhookVerifier webhooks.SignatureVerifier
+	if strings.TrimSpace(mediaCfg.WebhookSecret) != "" {
+		hv, hvErr := adapter.NewHMACVerifier(adapter.HMACVerifierConfig{
+			Secret:                    mediaCfg.WebhookSecret,
+			SignatureHeader:           mediaCfg.WebhookSignatureHeader,
+			Encoding:                  mediaCfg.WebhookSignatureEncoding,
+			TimestampHeader:           mediaCfg.WebhookTimestampHeader,
+			IncludeTimestampInPayload: false,
+		})
+		if hvErr != nil {
+			slog.Warn("实名回调验签不可用：配置非法（端点将以 501 拒绝）",
+				slog.String("error", hvErr.Error()))
+		} else {
+			webhookVerifier = hv
+		}
+	}
+	h.webhooks, err = webhooks.NewHandler(webhooks.HandlerDeps{
+		Verifier: webhookVerifier,
+		Limiter:  webhookLimiter,
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	// ── 优惠券（会员领取 + 管理端 CRUD）────────────────────────────────
 	//
 	// `Auditor` 传 nil：平台审计 Writer 仍未实现（见 QUEUE）。
@@ -3454,6 +3526,7 @@ func probeCovered(h *apiHandlers) map[string]bool {
 	}
 	if h.smsWrite != nil {
 		h.smsWrite.MountClientProviderSync(probe)
+		h.smsWrite.MountTestSend(probe)
 	}
 	if h.services != nil {
 		h.services.MountClient(probe)
@@ -3605,6 +3678,9 @@ func probeCovered(h *apiHandlers) map[string]bool {
 	}
 	if h.adminStaff != nil {
 		h.adminStaff.MountAdmin(probe)
+	}
+	if h.webhooks != nil {
+		h.webhooks.MountPublic(probe)
 	}
 	if h.mfa != nil {
 		h.mfa.MountPublic(probe)

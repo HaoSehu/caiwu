@@ -75,6 +75,15 @@ type WriteService struct {
 	providerStates ProviderStateRepository
 	clock          func() time.Time
 	entropy        func([]byte) error
+	// testStore / testSender / phoneHasher 支撑控制台测试发送（`SendTest`）。
+	//
+	// 三者**成对**可空：任一缺失时该端点 501「能力未接入」，
+	// 其余 40+ 条短信端点照常工作（见 test_send.go 文件头）。
+	testStore   TestSendStore
+	testSender  TestSender
+	phoneHasher PhoneHasher
+	// phoneCipher 加密收件人号码（与 cipher 分开：后者是通道凭据）。
+	phoneCipher PhoneCipher
 }
 
 // WriteDeps 是 `WriteService` 的依赖集合。
@@ -126,6 +135,14 @@ type WriteDeps struct {
 	Clock func() time.Time
 	// Entropy 可空（默认 crypto/rand.Read）；测试注入确定性熵源。
 	Entropy func([]byte) error
+	// TestStore / TestSender / PhoneHasher 支撑控制台测试发送。
+	//
+	// 三者可空：任一缺失时 `POST /client/sms/test_sends` 返回 501
+	// 「测试发送能力未接入」，其余端点不受影响。
+	TestStore   TestSendStore
+	TestSender  TestSender
+	PhoneHasher PhoneHasher
+	PhoneCipher PhoneCipher
 }
 
 // NewWriteService 构造写服务；nil 依赖即拒绝。
@@ -163,7 +180,7 @@ func NewWriteService(deps WriteDeps) (*WriteService, error) {
 	if entropy == nil {
 		entropy = func(b []byte) error { _, err := rand.Read(b); return err }
 	}
-	return &WriteService{
+	svc := &WriteService{
 		signatures:     deps.Signatures,
 		templates:      deps.Templates,
 		channels:       deps.Channels,
@@ -177,7 +194,12 @@ func NewWriteService(deps WriteDeps) (*WriteService, error) {
 		providerStates: deps.ProviderStates,
 		clock:          clock,
 		entropy:        entropy,
-	}, nil
+		testStore:      deps.TestStore,
+		testSender:     deps.TestSender,
+		phoneHasher:    deps.PhoneHasher,
+		phoneCipher:    deps.PhoneCipher,
+	}
+	return svc, nil
 }
 
 // ready 报告服务是否已构造。

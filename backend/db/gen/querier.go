@@ -784,6 +784,12 @@ type Querier interface {
 	FindDatabaseBackupTaskByDedupe(ctx context.Context, dedupeKey sql.NullString) (FindDatabaseBackupTaskByDedupeRow, error)
 	// 查同原单的有效红字。存在即冲突（同原单至多一张红字）。
 	FindRedLetterByOrigin(ctx context.Context, originInvoiceID sql.NullInt64) (FindRedLetterByOriginRow, error)
+	// 幂等查询：同 (user_id, idempotency_key) 的批次。
+	//
+	// 用于「同键重放」判断：**同键同摘要 → 返回已有批次**（幂等成功），
+	// 同键不同摘要 → 409。缺这条查询就只能靠唯一键撞 1062 来发现重放，
+	// 而那时已经丢失了「上次的 request_hash」这个判定依据。
+	FindTestBatchByIdempotency(ctx context.Context, arg FindTestBatchByIdempotencyParams) (FindTestBatchByIdempotencyRow, error)
 	// ---------------------------------------------------------------------------
 	// 代登录：目标会员可用性
 	// ---------------------------------------------------------------------------
@@ -2466,6 +2472,18 @@ type Querier interface {
 	//
 	// 参数：user_id, unit_price_cents。
 	InsertTenantSmsPricingRule(ctx context.Context, arg InsertTenantSmsPricingRuleParams) (sql.Result, error)
+	// 建一个测试批次。
+	//
+	// `source` 固定 'console_test'（见迁移 000039 的列注释）。
+	// 状态从 pending 起：先把「有这次发送」记下来，发送结果随后回填。
+	// `billable_count` / `package_consumed` / `balance_cost_cents` 全部留 0：
+	// 控制台测试发送**不计费**（这是它的用途——让用户确认签名/模板能到）。
+	InsertTestMessageBatch(ctx context.Context, arg InsertTestMessageBatchParams) (int64, error)
+	// 写一个收件人。
+	//
+	// `recipient` 是密文、`recipient_masked` 是脱敏值、`recipient_hash` 是 HMAC
+	// （见 test_send.go 文件头）。**不得**把明文写进任何一个列。
+	InsertTestMessageRecipient(ctx context.Context, arg InsertTestMessageRecipientParams) error
 	InsertThirdProductGroup(ctx context.Context, arg InsertThirdProductGroupParams) (sql.Result, error)
 	// 新建工单。status 不写入，由列默认值 0（开启）决定，避免调用方漏传或传错初始状态；
 	// close_reason 同理保持 NULL（未关闭的工单不应有关闭来源）。
@@ -4520,6 +4538,30 @@ type Querier interface {
 	// status 过滤可空：**按名字映射后**传 DB 序号（见 internal/referral/model.go 的
 	// withdrawalStatusToDB），禁止把契约枚举序号直接当 DB 值用——两套序号含义不同。
 	ListWithdrawalsByUser(ctx context.Context, arg ListWithdrawalsByUserParams) ([]ListWithdrawalsByUserRow, error)
+	// 控制台测试发送的持久化（`POST /client/sms/test_sends`）。
+	//
+	// 与 `sms_write.sql` 的分工：那个文件管签名/模板/渠道/路由的 CRUD；
+	// 本文件只服务「发一条测试短信」这一个动作，它要一次写**两张表**
+	// （批次 + 收件人），事务边界比 CRUD 复杂。
+	//
+	// # 为什么批次与收件人分开写而不是一条多值 INSERT
+	//
+	// 收件人数量可变（1..10），且每行要回填独立的发送结果（成功/失败/拦截）。
+	// 合成一条语句后，回填就成了「按序号逐行更新」，反而更绕。
+	// 本批用「先插批次拿 ID，再批量插收件人」，两步在同一事务内。
+	// 读一条可用于发送的签名。
+	//
+	// **只认 approved**：未审核或已下线的签名不能用于发送——上游会拒，
+	// 而在这里挡住能给出更明确的错误（「签名未通过审核」而不是「上游报错」）。
+	// 平台签名（user_id=0）对所有租户可用，因此 WHERE 同时接受 user_id=0。
+	LoadSignatureForSend(ctx context.Context, arg LoadSignatureForSendParams) (LoadSignatureForSendRow, error)
+	// 读一条可用于发送的模板。
+	//
+	// 与签名同口径：只认 approved，平台模板（user_id=0）对所有租户可用。
+	// 平台模板（user_id=0）与租户模板都可读；租户归属由调用方在签名处校验。
+	// 这里不传 user_id 参数：模板 id 与签名 id 来自同一请求，越权面已由签名覆盖，
+	// 再传一个 user_id 只会让「平台模板」必须靠 `OR user_id=0` 绕过。
+	LoadTemplateForSend(ctx context.Context, id uint64) (LoadTemplateForSendRow, error)
 	// 恢复码消费的**行锁读**。必须在事务内调用，否则锁在语句结束时立即释放，
 	// 「读数组 → 比对 → 写回」不再串行化，同一个恢复码可被并发消费两次。
 	LockAdminMFAState(ctx context.Context, id uint64) (*json.RawMessage, error)
@@ -4851,6 +4893,11 @@ type Querier interface {
 	// `WHERE id = ?` 不带状态条件：状态判定在 Go 侧（CanPublish）已完成，
 	// 且行锁已持有；在 SQL 里再写一份状态白名单会让两处判定漂移。
 	MarkProductReleasePublished(ctx context.Context, arg MarkProductReleasePublishedParams) (sql.Result, error)
+	// 回填批次结果。
+	//
+	// 上游失败时也要写（`status='failed'`）：行已在库里，静默留着 pending
+	// 会让用户在列表里看到一条永远「发送中」的记录。
+	MarkTestMessageResult(ctx context.Context, arg MarkTestMessageResultParams) error
 	// 某产品类型的下一个版本号。**必须**单语句取：先查后加会让并发两次创建撞
 	// uk_type_version。
 	//

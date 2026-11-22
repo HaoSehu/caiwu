@@ -2753,7 +2753,7 @@ paths:
   /api/v1/client/sms/test_sends:
     post:
       operationId: clientCreateSmsTestSend
-      x-implemented: false
+      x-implemented: true
       summary: 在线测试发送
       description: |
         服务端硬限 10 个号码（对应能力 C-SMS-002 的 `CONSOLE_TEST_MAX_PHONES`），
@@ -4017,7 +4017,7 @@ paths:
   /api/v1/client/webhooks/verification:
     post:
       operationId: clientVerificationWebhook
-      x-implemented: false
+      x-implemented: true
       summary: 实名认证回调
       description: 未认证入口；限流在验签之前，验签失败统一 401。
       tags: [webhooks]

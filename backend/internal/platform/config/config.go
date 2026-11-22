@@ -82,6 +82,23 @@ type MediaConfig struct {
 	// 若非空但不是 ws(s):// 地址，构造失败并记 WARN——拼错的地址会让
 	// 前端「连上了但一直转圈」，故障现场离配置项很远。
 	RelayURL string `env:"VNC_RELAY_URL"`
+	// WebhookSecret 是实名回调的 HMAC 共享密钥。
+	//
+	// 空 = 未接入验签，`POST /client/webhooks/verification` 以 501 拒绝
+	// （而不是 404：服务商需要能区分「路径错」与「能力没做」）。
+	WebhookSecret string `env:"WEBHOOK_HMAC_SECRET"`
+	// WebhookSignatureHeader 是承载签名的请求头名（默认 `X-Signature`）。
+	WebhookSignatureHeader string `env:"WEBHOOK_SIGNATURE_HEADER"`
+	// WebhookSignatureEncoding 是签名编码：hex（默认）或 base64。
+	WebhookSignatureEncoding string `env:"WEBHOOK_SIGNATURE_ENCODING"`
+	// WebhookTimestampHeader 是可选的签名时间戳头名；为空表示服务商不提供。
+	WebhookTimestampHeader string `env:"WEBHOOK_TIMESTAMP_HEADER"`
+	// SmsGatewayURL 是短信上游网关的发送端点。
+	//
+	// 空 = 未配置，`POST /client/sms/test_sends` 返回 501「能力未接入」。
+	SmsGatewayURL string `env:"SMS_GATEWAY_URL"`
+	// SmsGatewayToken 是网关鉴权令牌（可选）。
+	SmsGatewayToken string `env:"SMS_GATEWAY_TOKEN"`
 	// BaseURL 是 `url` 列的前缀，如 `https://example.com/uploads`。
 	//
 	// 为空时降级：上传仍成功，但 `url` 是站内绝对路径（`/uploads/...`），
@@ -390,7 +407,13 @@ func LoadFor(role Role) (*Config, error) {
 			// 且不会因为漏配而让上传端点整组不可用。
 			Root:     get("MEDIA_ROOT", "storage/media"),
 			BaseURL:  get("MEDIA_BASE_URL", ""),
-			RelayURL: get("VNC_RELAY_URL", ""),
+			RelayURL:                 get("VNC_RELAY_URL", ""),
+			WebhookSecret:            get("WEBHOOK_HMAC_SECRET", ""),
+			WebhookSignatureHeader:   get("WEBHOOK_SIGNATURE_HEADER", "X-Signature"),
+			WebhookSignatureEncoding: get("WEBHOOK_SIGNATURE_ENCODING", "hex"),
+			WebhookTimestampHeader:   get("WEBHOOK_TIMESTAMP_HEADER", ""),
+			SmsGatewayURL:            get("SMS_GATEWAY_URL", ""),
+			SmsGatewayToken:          get("SMS_GATEWAY_TOKEN", ""),
 		},
 		Site: SiteConfig{
 			// 不 require：未配置时推荐概览的 invite_url 输出空串（见 SiteConfig）。
