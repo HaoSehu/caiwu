@@ -104,6 +104,49 @@ func (q *Queries) GetAPIKeyByIDForUser(ctx context.Context, arg GetAPIKeyByIDFor
 	return i, err
 }
 
+const insertAPICallLog = `-- name: InsertAPICallLog :exec
+INSERT INTO identity_api_call_logs (
+  api_key_id, user_id, method, path, status, business_code,
+  ip_address, duration_ms, request_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertAPICallLogParams struct {
+	ApiKeyID     uint64 `db:"api_key_id" json:"api_key_id"`
+	UserID       uint64 `db:"user_id" json:"user_id"`
+	Method       string `db:"method" json:"method"`
+	Path         string `db:"path" json:"path"`
+	Status       int16  `db:"status" json:"status"`
+	BusinessCode int32  `db:"business_code" json:"business_code"`
+	IpAddress    string `db:"ip_address" json:"ip_address"`
+	DurationMs   uint32 `db:"duration_ms" json:"duration_ms"`
+	RequestID    string `db:"request_id" json:"request_id"`
+}
+
+// 写入一条开放 API 调用记录（append-only 审计）。
+//
+// 调用方是开放 API 链尾的「调用记录中间件」，**必须吞掉所有错误**：
+// 记录失败不能让已经成功的业务请求变成 500（审计不等于业务结果）。
+//
+// 不记录请求体 / query string：表的列清单里就没有，因为开放 API 的 body
+// 可能含实例密码等敏感字段（见 000037 迁移注释）。
+// path 由调用方截到 120（列宽）；business_code 取响应体信封的 code
+// （0 = 成功），解析不出时填 -1 以便与「成功的 0」区分。
+func (q *Queries) InsertAPICallLog(ctx context.Context, arg InsertAPICallLogParams) error {
+	_, err := q.db.ExecContext(ctx, insertAPICallLog,
+		arg.ApiKeyID,
+		arg.UserID,
+		arg.Method,
+		arg.Path,
+		arg.Status,
+		arg.BusinessCode,
+		arg.IpAddress,
+		arg.DurationMs,
+		arg.RequestID,
+	)
+	return err
+}
+
 const insertAPIKey = `-- name: InsertAPIKey :execresult
 
 

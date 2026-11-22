@@ -1216,7 +1216,15 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		// sms:read / sms:send），因此每个端点单独包一层 `Require(scope...)`。
 		// 统一套一组 scope 会让「只读密钥」意外获得写权限。
 		r.Use(gate)
-		if mErr := mountOpenRoutes(r, openMW, covered, handlers); mErr != nil {
+		// 调用记录中间件：补上 `identity_api_call_logs` 唯一的写入方。
+		// 在此之前该表无任何写路径，两个列表端点恒为空列表。
+		// 它与 open 鉴权同属「需要 DB」的能力，构造失败按装配错误上抛。
+		callLog, clErr := buildOpenAPICallLog(deps)
+		if clErr != nil {
+			openWiringErr = clErr
+			return
+		}
+		if mErr := mountOpenRoutes(r, openMW, callLog, covered, handlers); mErr != nil {
 			// 键失配 / 缺 scope 是装配缺陷：上抛让 run() 拒绝启动，
 			// 而不是带病上线（红队 M-3）。**不用 panic**——
 			// run() 已把 mountAPIRoutes 的错误转成清晰的启动失败日志，

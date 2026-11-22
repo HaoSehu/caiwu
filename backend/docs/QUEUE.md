@@ -88,7 +88,7 @@
 | ~~**referral 管理端 5 个提现动作**~~ | **已全部解除（2026-11-22）**：列表 + 打款确认 + 审核三态（approve / reject / payment_failures）均已实现并接线（`internal/finance/referral_withdrawal_review.go` + `..._review_http.go`）。三态共用 `runStatusAction` 执行器（幂等 → 行锁 → 校验来源状态 → CAS 改单 → 可选退余额 → 审计）。路由四条已进 `apiRoutes` 与 `probeCovered` |
 | 开放 API 验签失败的**放大面**（红队 M-4） | 验签失败不消耗配额是正确的，但它把 DB 查询放在限流之前：持有效 api_id 者可用错签名放大 `identity_api_keys` 查询。缓解需 novelty 限流（按 `api_id_hash + IP`）或 IP 级前置限流，属独立加固批次 |
 | `POST /open/sms/messages`（发短信） | 除业务投影外还需上游短信网关 |
-| **开放 API 调用记录写入**（`identity_api_call_logs`） | 需「调用记录中间件」：置于 open 链尾、异常全部吞掉、未通过验签不落库、不记 body/query、path 截 120、business_code 取响应体 code、request_id 优先信封再退回 X-Request-Id。落地前 `GET /client/api_keys/{id}/call_logs` 与 `GET /open/call_logs` 都只能返回空集 |
+| ~~**开放 API 调用记录写入**（`identity_api_call_logs`）~~ | **已闭合（2026-11-23）**：新增 `platform/apauth/calllog.go` 调用记录中间件 + `cmd/adapter/openapi_calllog.go` 写入适配器，挂在每条 open 路由的 scope 中间件之后（`mountOpenRoutes`）。约束逐条落地：异常全部吞掉（审计失败不改写响应/状态码）、不记 body 与 query、path 截 120 且不含 query、business_code 取响应信封 code（解析不出记 -1 以区别于成功）、request_id 取 `errs.RequestIDFromContext`。验签失败不记录（无可信身份）。两个列表端点自此有数据。 |
 | **调用记录的 90 天保留清理** | Go 侧无 scheduler（grep 只在 config 与 gen 里命中 cron）。需新建 cmd 命令或接入定时任务，对齐旧 `open-api:prune-call-logs` |
 | **API 密钥的创建/删除审计** | `internal/platform/audit.Writer` 在 `cmd/adapter` 下没有适配器，而旧实现用 `writeStrict`（审计没落库整笔回滚）。接 `platform_activity_logs` 的适配器落地前，密钥的 create / delete 无审计行 |
 | **`ApiKeyScope` 契约枚举与运行期不一致** | 契约是 `service:write` / `key:manage` / `sms:write`，运行期 `openScopeMap` 实际校验 `service:operate` / `key:read` / `sms:send`。改契约会连带 `internal/gen` 与 `shared/types`（生成物），需单独立项；在此之前创建密钥一律按运行期口径 |

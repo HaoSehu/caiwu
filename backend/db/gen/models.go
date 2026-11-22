@@ -1328,6 +1328,10 @@ type IdentityUser struct {
 	DeletedAt sql.NullTime `db:"deleted_at" json:"deleted_at"`
 	CreatedAt time.Time    `db:"created_at" json:"created_at"`
 	UpdatedAt time.Time    `db:"updated_at" json:"updated_at"`
+	// 活跃行才有值；配合 uk_phone_unique 防并发改绑同号
+	PhoneUnique sql.NullString `db:"phone_unique" json:"phone_unique"`
+	// 活跃行才有值；配合 uk_email_unique 防并发改绑同邮箱
+	EmailUnique sql.NullString `db:"email_unique" json:"email_unique"`
 }
 
 // 账户扩展：仅授信额度；现金余额在 finance_accounts，推荐奖励在 referral_accounts

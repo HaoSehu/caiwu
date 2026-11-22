@@ -115,3 +115,18 @@ LIMIT ? OFFSET ?;
 SELECT COUNT(*)
 FROM identity_api_call_logs
 WHERE api_key_id = ? AND user_id = ?;
+
+-- name: InsertAPICallLog :exec
+-- 写入一条开放 API 调用记录（append-only 审计）。
+--
+-- 调用方是开放 API 链尾的「调用记录中间件」，**必须吞掉所有错误**：
+-- 记录失败不能让已经成功的业务请求变成 500（审计不等于业务结果）。
+--
+-- 不记录请求体 / query string：表的列清单里就没有，因为开放 API 的 body
+-- 可能含实例密码等敏感字段（见 000037 迁移注释）。
+-- path 由调用方截到 120（列宽）；business_code 取响应体信封的 code
+-- （0 = 成功），解析不出时填 -1 以便与「成功的 0」区分。
+INSERT INTO identity_api_call_logs (
+  api_key_id, user_id, method, path, status, business_code,
+  ip_address, duration_ms, request_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);

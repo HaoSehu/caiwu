@@ -182,6 +182,29 @@ func remoteIP(r *http.Request) string {
 	return addr
 }
 
+// buildOpenAPICallLog 构造调用记录中间件。
+//
+// 依赖与鉴权中间件同一套：写 `identity_api_call_logs` 只需 DB，
+// ClientIP 与验签中间件必须口径一致——否则「鉴权按真实 IP 判白名单、
+// 审计记的是代理 IP」会让事后追溯失真。
+func buildOpenAPICallLog(deps apiDeps) (*apauth.CallLogMiddleware, error) {
+	if deps.DB == nil {
+		return nil, errors.New("数据库未装配，无法写入开放 API 调用记录")
+	}
+	writer, err := adapter.NewAPICallLogRepo(deps.DB)
+	if err != nil {
+		return nil, fmt.Errorf("构造调用记录仓储失败: %w", err)
+	}
+	mw, err := apauth.NewCallLogMiddleware(apauth.CallLogDeps{
+		Writer:   writer,
+		ClientIP: remoteIP,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("构造调用记录中间件失败: %w", err)
+	}
+	return mw, nil
+}
+
 // mountOpenAuthUnavailable 在「开放 API 鉴权不可用」时挂载 open 路由。
 //
 // 两条语义必须同时成立：
@@ -249,7 +272,8 @@ func openAuthUnavailableHandler(domain string) http.Handler {
 //
 // 因此这里返回 error 而不是降级：宁可启动失败，也不要出现「声称接线、
 // 实际 503」的状态。
-func mountOpenRoutes(r chi.Router, mw *apauth.Middleware, covered map[string]bool, h *apiHandlers) error {
+func mountOpenRoutes(r chi.Router, mw *apauth.Middleware, callLog *apauth.CallLogMiddleware,
+	covered map[string]bool, h *apiHandlers) error {
 	// 真实 handler 的映射**只构建一次**：在循环里每次都 Walk 一遍是
 	// 无谓的重复（开销虽小，但会让「键是否命中」的判断分散在每轮）。
 	openHandlers := openRealHandlers(h)
@@ -277,7 +301,12 @@ func mountOpenRoutes(r chi.Router, mw *apauth.Middleware, covered map[string]boo
 			}
 			handler = real
 		}
-		r.With(mw.Require(scopes...)).Method(rt.method, rt.path, handler)
+		// 调用记录**包在 scope 之后、业务 handler 之前**：
+		//   - 在 scope 之后，才拿得到 OpenIdentity（验签成功才注入）；
+		//   - 在 handler 之外，才包得住整个处理过程并记录状态码与耗时。
+		// 两种 handler（真实/503 桩）都要记录：「端点存在但没实现」同样是
+		// 集成商需要看到的调用事实。
+		r.With(mw.Require(scopes...), callLog.Wrap).Method(rt.method, rt.path, handler)
 		covered[rt.key()] = true
 	}
 	return nil
