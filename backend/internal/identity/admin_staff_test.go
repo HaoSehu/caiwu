@@ -241,6 +241,18 @@ func (m *memAdminStaff) CountOtherActiveSuperAdmins(_ context.Context, _ uint64)
 	return m.otherSuperAdmins, nil
 }
 
+// LockOtherActiveSuperAdminIDs 返回 otherSuperAdmins 个占位 ID（内存实现不加锁）。
+func (m *memAdminStaff) LockOtherActiveSuperAdminIDs(_ context.Context, _ uint64) ([]uint64, error) {
+	if m.countErr != nil {
+		return nil, m.countErr
+	}
+	ids := make([]uint64, m.otherSuperAdmins)
+	for i := range ids {
+		ids[i] = uint64(i + 1)
+	}
+	return ids, nil
+}
+
 func (m *memAdminStaff) RolesByIDs(_ context.Context, roleIDs []uint64) ([]AdminRole, error) {
 	if m.rolesErr != nil {
 		return nil, m.rolesErr

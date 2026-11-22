@@ -358,6 +358,9 @@ type Querier interface {
 	// 超管判据：任一绑定角色（主角色或关联表）的 permissions 含 "*"。
 	// 用 EXISTS 而不是把角色读出来在 Go 侧过滤：后者在管理员数量增长后会变成
 	// 一次全表扫描 + 每条一次 JSON 解析。
+	//
+	// **必须在事务内调用**：与「改角色 / 停用」同一事务，才能保证判定与写入看到
+	// 一致的超管集合（IDN-SUPERADMIN-TX-07：事务外计数会让并发操作各自通过）。
 	CountOtherActiveSuperAdmins(ctx context.Context, excludeID uint64) (int64, error)
 	// ListOwnedCoupons 的配对数。WHERE 必须与列表**逐字一致**。
 	CountOwnedCoupons(ctx context.Context, arg CountOwnedCouponsParams) (int64, error)
@@ -4630,6 +4633,12 @@ type Querier interface {
 	// 归属管不到模板——不加则租户 A 可用租户 B 的 template_id 读取并使用其模板
 	// 正文（跨租户越权，SMS-TESTSEND-TPL-XTENANT-02）。
 	LoadTemplateForSend(ctx context.Context, arg LoadTemplateForSendParams) (LoadTemplateForSendRow, error)
+	// 行锁读取除 exclude_id 外「启用且持超管角色」的管理员 ID（`SELECT ... FOR UPDATE`）。
+	//
+	// 用于并发下串行化「最后一个超管」判定：`COUNT(*)` 本身不能加 FOR UPDATE，
+	// 改为先锁住这些行再计数。两个并发的「移除超管」事务会在此串行：
+	// 先到者改完后，后到者重新计数时已看不到对方，因而被正确拒绝。
+	LockActiveSuperAdminIDs(ctx context.Context, excludeID uint64) ([]uint64, error)
 	// 恢复码消费的**行锁读**。必须在事务内调用，否则锁在语句结束时立即释放，
 	// 「读数组 → 比对 → 写回」不再串行化，同一个恢复码可被并发消费两次。
 	LockAdminMFAState(ctx context.Context, id uint64) (*json.RawMessage, error)

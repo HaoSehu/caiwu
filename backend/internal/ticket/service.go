@@ -66,6 +66,10 @@ type Service struct {
 	clock func() time.Time
 }
 
+// recallWindow 是「召回回复」的时间窗（C-TKT-006 的两分钟内）。
+// 超出后回复已构成纠纷证据，不能自助撤回。
+const recallWindow = 2 * time.Minute
+
 // New 构造工单服务。
 //
 // **fail-closed**：repo 与 clock 任一为 nil 立即拒绝，而不是等第一次调用才
@@ -538,6 +542,12 @@ func (s *Service) RecallReply(ctx context.Context, actor Actor, replyID uint64) 
 	}
 	if r.RecalledAt != nil {
 		return errs.Newf(errs.CodeTKTStatusInvalid, "回复 %d 已被召回，不能重复召回", r.ID)
+	}
+	// 召回时间窗：只允许召回发出后 2 分钟内的回复（C-TKT-006 的「两分钟内」）。
+	// 超出窗口的回复已构成纠纷证据，不能撤回——客服的撤回动作应走审核而非自助召回。
+	if !r.CreatedAt.IsZero() && s.clock().Sub(r.CreatedAt) > recallWindow {
+		return errs.Newf(errs.CodeTKTStatusInvalid,
+			"回复 %d 已超过 %s 召回时限，无法召回", r.ID, recallWindow)
 	}
 	affected, err := s.repo.RecallReply(ctx, r.ID, actor.ID, s.clock())
 	if err != nil {

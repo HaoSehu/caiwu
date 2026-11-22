@@ -162,6 +162,9 @@ INSERT INTO identity_admin_user_roles (admin_user_id, role_id) VALUES (?, ?);
 -- 超管判据：任一绑定角色（主角色或关联表）的 permissions 含 "*"。
 -- 用 EXISTS 而不是把角色读出来在 Go 侧过滤：后者在管理员数量增长后会变成
 -- 一次全表扫描 + 每条一次 JSON 解析。
+--
+-- **必须在事务内调用**：与「改角色 / 停用」同一事务，才能保证判定与写入看到
+-- 一致的超管集合（IDN-SUPERADMIN-TX-07：事务外计数会让并发操作各自通过）。
 SELECT COUNT(*)
 FROM identity_admin_users au
 WHERE au.id <> sqlc.arg('exclude_id')
@@ -173,3 +176,22 @@ WHERE au.id <> sqlc.arg('exclude_id')
                            WHERE aur.admin_user_id = au.id))
           AND JSON_CONTAINS(r.permissions, '"*"')
       );
+
+-- name: LockActiveSuperAdminIDs :many
+-- 行锁读取除 exclude_id 外「启用且持超管角色」的管理员 ID（`SELECT ... FOR UPDATE`）。
+--
+-- 用于并发下串行化「最后一个超管」判定：`COUNT(*)` 本身不能加 FOR UPDATE，
+-- 改为先锁住这些行再计数。两个并发的「移除超管」事务会在此串行：
+-- 先到者改完后，后到者重新计数时已看不到对方，因而被正确拒绝。
+SELECT au.id
+FROM identity_admin_users au
+WHERE au.id <> sqlc.arg('exclude_id')
+  AND au.status = 1
+  AND EXISTS (
+        SELECT 1 FROM identity_roles r
+        WHERE (r.id = au.role_id
+               OR r.id IN (SELECT aur.role_id FROM identity_admin_user_roles aur
+                           WHERE aur.admin_user_id = au.id))
+          AND JSON_CONTAINS(r.permissions, '"*"')
+      )
+FOR UPDATE;

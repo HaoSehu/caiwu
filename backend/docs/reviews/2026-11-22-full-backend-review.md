@@ -91,6 +91,16 @@
 >
 > 每条均补回归测试。
 
+> **修复状态（2026-11-22 第五批：并发与时限 high）**：
+>
+> - **IDN-SUPERADMIN-TX-07** 「最后一个超管」判定从事务外移入事务内并加行锁
+>   （新增 `LockActiveSuperAdminIDs` FOR UPDATE），Update/Delete/SetStatus 三处统一；
+>   并发移除超管不再双双通过导致系统失去入口。
+> - **TKT-RECALL-WINDOW-05** 工单回复召回补「两分钟」时间窗（`recallWindow`），
+>   超时拒绝自助召回。
+>
+> 均补回归测试。
+
 ### C-1 管理端 RBAC 权限码校验全仓零调用（越权，最高优先级）
 
 - **位置**：[admin.go:518](backend/internal/identity/admin.go:518)（`RequireAdminPermission` 定义）；[routes.go:1044](backend/cmd/api/routes.go:1044)（管理端分组）

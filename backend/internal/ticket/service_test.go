@@ -1135,6 +1135,20 @@ func TestRecallReply(t *testing.T) {
 		svc := mustService(t, repo)
 		wantCode(t, svc.RecallReply(context.Background(), clientActor(5), 88), errs.CodePLTValidationFailed)
 	})
+	t.Run("超过两分钟不能召回", func(t *testing.T) {
+		repo := newRepoWithReply(false)
+		repo.replies[1].CreatedAt = testNow.Add(-3 * time.Minute)
+		svc := mustService(t, repo)
+		wantCode(t, svc.RecallReply(context.Background(), clientActor(5), 1), errs.CodeTKTStatusInvalid)
+	})
+	t.Run("两分钟以内可召回", func(t *testing.T) {
+		repo := newRepoWithReply(false)
+		repo.replies[1].CreatedAt = testNow.Add(-90 * time.Second)
+		svc := mustService(t, repo)
+		if err := svc.RecallReply(context.Background(), clientActor(5), 1); err != nil {
+			t.Fatalf("窗口内应可召回: %v", err)
+		}
+	})
 	t.Run("读回复失败", func(t *testing.T) {
 		repo := newRepoWithReply(false)
 		svc := mustService(t, repo)

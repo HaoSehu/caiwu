@@ -502,3 +502,22 @@ func (r *IdentityAdminStaffRepo) CountOtherActiveSuperAdmins(ctx context.Context
 	}
 	return n, nil
 }
+
+// LockOtherActiveSuperAdminIDs 行锁读取除 id 外仍启用的超管 ID（FOR UPDATE）。
+//
+// **必须在事务内调用**：否则 FOR UPDATE 在语句结束即释放，起不到串行化作用。
+func (r *IdentityAdminStaffRepo) LockOtherActiveSuperAdminIDs(ctx context.Context,
+	id uint64) ([]uint64, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	queries, err := r.queries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := queries.LockActiveSuperAdminIDs(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("adapter: 行锁读取其他超管失败: %w", err)
+	}
+	return ids, nil
+}

@@ -258,6 +258,12 @@ type AdminStaffRepository interface {
 	// 共享同一快照。判据放在这里而不是 Go 循环里，是因为「把全部启用管理员
 	// 读出来再过滤」在管理员数量增长后会变成一次全表扫描 + 权限 JSON 解析。
 	CountOtherActiveSuperAdmins(ctx context.Context, id uint64) (int64, error)
+	// LockOtherActiveSuperAdminIDs 行锁读取「除 id 外、启用且持超管角色」的管理员 ID。
+	//
+	// 与 CountOtherActiveSuperAdmins 的区别是**加行锁**（`SELECT ... FOR UPDATE`）：
+	// 两个并发的「移除最后一个超管」事务在此串行，先到者改完后后到者重新计数
+	// 看不到对方，从而被正确拒绝（IDN-SUPERADMIN-TX-07）。**必须在事务内调用**。
+	LockOtherActiveSuperAdminIDs(ctx context.Context, id uint64) ([]uint64, error)
 	// RolesByIDs 按 ID 读取角色（用于校验 role_ids 是否都存在）。
 	//
 	// 返回顺序不保证；缺任何一个都返回 ErrRoleNotFound——静默跳过不存在的
@@ -492,22 +498,24 @@ func (s *AdminStaffService) Update(ctx context.Context, operator, id uint64,
 	// 「最后一个超管」的保护：操作后若 target 不再是超管，则它必须是
 	// **已停用**的（已停用的超管不计入「启用超管数」，删掉它的超管角色
 	// 不会让系统失去入口），否则要求至少还有另一个启用超管。
-	if target.IsSuperAdmin() && target.Status == AdminEnabled {
-		stillSuper := !rolesChanged || rolesHaveSuperAdmin(nextRoles)
-		if !stillSuper {
-			others, cErr := s.staff.CountOtherActiveSuperAdmins(ctx, id)
-			if cErr != nil {
-				return nil, fmt.Errorf("identity: 统计其他超管失败: %w", cErr)
-			}
-			if others == 0 {
-				return nil, errs.New(errs.CodeIDNConflict,
-					"不能移除最后一个超级管理员的超级权限")
-			}
-		}
-	}
+	//
+	// **判定放进事务内**：与改角色/停用同事务并加行锁，否则两个并发操作会
+	// 各自读到「还有对方」而都通过，最终系统失去全部超管（IDN-SUPERADMIN-TX-07）。
+	guardLastSuper := target.IsSuperAdmin() && target.Status == AdminEnabled &&
+		(rolesChanged && !rolesHaveSuperAdmin(nextRoles))
 
 	primaryRoleID := roleIDs[0]
 	txErr := s.staff.InTx(ctx, func(txCtx context.Context) error {
+		if guardLastSuper {
+			ids, lErr := s.staff.LockOtherActiveSuperAdminIDs(txCtx, id)
+			if lErr != nil {
+				return fmt.Errorf("identity: 锁定其他超管失败: %w", lErr)
+			}
+			if len(ids) == 0 {
+				return errs.New(errs.CodeIDNConflict,
+					"不能移除最后一个超级管理员的超级权限")
+			}
+		}
 		if upErr := s.staff.Update(txCtx, id, displayName, email, primaryRoleID); upErr != nil {
 			return upErr
 		}
@@ -555,17 +563,19 @@ func (s *AdminStaffService) Delete(ctx context.Context, operator, id uint64) err
 	if target.Status != AdminDisabled {
 		return errs.New(errs.CodeIDNConflict, "只能删除已停用的员工")
 	}
-	if target.IsSuperAdmin() {
-		others, cErr := s.staff.CountOtherActiveSuperAdmins(ctx, id)
-		if cErr != nil {
-			return fmt.Errorf("identity: 统计其他超管失败: %w", cErr)
-		}
-		if others == 0 {
-			return errs.New(errs.CodeIDNConflict, "不能删除最后一个超级管理员")
-		}
-	}
-
+	guardLastSuper := target.IsSuperAdmin()
 	txErr := s.staff.InTx(ctx, func(txCtx context.Context) error {
+		// 「最后一个超管」判定在事务内加锁：并发删除两个超管时串行化，
+		// 避免两者都通过检查后系统失去全部入口（IDN-SUPERADMIN-TX-07）。
+		if guardLastSuper {
+			ids, lErr := s.staff.LockOtherActiveSuperAdminIDs(txCtx, id)
+			if lErr != nil {
+				return fmt.Errorf("identity: 锁定其他超管失败: %w", lErr)
+			}
+			if len(ids) == 0 {
+				return errs.New(errs.CodeIDNConflict, "不能删除最后一个超级管理员")
+			}
+		}
 		// 关联表有 ON DELETE CASCADE，但显式删除让「删了哪些行」在适配器层
 		// 可断言，也不依赖 DDL 细节（迁移里的外键可能因分库被去掉）。
 		if repErr := s.staff.ReplaceRoles(txCtx, id, nil); repErr != nil {
@@ -605,26 +615,33 @@ func (s *AdminStaffService) SetStatus(ctx context.Context, operator, id uint64,
 	if err != nil {
 		return err
 	}
-	if status == AdminDisabled {
-		if operator == id {
-			return errs.New(errs.CodeIDNConflict, "不能停用当前登录管理员")
-		}
-		if target.Status == AdminEnabled && target.IsSuperAdmin() {
-			others, cErr := s.staff.CountOtherActiveSuperAdmins(ctx, id)
-			if cErr != nil {
-				return fmt.Errorf("identity: 统计其他超管失败: %w", cErr)
-			}
-			if others == 0 {
-				return errs.New(errs.CodeIDNConflict, "不能停用最后一个超级管理员")
-			}
-		}
+	if status == AdminDisabled && operator == id {
+		return errs.New(errs.CodeIDNConflict, "不能停用当前登录管理员")
 	}
+	guardLastSuper := status == AdminDisabled && target.Status == AdminEnabled && target.IsSuperAdmin()
 	if target.Status == status {
 		// 幂等：值未变时不写库、不吊销（重复停用不该把刚登录的会话踢掉）。
 		return nil
 	}
-	if _, upErr := s.staff.UpdateStatus(ctx, id, status); upErr != nil {
-		return fmt.Errorf("identity: 更新管理员状态失败: %w", upErr)
+	// 状态变更与「最后一个超管」判定放进同一事务并加行锁，防并发停用两个超管
+	// 导致系统失去全部入口（IDN-SUPERADMIN-TX-07）。
+	txErr := s.staff.InTx(ctx, func(txCtx context.Context) error {
+		if guardLastSuper {
+			ids, lErr := s.staff.LockOtherActiveSuperAdminIDs(txCtx, id)
+			if lErr != nil {
+				return fmt.Errorf("identity: 锁定其他超管失败: %w", lErr)
+			}
+			if len(ids) == 0 {
+				return errs.New(errs.CodeIDNConflict, "不能停用最后一个超级管理员")
+			}
+		}
+		if _, upErr := s.staff.UpdateStatus(txCtx, id, status); upErr != nil {
+			return fmt.Errorf("identity: 更新管理员状态失败: %w", upErr)
+		}
+		return nil
+	})
+	if txErr != nil {
+		return txErr
 	}
 	if status == AdminDisabled {
 		if revErr := s.revoker.RevokeAllSessions(ctx, contract.PrincipalAdmin,
