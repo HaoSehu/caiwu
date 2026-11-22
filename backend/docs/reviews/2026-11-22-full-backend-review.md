@@ -101,6 +101,14 @@
 >
 > 均补回归测试。
 
+> **修复状态（2026-11-22 第六批：续费提醒）**：
+>
+> - **CAT-SERVICE-EXPIRING-EMPTY-WINDOW** 续费提醒 SQL 的两端口（from/to）分别传参，
+>   `ListExpiring` 改为接收 `(from, to)`；原实现把同一个 before 传给两个占位符，
+>   区间恒空导致提醒永远零条。服务层的窗口兜底过滤保持不变。
+>
+> 补 sqlmock 断言「两端口参数不同」。 
+
 ### C-1 管理端 RBAC 权限码校验全仓零调用（越权，最高优先级）
 
 - **位置**：[admin.go:518](backend/internal/identity/admin.go:518)（`RequireAdminPermission` 定义）；[routes.go:1044](backend/cmd/api/routes.go:1044)（管理端分组）

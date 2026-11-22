@@ -35,12 +35,13 @@ type ServiceRepository interface {
 	// 只统计**未终止**的服务（status <> 3）；expiringBefore 是「即将到期」的截止时间，
 	// 落在其前的计为 expiring。返回按 total 降序。
 	CountByProductType(ctx context.Context, userID uint64, expiringBefore time.Time) ([]ProductTypeCount, error)
-	// ListExpiring 列出到期时间落在 (before-lookback, before] 区间内的服务。
+	// ListExpiring 列出到期时间落在 (from, to] 区间内的服务。
 	//
-	// 区间左端由调用方以 `before` 派生，SQL 侧必须同时满足：
-	// `expires_at IS NOT NULL AND expires_at <= ? AND expires_at > ? - 30 天`。
+	// from/to 由服务层从 `before` 与回看窗口派生：`to=before`，`from=before-lookback`。
+	// SQL 必须同时满足 `expires_at >= from AND expires_at < to`——两端口分别传参，
+	// 传同一个值会让区间恒空（CAT-SERVICE-EXPIRING-EMPTY-WINDOW）。
 	// 打开窗口之外的过滤（如终止态）由服务层兜底，适配器不做业务判断。
-	ListExpiring(ctx context.Context, before time.Time, limit int32) ([]Service, error)
+	ListExpiring(ctx context.Context, from, to time.Time, limit int32) ([]Service, error)
 }
 
 // ServicePage 是服务实例列表的分页结果。
@@ -198,7 +199,7 @@ func (s *ServiceService) ListExpiring(ctx context.Context, before time.Time, lim
 	limit = normalizeExpiringLimit(limit)
 	cutoff := before.Add(-maxExpiredLookback)
 
-	items, err := s.repo.ListExpiring(ctx, before, limit)
+	items, err := s.repo.ListExpiring(ctx, cutoff, before, limit)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: 查询即将到期服务失败: %w", err)
 	}

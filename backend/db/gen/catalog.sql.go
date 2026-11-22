@@ -378,10 +378,10 @@ LIMIT ? OFFSET ?
 `
 
 type ListExpiringServicesParams struct {
-	ExpiresAt   sql.NullTime `db:"expires_at" json:"expires_at"`
-	ExpiresAt_2 sql.NullTime `db:"expires_at_2" json:"expires_at_2"`
-	Limit       int32        `db:"limit" json:"limit"`
-	Offset      int32        `db:"offset" json:"offset"`
+	FromAt sql.NullTime `db:"from_at" json:"from_at"`
+	ToAt   sql.NullTime `db:"to_at" json:"to_at"`
+	Limit  int32        `db:"limit" json:"limit"`
+	Offset int32        `db:"offset" json:"offset"`
 }
 
 type ListExpiringServicesRow struct {
@@ -401,10 +401,12 @@ type ListExpiringServicesRow struct {
 // 前者到期时间尚未生效，后者走运维告警而不是续费通知。
 // 参数是 DATETIME(3) 字面量（UTC），调用方不要传带时区的字符串。
 // 调用方注意：本查询跨用户，供调度器批量出提醒，禁止直接暴露给 C 端接口。
+// 到期时间落在 [from, to) 区间内的服务（续费提醒窗口）。
+// **两端口必须分别传参**：传同一个值会让区间恒空（CAT-SERVICE-EXPIRING-EMPTY-WINDOW）。
 func (q *Queries) ListExpiringServices(ctx context.Context, arg ListExpiringServicesParams) ([]ListExpiringServicesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listExpiringServices,
-		arg.ExpiresAt,
-		arg.ExpiresAt_2,
+		arg.FromAt,
+		arg.ToAt,
 		arg.Limit,
 		arg.Offset,
 	)

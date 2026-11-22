@@ -88,7 +88,7 @@ func (m *memServices) CountByProductType(_ context.Context, userID uint64, expir
 	return out, nil
 }
 
-func (m *memServices) ListExpiring(_ context.Context, _ time.Time, limit int32) ([]Service, error) {
+func (m *memServices) ListExpiring(_ context.Context, _ time.Time, _ time.Time, limit int32) ([]Service, error) {
 	m.lastLimit = limit
 	if m.expiringErr != nil {
 		return nil, m.expiringErr

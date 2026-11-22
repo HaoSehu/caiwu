@@ -178,13 +178,15 @@ WHERE user_id = ?;
 -- 参数是 DATETIME(3) 字面量（UTC），调用方不要传带时区的字符串。
 -- 调用方注意：本查询跨用户，供调度器批量出提醒，禁止直接暴露给 C 端接口。
 -- name: ListExpiringServices :many
+-- 到期时间落在 [from, to) 区间内的服务（续费提醒窗口）。
+-- **两端口必须分别传参**：传同一个值会让区间恒空（CAT-SERVICE-EXPIRING-EMPTY-WINDOW）。
 SELECT id, user_id, product_id, name, billing_cycle, amount_cents,
        status, expires_at, auto_renew
 FROM catalog_services
 WHERE status IN (1, 2)
   AND expires_at IS NOT NULL
-  AND expires_at >= ?
-  AND expires_at < ?
+  AND expires_at >= sqlc.arg('from_at')
+  AND expires_at < sqlc.arg('to_at')
 ORDER BY expires_at, id
 LIMIT ? OFFSET ?;
 

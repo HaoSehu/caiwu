@@ -173,20 +173,23 @@ func (r *CatalogServiceRepo) CountByProductType(ctx context.Context, userID uint
 	return out, nil
 }
 
-// ListExpiring 列出即将到期的服务实例。
+// ListExpiring 列出到期时间落在 [from, to) 区间内的服务实例。
 //
 // 已终止的服务由 SQL 排除（续费提醒对它们没有意义）。
-func (r *CatalogServiceRepo) ListExpiring(ctx context.Context, before time.Time, limit int32) ([]catalog.Service, error) {
-	if before.IsZero() {
+func (r *CatalogServiceRepo) ListExpiring(ctx context.Context, from, to time.Time, limit int32) ([]catalog.Service, error) {
+	if from.IsZero() || to.IsZero() {
 		// 零值会变成 1970 窗口，静默返回空列表——那比报错更难排查
-		return nil, errors.New("adapter: ListExpiring 需要非零的时间上界")
+		return nil, errors.New("adapter: ListExpiring 需要非零的时间区间端点")
+	}
+	if !to.After(from) {
+		return nil, fmt.Errorf("adapter: ListExpiring 的区间上界必须晚于下界（from=%v to=%v）", from, to)
 	}
 	rows, err := r.q.ListExpiringServices(ctx, dbgen.ListExpiringServicesParams{
-		// 窗口上界；下界由 SQL 里的 INTERVAL 表达
-		ExpiresAt:   sql.NullTime{Time: before, Valid: true},
-		ExpiresAt_2: sql.NullTime{Time: before, Valid: true},
-		Limit:       limit,
-		Offset:      0,
+		// 两端口分别传参：传同一个值会让区间恒空（CAT-SERVICE-EXPIRING-EMPTY-WINDOW）。
+		FromAt: sql.NullTime{Time: from, Valid: true},
+		ToAt:   sql.NullTime{Time: to, Valid: true},
+		Limit:  limit,
+		Offset: 0,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("adapter: 列出即将到期服务失败: %w", err)

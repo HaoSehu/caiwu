@@ -1488,3 +1488,29 @@ func TestSQLSmsTestSendLoadTemplateFiltersByUser(t *testing.T) {
 	}
 	mustMet(t, mock)
 }
+
+// TestSQLListExpiringWindowParamsDiffer 续费提醒窗口的两端必须传不同值。
+//
+// 曾把同一个 before 传给 from/to 两个占位符，`expires_at >= x AND expires_at < x`
+// 使区间恒空、提醒永远零条（CAT-SERVICE-EXPIRING-EMPTY-WINDOW）。
+func TestSQLListExpiringWindowParamsDiffer(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo, err := NewCatalogServiceRepo(db)
+	if err != nil {
+		t.Fatalf("NewCatalogServiceRepo: %v", err)
+	}
+	from := time.Date(2026, 10, 17, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 11, 17, 0, 0, 0, 0, time.UTC)
+
+	mock.ExpectQuery("FROM catalog_services").
+		WithArgs(from, to, int32(10), int32(0)).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"id", "user_id", "product_id", "name", "billing_cycle",
+			"amount_cents", "status", "expires_at", "auto_renew",
+		}))
+
+	if _, err := repo.ListExpiring(context.Background(), from, to, 10); err != nil {
+		t.Fatalf("ListExpiring: %v", err)
+	}
+	mustMet(t, mock)
+}
