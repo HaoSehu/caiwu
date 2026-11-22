@@ -109,6 +109,15 @@
 >
 > 补 sqlmock 断言「两端口参数不同」。 
 
+> **修复状态（2026-11-22 第七批：登录限流）**：
+>
+> - **IDENT-RATELIMIT-01 / IDN-LOGIN-NO-RATELIMIT-06** 会员与管理员密码登录端点
+>   接入 `ratelimit.AllowChecker`（`AuthAttempt` 策略，key = 端点+客户端 IP），
+>   超限返 429 + Retry-After（防撞库/暴力破解）。装配层注入 `rateChecker`。
+>   `Limiter` 为 nil 时降级为不限流（不阻断登录）。
+>
+> 补「连续登录失败触发 429」回归测试。 
+
 ### C-1 管理端 RBAC 权限码校验全仓零调用（越权，最高优先级）
 
 - **位置**：[admin.go:518](backend/internal/identity/admin.go:518)（`RequireAdminPermission` 定义）；[routes.go:1044](backend/cmd/api/routes.go:1044)（管理端分组）

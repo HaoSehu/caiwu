@@ -1734,6 +1734,7 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		APIKeys:               apiKeyRepo,
 		APIKeyAdmin:           apiKeyAdmin,
 		Roles:                 roleSvc,
+		Limiter:               rateChecker,
 	})
 	if err != nil {
 		return nil, err

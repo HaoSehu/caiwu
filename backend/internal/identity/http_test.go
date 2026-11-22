@@ -23,6 +23,7 @@ import (
 	"caiwu/reconstruction/internal/platform/authz"
 	"caiwu/reconstruction/internal/platform/errs"
 	"caiwu/reconstruction/internal/platform/httpx"
+	"caiwu/reconstruction/internal/platform/ratelimit"
 )
 
 // ── 替身 ────────────────────────────────────────────────────────────────
@@ -1247,5 +1248,30 @@ func TestClientLogoutRevokesRefreshTokens(t *testing.T) {
 	}
 	if f.revoker.subject != "508" {
 		t.Fatalf("水位 subject 错误: %q（应为当前用户）", f.revoker.subject)
+	}
+}
+
+// TestClientLoginRateLimited 登录端点必须限流：连续失败超过 burst 返 429。
+//
+// 防撞库/暴力破解（IDENT-RATELIMIT-01）。限流 key 含端点名 + 客户端 IP。
+func TestClientLoginRateLimited(t *testing.T) {
+	f := newHTTPFixture(t, "")
+	// 直接注入进程内限流器（AuthAttempt: burst=5）。
+	f.handler.limiter = ratelimit.NewMemoryChecker(nil)
+
+	// 用错误口令连续打 6 次（首次可能 401，后续超限应 429）。
+	var got429 bool
+	for i := 0; i < 8; i++ {
+		rec := f.do(t, http.MethodPost, "/client/auth/login", `{"account":"nobody","password":"wrongpass1"}`)
+		if rec.Code == http.StatusTooManyRequests {
+			got429 = true
+			if rec.Header().Get("Retry-After") == "" {
+				t.Error("429 应带 Retry-After")
+			}
+			break
+		}
+	}
+	if !got429 {
+		t.Fatal("连续登录失败应触发 429")
 	}
 }

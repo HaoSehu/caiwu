@@ -56,6 +56,7 @@ import (
 	"caiwu/reconstruction/internal/platform/authz"
 	"caiwu/reconstruction/internal/platform/errs"
 	"caiwu/reconstruction/internal/platform/httpx"
+	"caiwu/reconstruction/internal/platform/ratelimit"
 )
 
 const (
@@ -245,6 +246,11 @@ type HandlerDeps struct {
 	// **可为 nil**：角色管理不在登录、资料、认证等核心路径上，未接线时
 	// 角色路由不挂载（404 而非 500），与 APIKeys 同一处理方式。
 	Roles *RoleService
+	// Limiter 是登录/认证端点的限流器（防撞库、防暴力破解）。
+	//
+	// **可为 nil**：未接线时登录不限流（降级而非拒绝）——安全属性有损，
+	// 但不会让登录完全不可用。生产装配必须注入。见 requireAuth 注释。
+	Limiter ratelimit.AllowChecker
 }
 
 // Handler 是 identity 域的 HTTP 处理器。
@@ -273,6 +279,8 @@ type Handler struct {
 	apiKeyAdmin APIKeyAdmin
 	// roles 是角色写路径；nil 表示未接线，此时不挂载角色路由（见 role_http.go）。
 	roles *RoleService
+	// limiter 是登录/认证端点的限流器；nil 表示未接线（不限流）。
+	limiter ratelimit.AllowChecker
 	// clock 是服务层与 DTO 共用的时钟；nil 时用 time.Now。
 	clock func() time.Time
 }
@@ -309,6 +317,7 @@ func NewHandler(deps HandlerDeps) (*Handler, error) {
 		apiKeys:               deps.APIKeys,
 		apiKeyAdmin:           deps.APIKeyAdmin,
 		roles:                 deps.Roles,
+		limiter:               deps.Limiter,
 		clock:                 deps.Clock,
 		users:                 deps.Users,
 		admins:                deps.Admins,
@@ -381,7 +390,35 @@ func (h *Handler) Routes() chi.Router {
 // handleClientLogin 处理 POST /client/auth/login（公开）。
 //
 // 不读 claims：匿名请求没有 claims，读它只会换来 401 或 nil 解引用。
+// allowAuth 对认证端点按 (route + 客户端 IP) 限流，超限写 429 并返回 false。
+//
+// 限流 key 带端点名与 IP：不带端点名会让登录与注册共用配额，不带 IP 会让
+// 一个攻击者耗光所有人的配额。limiter 为 nil 表示未接线（不限流）。
+func (h *Handler) allowAuth(w http.ResponseWriter, r *http.Request, route string) bool {
+	if h.limiter == nil {
+		return true
+	}
+	res, rlErr := h.limiter.Allow(r.Context(), "identity:auth:"+route+":"+clientIP(r), ratelimit.AuthAttempt)
+	if rlErr != nil {
+		h.writeError(w, r, errs.New(errs.CodePLTInternal, "限流服务暂时不可用"))
+		return false
+	}
+	if res.Allowed {
+		return true
+	}
+	retry := int(res.RetryAfter.Seconds())
+	if retry < 1 {
+		retry = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(retry))
+	errs.WriteProblem(w, r, errs.New(errs.CodePLTRateLimited, "请求过于频繁，请稍后重试"))
+	return false
+}
+
 func (h *Handler) handleClientLogin(w http.ResponseWriter, r *http.Request) {
+	if !h.allowAuth(w, r, "client-login") {
+		return
+	}
 	var body clientLoginRequest
 	if err := httpx.DecodeJSON(w, r, &body, clientLoginBodyLimit); err != nil {
 		h.writeError(w, r, err)
@@ -418,6 +455,9 @@ func (h *Handler) handleClientLogin(w http.ResponseWriter, r *http.Request) {
 // 失败同形：账号不存在、口令错、存储值损坏全部是 IDN_UNAUTHENTICATED；
 // 只有**口令已正确**的禁用账号才会得到 403（由服务层保证）。
 func (h *Handler) handleAdminLogin(w http.ResponseWriter, r *http.Request) {
+	if !h.allowAuth(w, r, "admin-login") {
+		return
+	}
 	var body adminLoginRequest
 	if err := httpx.DecodeJSON(w, r, &body, clientLoginBodyLimit); err != nil {
 		h.writeError(w, r, err)
