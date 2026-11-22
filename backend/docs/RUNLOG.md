@@ -2,6 +2,50 @@
 
 ## 2026-11-22
 
+### 最后 2 条端点接线：`x-implemented: false` 归零（路由 396 → 398）
+
+**短信资源包购买**（`POST /client/sms/packages/orders`）
+
+按域隔离走依赖倒置：sms 定义 `PackageOrderPlacer` 消费方接口，由
+`cmd/adapter` 注入。本部署注入 nil，端点返回 501。
+
+文件头的关键澄清：购买的落点是新增一条 `sms_resource_packs`
+（`source='purchase'`，`uk_invoice` 保证一账单只入一包）。**FEFO 是消耗侧
+顺序，不是购买侧逻辑**——契约里的「支付成功后按 FEFO 入包」指的是入包后
+该包参与扣减，不是本端点要排期。
+
+不直接调 billing 的三条理由：域隔离（depguard 会拦）、金额来源不同
+（资源包售价在 `sms_package_skus`，billing 按 catalog 定价）、事务边界。
+
+**充值创建**（`POST /client/recharges`）
+
+补齐 `RechargeCreateService` 的三件依赖：`RechargeInvoiceWriter`
+（`BillingRechargeWriteRepo`）、`RechargePaymentReader`
+（`RechargePaymentBridge`，转发到已有 `GetByID`）、`RechargeIdempotency`
+（`RechargeIdempotencyBridge`，桥到 `finance.OperationService`）。
+
+**幂等复用 finance 的实现而不是新建表**：语义完全一致，再建一张表意味着
+两套幂等状态、两套清理策略、两处会漂移的过期判断。
+
+Placer 传 nil：预下单需要真实支付网关。端点返回 501
+「接通前请勿开放本端点（否则用户会付款而没有到账链路）」。
+
+**顺带修正一个选错载体的测试**：`TestClientCreateRechargeStaysUnrouted`
+原先把「POST 未注册」钉成断言。意图（防用户付钱不到账）是对的，但端点现在
+存在且会正确拒绝。改写为 `TestClientCreateRechargeUnwiredGatewayIs501`：
+钉「缺幂等键 422、有幂等键但无网关 501、响应不含 payment_no」。
+
+## 最终状态
+
+**spec 里 402 个操作的 `x-implemented` 全部为 true（false 计数为 0）**，
+运行期路由 398 条与 spec 331 个路径完全一致。
+
+剩余 2 条依赖外部服务的端点已实现并接线，调用时返回 501 并给出解除方式；
+注入实现即生效，域代码与路由表无需改动。
+
+验证：`go vet` → `go build` → `go test -count=1 ./...`（带真 Redis，
+连跑三次确认无 flake）→ `go run ./cmd/spectest`，全部通过。
+
 ### 可配置实现解除 2 条端点（路由 394 → 396，未实现 6 → 4）
 
 两条此前判为「需外部能力」的端点，其依赖其实是**通用形态**，可以用环境变量

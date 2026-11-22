@@ -8,16 +8,16 @@ owner: backend-platform
 
 **契约真源**：[`backend/api/openapi.yaml`](../../backend/api/openapi.yaml)（OpenAPI 3.1，331 个 path）
 
-**已挂路由**：[`backend/cmd/api/routes.go`](../../backend/cmd/api/routes.go) 的 `apiRoutes` 表，**394 条**。
+**已挂路由**：[`backend/cmd/api/routes.go`](../../backend/cmd/api/routes.go) 的 `apiRoutes` 表，**398 条**。
 
 > ⚠️ OpenAPI 里有但 `apiRoutes` 没有的端点 = **未实现**。不要凭 spec 判断功能可用。
 
 > ⚠️ **本文档的逐条清单滞后于代码**：下方按域列出的表格是早期快照
-> （约 83 行），而 `apiRoutes` 已达 394 条。**以 `apiRoutes` 与
+> （约 83 行），而 `apiRoutes` 已达 398 条。**以 `apiRoutes` 与
 > `go run ./cmd/spectest` 的输出为准**；下文清单只用于了解分组结构，
 > 不要据此判断某端点是否已实现。
 >
-> 2026-11-22 生产模拟时的真实分布：`wired=368`（依赖齐备、由真实 handler
+> 2026-11-22 生产模拟时的真实分布：`wired=372`（依赖齐备、由真实 handler
 > 服务）、`gated_503=25`（开放 API 业务投影未实现，鉴权链已通）、
 > `not_registered_503=0`（工单附件缺对象存储；以及诊断态下 MFA 的
 > revoker 未注入，真实启动已挂载）。

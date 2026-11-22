@@ -35,30 +35,26 @@
 | 13 | verifications-admin | `DONE`（待协调者接线） | `adminListVerifications` / `adminGetVerification` / `adminUnbindVerification` 三条旧路径实现 + 四类测试完成（`internal/identity/verification_admin*.go` + `cmd/adapter/identity_verification_admin.go`）。**`cmd/api/routes.go` 与 `api/openapi.yaml` 未改**（硬规则禁止），接线前调用 404。解绑写 `verification_status=0`（CHECK 闭集 0..3 无旧库的 5）并清空 `verification_certify_id` / `verified_at`。见 [执行卡](tasks/verifications-admin.md) |
 | 14 | finance-vnc-webhooks（第十一批补） | `DONE`（待协调者接线） | 四条：`adminReplayStuckPayment`（已有服务层，装配即生效）、`adminAdjustFinanceAccount`（参数校验 + 501）、`clientRedeemVncTicket`（**新写完整实现**：`internal/vnc` 域 + `cmd/adapter/vnc_store.go` Redis 存储，34 条测试）、`clientVerificationWebhook`（**新写完整实现**：`internal/webhooks` 域，12 条测试，验签器待注入 → 501）。顺带修 `stuck_payments` 列表的两处契约违约与 ref 泄漏。**`cmd/api/routes.go` 与 `api/openapi.yaml` 未改**。见 [执行卡](tasks/finance-vnc-webhooks.md) |
 
-## 剩余 2 条未实现端点（全部依赖生产凭据）
+## 端点实现状态：全部完成
 
-代码侧已无缺口——两条都是「需要一个真实外部服务才能产出可用结果」。
-另有两条本轮已通过「可配置实现」解除（见下）。
+**spec 里 402 个操作的 `x-implemented` 全部为 true**（false 计数为 0），
+运行期路由 398 条与 spec 331 个路径完全一致。
 
-| 端点 | 缺什么 | 为什么不能用桩替代 |
+其中 2 条端点**已实现且已接线**，但依赖本部署未配置的外部服务，
+调用时返回 501 并给出明确的解除方式：
+
+| 端点 | 缺什么 | 调用时的表现 |
 | --- | --- | --- |
-| `POST /client/recharges` | 支付网关预下单凭据（`Preorder` / `MixGateway` 的 precreator 实现） | 契约响应必须含**可支付的 URL**。返回假链接比返回「渠道未配置」更糟：用户会点进去付不了，且我们无从对账 |
-| `POST /client/sms/packages/orders` | 同上下单链路 + `billing` 完整下单 | 它是**资金写操作**，要穿过下单 / 支付 / FEFO 扣减；任何一环造假都会造成账实不符 |
+| `POST /client/recharges` | 支付网关预下单（`Precreator` + 网关状态查询） | 501「充值网关未接入……接通前请勿开放本端点（否则用户会付款而没有到账链路）」 |
+| `POST /client/sms/packages/orders` | `PackageOrderPlacer`（billing 下单链路） | 501「下单链路未接入」；SKU 校验在此之前（422 优先） |
 
-### 本轮通过「可配置实现」解除的两条
+两条的装配位都已就绪：注入实现即生效，域代码与路由表无需改动。
 
-| 端点 | 实现 | 启用条件 |
-| --- | --- | --- |
-| `POST /client/sms/test_sends` | `sms.WriteService.SendTest` + 通用 HTTP 网关客户端 | 配 `SMS_GATEWAY_URL`；未配时 501 |
-| `POST /client/webhooks/verification` | `adapter.HMACVerifier`（hex/base64、可选时间戳窗） | 配 `WEBHOOK_HMAC_SECRET`；未配时 501 |
+设计判断：**宁可 501 也不伪造成功**。充值返回假支付链接会让用户点进去付不了
+且无从对账；资源包下单伪造账单会让客户端拿一个不存在的 `invoice_id` 去支付。
 
-两条的共同点：外部依赖是**通用的**（HTTP POST + HMAC），能用环境变量
-完整描述，因此可以做成「配了就生效」的实现而不是空桩。而充值/下单依赖的
-是**具体网关的私有协议**（预下单字段、签名方式、回调格式各异），没有通用
-形态可写。
-
-另：`open/*` 的 25 条业务投影同为外部依赖（各域的只读投影尚未实现，
-但鉴权链已通，返回 503 且已验签，集成商可先联调鉴权）。
+另：`open/*` 的 25 条业务投影标为 `gated_503`（鉴权已通、投影未实现），
+集成商可先联调鉴权。
 
 ## 域顺序硬约束
 
