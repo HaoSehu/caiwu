@@ -719,6 +719,19 @@ export interface paths {
         /**
          * 发起充值
          * @description 资金类写操作，必须携带 `Idempotency-Key`；充值成功后桥接账单与支付记录。
+         *
+         *     实现口径（`internal/billing/recharge_http.go:createRecharge`）：
+         *     - 先建一张 `type='recharge'` 的未付账单，再经 `MixGateway.CreatePendingPayment`
+         *       落支付单并预下单；预下单失败时作废该账单（不留可支付网关单、不留孤儿账单）；
+         *     - `amount_cents` ∈ [100, 5000000]（1 元 .. 50000 元），越界 422；
+         *     - `channel` 必须在**当前已启用且本部署支持**的渠道内（alipay / wechat），
+         *       否则 409 `BIL_PAYMENT_GATEWAY_DISABLED`；
+         *     - 网关预下单能力未接入时返回 **501**（能力缺失，不是参数错误）；
+         *     - 同键同内容重放首次结果，同键异内容 409 `FIN_IDEMPOTENCY_CONFLICT`。
+         *
+         *     `return_url` **接受但不透传**：当前网关契约不携带跳回地址，丢弃它只少一次跳转。
+         *
+         *     **到账链路尚未接线**：本端点只创建待支付单并给出支付链接，不会加余额。
          */
         post: operations["clientCreateRecharge"];
         delete?: never;
@@ -10198,7 +10211,7 @@ export interface operations {
             /** @description 充值单已创建 */
             201: {
                 headers: {
-                    /** @description 新建资源的 URI */
+                    /** @description 新建资源的 URI（指向 `GET /client/recharges/{payment_no}`） */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -10208,6 +10221,19 @@ export interface operations {
             };
             409: components["responses"]["Conflict"];
             422: components["responses"]["UnprocessableEntity"];
+            /**
+             * @description 本部署未接入网关预下单能力（`MixGateway` 无实现）。
+             *     这是**能力缺失**，不是临时故障：重试不会成功，需要先装配网关适配器
+             *     与到账链路（否则用户付款后无人入账）。
+             */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     clientGetRecharge: {
@@ -16026,7 +16052,7 @@ export interface operations {
                 "application/json": {
                     payg_enabled?: boolean;
                     /** @enum {string} */
-                    billing_status?: "active" | "suspended" | "observation";
+                    billing_status?: "ok" | "insufficient";
                     price_per_message_cents?: components["schemas"]["Money"];
                     preferred_channel_id?: string | null;
                     reason?: string;

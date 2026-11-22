@@ -7021,11 +7021,26 @@ paths:
                   type: boolean
                 billing_status:
                   type: string
-                  enum: [active, suspended, observation]
+                  # 已实现但一律 422（unsupportedField）。保留字段是为了让错误可解释：
+                  # 客户端传了它，应得到「暂不支持」而不是被静默忽略。
+                  # 枚举用库列真值 ok/insufficient，不再沿用旧库三值——
+                  # 旧三值与 AdminSmsAccount.billing_status 的描述口径自相矛盾
+                  # （观察期已迁到 SmsAntiAbuseSettings，不再是计费状态）。
+                  # 对齐后（接上写入实现）删除本注释与 x-unsupported 标记。
+                  enum: [ok, insufficient]
+                  x-unsupported: true
+                  x-unsupported-note: |
+                    本字段当前**写入会返回 422**（`sms/unsupportedField`）：
+                    计费状态由按量消费链路推导，不允许管理端直接改写。
+                    保留在契约里是为了让客户端得到明确拒绝而非静默丢弃。
                 price_per_message_cents:
                   $ref: '#/components/schemas/Money'
                 preferred_channel_id:
                   type: ['string', 'null']
+                  x-unsupported: true
+                  x-unsupported-note: |
+                    本字段当前**写入会返回 422**：`sms_accounts` 没有该列，
+                    通道选择应改用 `channel_routes`。
                 reason:
                   type: string
                   maxLength: 500
