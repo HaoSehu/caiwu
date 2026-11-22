@@ -23,10 +23,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"caiwu/reconstruction/internal/platform/errs"
+	"caiwu/reconstruction/internal/platform/ratelimit"
 )
 
 // callbackHTTPFake 是一次回调 HTTP 测试所需的服务图。
@@ -457,5 +459,55 @@ func TestCallbackHTTPContextCancelledPropagates(t *testing.T) {
 	// 会在真实仓储上失效。
 	if ver.calls != 1 {
 		t.Fatalf("验签应被调用 1 次，实际 %d", ver.calls)
+	}
+}
+
+// denyLimiter 永远拒绝，用于验证「限流发生在验签之前」。
+type denyLimiter struct{}
+
+func (denyLimiter) Allow(context.Context, string, ratelimit.Limit) (ratelimit.Result, error) {
+	return ratelimit.Result{Allowed: false, RetryAfter: 3 * time.Second}, nil
+}
+
+// TestCallbackRateLimitedBeforeVerify：限流拒绝时必须 429，且**不触碰验签**。
+//
+// C-BIL-012：伪造请求不该先付出读报文与验签的代价。这里用「验签必失败」的
+// 替身，若顺序写错会看到 401 而不是 429。
+func TestCallbackRateLimitedBeforeVerify(t *testing.T) {
+	repo := &memCallbacks{}
+	ver := &stubVerifier{err: errors.New("should not be called")}
+	svc := newCallbackSvc(t, repo, ver)
+	h, err := NewCallbackHandler(CallbackDeps{Callbacks: svc, Limiter: denyLimiter{}})
+	if err != nil {
+		t.Fatalf("NewCallbackHandler: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	h.MountWebhook(chi.NewRouter())
+	req := httptest.NewRequest(http.MethodPost, "/client/webhooks/payments/alipay",
+		strings.NewReader(`{"out_trade_no":"P1","trade_no":"T1"}`))
+	// 直接用 handler 时补上 chi 的路由上下文（限流键要读 {gateway}）。
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add(WebhookGatewayParam, "alipay")
+	h.handlePaymentWebhook(rec, req.WithContext(
+		context.WithValue(req.Context(), chi.RouteCtxKey, rctx)))
+
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("限流应先于验签，期望 429，实际 %d：%s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Fatal("429 必须带 Retry-After")
+	}
+}
+
+// TestCallbackNilLimiterFallsBack：未注入限流器时仍必须限流（不得无限流运行）。
+func TestCallbackNilLimiterFallsBack(t *testing.T) {
+	svc := newCallbackSvc(t, &memCallbacks{}, &stubVerifier{})
+	h, err := NewCallbackHandler(CallbackDeps{Callbacks: svc})
+	if err != nil {
+		t.Fatalf("NewCallbackHandler: %v", err)
+	}
+	if h.limiter == nil {
+		t.Fatal("nil Limiter 必须退回进程内兜底，而不是不限流")
 	}
 }
