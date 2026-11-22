@@ -1217,6 +1217,22 @@ type IdentityApiKey struct {
 	UpdatedAt  sql.NullTime `db:"updated_at" json:"updated_at"`
 }
 
+// 000047 数据归一化的原值归档：可追溯、可回填，不参与业务
+type IdentityContactDedupArchive struct {
+	ID uint64 `db:"id" json:"id"`
+	// 被改动的会员 ID
+	UserID uint64 `db:"user_id" json:"user_id"`
+	// phone / email
+	Field string `db:"field" json:"field"`
+	// 被置 NULL 前的原值
+	OldValue string `db:"old_value" json:"old_value"`
+	// empty_string / duplicate_kept_smaller_id
+	Reason string `db:"reason" json:"reason"`
+	// duplicate 时保留值的那个会员 ID
+	KeptUserID sql.NullInt64 `db:"kept_user_id" json:"kept_user_id"`
+	ArchivedAt time.Time     `db:"archived_at" json:"archived_at"`
+}
+
 // 会员等级：名称、启用状态与备注
 type IdentityMemberLevel struct {
 	ID   uint64 `db:"id" json:"id"`
@@ -1328,10 +1344,6 @@ type IdentityUser struct {
 	DeletedAt sql.NullTime `db:"deleted_at" json:"deleted_at"`
 	CreatedAt time.Time    `db:"created_at" json:"created_at"`
 	UpdatedAt time.Time    `db:"updated_at" json:"updated_at"`
-	// 活跃行才有值；配合 uk_phone_unique 防并发改绑同号
-	PhoneUnique sql.NullString `db:"phone_unique" json:"phone_unique"`
-	// 活跃行才有值；配合 uk_email_unique 防并发改绑同邮箱
-	EmailUnique sql.NullString `db:"email_unique" json:"email_unique"`
 }
 
 // 账户扩展：仅授信额度；现金余额在 finance_accounts，推荐奖励在 referral_accounts
