@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"caiwu/reconstruction/internal/billing"
+	"caiwu/reconstruction/internal/platform/errs"
 	"caiwu/reconstruction/internal/services"
 )
 
@@ -615,6 +616,18 @@ func (b *ServicesCouponBridge) Discount(c *services.Coupon, amountCents int64, i
 	}, amountCents, isFirstOrder)
 	if err != nil {
 		return 0, err
+	}
+	// **券不适用必须拒绝，不静默按原价**：与 billing 下单（invoice_create.go）
+	// 同口径。CalculateDiscount 用 Reason 表达「不满足门槛/首单/覆盖价高于原价」，
+	// 此处若只取 DiscountCents 会把「券没用上」当成「减免 0 元但券有效」，
+	// 用户以为用了券却按原价付款（SVC-MONEY-01）。
+	if res.DiscountCents <= 0 {
+		reason := res.Reason
+		if reason == "" {
+			reason = "该券对本次订单不适用"
+		}
+		return 0, errs.Newf(errs.CodePLTValidationFailed, "优惠券不可用：%s", reason).
+			WithFields(errs.FieldError{Field: "user_coupon_id", Message: reason})
 	}
 	return res.DiscountCents, nil
 }

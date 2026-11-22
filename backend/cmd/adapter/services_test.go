@@ -865,3 +865,30 @@ func TestServicesUint64ToInt64Overflow(t *testing.T) {
 		t.Fatalf("正常值转换失败: (%d, %v)", got, err)
 	}
 }
+
+// TestServicesCouponBridgeDiscountRejectsInapplicable 券不适用必须报错，不静默返回 0。
+//
+// 门槛未达标 / 首单券非首单 / 覆盖价高于原价时，CalculateDiscount 用 Reason 表达
+// 「不适用」。桥接旧实现丢掉 Reason 返回 (0,nil)，导致 services 路径按原价下单、
+// 用户以为用了券（SVC-MONEY-01）。此处断言返回错误。
+func TestServicesCouponBridgeDiscountRejectsInapplicable(t *testing.T) {
+	db, _, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock: %v", err)
+	}
+	defer db.Close()
+	bridge := mustCouponBridge(t, db)
+
+	// 满 10000 减 500 的券，订单只有 9900 → 未达门槛。
+	if _, derr := bridge.Discount(&services.Coupon{
+		ID: 2, DiscountType: "fixed", DiscountValueCents: 500, MinAmountCents: 10000,
+	}, 9900, true); derr == nil {
+		t.Fatal("未达门槛的券必须报错（不能静默按原价下单）")
+	}
+	// 首单券用在非首单。
+	if _, derr := bridge.Discount(&services.Coupon{
+		ID: 3, DiscountType: "fixed", DiscountValueCents: 500, FirstOrderOnly: true,
+	}, 10000, false); derr == nil {
+		t.Fatal("首单券用于非首单必须报错")
+	}
+}

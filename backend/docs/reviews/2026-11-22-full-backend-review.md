@@ -146,6 +146,16 @@
 >
 > 补 sqlmock 断言「sort 改变 ORDER BY」。 
 
+> **修复状态（2026-11-22 第十一批：券不适用）**：
+>
+> - **SVC-MONEY-01** 券「不满足门槛/首单/覆盖价高于原价」时**统一拒绝下单（422）**，
+>   不再静默按原价。根因是同一 `CalculateDiscount` 在三条调用路径口径不一：
+>   invoice_create 已正确拒绝，但 `ServicesCouponBridge.Discount` 丢弃 Reason 返回
+>   `(0,nil)`、place_order 只取 DiscountCents。两处补齐 `DiscountCents<=0 → 422`
+>   拒绝分支，与 invoice_create 对齐。
+>
+> 补 services 桥接与 place_order 两条回归测试。 
+
 ### C-1 管理端 RBAC 权限码校验全仓零调用（越权，最高优先级）
 
 - **位置**：[admin.go:518](backend/internal/identity/admin.go:518)（`RequireAdminPermission` 定义）；[routes.go:1044](backend/cmd/api/routes.go:1044)（管理端分组）

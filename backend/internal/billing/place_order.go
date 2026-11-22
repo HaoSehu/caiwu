@@ -262,6 +262,16 @@ func (s *PlaceOrderService) Place(ctx context.Context, in *PlaceOrderInput) (*Pl
 		if derr != nil {
 			return nil, derr
 		}
+		// 券不适用（不满足门槛/首单/覆盖价高于原价）必须拒绝，不静默按原价：
+		// 与 invoice_create.go 的下单路径同口径，避免「用户以为用了券却全价付款」。
+		if d.DiscountCents <= 0 {
+			reason := d.Reason
+			if reason == "" {
+				reason = "该券对本次订单不适用"
+			}
+			return nil, errs.Newf(errs.CodePLTValidationFailed, "优惠券不可用：%s", reason).
+				WithFields(errs.FieldError{Field: "user_coupon_id", Message: reason})
+		}
 		disc = d
 		discountCents = d.DiscountCents
 	} else {

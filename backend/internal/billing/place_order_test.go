@@ -420,3 +420,19 @@ func TestInvoiceTypeMapping(t *testing.T) {
 		}
 	}
 }
+
+// TestPlaceOrderRejectsInapplicableCoupon 券不适用必须拒绝下单，不静默按原价。
+//
+// 未达门槛的券曾静默按原价生成账单（SVC-MONEY-01）。与 invoice_create 同口径。
+func TestPlaceOrderRejectsInapplicableCoupon(t *testing.T) {
+	s, ow, _ := newPlaceSvc(t)
+	in := testPlaceInput()
+	in.AmountCents = 9900
+	in.Coupon = &Coupon{DiscountType: "fixed", DiscountValueCents: 500, MinAmountCents: 10000}
+	if _, err := s.Place(context.Background(), in); err == nil {
+		t.Fatal("未达门槛的券必须拒绝下单")
+	}
+	if len(ow.items) != 0 {
+		t.Fatalf("券不适用时不得生成订单，实际 %d 条", len(ow.items))
+	}
+}
