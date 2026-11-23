@@ -8657,6 +8657,39 @@ export interface components {
             rebate_bp: number;
             enabled?: boolean;
         };
+        /**
+         * @description 开放 API 的订单只读投影。**刻意裁剪**：不下发 user_id / product_id /
+         *     service_id / 商品快照，也不下发内部运营状态。
+         */
+        OpenOrder: {
+            id?: string;
+            order_no?: string;
+            type?: string;
+            status?: string;
+            currency?: string;
+            amount_cents?: number;
+            discount_cents?: number;
+            paid_cents?: number;
+            billing_cycle?: string;
+            quantity?: number;
+            paid_at?: string | null;
+            created_at?: string;
+        };
+        /**
+         * @description 开放 API 的资金流水只读投影。不下发 account_id / funding_lot_id /
+         *     operator / trace_id（后两者会暴露内部链路与运营人员身份）。
+         */
+        OpenLedgerEntry: {
+            id?: string;
+            entry_no?: string;
+            account_type?: string;
+            event_type?: string;
+            change_cents?: number;
+            balance_after_cents?: number;
+            currency?: string;
+            remark?: string;
+            created_at?: string;
+        };
         /** @enum {string} */
         ApiKeyScope: "service:read" | "service:operate" | "network:read" | "network:write" | "billing:read" | "key:read" | "sms:read" | "sms:send";
         ApiKey: {
@@ -20183,9 +20216,7 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
                         data?: {
-                            list?: {
-                                [key: string]: unknown;
-                            }[];
+                            list?: components["schemas"]["OpenOrder"][];
                         };
                     };
                 };
@@ -20217,9 +20248,7 @@ export interface operations {
                         /** @enum {integer} */
                         code: 0;
                         message: string;
-                        data: {
-                            [key: string]: unknown;
-                        };
+                        data: components["schemas"]["OpenOrder"];
                     };
                 };
             };
@@ -20249,9 +20278,7 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
                         data?: {
-                            list?: {
-                                [key: string]: unknown;
-                            }[];
+                            list?: components["schemas"]["OpenLedgerEntry"][];
                         };
                     };
                 };

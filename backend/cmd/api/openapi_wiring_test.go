@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"caiwu/reconstruction/internal/billing"
+	"caiwu/reconstruction/internal/finance"
 	"caiwu/reconstruction/internal/notification"
 	"caiwu/reconstruction/internal/platform/authz"
 )
@@ -157,8 +158,18 @@ func TestOpenWiredRoutesGetRealHandlers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构造 OpenBillingHandler 失败: %v", err)
 	}
+	ordersH, err := buildingOpenOrdersHandlerForTest()
+	if err != nil {
+		t.Fatalf("构造 OpenOrdersHandler 失败: %v", err)
+	}
+	ledgerH, err := buildingOpenLedgerHandlerForTest()
+	if err != nil {
+		t.Fatalf("构造 OpenLedgerHandler 失败: %v", err)
+	}
 	m := openRealHandlers(&apiHandlers{
 		openBilling: billingH,
+		openOrders:  ordersH,
+		openLedger:  ledgerH,
 		// marketing 为 nil 时回执不应被登记——但那样 apiRoutes 里那条
 		// wired=true 的 open 路由就无人服务，下面的循环会报出来。
 		marketing: mustMarketingHandlerForTest(t),
@@ -279,4 +290,42 @@ func (noopInvoiceRepo) ListByOrder(context.Context, uint64) ([]billing.Invoice, 
 }
 func (noopInvoiceRepo) ListRequiringRefund(context.Context, int32) ([]billing.Invoice, error) {
 	return nil, nil
+}
+
+// buildingOpenOrdersHandlerForTest 构造只验证键格式的订单开放 handler。
+func buildingOpenOrdersHandlerForTest() (*billing.OpenOrdersHandler, error) {
+	svc, err := billing.NewOrderService(noopOrderRepo{})
+	if err != nil {
+		return nil, err
+	}
+	return billing.NewOpenOrdersHandler(svc)
+}
+
+// noopOrderRepo 是空实现的订单仓储。
+type noopOrderRepo struct{}
+
+func (noopOrderRepo) Get(context.Context, uint64) (*billing.Order, error) {
+	return nil, billing.ErrOrderNotFound
+}
+func (noopOrderRepo) ListByUser(context.Context, uint64, string, bool, int32, int32) ([]billing.Order, error) {
+	return nil, nil
+}
+func (noopOrderRepo) CountByUser(context.Context, uint64) (int64, error) { return 0, nil }
+
+// buildingOpenLedgerHandlerForTest 构造只验证键格式的流水开放 handler。
+func buildingOpenLedgerHandlerForTest() (*finance.OpenLedgerHandler, error) {
+	return finance.NewOpenLedgerHandler(noopLedgerReader{})
+}
+
+// noopLedgerReader 是空实现的流水查询。
+type noopLedgerReader struct{}
+
+func (noopLedgerReader) QueryClient(context.Context, uint64, *finance.LedgerQuery) ([]finance.LedgerEntry, int64, error) {
+	return nil, 0, nil
+}
+func (noopLedgerReader) QueryAdmin(context.Context, *finance.LedgerQuery) ([]finance.LedgerEntry, int64, error) {
+	return nil, 0, nil
+}
+func (noopLedgerReader) ReadServiceLedger(context.Context, uint64, uint64, int, int) (finance.ServiceLedgerResult, error) {
+	return finance.ServiceLedgerResult{}, nil
 }

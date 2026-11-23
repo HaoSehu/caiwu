@@ -12058,7 +12058,7 @@ paths:
   /api/v1/open/orders:
     get:
       operationId: openListOrders
-      x-implemented: false
+      x-implemented: true
       summary: 订单列表（只读）
       description: '需要 scope `billing:read`。'
       tags: [open-api]
@@ -12083,8 +12083,7 @@ paths:
                           list:
                             type: array
                             items:
-                              type: object
-                              additionalProperties: true
+                              $ref: '#/components/schemas/OpenOrder'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -12103,7 +12102,7 @@ paths:
           type: string
     get:
       operationId: openGetOrder
-      x-implemented: false
+      x-implemented: true
       summary: 订单详情（只读）
       description: '需要 scope `billing:read`。'
       tags: [open-api]
@@ -12124,8 +12123,7 @@ paths:
                   message:
                     type: string
                   data:
-                    type: object
-                    additionalProperties: true
+                    $ref: '#/components/schemas/OpenOrder'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -12138,7 +12136,7 @@ paths:
   /api/v1/open/ledger_entries:
     get:
       operationId: openListLedgerEntries
-      x-implemented: false
+      x-implemented: true
       summary: 资金流水（只读）
       description: '需要 scope `billing:read`。'
       tags: [open-api]
@@ -12163,8 +12161,7 @@ paths:
                           list:
                             type: array
                             items:
-                              type: object
-                              additionalProperties: true
+                              $ref: '#/components/schemas/OpenLedgerEntry'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -17284,6 +17281,41 @@ components:
           type: boolean
 
     # ── 开放 API 密钥 / 实名 ──
+    OpenOrder:
+      type: object
+      description: |
+        开放 API 的订单只读投影。**刻意裁剪**：不下发 user_id / product_id /
+        service_id / 商品快照，也不下发内部运营状态。
+      properties:
+        id: {type: string}
+        order_no: {type: string}
+        type: {type: string}
+        status: {type: string}
+        currency: {type: string}
+        amount_cents: {type: integer}
+        discount_cents: {type: integer}
+        paid_cents: {type: integer}
+        billing_cycle: {type: string}
+        quantity: {type: integer}
+        paid_at: {type: ['string', 'null']}
+        created_at: {type: string}
+
+    OpenLedgerEntry:
+      type: object
+      description: |
+        开放 API 的资金流水只读投影。不下发 account_id / funding_lot_id /
+        operator / trace_id（后两者会暴露内部链路与运营人员身份）。
+      properties:
+        id: {type: string}
+        entry_no: {type: string}
+        account_type: {type: string}
+        event_type: {type: string}
+        change_cents: {type: integer}
+        balance_after_cents: {type: integer}
+        currency: {type: string}
+        remark: {type: string}
+        created_at: {type: string}
+
     ApiKeyScope:
       type: string
       # 与运行期口径逐字对齐（`internal/identity/apikey_service.go` 的

@@ -319,6 +319,13 @@ func mountOpenRoutes(r chi.Router, mw *apauth.Middleware, callLog *apauth.CallLo
 // 除了 apiRoutes 与 openScopeMap，还要在这里登记它的 handler。
 func openRealHandlers(h *apiHandlers) map[string]http.Handler {
 	m := openBillingRoutes(h.openBilling)
+	if h.openOrders != nil {
+		m["GET /open/orders"] = http.HandlerFunc(wrapChi(h.openOrders.MountOpen, "GET", "/open/orders"))
+		m["GET /open/orders/{id}"] = http.HandlerFunc(wrapChi(h.openOrders.MountOpen, "GET", "/open/orders/{id}"))
+	}
+	if h.openLedger != nil {
+		m["GET /open/ledger_entries"] = http.HandlerFunc(wrapChi(h.openLedger.MountOpen, "GET", "/open/ledger_entries"))
+	}
 	if h.marketing != nil {
 		// 消息投递回执：契约里是 `security: hmacAuth`，属开放 API。
 		m["POST /client/messages/{id}/receipt"] =
@@ -332,6 +339,29 @@ func openRealHandlers(h *apiHandlers) map[string]http.Handler {
 // 用映射而不是让 handler 自己 `MountOpen`：open 路由必须**逐条包不同的
 // scope 中间件**，而 `MountOpen` 内部注册时拿不到那个包装。
 // 映射的键与 `apiRoutes` 的 `key()` 口径一致。
+// wrapChi 把「在子 router 上挂载一次」变成可复用的 http.Handler。
+//
+// 与 openBillingRoutes 的 chi.Walk 不同：订单/流水各只有 1–2 条路由，
+// 直接建一次 router 并取其 handler 更直观，不必 Walk。
+func wrapChi(mount func(chi.Router), method, route string) func(http.ResponseWriter, *http.Request) {
+	r := chi.NewRouter()
+	mount(r)
+	var h http.Handler
+	_ = chi.Walk(r, func(m, rt string, handler http.Handler, _ ...func(http.Handler) http.Handler) error {
+		if m == method && rt == route {
+			h = handler
+		}
+		return nil
+	})
+	return func(w http.ResponseWriter, req *http.Request) {
+		if h == nil {
+			http.NotFound(w, req)
+			return
+		}
+		h.ServeHTTP(w, req)
+	}
+}
+
 func openBillingRoutes(h *billing.OpenBillingHandler) map[string]http.Handler {
 	m := map[string]http.Handler{}
 	r := chi.NewRouter()

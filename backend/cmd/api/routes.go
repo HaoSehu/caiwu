@@ -692,9 +692,9 @@ var apiRoutes = []apiRoute{
 	{http.MethodDelete, "/open/services/{id}/nat_forwardings/{forwarding_id}", authOpen, "catalog", false, "开放 API NAT 投影未实现"},
 	{http.MethodGet, "/open/invoices", authOpen, "billing", true, ""},
 	{http.MethodGet, "/open/invoices/{id}", authOpen, "billing", true, ""},
-	{http.MethodGet, "/open/orders", authOpen, "billing", false, "开放 API 订单投影未实现"},
-	{http.MethodGet, "/open/orders/{id}", authOpen, "billing", false, "开放 API 订单投影未实现"},
-	{http.MethodGet, "/open/ledger_entries", authOpen, "finance", false, "开放 API 流水投影未实现"},
+	{http.MethodGet, "/open/orders", authOpen, "billing", true, ""},
+	{http.MethodGet, "/open/orders/{id}", authOpen, "billing", true, ""},
+	{http.MethodGet, "/open/ledger_entries", authOpen, "finance", true, ""},
 	{http.MethodGet, "/open/call_logs", authOpen, "identity", false, "开放 API 调用日志投影未实现"},
 	{http.MethodGet, "/open/sms/messages", authOpen, "sms", false, "开放 API 短信投影未实现"},
 	{http.MethodPost, "/open/sms/messages", authOpen, "sms", false, "开放 API 短信投影未实现"},
@@ -863,6 +863,9 @@ type apiHandlers struct {
 	referral *referral.Handler
 	// openBilling 是开放 API 的账单投影（open/*，HMAC 鉴权）。
 	openBilling *billing.OpenBillingHandler
+	// openOrders / openLedger 是开放 API 的订单与流水只读投影。
+	openOrders *billing.OpenOrdersHandler
+	openLedger *finance.OpenLedgerHandler
 	// marketingGroups 是管理端营销组（列表 + 新建，2 条）。
 	//
 	// 与 catalogExtra 分开：后者是只读投影，营销组带写路径与独立仓储约束。
@@ -3688,8 +3691,19 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		return nil, err
 	}
 
-	// ── 开放 API 业务投影（目前只有账单）────────────────────────────────
+	// ── 开放 API 业务投影：账单 / 订单 / 流水 ──────────────────────────
+	//
+	// 三条都是**只读投影**，字段严格裁剪（见各自的 View 类型注释）。
+	// 归属用户一律取 HMAC 身份，不从请求参数取。
 	h.openBilling, err = billing.NewOpenBillingHandler(billingInvoiceSvc)
+	if err != nil {
+		return nil, err
+	}
+	h.openOrders, err = billing.NewOpenOrdersHandler(billingOrderSvc)
+	if err != nil {
+		return nil, err
+	}
+	h.openLedger, err = finance.NewOpenLedgerHandler(ledgerQuery)
 	if err != nil {
 		return nil, err
 	}
