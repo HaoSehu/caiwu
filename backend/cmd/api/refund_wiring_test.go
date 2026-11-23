@@ -183,6 +183,12 @@ func TestBuildHandlersWithLazyDB(t *testing.T) {
 		if rt.path == "/client/vnc_tickets/{ticket}" {
 			continue
 		}
+		// 媒体文件读取依赖 MEDIA_ROOT；测试 fixture 用的临时目录若为空，
+		// NewStaticHandler 返回 nil 按设计不挂载（未配置媒体目录的部署本来
+		// 就没有文件可读）。生产装配有 root 时由 probeCovered 覆盖。
+		if rt.path == "/media/*" {
+			continue
+		}
 		if !covered[rt.key()] {
 			t.Errorf("路由 %s 未注册（billing 接线后不应再依赖 registerLeftovers 兜底）", rt.key())
 		}

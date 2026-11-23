@@ -43,6 +43,8 @@ func main() {
 	switch os.Args[1] {
 	case "migrate":
 		os.Exit(runMigrate(os.Args[2:]))
+	case "data":
+		os.Exit(runData(os.Args[2:]))
 	case "archive", "reconcile":
 		fmt.Fprintf(os.Stderr, "subcommand %q 尚未实现（P5 落地）\n", os.Args[1])
 		os.Exit(1)
@@ -66,6 +68,10 @@ func usage() {
                 status            当前版本
                 up [--dry-run]    执行全部迁移
                 down --yes [--steps N]  回滚（财务域禁止）
+  data        数据迁移（老库 → 新库，幂等 + 对账）
+                --yes --dry-run --batch N
+                需要 LEGACY_DB_HOST / LEGACY_DB_USER / LEGACY_DB_NAME
+                （LEGACY_DB_PASSWORD / LEGACY_DB_PORT 可选）
   archive     归档（导出 → 校验 → 清除 → 演练，P5）
   reconcile   对账（复用 finance hot-standby-drift 三方比对，P5）
 
