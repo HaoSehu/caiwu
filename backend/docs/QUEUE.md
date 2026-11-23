@@ -70,16 +70,16 @@
 **已修 8 个 blocker**：返利账户开户、migrate force、MFA 回注、APP_ENV 显式化、
 APP_KEY 缺失不再阻断启动、sms nil panic、回调唯一键、验证码链路诚实标注。
 
-**仍未闭合（架构缺口，非代码缺陷）**：
+**2026-11-23 续修进展**（架构缺口）：
 
-| 项 | 影响 | 解除条件 |
-| --- | --- | --- |
-| ETL 数据迁移 | 切换时新库为空，历史数据全部丢失 | 实现「读老库 → 映射 → 幂等写入 → 对账校验」；`cmd/etl` 目前只有 `migrate` |
-| 后台任务 worker | 插件扫描/升级、媒体迁移、日志清理创建后永久 pending（启动已告警） | 新增 worker 进程或受控 goroutine 去 Claim |
-| 验证码链路 | register / login/code / password/reset / codes 全部 422「未接入」（spec 已翻 false） | 装配 CodeSender + `InsertChallenge` + 发码限流 |
-| 媒体文件 URL | 未配 `MEDIA_BASE_URL` 时上传成功但 URL 不可访问 | Go 侧静态 handler 或 nginx `location /uploads/` |
-| 混付 / 充值网关 | `POST /client/recharges` 与真实支付链路 501 | 注入 `Precreator` + `PaymentGatewayQuerier` |
-| 实名回调验签 | 端点 501 | 实现服务商签名算法，或复用插件运行时 |
+| 项 | 处置 |
+| --- | --- |
+| **验证码链路** | **已闭合**：补 `InsertVerificationChallenge` + `VerificationChallengeRepo`（crypto/rand 6 位码、HMAC 摘要落库、5 分钟过期、发新码作废旧码）+ `CodeDeliverySender` + `SMTPMailer`。配置 `SMS_GATEWAY_URL` 或 `SMTP_HOST` 即生效；两者都未配时保持 422「未接入」。 |
+| **后台任务 worker** | **已闭合**：新增 `cmd/worker` 进程 + `internal/platform/worker` 主循环 + `BackgroundTaskQueue`（事务内 SKIP LOCKED 取候选→认领→读整行）。日志清理已能真跑（分批删除 500/批）；备份/优化由 worker 认领后明确标失败。**部署时必须同时运行 worker**。 |
+| **媒体文件读取** | **已闭合**：新增 `GET /api/v1/media/*`（路径穿越三处拦截、目录不列表、MIME 白名单 + nosniff）。 |
+| **ETL 数据迁移** | **框架已交付**：`etl data --yes`，五条不变量（定点金额、+08 时区、幂等 upsert、断点续跑、行数+金额对账），会员表为范式。**其余 110 张表仍需按范式补齐**。 |
+| **混付 / 充值网关** | 仍需注入 `Precreator` + `PaymentGatewayQuerier`（接口已定义，单方法）。接入步骤见 [gateway-integration.md](../docs/deployment/gateway-integration.md)。 |
+| **实名回调验签** | 仍需注入 `SignatureVerifier`（接口已定义）。同上指南。 |
 
 ## BLOCKED 清单
 
