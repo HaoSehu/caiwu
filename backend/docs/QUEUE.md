@@ -81,6 +81,20 @@ APP_KEY 缺失不再阻断启动、sms nil panic、回调唯一键、验证码�
 | **混付 / 充值网关** | 仍需注入 `Precreator` + `PaymentGatewayQuerier`（接口已定义，单方法）。接入步骤见 [gateway-integration.md](../docs/deployment/gateway-integration.md)。 |
 | **实名回调验签** | 仍需注入 `SignatureVerifier`（接口已定义）。同上指南。 |
 
+## 端点实现状态：**全部完成**
+
+`x-implemented: false` 计数为 **0**。此前最后两条已补齐：
+
+- **手工调账**：迁移 `000049` 建 `finance_adjustment_requests`（双人复核状态机，
+  DB 层 CHECK 保证「复核人 ≠ 申请人」）。提交只写 pending 单；复核必须由复核人
+  用自己的令牌另起请求——同一请求内既申请又批准会让双人复核退化成「填个 ID」。
+  执行走 `ApplyDelta`（余额 + 台账同事务）+ CAS 标记。
+- **业务发短信**（`POST /open/sms/messages`）：补齐此前完全缺失的扣费链
+  （资源包优先、不足走按量、租户/全局两级单价）。**先扣后发、失败退费**；
+  两层幂等（批次唯一键 + `sms_payg_charges.uk_batch`）。
+
+配置缺失时（未配网关 / 无 APP_KEY）相应端点保持 503，不伪造成功。
+
 **开放 API 业务投影**：25 条中**已补 24 条**（账单 2 / 订单 2 / 流水 1 /
 调用记录 1 / 短信 4 / 服务读 3 / 服务写 13）。仅剩 `POST /open/sms/messages`
 （发短信，需计费扣条与风控链路）。
