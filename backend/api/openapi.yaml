@@ -11332,7 +11332,7 @@ paths:
   /api/v1/open/services:
     get:
       operationId: openListServices
-      x-implemented: false
+      x-implemented: true
       summary: 实例列表（只读）
       description: '需要 scope `service:read`。'
       tags: [open-api]
@@ -11376,7 +11376,7 @@ paths:
           type: string
     get:
       operationId: openGetService
-      x-implemented: false
+      x-implemented: true
       summary: 实例详情（只读）
       description: '需要 scope `service:read`。'
       tags: [open-api]
@@ -11418,7 +11418,7 @@ paths:
           type: string
     get:
       operationId: openGetPowerStatus
-      x-implemented: false
+      x-implemented: true
       summary: 电源状态（只读）
       description: '需要 scope `service:read`。'
       tags: [open-api]

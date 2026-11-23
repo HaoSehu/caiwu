@@ -674,9 +674,9 @@ var apiRoutes = []apiRoute{
 	// **它们不会是 401**：中间件先验签，验签通过后才交给 503 网关。
 	// 这样集成商能区分「我的签名不对」与「这个端点还没做」——
 	// 这正是鉴权中间件先于业务落地的意义。
-	{http.MethodGet, "/open/services", authOpen, "catalog", false, "开放 API 业务投影未实现"},
-	{http.MethodGet, "/open/services/{id}", authOpen, "catalog", false, "开放 API 业务投影未实现"},
-	{http.MethodGet, "/open/services/{id}/power_status", authOpen, "catalog", false, "开放 API 业务投影未实现"},
+	{http.MethodGet, "/open/services", authOpen, "services", true, ""},
+	{http.MethodGet, "/open/services/{id}", authOpen, "services", true, ""},
+	{http.MethodGet, "/open/services/{id}/power_status", authOpen, "services", true, ""},
 	{http.MethodPost, "/open/services/{id}/power_actions", authOpen, "catalog", false, "开放 API 业务投影未实现"},
 	{http.MethodPost, "/open/services/{id}/password_resets", authOpen, "catalog", false, "开放 API 业务投影未实现"},
 	{http.MethodGet, "/open/services/{id}/reinstallations/options", authOpen, "catalog", false, "开放 API 业务投影未实现"},
@@ -870,6 +870,8 @@ type apiHandlers struct {
 	openCallLogs *identity.OpenCallLogsHandler
 	// openSms 是开放 API 的短信只读投影（消息 / 签名 / 资源包）。
 	openSms *sms.OpenSmsHandler
+	// openServices 是开放 API 的服务只读投影。
+	openServices *catalog.OpenServicesHandler
 	// marketingGroups 是管理端营销组（列表 + 新建，2 条）。
 	//
 	// 与 catalogExtra 分开：后者是只读投影，营销组带写路径与独立仓储约束。
@@ -3722,6 +3724,10 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		}
 	}
 	h.openSms, err = sms.NewOpenSmsHandler(smsMessageSvc, smsSigSvc, smsPackSvc)
+	if err != nil {
+		return nil, err
+	}
+	h.openServices, err = catalog.NewOpenServicesHandler(services, runtimeBridge)
 	if err != nil {
 		return nil, err
 	}

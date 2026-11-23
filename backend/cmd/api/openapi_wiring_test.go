@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"caiwu/reconstruction/internal/billing"
+	"caiwu/reconstruction/internal/catalog"
 	"caiwu/reconstruction/internal/finance"
 	"caiwu/reconstruction/internal/identity"
 	"caiwu/reconstruction/internal/notification"
@@ -174,6 +175,10 @@ func TestOpenWiredRoutesGetRealHandlers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构造 OpenCallLogsHandler 失败: %v", err)
 	}
+	svcOpenH, err := buildingOpenServicesHandlerForTest()
+	if err != nil {
+		t.Fatalf("构造 OpenServicesHandler 失败: %v", err)
+	}
 	smsH, err := buildingOpenSmsHandlerForTest()
 	if err != nil {
 		t.Fatalf("构造 OpenSmsHandler 失败: %v", err)
@@ -184,6 +189,7 @@ func TestOpenWiredRoutesGetRealHandlers(t *testing.T) {
 		openLedger:   ledgerH,
 		openCallLogs: callLogsH,
 		openSms:      smsH,
+		openServices: svcOpenH,
 		// marketing 为 nil 时回执不应被登记——但那样 apiRoutes 里那条
 		// wired=true 的 open 路由就无人服务，下面的循环会报出来。
 		marketing: mustMarketingHandlerForTest(t),
@@ -449,5 +455,31 @@ func (noopResourcePackRepo) CountTransactions(context.Context, uint64, uint64) (
 	return 0, nil
 }
 func (noopResourcePackRepo) ListCatalog(context.Context) ([]sms.PackageSKU, error) {
+	return nil, nil
+}
+
+// buildingOpenServicesHandlerForTest 构造只验证键格式的服务开放 handler。
+func buildingOpenServicesHandlerForTest() (*catalog.OpenServicesHandler, error) {
+	svc, err := catalog.NewServiceService(noopCatalogServiceRepo{})
+	if err != nil {
+		return nil, err
+	}
+	return catalog.NewOpenServicesHandler(svc, nil)
+}
+
+// noopCatalogServiceRepo 是空实现的服务实例仓储。
+type noopCatalogServiceRepo struct{}
+
+func (noopCatalogServiceRepo) Get(context.Context, uint64) (*catalog.Service, error) {
+	return nil, errs.New(errs.CodePLTNotFound, "not found")
+}
+func (noopCatalogServiceRepo) ListByUser(context.Context, uint64, int32, int32) ([]catalog.Service, error) {
+	return nil, nil
+}
+func (noopCatalogServiceRepo) CountByUser(context.Context, uint64) (int64, error) { return 0, nil }
+func (noopCatalogServiceRepo) CountByProductType(context.Context, uint64, time.Time) ([]catalog.ProductTypeCount, error) {
+	return nil, nil
+}
+func (noopCatalogServiceRepo) ListExpiring(context.Context, time.Time, time.Time, int32) ([]catalog.Service, error) {
 	return nil, nil
 }
