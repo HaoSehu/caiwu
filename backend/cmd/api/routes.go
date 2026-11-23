@@ -208,6 +208,10 @@ func (r *apiRoute) key() string { return r.method + " " + r.path }
 var apiRoutes = []apiRoute{
 	// ── catalog ─────────────────────────────────────────────────────────
 	// 公开站点端（**不得**套鉴权中间件）
+	// 媒体文件读取（公开）：url 是站内相对路径时由本路由提供内容。
+	// wired 恒为 true——handle 内部对不存在的文件返回 404，未配置
+	// MEDIA_ROOT 时也不挂路由（见 buildMediaStatic 的说明）。
+	{http.MethodGet, "/media/*", authPublic, "content", true, ""},
 	{http.MethodGet, "/site/products", authPublic, "catalog", true, ""},
 	{http.MethodGet, "/site/products/{id}", authPublic, "catalog", true, ""},
 	{http.MethodGet, "/site/product_groups", authPublic, "catalog", true, ""},
@@ -826,6 +830,9 @@ type apiHandlers struct {
 	// 前者是写入路径，依赖存储实现。混在一个 handler 里会让「存储不可用」
 	// 连带把只读的运维视图也关掉。
 	mediaFiles *mediafiles.Handler
+	// mediaStatic 提供媒体文件读取（公开 GET /media/*）。
+	// 未配置 MEDIA_ROOT 时为 nil（不挂载）。
+	mediaStatic *mediafiles.StaticHandler
 	// vnc 是 VNC 票据兑换（`GET /client/vnc_tickets/{ticket}`）。
 	//
 	// 依赖 Redis（一次性语义必须由存储保证）与 relay 地址；
@@ -928,6 +935,12 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		}
 		if handlers.siteSmsPackages != nil {
 			handlers.siteSmsPackages.MountSiteSmsPackages(r)
+		}
+		// 媒体文件读取（公开）。未配置 MEDIA_ROOT 时 handler 为 nil，
+		// 路由由 registerLeftovers 挂成 503/404 桩——「没配媒体目录」
+		// 与「文件不存在」对调用方都是「这里没有文件」，语义一致。
+		if handlers.mediaStatic != nil {
+			handlers.mediaStatic.Mount(r)
 		}
 		registerLeftovers(r, authPublic, covered)
 	})
@@ -3482,6 +3495,14 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		if err != nil {
 			return nil, err
 		}
+	}
+	// 媒体文件**读取**：与上传端共用同一个 root，使 url 里记下的相对路径
+	// 能被真正取到（此前上传成功但点开 404）。
+	h.mediaStatic, err = mediafiles.NewStaticHandler(mediafiles.StaticDeps{
+		Root: mediaCfg.Root,
+	})
+	if err != nil {
+		return nil, err
 	}
 	h.mediaOps, err = content.NewMediaOpsHandler(content.MediaOpsDeps{
 		Storage: mediaStorageSvc, Migrations: mediaMigrSvc, ClaimsFrom: claimsFromContext,

@@ -5324,6 +5324,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/media/*": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取媒体文件
+         * @description 上传端点（`POST /admin/media_files`）返回的 `url` 在未配置
+         *     `MEDIA_BASE_URL` 时是站内相对路径（`/<group>/<date>/<name>`），
+         *     由本路由提供内容。
+         *
+         *     约束：
+         *     - 只读（GET / HEAD）；目录不列表（直接 404）；
+         *     - 路径穿越（`..`、绝对路径、隐藏段）一律 404；
+         *     - `Content-Type` 按扩展名白名单给出，配 `X-Content-Type-Options: nosniff`；
+         *     - 文件名随机且内容不变，故 `Cache-Control: immutable`。
+         *
+         *     部署也可以用 nginx `location` 直接 alias 媒体目录，二者择一
+         *     （同一路径只能由一方服务）。
+         */
+        get: operations["siteGetMediaFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/site/products": {
         parameters: {
             query?: never;
@@ -19162,6 +19193,27 @@ export interface operations {
                     };
                 };
             };
+        };
+    };
+    siteGetMediaFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 文件内容（二进制） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            404: components["responses"]["NotFound"];
         };
     };
     siteListProducts: {

@@ -10896,6 +10896,40 @@ paths:
                             items:
                               $ref: '#/components/schemas/SiteProduct'
 
+  /api/v1/media/*:
+    get:
+      operationId: siteGetMediaFile
+      x-implemented: true
+      summary: 读取媒体文件
+      description: |
+        上传端点（`POST /admin/media_files`）返回的 `url` 在未配置
+        `MEDIA_BASE_URL` 时是站内相对路径（`/<group>/<date>/<name>`），
+        由本路由提供内容。
+
+        约束：
+        - 只读（GET / HEAD）；目录不列表（直接 404）；
+        - 路径穿越（`..`、绝对路径、隐藏段）一律 404；
+        - `Content-Type` 按扩展名白名单给出，配 `X-Content-Type-Options: nosniff`；
+        - 文件名随机且内容不变，故 `Cache-Control: immutable`。
+
+        部署也可以用 nginx `location` 直接 alias 媒体目录，二者择一
+        （同一路径只能由一方服务）。
+      tags: [content]
+      security: []
+      # 路径用通配段（与运行期 chi 的 `GET /media/*` 逐字一致，
+      # spectest 按字面 key 比对）。实际路径形如
+      # `<group>/<YYYYMMDD>/<name>.<ext>`。
+      responses:
+        '200':
+          description: 文件内容（二进制）
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /api/v1/site/products:
     get:
       operationId: siteListProducts
