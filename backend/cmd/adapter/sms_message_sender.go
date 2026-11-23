@@ -166,6 +166,15 @@ func (r *SmsMessageSender) MarkResult(ctx context.Context, batchID uint64,
 	}
 	// 业务发送用**专用回填**：测试发送那条刻意不写计费列（自测不计费），
 	// 复用它会让列表显示「计费 0 条」而实际已扣费。
+	//
+	// 计费口径 = **本地可确定的口径**：
+	//   billable_count = 上游接受数（accepted）
+	//
+	// 上游网关只返回聚合数（accepted / rejected），拿不到逐号码结果，
+	// 更拿不到「送达」——短信域没有回执链路。因此：
+	//   - accepted 个收件人按 seq 记为 success（billable=1）；
+	//   - 其余记为 failed（billable=0）；
+	//   - 对外状态映射为 `sent`（上游受理）而非 `delivered`，不谎称送达。
 	if err := r.q.MarkSmsMessageResult(ctx, dbgen.MarkSmsMessageResultParams{
 		Status:            status,
 		ProviderMessageID: res.ProviderBatchID,
@@ -176,6 +185,20 @@ func (r *SmsMessageSender) MarkResult(ctx context.Context, batchID uint64,
 		ID:                batchID,
 	}); err != nil {
 		return fmt.Errorf("adapter: 回填业务发送结果失败: %w", err)
+	}
+
+	// 收件人明细必须与批次汇总**自洽**：否则列表显示「成功 1 条」，
+	// 展开明细却全是 pending，风控与对账都无法解释。
+	if res.Accepted > 0 {
+		if err := r.q.MarkSmsRecipientsAccepted(ctx, dbgen.MarkSmsRecipientsAcceptedParams{
+			BatchID:  batchID,
+			Accepted: uint32(res.Accepted),
+		}); err != nil {
+			return fmt.Errorf("adapter: 回填收件人成功状态失败: %w", err)
+		}
+	}
+	if err := r.q.MarkSmsRecipientsFailed(ctx, batchID); err != nil {
+		return fmt.Errorf("adapter: 回填收件人失败状态失败: %w", err)
 	}
 	return nil
 }
@@ -214,6 +237,45 @@ func (r *SmsMessageSender) ChargeBilling(ctx context.Context, userID, batchID ui
 			return nil // 已扣过（幂等命中）
 		}
 		return fmt.Errorf("adapter: 记按量扣费失败: %w", err)
+	}
+	return nil
+}
+
+// SettleBilling 按实际接受数结算差额（本地计费口径）。
+//
+// 预扣按提交数，实际只该收接受的条数：
+//   - 资源包：把未接受条数回补到包里；
+//   - 按量：把该笔扣费金额改为「单价 × 接受数」（不足额时退差）。
+func (r *SmsMessageSender) SettleBilling(ctx context.Context, userID, batchID uint64,
+	plan *sms.BillingPlan, acceptedCount int64) error {
+	if plan == nil {
+		return nil
+	}
+	if acceptedCount >= plan.BillableCount {
+		return nil // 全部接受，无需结算
+	}
+	unaccepted := plan.BillableCount - acceptedCount
+
+	if plan.PackageID != nil {
+		// 资源包：回补未接受条数。
+		if _, err := r.q.RestoreSmsPack(ctx, dbgen.RestoreSmsPackParams{
+			Count: uint32(unaccepted), ID: *plan.PackageID, UserID: userID,
+		}); err != nil {
+			return fmt.Errorf("adapter: 回补资源包差额失败: %w", err)
+		}
+		return nil
+	}
+
+	// 按量：把扣费金额改为 单价 × 接受数，并把状态标为 refunded
+	// （部分退款在数据上表现为「该笔扣费已按实际用量结算」）。
+	newAmount := plan.UnitPriceCents * acceptedCount
+	if err := r.q.SettleSmsPaygCharge(ctx, dbgen.SettleSmsPaygChargeParams{
+		AmountCents: newAmount,
+		Quantity:    uint32(acceptedCount),
+		BatchID:     batchID,
+		UserID:      userID,
+	}); err != nil {
+		return fmt.Errorf("adapter: 结算按量扣费差额失败: %w", err)
 	}
 	return nil
 }

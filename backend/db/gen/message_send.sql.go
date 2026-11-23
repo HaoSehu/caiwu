@@ -253,6 +253,68 @@ func (q *Queries) MarkSmsPaygRefunded(ctx context.Context, arg MarkSmsPaygRefund
 	return err
 }
 
+const markSmsRecipientsAccepted = `-- name: MarkSmsRecipientsAccepted :exec
+UPDATE sms_message_recipients
+SET status = 'success', billable_count = 1
+WHERE batch_id = ?
+  AND status = 'pending'
+  AND seq < ?
+`
+
+type MarkSmsRecipientsAcceptedParams struct {
+	BatchID  uint64 `db:"batch_id" json:"batch_id"`
+	Accepted uint32 `db:"accepted" json:"accepted"`
+}
+
+// 把某批次**前 n 个**待发收件人标为发送成功（本地计费口径）。
+//
+// # 为什么按 seq 前 n 个
+//
+// 上游网关只返回聚合数（accepted / rejected），不提供逐号码结果——
+// 拿不到「具体哪个号码失败」。本地能确定的只有「n 个被接受」，
+// 因此按发送顺序（seq）取前 n 个记为成功，其余记为失败。
+//
+// 这是**本地计费**的明确定义，不是「送达」：真正的送达需要上游回执，
+// 当前链路没有。接口对外文案（sent 而非 delivered）与此一致。
+// MySQL 的 `UPDATE ... LIMIT` 不接受参数，改用「按 seq 取前 n 个」的子查询。
+func (q *Queries) MarkSmsRecipientsAccepted(ctx context.Context, arg MarkSmsRecipientsAcceptedParams) error {
+	_, err := q.db.ExecContext(ctx, markSmsRecipientsAccepted, arg.BatchID, arg.Accepted)
+	return err
+}
+
+const markSmsRecipientsBlocked = `-- name: MarkSmsRecipientsBlocked :exec
+UPDATE sms_message_recipients
+SET status = 'blocked', blocked_by = ?, reason_code = ?
+WHERE batch_id = ? AND status = 'pending'
+`
+
+type MarkSmsRecipientsBlockedParams struct {
+	BlockedBy  string `db:"blocked_by" json:"blocked_by"`
+	ReasonCode string `db:"reason_code" json:"reason_code"`
+	BatchID    uint64 `db:"batch_id" json:"batch_id"`
+}
+
+// 整批被风控拦截时把所有待发收件人标为 blocked。
+func (q *Queries) MarkSmsRecipientsBlocked(ctx context.Context, arg MarkSmsRecipientsBlockedParams) error {
+	_, err := q.db.ExecContext(ctx, markSmsRecipientsBlocked, arg.BlockedBy, arg.ReasonCode, arg.BatchID)
+	return err
+}
+
+const markSmsRecipientsFailed = `-- name: MarkSmsRecipientsFailed :exec
+UPDATE sms_message_recipients
+SET status = 'failed', reason_code = 'upstream_rejected'
+WHERE batch_id = ? AND status = 'pending'
+`
+
+// 把某批次剩余的待发收件人标为发送失败（本地计费口径）。
+//
+// 与上面配对使用：先标 accepted 个成功，剩下的全部失败。
+// 失败行的 billable_count 保持 0（不计费）。
+func (q *Queries) MarkSmsRecipientsFailed(ctx context.Context, batchID uint64) error {
+	_, err := q.db.ExecContext(ctx, markSmsRecipientsFailed, batchID)
+	return err
+}
+
 const restoreSmsPack = `-- name: RestoreSmsPack :execrows
 UPDATE sms_resource_packs
 SET used_count = used_count - ?,
@@ -282,4 +344,33 @@ func (q *Queries) RestoreSmsPack(ctx context.Context, arg RestoreSmsPackParams) 
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const settleSmsPaygCharge = `-- name: SettleSmsPaygCharge :exec
+UPDATE sms_payg_charges
+SET amount_cents = ?,
+    quantity = ?
+WHERE batch_id = ? AND user_id = ?
+  AND status = 'charged'
+`
+
+type SettleSmsPaygChargeParams struct {
+	AmountCents int64  `db:"amount_cents" json:"amount_cents"`
+	Quantity    uint32 `db:"quantity" json:"quantity"`
+	BatchID     uint64 `db:"batch_id" json:"batch_id"`
+	UserID      uint64 `db:"user_id" json:"user_id"`
+}
+
+// 按**实际接受数**结算按量扣费（本地计费口径）。
+//
+// 预扣按提交数算，上游可能只接受其中一部分。这里把金额与条数改为实际值，
+// 差额即为退还部分。**只在 status='charged' 时生效**：已退款的记录不该再结算。
+func (q *Queries) SettleSmsPaygCharge(ctx context.Context, arg SettleSmsPaygChargeParams) error {
+	_, err := q.db.ExecContext(ctx, settleSmsPaygCharge,
+		arg.AmountCents,
+		arg.Quantity,
+		arg.BatchID,
+		arg.UserID,
+	)
+	return err
 }

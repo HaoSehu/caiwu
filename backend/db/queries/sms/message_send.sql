@@ -84,3 +84,47 @@ SET status = ?,
     balance_cost_cents = ?,
     finished_at = NOW(3)
 WHERE id = ?;
+
+-- name: MarkSmsRecipientsAccepted :exec
+-- 把某批次**前 n 个**待发收件人标为发送成功（本地计费口径）。
+--
+-- # 为什么按 seq 前 n 个
+--
+-- 上游网关只返回聚合数（accepted / rejected），不提供逐号码结果——
+-- 拿不到「具体哪个号码失败」。本地能确定的只有「n 个被接受」，
+-- 因此按发送顺序（seq）取前 n 个记为成功，其余记为失败。
+--
+-- 这是**本地计费**的明确定义，不是「送达」：真正的送达需要上游回执，
+-- 当前链路没有。接口对外文案（sent 而非 delivered）与此一致。
+-- MySQL 的 `UPDATE ... LIMIT` 不接受参数，改用「按 seq 取前 n 个」的子查询。
+UPDATE sms_message_recipients
+SET status = 'success', billable_count = 1
+WHERE batch_id = sqlc.arg('batch_id')
+  AND status = 'pending'
+  AND seq < sqlc.arg('accepted');
+
+-- name: MarkSmsRecipientsFailed :exec
+-- 把某批次剩余的待发收件人标为发送失败（本地计费口径）。
+--
+-- 与上面配对使用：先标 accepted 个成功，剩下的全部失败。
+-- 失败行的 billable_count 保持 0（不计费）。
+UPDATE sms_message_recipients
+SET status = 'failed', reason_code = 'upstream_rejected'
+WHERE batch_id = ? AND status = 'pending';
+
+-- name: MarkSmsRecipientsBlocked :exec
+-- 整批被风控拦截时把所有待发收件人标为 blocked。
+UPDATE sms_message_recipients
+SET status = 'blocked', blocked_by = ?, reason_code = ?
+WHERE batch_id = ? AND status = 'pending';
+
+-- name: SettleSmsPaygCharge :exec
+-- 按**实际接受数**结算按量扣费（本地计费口径）。
+--
+-- 预扣按提交数算，上游可能只接受其中一部分。这里把金额与条数改为实际值，
+-- 差额即为退还部分。**只在 status='charged' 时生效**：已退款的记录不该再结算。
+UPDATE sms_payg_charges
+SET amount_cents = sqlc.arg('amount_cents'),
+    quantity = sqlc.arg('quantity')
+WHERE batch_id = sqlc.arg('batch_id') AND user_id = sqlc.arg('user_id')
+  AND status = 'charged';

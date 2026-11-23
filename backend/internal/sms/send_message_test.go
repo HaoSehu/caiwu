@@ -17,6 +17,8 @@ import (
 type fakeSender struct {
 	chargeErr error
 	refunded  bool
+	settleErr error
+	settled   []int64
 	marked    []markCall
 }
 
@@ -42,6 +44,11 @@ func (f *fakeSender) ChargeBilling(context.Context, uint64, uint64, *BillingPlan
 func (f *fakeSender) RefundBilling(context.Context, uint64, uint64, *BillingPlan) error {
 	f.refunded = true
 	return nil
+}
+func (f *fakeSender) SettleBilling(_ context.Context, _ uint64, _ uint64,
+	_ *BillingPlan, accepted int64) error {
+	f.settled = append(f.settled, accepted)
+	return f.settleErr
 }
 func (f *fakeSender) MarkResult(_ context.Context, _ uint64, _ *TestSendResult,
 	status string, charge int64) error {
@@ -193,5 +200,54 @@ func TestSendRejectsEmptyContent(t *testing.T) {
 	in.Content = "   "
 	if _, err := svc.Send(context.Background(), 2, in); err == nil {
 		t.Fatal("空内容必须拒绝")
+	}
+}
+
+// TestSendSettlesBillingByAccepted 按实际接受数结算差额（本地计费口径）。
+//
+// 预扣按提交数（3 条），上游只接受 2 条 → 必须结算为 2 条，
+// 否则「按 3 条扣费、按 2 条计费」，账单与实际用量对不上。
+func TestSendSettlesBillingByAccepted(t *testing.T) {
+	s := &fakeSender{}
+	d := &fakeDeliver{res: &TestSendResult{ProviderBatchID: "G", Accepted: 2, Rejected: 1}}
+	svc := newSendSvc(t, s, d)
+
+	in := okInput()
+	in.PhoneNumbers = []string{"1", "2", "3"}
+	if _, err := svc.Send(context.Background(), 2, in); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if len(s.settled) != 1 || s.settled[0] != 2 {
+		t.Fatalf("应按 accepted=2 结算，实际 %v", s.settled)
+	}
+	// 回填的扣费金额也应是「单价 × 接受数」= 5 × 2 = 10。
+	if s.marked[0].charge != 10 {
+		t.Fatalf("回填金额应为 10，实际 %d", s.marked[0].charge)
+	}
+}
+
+// TestSettledChargePackageIsZero 走资源包时金额恒为 0（包已预付，只扣条数）。
+func TestSettledChargePackageIsZero(t *testing.T) {
+	pkgID := uint64(9)
+	plan := &BillingPlan{PackageID: &pkgID, BillableCount: 3, UnitPriceCents: 5, AmountCents: 0}
+	if got := settledCharge(plan, 2); got != 0 {
+		t.Fatalf("资源包结算金额应为 0，实际 %d", got)
+	}
+	// 按量：5 × 2 = 10
+	plan2 := &BillingPlan{BillableCount: 3, UnitPriceCents: 5, AmountCents: 15}
+	if got := settledCharge(plan2, 2); got != 10 {
+		t.Fatalf("按量结算金额应为 10，实际 %d", got)
+	}
+}
+
+// TestSendSettleFailureSurfaces 结算失败必须让调用方知道（账实不符不能静默）。
+func TestSendSettleFailureSurfaces(t *testing.T) {
+	s := &fakeSender{settleErr: errors.New("db down")}
+	d := &fakeDeliver{res: &TestSendResult{ProviderBatchID: "G", Accepted: 2}}
+	svc := newSendSvc(t, s, d)
+	in := okInput()
+	in.PhoneNumbers = []string{"1", "2", "3"}
+	if _, err := svc.Send(context.Background(), 2, in); err == nil {
+		t.Fatal("结算失败必须返回错误")
 	}
 }

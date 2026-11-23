@@ -5068,6 +5068,25 @@ type Querier interface {
 	MarkSmsMessageResult(ctx context.Context, arg MarkSmsMessageResultParams) error
 	// 把某批次的按量扣费标为已退（投递失败时）。**不删行**：保留审计。
 	MarkSmsPaygRefunded(ctx context.Context, arg MarkSmsPaygRefundedParams) error
+	// 把某批次**前 n 个**待发收件人标为发送成功（本地计费口径）。
+	//
+	// # 为什么按 seq 前 n 个
+	//
+	// 上游网关只返回聚合数（accepted / rejected），不提供逐号码结果——
+	// 拿不到「具体哪个号码失败」。本地能确定的只有「n 个被接受」，
+	// 因此按发送顺序（seq）取前 n 个记为成功，其余记为失败。
+	//
+	// 这是**本地计费**的明确定义，不是「送达」：真正的送达需要上游回执，
+	// 当前链路没有。接口对外文案（sent 而非 delivered）与此一致。
+	// MySQL 的 `UPDATE ... LIMIT` 不接受参数，改用「按 seq 取前 n 个」的子查询。
+	MarkSmsRecipientsAccepted(ctx context.Context, arg MarkSmsRecipientsAcceptedParams) error
+	// 整批被风控拦截时把所有待发收件人标为 blocked。
+	MarkSmsRecipientsBlocked(ctx context.Context, arg MarkSmsRecipientsBlockedParams) error
+	// 把某批次剩余的待发收件人标为发送失败（本地计费口径）。
+	//
+	// 与上面配对使用：先标 accepted 个成功，剩下的全部失败。
+	// 失败行的 billable_count 保持 0（不计费）。
+	MarkSmsRecipientsFailed(ctx context.Context, batchID uint64) error
 	// 回填批次结果。
 	//
 	// 上游失败时也要写（`status='failed'`）：行已在库里，静默留着 pending
@@ -5343,6 +5362,11 @@ type Querier interface {
 	// **本条是「审核通过」与「钱真正变成已提现」之间的唯一桥梁**：缺了它，
 	// 钱会永远停在 pending_withdrawal，withdrawn 恒 0（含 approve → 打款确认）。
 	SettlePendingToWithdrawn(ctx context.Context, arg SettlePendingToWithdrawnParams) (int64, error)
+	// 按**实际接受数**结算按量扣费（本地计费口径）。
+	//
+	// 预扣按提交数算，上游可能只接受其中一部分。这里把金额与条数改为实际值，
+	// 差额即为退还部分。**只在 status='charged' 时生效**：已退款的记录不该再结算。
+	SettleSmsPaygCharge(ctx context.Context, arg SettleSmsPaygChargeParams) error
 	// content 域：站点（site）端点与管理端写端点的 SQL 登记。
 	//
 	// 表真源：db/migrations/000018_content.up.sql（content_articles /

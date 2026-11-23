@@ -101,6 +101,13 @@ type MessageSender interface {
 		status string, chargeCents int64) error
 	// RefundBilling 在**发送彻底失败**时退回扣费。
 	RefundBilling(ctx context.Context, userID, batchID uint64, plan *BillingPlan) error
+	// SettleBilling 按**实际接受数**结算差额（本地计费口径）。
+	//
+	// 预扣是按提交数（`len(phones)`）算的，而上游可能只接受其中一部分。
+	// 不结算差额就会出现「按 3 条扣费、按 2 条计费」——账单与实际用量对不上。
+	// 退还未被接受的部分（含资源包条数回补）。
+	SettleBilling(ctx context.Context, userID, batchID uint64,
+		plan *BillingPlan, acceptedCount int64) error
 }
 
 // SendMessageService 执行业务发送。
@@ -254,7 +261,15 @@ func (s *SendMessageService) Send(ctx context.Context, userID uint64,
 	case res.Rejected > 0:
 		status = testBatchStatusPartial
 	}
-	if merr := s.sender.MarkResult(ctx, batchID, res, status, plan.AmountCents); merr != nil {
+	// 按实际接受数结算差额：预扣按提交数，实际只该收接受的条数。
+	//
+	// 失败不影响响应——短信已经发出，结算失败属需人工核对的降级状态，
+	// 但必须让调用方知道（返回错误），否则账实不符会静默累积。
+	if serr := s.sender.SettleBilling(ctx, userID, batchID, plan, int64(res.Accepted)); serr != nil {
+		return batchID, fmt.Errorf("sms: 发送已提交但计费差额结算失败（需人工核对）: %w", serr)
+	}
+
+	if merr := s.sender.MarkResult(ctx, batchID, res, status, settledCharge(plan, int64(res.Accepted))); merr != nil {
 		// 短信已发出（上游已接受），回填失败属需人工核对的降级状态：
 		// 不能返回成功，否则用户以为对账数据齐全。
 		return batchID, fmt.Errorf("sms: 发送已提交但回填结果失败: %w", merr)
@@ -269,6 +284,17 @@ func (s *SendMessageService) senderRefund(ctx context.Context, userID, batchID u
 		plan = &BillingPlan{}
 	}
 	return s.sender.RefundBilling(ctx, userID, batchID, plan)
+}
+
+// settledCharge 计算按 accepted 结算后实际应收的金额。
+//
+// 走资源包时 AmountCents 恒为 0（包已预付，只扣条数），因此这里返回 0；
+// 按量时 = 单价 × 接受数。
+func settledCharge(plan *BillingPlan, accepted int64) int64 {
+	if plan == nil || plan.PackageID != nil {
+		return 0
+	}
+	return plan.UnitPriceCents * accepted
 }
 
 // maxSendContentRunes 对齐契约 `content maxLength: 500`。
