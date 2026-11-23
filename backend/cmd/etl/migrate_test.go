@@ -151,3 +151,26 @@ func TestRunMigrateForceRequiresConfirmAndVersion(t *testing.T) {
 		})
 	}
 }
+
+// TestMigrateAcceptsForceAction：force 必须在动作白名单里。
+//
+// **这条是回归用例**：force 子命令的实现早已写好，但白名单漏了它，
+// 导致 `etl migrate force` 恒报「未知动作」。静态检查看不出来（分支存在），
+// 只有真正跑一遍才会暴露——正是第一次真库执行踩到的。
+//
+// 断言方式：传入一个**必然失败于后续步骤**的参数组合，若动作被接受，
+// 返回的错误应是「配置/连接」类（exitConfig/exitConnect），而不是
+// 「未知动作」（exitUsage）。
+func TestMigrateAcceptsForceAction(t *testing.T) {
+	for _, action := range []string{"status", "up", "down", "force"} {
+		// 清空 DB_* 让它在配置阶段就失败，避免真的连库。
+		for _, k := range []string{"DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME"} {
+			t.Setenv(k, "")
+		}
+		t.Setenv("APP_ENV", "local")
+		code := runMigrate([]string{action})
+		if code == exitUsage {
+			t.Errorf("动作 %q 被判为未知动作（应通过白名单）", action)
+		}
+	}
+}

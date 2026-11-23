@@ -525,6 +525,76 @@ func (u *SecurityGroupUseCase) CreateRule(ctx context.Context, in *CreateSecurit
 	return rule, nil
 }
 
+// DeleteSecurityGroupRuleInput 是删除规则的入参。
+type DeleteSecurityGroupRuleInput struct {
+	ServiceID      uint64
+	UserID         uint64
+	GroupID        string
+	RuleID         string
+	IdempotencyKey string
+}
+
+// DeleteRule 删除一条安全组规则。
+//
+// 与 CreateRule 同一条链路：读服务 → 归属校验 → 解析上游目标 → 留证据 → 调上游。
+// **必须先 `assertGroupOwned`**：只校验服务归属不够——用户可以拿自己服务下的
+// 任意 group_id 去删别人组的规则，如果上游按 group_id 授权的话。
+func (u *SecurityGroupUseCase) DeleteRule(ctx context.Context, in *DeleteSecurityGroupRuleInput) error {
+	if in == nil {
+		return errs.New(errs.CodePLTValidationFailed, "入参不能为 nil")
+	}
+	groupID, err := normalizeGroupID(in.GroupID)
+	if err != nil {
+		return err
+	}
+	ruleID, err := normalizeGroupID(in.RuleID) // 规则 ID 与组 ID 同一字符集
+	if err != nil {
+		return errs.New(errs.CodePLTValidationFailed, "规则 ID 非法").
+			WithFields(errs.FieldError{Field: "rule_id", Message: "非法"})
+	}
+	if err := requireIdempotencyKey(in.IdempotencyKey, "删除安全组规则"); err != nil {
+		return err
+	}
+
+	svc, target, err := u.resolve(ctx, in.ServiceID, in.UserID, "删除安全组规则")
+	if err != nil {
+		return err
+	}
+	if err := u.assertGroupOwned(ctx, target, groupID); err != nil {
+		return err
+	}
+
+	now := u.clock().UTC()
+	opID, err := u.recorder.Start(ctx, &OperationRecord{
+		ServiceID:   svc.ID,
+		BindingID:   target.BindingID,
+		PluginID:    target.Config.ID,
+		ProviderKey: target.ProviderKey,
+		Action:      "security_rule.delete",
+		AttemptedAt: now,
+		RequestMeta: sgRequestMeta(target.HostID, map[string]any{
+			"group_id": groupID, "rule_id": ruleID,
+		}),
+	})
+	if err != nil {
+		return fmt.Errorf("services: 写入删规则证据失败: %w", err)
+	}
+
+	_, callErr := u.client.Do(ctx, target.Config, &plugincall.Request{
+		PluginID:       target.Config.ID,
+		Method:         "DELETE",
+		Path:           fmt.Sprintf(securityRulesPathFmt+"/%s", target.HostID, groupID, ruleID),
+		Timeout:        sgMutateTimeout,
+		IdempotencyKey: in.IdempotencyKey,
+	})
+	if callErr != nil {
+		finishAttempt(ctx, u.recorder, opID, attemptFailed, sgPluginErrorCode(callErr), "上游删规则失败", u.clock())
+		return callErr
+	}
+	finishAttempt(ctx, u.recorder, opID, attemptSuccess, "", "", u.clock())
+	return nil
+}
+
 // ── 内部：解析服务与上游目标 ───────────────────────────────────────────
 
 // resolve 做「读服务 → 归属校验 → 状态门槛 → 解析上游目标」四步。

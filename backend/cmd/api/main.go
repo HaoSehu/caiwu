@@ -329,6 +329,7 @@ func newRouterWithDeps(metrics *obs.Metrics, authMgr *authz.Manager, deps apiDep
 		return nil, mountErr
 	}
 
+
 	// 未匹配路由 → 404 problem+json
 	r.NotFound(func(w http.ResponseWriter, req *http.Request) {
 		errs.WriteProblem(w, req, errs.New(errs.CodePLTNotFound, "请求的资源不存在"))

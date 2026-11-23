@@ -79,6 +79,9 @@ func ConsoleHandlersMountOpen(power *PowerHandler, reinstall *ReinstallHandler,
 			"/open/services/{id}/security_groups/{group_id}/rules", alias)
 		open(groups.handleApplySecurityGroup, http.MethodPost,
 			"/open/services/{id}/security_groups/{group_id}/apply", alias)
+		// 规则 ID 的路径参数名契约用 {rule_id}，handler 内部同名，无需别名。
+		open(groups.handleDeleteSecurityGroupRule, http.MethodDelete,
+			"/open/services/{id}/security_groups/{group_id}/rules/{rule_id}", alias)
 	}
 	if vncNat != nil {
 		open(vncNat.handleListNatRules, http.MethodGet, "/open/services/{id}/nat_forwardings")

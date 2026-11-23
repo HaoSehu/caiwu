@@ -23,6 +23,31 @@
 --
 -- **幂等 DDL**：先查 information_schema，force 后重跑不会因索引已存在而失败。
 
+-- **必须先补一个仅含 payment_id 的索引**。
+--
+-- `fk_callback_payment (payment_id) -> billing_payments(id)` 依赖
+-- `uk_payment_type (payment_id, callback_type)` 的**首列**作为外键索引。
+-- MySQL 报错 1553「Cannot drop index 'uk_payment_type': needed in a foreign
+-- key constraint」——外键要求被引用列上始终有一个可用索引。
+--
+-- 因此在 DROP 之前先建 `idx_callback_payment`（单列 payment_id）。
+-- 它是纯功能性索引（为满足外键约束），不承载业务语义；
+-- 新唯一键 `uk_payment_type_sig` 的首列同样是 payment_id，但**创建顺序
+-- 不能调换**：先建唯一键再删旧键同样会撞 1553，因为 MySQL 在一次 ALTER
+-- 里判定外键所需的索引是「执行前」的状态。
+SET @has_fk_idx := (
+  SELECT COUNT(*) FROM information_schema.statistics
+  WHERE table_schema = DATABASE()
+    AND table_name = 'billing_payment_callbacks'
+    AND index_name = 'idx_callback_payment'
+);
+SET @ddl_fk_idx := IF(@has_fk_idx = 0,
+  'ALTER TABLE billing_payment_callbacks ADD KEY idx_callback_payment (payment_id)',
+  'SELECT ''idx_callback_payment already exists, skipping'' AS note');
+PREPARE stmt_fk_idx FROM @ddl_fk_idx;
+EXECUTE stmt_fk_idx;
+DEALLOCATE PREPARE stmt_fk_idx;
+
 SET @has_old := (
   SELECT COUNT(*) FROM information_schema.statistics
   WHERE table_schema = DATABASE()

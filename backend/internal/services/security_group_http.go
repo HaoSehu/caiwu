@@ -56,6 +56,9 @@ import (
 // securityGroupPathParam 是 chi 路由里的安全组 ID 参数名（与 spec 的 `gid` 一致）。
 const securityGroupPathParam = "gid"
 
+// securityRulePathParam 是规则 ID 的路径参数名。
+const securityRulePathParam = "rule_id"
+
 // 请求体上限。
 const (
 	// createSecurityGroupBodyLimit 是建组请求体上限（名称 + 描述）。
@@ -363,6 +366,35 @@ func (h *SecurityGroupHandler) handleCreateSecurityGroupRule(w http.ResponseWrit
 
 	location := fmt.Sprintf("/api/v1/client/services/%d/security_groups/%s/rules/%s", id, groupID, rule.ID)
 	httpx.Created(w, location, newSecurityGroupRuleDTO(rule))
+}
+
+// handleDeleteSecurityGroupRule 处理 DELETE …/security_groups/{gid}/rules/{rule_id}。
+func (h *SecurityGroupHandler) handleDeleteSecurityGroupRule(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.clientUserID(w, r)
+	if !ok {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		errs.WriteProblem(w, r, err)
+		return
+	}
+	key, err := idempotencyKey(r)
+	if err != nil {
+		errs.WriteProblem(w, r, err)
+		return
+	}
+	if derr := h.groups.DeleteRule(r.Context(), &DeleteSecurityGroupRuleInput{
+		ServiceID:      id,
+		UserID:         userID,
+		GroupID:        chi.URLParam(r, securityGroupPathParam),
+		RuleID:         chi.URLParam(r, securityRulePathParam),
+		IdempotencyKey: key,
+	}); derr != nil {
+		h.writeError(w, r, derr)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // ── 身份 ───────────────────────────────────────────────────────────────

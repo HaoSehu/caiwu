@@ -51,3 +51,12 @@ SET @ddl_add_old := IF(@has_old = 0,
 PREPARE stmt_add_old FROM @ddl_add_old;
 EXECUTE stmt_add_old;
 DEALLOCATE PREPARE stmt_add_old;
+
+-- 注意：**不删除 `idx_callback_payment`**。
+--
+-- 它是在 up 阶段为满足 `fk_callback_payment` 而补的功能性索引。
+-- down 恢复 `uk_payment_type (payment_id, callback_type)` 后，外键本可
+-- 回落到它的首列；但先删 idx 再建 uk 的顺序会撞 1553（外键索引不能中断），
+-- 而先建 uk 再删 idx 虽然可行，多留一个单列索引的代价极小（几 MB）。
+--
+-- 回滚是紧急操作，不值得为省一个索引引入又一次 1553 失败的风险。

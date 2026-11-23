@@ -79,9 +79,10 @@ func NewStaticHandler(deps StaticDeps) (*StaticHandler, error) {
 // 用 `/*` 通配：组名与日期段都是单段，但文件名可能在子目录里（将来的分组
 // 迁移可能引入更深层级），通配比逐段枚举更稳。
 func (h *StaticHandler) Mount(r chi.Router) {
+	// 只注册 GET：**chi 会自动为它挂 HEAD**，显式再注册 HEAD 会产生
+	// 第二条路由 `HEAD /media/*`，而路由表里只有 GET 那条——
+	// `verifyRouteTable` 会以「已注册但不在 apiRoutes 表中」在启动期 panic。
 	r.Get(StaticPrefix+"/*", h.serve)
-	// HEAD 由 chi 自动映射到 GET 的 handler；显式声明便于阅读与路由自检。
-	r.Head(StaticPrefix+"/*", h.serve)
 }
 
 // serve 返回文件内容。

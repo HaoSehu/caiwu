@@ -347,17 +347,20 @@ func openRealHandlers(h *apiHandlers) map[string]http.Handler {
 		m["GET /open/sms/messages/{message_id}"] = http.HandlerFunc(wrapChi(h.openSms.MountOpen, "GET", "/open/sms/messages/{message_id}"))
 		m["GET /open/sms/signatures"] = http.HandlerFunc(wrapChi(h.openSms.MountOpen, "GET", "/open/sms/signatures"))
 		m["GET /open/sms/packages"] = http.HandlerFunc(wrapChi(h.openSms.MountOpen, "GET", "/open/sms/packages"))
-		if h.smsSend != nil {
-			// 业务发送单独挂：它需要 SendMessageService（计费 + 投递），
-			// 只读投影不需要。未装配时该键不存在，路由落到 503 桩。
-			sendRouter := chi.NewRouter()
-			h.openSms.MountOpenSend(sendRouter, h.smsSend)
-			_ = chi.Walk(sendRouter, func(method, route string, handler http.Handler,
-				_ ...func(http.Handler) http.Handler) error {
-				m[method+" "+route] = handler
-				return nil
-			})
-		}
+		// 业务发送需要 SendMessageService（计费 + 投递）。未装配时
+		// （未配短信网关 / 无 APP_KEY）仍要登记这个键，否则路由表里
+		// `wired=true` 的这条会因「键失配」让启动失败——那是把
+		// 「外部能力没配」误判成「装配缺陷」。
+		//
+		// 登记一个明确说明缺什么的 503 handler，与 `notWiredHandler` 同口径：
+		// 端点存在、能力未就绪，detail 写明解除条件。
+		sendRouter := chi.NewRouter()
+		h.openSms.MountOpenSend(sendRouter, h.smsSend)
+		_ = chi.Walk(sendRouter, func(method, route string, handler http.Handler,
+			_ ...func(http.Handler) http.Handler) error {
+			m[method+" "+route] = handler
+			return nil
+		})
 	}
 	if h.openCallLogs != nil {
 		m["GET /open/call_logs"] = http.HandlerFunc(wrapChi(h.openCallLogs.MountOpen, "GET", "/open/call_logs"))

@@ -196,7 +196,15 @@ type openSendBody struct {
 // 与只读投影分开：它需要 `SendMessageService`（计费 + 投递），
 // 而只读投影只需要读服务。装配时两者可能一个有一个没有。
 func (h *OpenSmsHandler) MountOpenSend(r chi.Router, send *SendMessageService) {
+	// **send 为 nil 时也要注册**：路由表里这条是 `wired=true`，
+// 键缺失会让启动失败（键失配）。而「没配短信网关」是部署配置问题，
+// 不是代码缺陷——应回 503 并说明缺什么，而不是让整个 API 起不来。
 	if send == nil {
+		r.Post("/open/sms/messages", func(w http.ResponseWriter, r *http.Request) {
+			errs.WriteProblem(w, r, errs.New(errs.CodePLTNotImplemented,
+				"业务发送未接入：需同时配置 SMS_GATEWAY_URL（上游网关）与 APP_KEY"+
+					"（号码加密与哈希）。本请求未做任何修改。"))
+		})
 		return
 	}
 	r.With(withSendService(send)).Post("/open/sms/messages", h.handleSendMessage)

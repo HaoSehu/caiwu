@@ -87,12 +87,12 @@ func runMigrate(args []string) int {
 	dir := flagValue(rest, "--dir", defaultMigrationsDir())
 
 	switch action {
-	case "status", "up", "down":
+	case "status", "up", "down", "force":
 	case "-h", "--help", "help":
 		fmt.Fprint(os.Stderr, migrateUsage)
 		return exitOK
 	default:
-		fmt.Fprintf(os.Stderr, "未知 migrate 动作 %q（支持 status/up/down）\n", action)
+		fmt.Fprintf(os.Stderr, "未知 migrate 动作 %q（支持 status/up/down/force）\n", action)
 		return exitUsage
 	}
 
@@ -121,10 +121,25 @@ func runMigrate(args []string) int {
 	fmt.Printf("当前版本: %s dirty=%v\n", versionText(cur), dirty)
 
 	if dirty {
-		// 脏版本上继续任何操作都可能把 schema 带进更不可预测的状态。
+		// 脏版本上继续 up/down 都可能把 schema 带进更不可预测的状态。
 		// 绝不自动 force：force 会把「迁移中途失败」伪装成成功。
-		fmt.Fprintln(os.Stderr, "数据库处于 dirty 状态，拒绝继续。请人工核对后执行 force。")
-		return exitDirty
+		//
+		// **但 force 与 status 必须放行**：
+		//   - force 正是用来解 dirty 的，拦它等于把唯一出口堵死
+		//     （第一次真库执行时 `migrate force` 就是被这里拦住的）；
+		//   - status 是只读的，运维需要它看清「dirty 在哪个版本」才能决定
+		//     force 到哪。
+		if action != "force" && action != "status" {
+			fmt.Fprintln(os.Stderr,
+				"数据库处于 dirty 状态，拒绝继续。请人工核对后执行 "+
+					"`etl migrate force --version N --yes`。")
+			return exitDirty
+		}
+		if action == "status" {
+			fmt.Fprintf(os.Stderr,
+				"警告：数据库处于 dirty 状态（版本 %s）。核对 schema 后执行 "+
+					"`etl migrate force --version N --yes` 修复。\n", versionText(cur))
+		}
 	}
 
 	switch action {

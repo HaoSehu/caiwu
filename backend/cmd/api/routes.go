@@ -947,11 +947,18 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		if handlers.siteSmsPackages != nil {
 			handlers.siteSmsPackages.MountSiteSmsPackages(r)
 		}
-		// 媒体文件读取（公开）。未配置 MEDIA_ROOT 时 handler 为 nil，
-		// 路由由 registerLeftovers 挂成 503/404 桩——「没配媒体目录」
-		// 与「文件不存在」对调用方都是「这里没有文件」，语义一致。
+		// 媒体文件读取（公开）。
+		//
+		// **挂载放在分组外**（见下方 verifyRouteTable 之前）：chi 的 `/*`
+		// catch-all 在 Group 的 inline mux 里不会匹配含子路径的请求。
+		//
+		// 但 **covered 必须在这里就标记**：`registerLeftovers` 紧随其后，
+		// 不标记的话它会为同一路径挂一个 503 桩；而 chi 中先注册者胜出，
+		// 于是真实 handler 被永久遮蔽（真库冒烟时正是如此：日志显示
+		// wired=true、handler 已注册，请求却返回 503「仓储未接线」）。
 		if handlers.mediaStatic != nil {
 			handlers.mediaStatic.Mount(r)
+			covered["GET /media/*"] = true
 		}
 		registerLeftovers(r, authPublic, covered)
 	})
@@ -1261,6 +1268,10 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		return openWiringErr
 	}
 
+	// 媒体读取挂在**分组外**：chi 的 `/*` catch-all 在 Group 的 inline mux 里
+	// 未能匹配到含子路径的请求（真库冒烟实测：注册成功、covered 已标记、
+	// 但 handler 从未被调用，请求落到 registerLeftovers 的 503 桩）。
+	// 挂在外层 router 上行为正常（独立 chi 用例已验证）。
 	verifyRouteTable(api)
 
 	wired, gated, unregistered := countRoutes(covered)
@@ -3561,6 +3572,8 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
+	slog.Info("媒体静态服务", slog.Bool("wired", h.mediaStatic != nil),
+		slog.String("root", mediaCfg.Root))
 	h.mediaOps, err = content.NewMediaOpsHandler(content.MediaOpsDeps{
 		Storage: mediaStorageSvc, Migrations: mediaMigrSvc, ClaimsFrom: claimsFromContext,
 	})
