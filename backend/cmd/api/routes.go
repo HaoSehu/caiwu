@@ -380,21 +380,11 @@ var apiRoutes = []apiRoute{
 	// ── identity：认证剩余端点 ────────────────────────────────────────
 	// 公开端 7 条（刷新、验证码登录、注册、重置密码、发码 x2、验证码配置）
 	{http.MethodPost, "/client/auth/token/refresh", authPublic, "identity", true, ""},
-	// wired=false：发码能力（CodeSender）与挑战行写入均未实现，这些端点
-	// 目前返回 422「未接入」。翻 true 前须先补 InsertChallenge 与发码链路。
-	{http.MethodPost, "/client/auth/login/code", authPublic, "identity", false, "验证码链路未接入（缺发码与挑战行写入）"},
-	// wired=false：发码能力（CodeSender）与挑战行写入均未实现，这些端点
-	// 目前返回 422「未接入」。翻 true 前须先补 InsertChallenge 与发码链路。
-	{http.MethodPost, "/client/auth/register", authPublic, "identity", false, "验证码链路未接入（缺发码与挑战行写入）"},
-	// wired=false：发码能力（CodeSender）与挑战行写入均未实现，这些端点
-	// 目前返回 422「未接入」。翻 true 前须先补 InsertChallenge 与发码链路。
-	{http.MethodPost, "/client/auth/password/reset", authPublic, "identity", false, "验证码链路未接入（缺发码与挑战行写入）"},
-	// wired=false：发码能力（CodeSender）与挑战行写入均未实现，这些端点
-	// 目前返回 422「未接入」。翻 true 前须先补 InsertChallenge 与发码链路。
-	{http.MethodPost, "/client/auth/codes/sms", authPublic, "identity", false, "验证码链路未接入（缺发码与挑战行写入）"},
-	// wired=false：发码能力（CodeSender）与挑战行写入均未实现，这些端点
-	// 目前返回 422「未接入」。翻 true 前须先补 InsertChallenge 与发码链路。
-	{http.MethodPost, "/client/auth/codes/email", authPublic, "identity", false, "验证码链路未接入（缺发码与挑战行写入）"},
+	{http.MethodPost, "/client/auth/login/code", authPublic, "identity", true, ""},
+	{http.MethodPost, "/client/auth/register", authPublic, "identity", true, ""},
+	{http.MethodPost, "/client/auth/password/reset", authPublic, "identity", true, ""},
+	{http.MethodPost, "/client/auth/codes/sms", authPublic, "identity", true, ""},
+	{http.MethodPost, "/client/auth/codes/email", authPublic, "identity", true, ""},
 	{http.MethodGet, "/client/auth/captcha/config", authPublic, "identity", true, ""},
 	// 会员端 6 条
 	{http.MethodPatch, "/client/auth/me/phone", authClient, "identity", true, ""},
@@ -1829,6 +1819,19 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
+	// ── 验证码投递：挑战写入 + 短信/邮件 ──────────────────────────────
+	//
+	// 此前 CodeSender 恒为 nil，发码端点一律 422「未接入」，而 register /
+	// login-by-code / password-reset **都强制校验验证码**——等于这三个端点
+	// 实际全不可用。校验端（Verify）与挑战表早就齐了，缺的只是「生成 + 落库 +
+	// 投递」这一条写路径。
+	//
+	// 两个渠道各自独立降级：只配了短信网关时可发短信码，邮件渠道仍返回「未接入」；
+	// 两者都没配则不构造 CodeSender（保持原先的显式拒绝，而不是造一个必然失败的对象）。
+	codeSender, csErr := buildCodeDeliverySender(db, codeSecrets, mediaCfg)
+	if csErr != nil {
+		return nil, csErr
+	}
 	h.authExtra, err = identity.NewAuthExtraHandler(identity.AuthExtraDeps{
 		Base:          h.identity,
 		Auth:          clientAuth,
@@ -1836,7 +1839,7 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		RefreshTokens: refreshCodec,
 		Prefs:         authExtraRepo,
 		Alipay:        authExtraRepo,
-		// CodeSender 为 nil：发码端点显式返回「未接入」（不伪造 202）。
+		CodeSender:    codeSender,
 		// Captcha 为 nil：返回 enabled:false, provider:none（契约合法值）。
 	})
 	if err != nil {
@@ -4118,4 +4121,60 @@ func (billingUnwiredRevoker) RevokeForInvoice(_ context.Context, invoiceID uint6
 	return errs.New(errs.CodeBILRefundRequiresEntitlement,
 		"退款被拒绝：账单 "+strconv.FormatUint(invoiceID, 10)+" 的权益回收未接线").
 		WithCause(errors.New(errEntitlementRevokeUnwired))
+}
+
+// buildCodeDeliverySender 构造验证码投递能力。
+//
+// 两个渠道各自独立降级：
+//   - 配了 SMTP 网关 → 短信渠道可用；
+//   - 配了 SMTP → 邮件渠道可用；
+//   - 都没配 → 返回 nil（调用方保持「发码端点为未接入」的显式拒绝，
+//     而不是造一个必然失败的对象——那会让装配层误以为能力已就绪）。
+//
+// 挑战写入仓储与校验端共用同一份 CodeSecrets，因此两边算出的
+// target_hash / code_hash 必然一致。
+func buildCodeDeliverySender(db *sql.DB, secrets *identity.CodeSecrets,
+	mediaCfg config.MediaConfig) (identity.VerificationCodeSender, error) {
+	challenges, err := adapter.NewVerificationChallengeRepo(db, secrets)
+	if err != nil {
+		return nil, err
+	}
+
+	var smsSender sms.TestSender
+	if strings.TrimSpace(mediaCfg.SmsGatewayURL) != "" {
+		smsSender, err = adapter.NewGatewayTestSender(adapter.SMSSenderConfig{
+			URL:   mediaCfg.SmsGatewayURL,
+			Token: mediaCfg.SmsGatewayToken,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("构造短信网关客户端失败: %w", err)
+		}
+	}
+
+	var emailSender adapter.EmailCodeSender
+	if strings.TrimSpace(mediaCfg.SMTPHost) != "" {
+		smtpMailer, mErr := adapter.NewSMTPMailer(mediaCfg)
+		if mErr != nil {
+			return nil, fmt.Errorf("构造 SMTP 邮件客户端失败: %w", mErr)
+		}
+		emailSender = smtpMailer
+	}
+
+	if smsSender == nil && emailSender == nil {
+		slog.Warn("验证码投递未接入：未配置 SMS_GATEWAY_URL 或 SMTP_HOST，" +
+			"注册 / 验证码登录 / 重置密码端点将以 422「未接入」拒绝")
+		return nil, nil
+	}
+
+	sender, err := adapter.NewCodeDeliverySender(adapter.CodeDeliveryDeps{
+		Challenges: challenges,
+		SMS:        smsSender,
+		Email:      emailSender,
+	})
+	if err != nil {
+		return nil, err
+	}
+	slog.Info("验证码投递已接入",
+		slog.Bool("sms", smsSender != nil), slog.Bool("email", emailSender != nil))
+	return sender, nil
 }

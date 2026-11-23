@@ -2598,6 +2598,16 @@ type Querier interface {
 	// `data` 只放跳转所需的 ID 与动作，不放金额与账号：通知正文会展示在客户端，
 	// 任何不必要的字段都是一次泄露机会。
 	InsertUserNotification(ctx context.Context, arg InsertUserNotificationParams) (sql.Result, error)
+	// 发码成功后写入一条挑战（只存 HMAC 摘要，绝不存明文验证码）。
+	//
+	// `status` 直接写 'active'：校验端 `ListActiveVerificationChallenges` 只认
+	// `active`。表注释里的 'pending' 是给「已生成但尚未投递」的中间态预留的，
+	// 当前流程是「生成 → 投递 → 落库」中的「投递成功后立即激活」，
+	// 因此没有 pending 阶段——少一个状态就少一个「投递失败却留在库里」的坑。
+	//
+	// 同一 (purpose, method, target_hash) 允许多行：重发会各自成行，
+	// 校验端按 `id DESC` 取最近的候选并逐条比对，命中即消费。
+	InsertVerificationChallenge(ctx context.Context, arg InsertVerificationChallengeParams) (sql.Result, error)
 	// identity 域查询：实名认证会话
 	//
 	// 依据：
@@ -2620,6 +2630,11 @@ type Querier interface {
 	// idempotency_key 允许 NULL（重启路径不落键）；唯一键 uk_verification_sessions_user_idem
 	// 只在非 NULL 时生效（MySQL 唯一索引对多个 NULL 不冲突）。
 	InsertVerificationSession(ctx context.Context, arg InsertVerificationSessionParams) (sql.Result, error)
+	// 发新码前把同一目标的旧 active 挑战置为 expired。
+	//
+	// 为什么需要：允许多行共存会让「旧码仍然可用」（用户收到新码后旧码还没过期，
+	// 攻击者若截获过旧码就多一个可用窗口）。发新码即作废旧码是更严格的口径。
+	InvalidateActiveVerificationChallenges(ctx context.Context, arg InvalidateActiveVerificationChallengesParams) error
 	// ---------------------------------------------------------------------------
 	// 调用记录
 	// ---------------------------------------------------------------------------

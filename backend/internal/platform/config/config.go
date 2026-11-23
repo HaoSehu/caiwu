@@ -104,6 +104,24 @@ type MediaConfig struct {
 	// 为空时降级：上传仍成功，但 `url` 是站内绝对路径（`/uploads/...`），
 	// 由前端按当前站点拼接。这比编造一个域名安全。
 	BaseURL string `env:"MEDIA_BASE_URL"`
+
+	// ── SMTP（邮件验证码 / 通知）──
+	//
+	// SMTPHost 为空 = 邮件渠道未接入：`POST /client/auth/codes/email`
+	// 与 email 用途的验证码链路以「未接入」拒绝，短信渠道不受影响。
+	SMTPHost string `env:"SMTP_HOST"`
+	// SMTPPort 是端口（587 = STARTTLS，465 = 隐式 TLS，25 = 明文）。
+	SMTPPort int `env:"SMTP_PORT"`
+	// SMTPUser / SMTPPassword 是 PLAIN 认证凭据（为空则不做认证）。
+	SMTPUser     string `env:"SMTP_USER"`
+	SMTPPassword string `env:"SMTP_PASSWORD"`
+	// SMTPFrom 是发件人地址（`发件人名 <addr@example.com>` 或裸地址）。
+	SMTPFrom string `env:"SMTP_FROM"`
+	// SMTPTLS 决定是否启用 TLS：starttls（默认，587）/ implicit（465）/ none。
+	//
+	// 默认 starttls. 用 none 会把凭据与验证码明文发到网络上，
+	// 因此 prod 下为 none 时启动会告警。
+	SMTPTLS string `env:"SMTP_TLS"`
 }
 
 // CryptoConfig 是历史数据的解密配置。
@@ -433,6 +451,12 @@ func LoadFor(role Role) (*Config, error) {
 			WebhookTimestampHeader:   get("WEBHOOK_TIMESTAMP_HEADER", ""),
 			SmsGatewayURL:            get("SMS_GATEWAY_URL", ""),
 			SmsGatewayToken:          get("SMS_GATEWAY_TOKEN", ""),
+			SMTPHost:                 get("SMTP_HOST", ""),
+			SMTPPort:                 getInt("SMTP_PORT", 587),
+			SMTPUser:                 get("SMTP_USER", ""),
+			SMTPPassword:             get("SMTP_PASSWORD", ""),
+			SMTPFrom:                 get("SMTP_FROM", ""),
+			SMTPTLS:                  get("SMTP_TLS", "starttls"),
 		},
 		Site: SiteConfig{
 			// 不 require：未配置时推荐概览的 invite_url 输出空串（见 SiteConfig）。
@@ -491,6 +515,18 @@ func LoadFor(role Role) (*Config, error) {
 	if cfg.OTel.SampleRatio < 0 || cfg.OTel.SampleRatio > 1 {
 		problems = append(problems, fmt.Sprintf("OTEL_SAMPLE_RATIO 必须在 0..1，当前 %v", cfg.OTel.SampleRatio))
 	}
+	// SMTP_TLS 的取值必须合法；prod 下不允许 none（凭据与验证码会明文上网）。
+	switch strings.ToLower(strings.TrimSpace(cfg.Media.SMTPTLS)) {
+	case "starttls", "implicit", "none":
+	default:
+		problems = append(problems, fmt.Sprintf(
+			"SMTP_TLS 必须是 starttls/implicit/none，当前 %q", cfg.Media.SMTPTLS))
+	}
+	if cfg.Env == envProd && strings.TrimSpace(cfg.Media.SMTPHost) != "" &&
+		strings.ToLower(strings.TrimSpace(cfg.Media.SMTPTLS)) == "none" {
+		problems = append(problems, "prod 环境 SMTP_TLS 不能为 none（邮箱验证码与 SMTP 凭据会明文传输）")
+	}
+
 	// FRONTEND_URL 必须是 http(s) 根地址（见 SiteConfig 的语义约束）。
 	// 校验而不是放过：带路径/查询串/账号信息的地址会拼出错误或可被
 	// 劫持的邀请链接，而这类问题只在用户点开链接时才暴露。
