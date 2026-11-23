@@ -128,3 +128,113 @@ SET amount_cents = sqlc.arg('amount_cents'),
     quantity = sqlc.arg('quantity')
 WHERE batch_id = sqlc.arg('batch_id') AND user_id = sqlc.arg('user_id')
   AND status = 'charged';
+
+-- ─────────────────────────────────────────────────────────────────────
+-- 送达回执
+-- ─────────────────────────────────────────────────────────────────────
+
+-- name: FindSmsBatchForReceipt :one
+-- 按（用户, 批次号）定位批次；查不到返回 0 行。
+--
+-- **双条件**：只按 batch_no 会让任意密钥改他人批次的计费；
+-- 只按 user_id 则无法定位到具体批次。
+SELECT id, status, billable_count, balance_cost_cents
+FROM sms_messages
+WHERE message_id = ? AND user_id = ?;
+
+-- name: GetSmsRecipientStatus :one
+-- 读某收件人当前状态（用于「不倒退」判断）。
+SELECT status FROM sms_message_recipients
+WHERE batch_id = ? AND seq = ?;
+
+-- name: MarkSmsRecipientDelivered :execrows
+-- 把单个收件人标为送达（计费 1 条）。
+--
+-- **只在 pending/success 之外的状态才更新**：已 success 的不再改
+-- （送达是终态，迟到的失败回执通常来自上游重试队列的旧消息）。
+-- 用 `status <> 'success'` 做条件，返回 0 行表示「无需变更」。
+UPDATE sms_message_recipients
+SET status = 'success', billable_count = 1, provider_code = sqlc.arg('provider_code')
+WHERE batch_id = sqlc.arg('batch_id') AND seq = sqlc.arg('seq')
+  AND status <> 'success';
+
+-- name: MarkSmsRecipientUndelivered :execrows
+-- 把单个收件人标为未送达（不计费）。
+--
+-- **不倒退**：已 success 的不改（见上）。
+UPDATE sms_message_recipients
+SET status = 'failed', billable_count = 0,
+    provider_code = sqlc.arg('provider_code'), reason_code = 'delivery_failed'
+WHERE batch_id = sqlc.arg('batch_id') AND seq = sqlc.arg('seq')
+  AND status <> 'success';
+
+-- name: RecomputeSmsBatchBilling :exec
+-- 按收件人明细重算批次计费（回执应用的**核心**）。
+--
+-- billable_count = 明细里 billable_count 之和；
+-- success_count / failed_count 同步刷新，保证汇总与明细永远自洽。
+--
+-- MySQL 无 RETURNING，调用方重算后再查一次读值（见 GetSmsBatchBilling）。
+UPDATE sms_messages m
+SET m.billable_count = (
+      SELECT COALESCE(SUM(r.billable_count), 0) FROM sms_message_recipients r
+      WHERE r.batch_id = m.id
+    ),
+    m.success_count = (
+      SELECT COUNT(*) FROM sms_message_recipients r
+      WHERE r.batch_id = m.id AND r.status = 'success'
+    ),
+    m.failed_count = (
+      SELECT COUNT(*) FROM sms_message_recipients r
+      WHERE r.batch_id = m.id AND r.status = 'failed'
+    ),
+    m.status = CASE
+      WHEN (SELECT COUNT(*) FROM sms_message_recipients r
+            WHERE r.batch_id = m.id AND r.status = 'pending') > 0
+        THEN 'pending'
+      WHEN (SELECT COUNT(*) FROM sms_message_recipients r
+            WHERE r.batch_id = m.id AND r.status = 'failed') > 0
+        THEN 'partial'
+      ELSE 'success'
+    END
+WHERE m.id = ?;
+
+-- name: UpdateSmsBatchCharge :exec
+-- 更新批次的已扣金额（回执重算后调用）。
+UPDATE sms_messages SET balance_cost_cents = ? WHERE id = ?;
+
+-- name: AdjustSmsPaygChargeAmount :exec
+-- 把按量扣费金额改为重算后的值（回执导致的退差额）。
+UPDATE sms_payg_charges
+SET amount_cents = sqlc.arg('amount_cents'), quantity = sqlc.arg('quantity')
+WHERE batch_id = sqlc.arg('batch_id') AND user_id = sqlc.arg('user_id')
+  AND status = 'charged';
+
+-- name: GetSmsBatchBilling :one
+-- 读批次重算后的计费值（RecomputeSmsBatchBilling 之后调用）。
+SELECT billable_count, balance_cost_cents, unit_price_cents
+FROM sms_messages WHERE id = ?;
+
+-- name: GetSmsBatchChargeBasis :one
+-- 读回执重算需要的计费基准：单价与扣费方式。
+--
+-- # 为什么单价不取 sms_messages.unit_price_cents
+--
+-- 那一列**从未被写入**（批次插入与结果回填都不写它），恒为 0。
+-- 真实的单价只存在于扣费记录：
+--   · 按量 → `sms_payg_charges`（唯一一行 charged 记录）
+--   · 资源包 → `sms_resource_packs` 的购买折算单价（批次本身不带单价）
+--
+-- 回执重算若继续读批次列，算出的金额恒为 0——状态变了、钱没动，
+-- 而调用方看不出异常。这里统一以扣费记录为准。
+SELECT
+    m.id                                                   AS batch_id,
+    m.billable_count                                       AS billable_count,
+    m.balance_cost_cents                                   AS balance_cost_cents,
+    COALESCE(p.unit_price_cents, 0)                        AS unit_price_cents,
+    COALESCE(p.quantity, 0)                                AS payg_quantity,
+    (p.id IS NOT NULL)                                     AS is_payg
+FROM sms_messages m
+LEFT JOIN sms_payg_charges p
+       ON p.batch_id = m.id AND p.user_id = m.user_id AND p.status = 'charged'
+WHERE m.id = ? AND m.user_id = ?;

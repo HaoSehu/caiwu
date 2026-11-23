@@ -76,6 +76,8 @@ var openScopeMap = map[string][]string{
 	"GET /open/sms/messages/{message_id}": {"sms:read"},
 	"GET /open/sms/signatures":            {"sms:read"},
 	"GET /open/sms/packages":              {"sms:read"},
+	// 回执改计费，与发短信同属发送链路，要求 sms:send。
+	"POST /open/sms/receipts": {"sms:send"},
 
 	// 消息投递回执（契约 security: hmacAuth，路径虽在 /client 下但归开放 API）。
 	// 它回写的是「投递任务的状态」，与发短信同属发送链路，故要求 sms:send。
@@ -365,6 +367,11 @@ func openRealHandlers(h *apiHandlers) map[string]http.Handler {
 		sendRouter := chi.NewRouter()
 		h.openSms.MountOpenSend(sendRouter, h.smsSend)
 		m["POST /open/sms/messages"] = sendRouter
+	}
+	if h.smsReceipt != nil {
+		receiptRouter := chi.NewRouter()
+		h.smsReceipt.MountOpen(receiptRouter)
+		m["POST /open/sms/receipts"] = receiptRouter
 	}
 	if h.openCallLogs != nil {
 		m["GET /open/call_logs"] = wrapChi(h.openCallLogs.MountOpen)

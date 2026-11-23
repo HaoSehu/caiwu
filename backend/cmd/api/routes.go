@@ -701,6 +701,8 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/open/sms/messages/{message_id}", authOpen, "sms", true, ""},
 	{http.MethodGet, "/open/sms/signatures", authOpen, "sms", true, ""},
 	{http.MethodGet, "/open/sms/packages", authOpen, "sms", true, ""},
+	// 送达回执：上游网关回调，改计费。**骨架**——验签未注入时回 501。
+	{http.MethodPost, "/open/sms/receipts", authOpen, "sms", true, ""},
 }
 
 // apiDeps 是装配层的运行期依赖。
@@ -872,6 +874,8 @@ type apiHandlers struct {
 	openSms *sms.OpenSmsHandler
 	// smsSend 是业务发送（开放 API POST /open/sms/messages）。
 	smsSend *sms.SendMessageService
+	// smsReceipt 是送达回执入口（骨架：验签未注入时回 501）。
+	smsReceipt *sms.ReceiptHandler
 	// openServices 是开放 API 的服务只读投影。
 	openServices *catalog.OpenServicesHandler
 	// marketingGroups 是管理端营销组（列表 + 新建，2 条）。
@@ -3802,6 +3806,15 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 			slog.Info("smsSend 已装配")
 		} else {
 			slog.Warn("NewSmsMessageSender 失败", slog.String("error", sErr.Error()))
+		}
+	}
+	// 送达回执：存储与用例在，验签器留空（等上游算法与密钥）。
+	// 未注入时端点回 501 + 解除条件，不伪造成功。
+	if receiptRepo, rErr := adapter.NewSmsReceiptRepo(db); rErr == nil {
+		if receiptSvc, sErr := sms.NewSmsReceiptService(receiptRepo); sErr == nil {
+			if h.smsReceipt, err = sms.NewReceiptHandler(receiptSvc, nil); err != nil {
+				return nil, err
+			}
 		}
 	}
 	h.openServices, err = catalog.NewOpenServicesHandler(services, runtimeBridge)

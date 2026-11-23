@@ -188,6 +188,14 @@ func TestOpenWiredRoutesGetRealHandlers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构造 OpenSmsHandler 失败: %v", err)
 	}
+	receiptSvc, err := sms.NewSmsReceiptService(noopSmsReceiptStore{})
+	if err != nil {
+		t.Fatalf("构造 SmsReceiptService 失败: %v", err)
+	}
+	receiptH, err := sms.NewReceiptHandler(receiptSvc, nil)
+	if err != nil {
+		t.Fatalf("构造 ReceiptHandler 失败: %v", err)
+	}
 	sendSvc, err := buildingSendMessageServiceForTest()
 	if err != nil {
 		t.Fatalf("构造 SendMessageService 失败: %v", err)
@@ -199,6 +207,7 @@ func TestOpenWiredRoutesGetRealHandlers(t *testing.T) {
 		openCallLogs: callLogsH,
 		openSms:      smsH,
 		smsSend:      sendSvc,
+		smsReceipt:   receiptH,
 		openServices: svcOpenH,
 		// marketing 为 nil 时回执不应被登记——但那样 apiRoutes 里那条
 		// wired=true 的 open 路由就无人服务，下面的循环会报出来。
@@ -591,3 +600,10 @@ func (stubCipherForTest) Encrypt(string) (string, error) { return "enc", nil }
 type stubHasherForTest struct{}
 
 func (stubHasherForTest) Hash(string) string { return "h" }
+
+// noopSmsReceiptStore 是空实现的**短信**回执存储（与 notification 的同名桩区分）。
+type noopSmsReceiptStore struct{}
+
+func (noopSmsReceiptStore) ApplyReceipt(context.Context, *sms.SmsReceiptInput) (sms.ReceiptOutcome, error) {
+	return sms.ReceiptIgnored, nil
+}

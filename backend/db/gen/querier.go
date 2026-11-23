@@ -17,6 +17,8 @@ type Querier interface {
 	// 用 `:execrows` 而不是 `:execresult`：调用方只关心影响行数（0 行 = 状态冲突），
 	// 与同目录 `database.sql` / `schedule.sql` 的状态转移语句一致。
 	AcknowledgeAlert(ctx context.Context, arg AcknowledgeAlertParams) (int64, error)
+	// 把按量扣费金额改为重算后的值（回执导致的退差额）。
+	AdjustSmsPaygChargeAmount(ctx context.Context, arg AdjustSmsPaygChargeAmountParams) error
 	// 管理端强制下线：approved → offline（reason 进 reject_reason 作为留痕）。
 	// 参数：reason, reviewed_by, reviewed_at, id, expected_status。
 	AdminOfflineSmsSignature(ctx context.Context, arg AdminOfflineSmsSignatureParams) (sql.Result, error)
@@ -837,6 +839,14 @@ type Querier interface {
 	FindDatabaseBackupTaskByDedupe(ctx context.Context, dedupeKey sql.NullString) (FindDatabaseBackupTaskByDedupeRow, error)
 	// 查同原单的有效红字。存在即冲突（同原单至多一张红字）。
 	FindRedLetterByOrigin(ctx context.Context, originInvoiceID sql.NullInt64) (FindRedLetterByOriginRow, error)
+	// ─────────────────────────────────────────────────────────────────────
+	// 送达回执
+	// ─────────────────────────────────────────────────────────────────────
+	// 按（用户, 批次号）定位批次；查不到返回 0 行。
+	//
+	// **双条件**：只按 batch_no 会让任意密钥改他人批次的计费；
+	// 只按 user_id 则无法定位到具体批次。
+	FindSmsBatchForReceipt(ctx context.Context, arg FindSmsBatchForReceiptParams) (FindSmsBatchForReceiptRow, error)
 	// 幂等查询：同 (user_id, idempotency_key) 的批次。
 	//
 	// 用于「同键重放」判断：**同键同摘要 → 返回已有批次**（幂等成功），
@@ -1746,6 +1756,20 @@ type Querier interface {
 	// （`sms_accounts.notify_email` 是单值 PII 列，不用于数组）。
 	// 读设置所需的账户列。`notify_email` **不选**：PII，且数组落点在 sms_settings。
 	GetSmsAccountSettings(ctx context.Context, userID uint64) (GetSmsAccountSettingsRow, error)
+	// 读批次重算后的计费值（RecomputeSmsBatchBilling 之后调用）。
+	GetSmsBatchBilling(ctx context.Context, id uint64) (GetSmsBatchBillingRow, error)
+	// 读回执重算需要的计费基准：单价与扣费方式。
+	//
+	// # 为什么单价不取 sms_messages.unit_price_cents
+	//
+	// 那一列**从未被写入**（批次插入与结果回填都不写它），恒为 0。
+	// 真实的单价只存在于扣费记录：
+	//   · 按量 → `sms_payg_charges`（唯一一行 charged 记录）
+	//   · 资源包 → `sms_resource_packs` 的购买折算单价（批次本身不带单价）
+	//
+	// 回执重算若继续读批次列，算出的金额恒为 0——状态变了、钱没动，
+	// 而调用方看不出异常。这里统一以扣费记录为准。
+	GetSmsBatchChargeBasis(ctx context.Context, arg GetSmsBatchChargeBasisParams) (GetSmsBatchChargeBasisRow, error)
 	// ─────────────────────────────────────────────────────────────
 	// 3. 通道
 	// ─────────────────────────────────────────────────────────────
@@ -1774,6 +1798,8 @@ type Querier interface {
 	GetSmsPackageSKUForGrant(ctx context.Context, id uint64) (GetSmsPackageSKUForGrantRow, error)
 	// 读平台默认（user_id IS NULL）的某项设置；无行 = 未配置（不是故障）。
 	GetSmsPlatformSetting(ctx context.Context, settingKey string) (GetSmsPlatformSettingRow, error)
+	// 读某收件人当前状态（用于「不倒退」判断）。
+	GetSmsRecipientStatus(ctx context.Context, arg GetSmsRecipientStatusParams) (string, error)
 	// 发放后回读（供 201 响应）。
 	GetSmsResourcePackForRead(ctx context.Context, id uint64) (GetSmsResourcePackForReadRow, error)
 	// 解析预览要按签名归一化名匹配历史 `match_type='signature'` 规则。
@@ -5068,6 +5094,16 @@ type Querier interface {
 	MarkSmsMessageResult(ctx context.Context, arg MarkSmsMessageResultParams) error
 	// 把某批次的按量扣费标为已退（投递失败时）。**不删行**：保留审计。
 	MarkSmsPaygRefunded(ctx context.Context, arg MarkSmsPaygRefundedParams) error
+	// 把单个收件人标为送达（计费 1 条）。
+	//
+	// **只在 pending/success 之外的状态才更新**：已 success 的不再改
+	// （送达是终态，迟到的失败回执通常来自上游重试队列的旧消息）。
+	// 用 `status <> 'success'` 做条件，返回 0 行表示「无需变更」。
+	MarkSmsRecipientDelivered(ctx context.Context, arg MarkSmsRecipientDeliveredParams) (int64, error)
+	// 把单个收件人标为未送达（不计费）。
+	//
+	// **不倒退**：已 success 的不改（见上）。
+	MarkSmsRecipientUndelivered(ctx context.Context, arg MarkSmsRecipientUndeliveredParams) (int64, error)
 	// 把某批次**前 n 个**待发收件人标为发送成功（本地计费口径）。
 	//
 	// # 为什么按 seq 前 n 个
@@ -5131,6 +5167,13 @@ type Querier interface {
 	// 只回收 queued / running：终态行（success/failed/skipped/cancelled）不该
 	// 因为「很久没动」被改写——它们是历史结论。
 	ReclaimStaleScheduleRuns(ctx context.Context, arg ReclaimStaleScheduleRunsParams) (int64, error)
+	// 按收件人明细重算批次计费（回执应用的**核心**）。
+	//
+	// billable_count = 明细里 billable_count 之和；
+	// success_count / failed_count 同步刷新，保证汇总与明细永远自洽。
+	//
+	// MySQL 无 RETURNING，调用方重算后再查一次读值（见 GetSmsBatchBilling）。
+	RecomputeSmsBatchBilling(ctx context.Context, id uint64) error
 	// 记录一次连通性检查结果（last_checked_at + last_check_status + 错误摘要）。
 	// 调用方注意：
 	//   1. 时间由调用方传入 UTC（不用 NOW()，避免 DB 会话时区影响）；
@@ -5712,6 +5755,8 @@ type Querier interface {
 	//
 	// 参数：enabled, interval_seconds, phone_day_limit, user_id。
 	UpdateSmsAntiAbuseColumns(ctx context.Context, arg UpdateSmsAntiAbuseColumnsParams) (sql.Result, error)
+	// 更新批次的已扣金额（回执重算后调用）。
+	UpdateSmsBatchCharge(ctx context.Context, arg UpdateSmsBatchChargeParams) error
 	// 修改通道。`status` 由契约的 `enabled` 推导（enabled=true → 1）。
 	//
 	// 参数：code, name, provider_key, status, priority, endpoint, id。

@@ -363,12 +363,14 @@ secrets 端点写入前加密成 `enc:` + Laravel 信封（与旧库逐字节兼
 | 混合支付 | `POST /client/billing/invoices/{id}/pay/mixed` |
 | 支付回调 | `POST /callbacks/{channel}` |
 | 滞留预扣重放 | `POST /admin/billing/pending_restores/*` |
-| 手工调账 | `POST /admin/finance/adjustments` |
 | 对账差异 | `GET/POST /admin/finance/reconciliations/*` |
 | 服务控制台 | `client/services/*` 22 个端点 |
-| sms 全域 | 47 个端点 |
 | referral 概览与提现 | `GET /client/referral/overview`、`POST /client/referral/withdrawals`（缺 `referral_accounts`） |
-| open API | 23 个端点 |
+
+已补齐（2026-11-23）：sms 全域 48 个端点、手工调账
+`POST /admin/finance/accounts/{id}/manual_adjustments`、open API 全部端点。
+短信计费口径为本地计费（上游接受数）；送达回执入口
+`POST /open/sms/receipts` 为骨架，验签器未注入时返回 501。
 
 ## 管理端路由级权限
 

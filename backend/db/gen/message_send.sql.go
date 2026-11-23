@@ -11,6 +11,31 @@ import (
 	"time"
 )
 
+const adjustSmsPaygChargeAmount = `-- name: AdjustSmsPaygChargeAmount :exec
+UPDATE sms_payg_charges
+SET amount_cents = ?, quantity = ?
+WHERE batch_id = ? AND user_id = ?
+  AND status = 'charged'
+`
+
+type AdjustSmsPaygChargeAmountParams struct {
+	AmountCents int64  `db:"amount_cents" json:"amount_cents"`
+	Quantity    uint32 `db:"quantity" json:"quantity"`
+	BatchID     uint64 `db:"batch_id" json:"batch_id"`
+	UserID      uint64 `db:"user_id" json:"user_id"`
+}
+
+// 把按量扣费金额改为重算后的值（回执导致的退差额）。
+func (q *Queries) AdjustSmsPaygChargeAmount(ctx context.Context, arg AdjustSmsPaygChargeAmountParams) error {
+	_, err := q.db.ExecContext(ctx, adjustSmsPaygChargeAmount,
+		arg.AmountCents,
+		arg.Quantity,
+		arg.BatchID,
+		arg.UserID,
+	)
+	return err
+}
+
 const consumeSmsPack = `-- name: ConsumeSmsPack :execrows
 UPDATE sms_resource_packs
 SET used_count = used_count + ?,
@@ -39,6 +64,44 @@ func (q *Queries) ConsumeSmsPack(ctx context.Context, arg ConsumeSmsPackParams) 
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const findSmsBatchForReceipt = `-- name: FindSmsBatchForReceipt :one
+
+SELECT id, status, billable_count, balance_cost_cents
+FROM sms_messages
+WHERE message_id = ? AND user_id = ?
+`
+
+type FindSmsBatchForReceiptParams struct {
+	MessageID string `db:"message_id" json:"message_id"`
+	UserID    uint64 `db:"user_id" json:"user_id"`
+}
+
+type FindSmsBatchForReceiptRow struct {
+	ID               uint64 `db:"id" json:"id"`
+	Status           string `db:"status" json:"status"`
+	BillableCount    uint32 `db:"billable_count" json:"billable_count"`
+	BalanceCostCents uint32 `db:"balance_cost_cents" json:"balance_cost_cents"`
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// 送达回执
+// ─────────────────────────────────────────────────────────────────────
+// 按（用户, 批次号）定位批次；查不到返回 0 行。
+//
+// **双条件**：只按 batch_no 会让任意密钥改他人批次的计费；
+// 只按 user_id 则无法定位到具体批次。
+func (q *Queries) FindSmsBatchForReceipt(ctx context.Context, arg FindSmsBatchForReceiptParams) (FindSmsBatchForReceiptRow, error) {
+	row := q.db.QueryRowContext(ctx, findSmsBatchForReceipt, arg.MessageID, arg.UserID)
+	var i FindSmsBatchForReceiptRow
+	err := row.Scan(
+		&i.ID,
+		&i.Status,
+		&i.BillableCount,
+		&i.BalanceCostCents,
+	)
+	return i, err
 }
 
 const findUsableSmsPack = `-- name: FindUsableSmsPack :one
@@ -106,6 +169,97 @@ func (q *Queries) GetSmsAccount(ctx context.Context, userID uint64) (GetSmsAccou
 		&i.PricingRuleID,
 	)
 	return i, err
+}
+
+const getSmsBatchBilling = `-- name: GetSmsBatchBilling :one
+SELECT billable_count, balance_cost_cents, unit_price_cents
+FROM sms_messages WHERE id = ?
+`
+
+type GetSmsBatchBillingRow struct {
+	BillableCount    uint32 `db:"billable_count" json:"billable_count"`
+	BalanceCostCents uint32 `db:"balance_cost_cents" json:"balance_cost_cents"`
+	UnitPriceCents   uint32 `db:"unit_price_cents" json:"unit_price_cents"`
+}
+
+// 读批次重算后的计费值（RecomputeSmsBatchBilling 之后调用）。
+func (q *Queries) GetSmsBatchBilling(ctx context.Context, id uint64) (GetSmsBatchBillingRow, error) {
+	row := q.db.QueryRowContext(ctx, getSmsBatchBilling, id)
+	var i GetSmsBatchBillingRow
+	err := row.Scan(&i.BillableCount, &i.BalanceCostCents, &i.UnitPriceCents)
+	return i, err
+}
+
+const getSmsBatchChargeBasis = `-- name: GetSmsBatchChargeBasis :one
+SELECT
+    m.id                                                   AS batch_id,
+    m.billable_count                                       AS billable_count,
+    m.balance_cost_cents                                   AS balance_cost_cents,
+    COALESCE(p.unit_price_cents, 0)                        AS unit_price_cents,
+    COALESCE(p.quantity, 0)                                AS payg_quantity,
+    (p.id IS NOT NULL)                                     AS is_payg
+FROM sms_messages m
+LEFT JOIN sms_payg_charges p
+       ON p.batch_id = m.id AND p.user_id = m.user_id AND p.status = 'charged'
+WHERE m.id = ? AND m.user_id = ?
+`
+
+type GetSmsBatchChargeBasisParams struct {
+	ID     uint64 `db:"id" json:"id"`
+	UserID uint64 `db:"user_id" json:"user_id"`
+}
+
+type GetSmsBatchChargeBasisRow struct {
+	BatchID          uint64 `db:"batch_id" json:"batch_id"`
+	BillableCount    uint32 `db:"billable_count" json:"billable_count"`
+	BalanceCostCents uint32 `db:"balance_cost_cents" json:"balance_cost_cents"`
+	UnitPriceCents   int64  `db:"unit_price_cents" json:"unit_price_cents"`
+	PaygQuantity     uint32 `db:"payg_quantity" json:"payg_quantity"`
+	IsPayg           bool   `db:"is_payg" json:"is_payg"`
+}
+
+// 读回执重算需要的计费基准：单价与扣费方式。
+//
+// # 为什么单价不取 sms_messages.unit_price_cents
+//
+// 那一列**从未被写入**（批次插入与结果回填都不写它），恒为 0。
+// 真实的单价只存在于扣费记录：
+//
+//	· 按量 → `sms_payg_charges`（唯一一行 charged 记录）
+//	· 资源包 → `sms_resource_packs` 的购买折算单价（批次本身不带单价）
+//
+// 回执重算若继续读批次列，算出的金额恒为 0——状态变了、钱没动，
+// 而调用方看不出异常。这里统一以扣费记录为准。
+func (q *Queries) GetSmsBatchChargeBasis(ctx context.Context, arg GetSmsBatchChargeBasisParams) (GetSmsBatchChargeBasisRow, error) {
+	row := q.db.QueryRowContext(ctx, getSmsBatchChargeBasis, arg.ID, arg.UserID)
+	var i GetSmsBatchChargeBasisRow
+	err := row.Scan(
+		&i.BatchID,
+		&i.BillableCount,
+		&i.BalanceCostCents,
+		&i.UnitPriceCents,
+		&i.PaygQuantity,
+		&i.IsPayg,
+	)
+	return i, err
+}
+
+const getSmsRecipientStatus = `-- name: GetSmsRecipientStatus :one
+SELECT status FROM sms_message_recipients
+WHERE batch_id = ? AND seq = ?
+`
+
+type GetSmsRecipientStatusParams struct {
+	BatchID uint64 `db:"batch_id" json:"batch_id"`
+	Seq     uint32 `db:"seq" json:"seq"`
+}
+
+// 读某收件人当前状态（用于「不倒退」判断）。
+func (q *Queries) GetSmsRecipientStatus(ctx context.Context, arg GetSmsRecipientStatusParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, getSmsRecipientStatus, arg.BatchID, arg.Seq)
+	var status string
+	err := row.Scan(&status)
+	return status, err
 }
 
 const getSmsSignatureForSend = `-- name: GetSmsSignatureForSend :one
@@ -253,6 +407,57 @@ func (q *Queries) MarkSmsPaygRefunded(ctx context.Context, arg MarkSmsPaygRefund
 	return err
 }
 
+const markSmsRecipientDelivered = `-- name: MarkSmsRecipientDelivered :execrows
+UPDATE sms_message_recipients
+SET status = 'success', billable_count = 1, provider_code = ?
+WHERE batch_id = ? AND seq = ?
+  AND status <> 'success'
+`
+
+type MarkSmsRecipientDeliveredParams struct {
+	ProviderCode string `db:"provider_code" json:"provider_code"`
+	BatchID      uint64 `db:"batch_id" json:"batch_id"`
+	Seq          uint32 `db:"seq" json:"seq"`
+}
+
+// 把单个收件人标为送达（计费 1 条）。
+//
+// **只在 pending/success 之外的状态才更新**：已 success 的不再改
+// （送达是终态，迟到的失败回执通常来自上游重试队列的旧消息）。
+// 用 `status <> 'success'` 做条件，返回 0 行表示「无需变更」。
+func (q *Queries) MarkSmsRecipientDelivered(ctx context.Context, arg MarkSmsRecipientDeliveredParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markSmsRecipientDelivered, arg.ProviderCode, arg.BatchID, arg.Seq)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const markSmsRecipientUndelivered = `-- name: MarkSmsRecipientUndelivered :execrows
+UPDATE sms_message_recipients
+SET status = 'failed', billable_count = 0,
+    provider_code = ?, reason_code = 'delivery_failed'
+WHERE batch_id = ? AND seq = ?
+  AND status <> 'success'
+`
+
+type MarkSmsRecipientUndeliveredParams struct {
+	ProviderCode string `db:"provider_code" json:"provider_code"`
+	BatchID      uint64 `db:"batch_id" json:"batch_id"`
+	Seq          uint32 `db:"seq" json:"seq"`
+}
+
+// 把单个收件人标为未送达（不计费）。
+//
+// **不倒退**：已 success 的不改（见上）。
+func (q *Queries) MarkSmsRecipientUndelivered(ctx context.Context, arg MarkSmsRecipientUndeliveredParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markSmsRecipientUndelivered, arg.ProviderCode, arg.BatchID, arg.Seq)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const markSmsRecipientsAccepted = `-- name: MarkSmsRecipientsAccepted :exec
 UPDATE sms_message_recipients
 SET status = 'success', billable_count = 1
@@ -315,6 +520,43 @@ func (q *Queries) MarkSmsRecipientsFailed(ctx context.Context, batchID uint64) e
 	return err
 }
 
+const recomputeSmsBatchBilling = `-- name: RecomputeSmsBatchBilling :exec
+UPDATE sms_messages m
+SET m.billable_count = (
+      SELECT COALESCE(SUM(r.billable_count), 0) FROM sms_message_recipients r
+      WHERE r.batch_id = m.id
+    ),
+    m.success_count = (
+      SELECT COUNT(*) FROM sms_message_recipients r
+      WHERE r.batch_id = m.id AND r.status = 'success'
+    ),
+    m.failed_count = (
+      SELECT COUNT(*) FROM sms_message_recipients r
+      WHERE r.batch_id = m.id AND r.status = 'failed'
+    ),
+    m.status = CASE
+      WHEN (SELECT COUNT(*) FROM sms_message_recipients r
+            WHERE r.batch_id = m.id AND r.status = 'pending') > 0
+        THEN 'pending'
+      WHEN (SELECT COUNT(*) FROM sms_message_recipients r
+            WHERE r.batch_id = m.id AND r.status = 'failed') > 0
+        THEN 'partial'
+      ELSE 'success'
+    END
+WHERE m.id = ?
+`
+
+// 按收件人明细重算批次计费（回执应用的**核心**）。
+//
+// billable_count = 明细里 billable_count 之和；
+// success_count / failed_count 同步刷新，保证汇总与明细永远自洽。
+//
+// MySQL 无 RETURNING，调用方重算后再查一次读值（见 GetSmsBatchBilling）。
+func (q *Queries) RecomputeSmsBatchBilling(ctx context.Context, id uint64) error {
+	_, err := q.db.ExecContext(ctx, recomputeSmsBatchBilling, id)
+	return err
+}
+
 const restoreSmsPack = `-- name: RestoreSmsPack :execrows
 UPDATE sms_resource_packs
 SET used_count = used_count - ?,
@@ -372,5 +614,20 @@ func (q *Queries) SettleSmsPaygCharge(ctx context.Context, arg SettleSmsPaygChar
 		arg.BatchID,
 		arg.UserID,
 	)
+	return err
+}
+
+const updateSmsBatchCharge = `-- name: UpdateSmsBatchCharge :exec
+UPDATE sms_messages SET balance_cost_cents = ? WHERE id = ?
+`
+
+type UpdateSmsBatchChargeParams struct {
+	BalanceCostCents uint32 `db:"balance_cost_cents" json:"balance_cost_cents"`
+	ID               uint64 `db:"id" json:"id"`
+}
+
+// 更新批次的已扣金额（回执重算后调用）。
+func (q *Queries) UpdateSmsBatchCharge(ctx context.Context, arg UpdateSmsBatchChargeParams) error {
+	_, err := q.db.ExecContext(ctx, updateSmsBatchCharge, arg.BalanceCostCents, arg.ID)
 	return err
 }

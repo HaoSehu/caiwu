@@ -12340,6 +12340,59 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
+  /api/v1/open/sms/receipts:
+    post:
+      operationId: openSmsReceipt
+      x-implemented: true
+      summary: 短信送达回执（上游回调）
+      description: |
+        上游网关在投递完成后回调本端点，用于把「受理」更新为「送达/未送达」
+        并**重算计费**（迟到的失败回执会退回差额）。
+
+        需要 scope `sms:send`（与发短信同属发送链路）。
+
+        **当前状态**：报文解析、状态映射、幂等与计费重算均已实现；
+        缺上游的**验签算法与共享密钥**。验签器未装配时返回 501 并说明解除条件
+        （不是 401——那会让上游去查自己的密钥配置）。
+
+        报文：
+        - `batch_no`：我方批次号（提交时返回的 `id` 对应的 message_id）
+        - `seq`：号码在批次内的序号。**缺失时整条回执被忽略**（204），
+          因为无法定位具体号码；不按比例猜测哪几条送达
+        - `status`：上游状态原文（delivered / failed 系列）；
+          无法识别的状态同样忽略（204，不当作送达也不当作失败）
+        - `provider_code`：上游错误码（可选）
+      tags: [open-api]
+      security:
+        - hmacAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [batch_no, status]
+              properties:
+                batch_no: {type: string, maxLength: 24}
+                seq: {type: integer, minimum: 0}
+                status: {type: string}
+                provider_code: {type: string, maxLength: 32}
+      responses:
+        '204':
+          description: 已受理（applied / ignored / no_batch 均返回 204）
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '501':
+          description: |
+            回执验签未接入（未注入 `ReceiptVerifier`）。detail 给出解除条件；
+            本请求未做任何修改。
+
   /api/v1/open/sms/signatures:
     get:
       operationId: openListSmsSignatures

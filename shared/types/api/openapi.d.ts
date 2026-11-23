@@ -6086,6 +6086,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/open/sms/receipts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 短信送达回执（上游回调）
+         * @description 上游网关在投递完成后回调本端点，用于把「受理」更新为「送达/未送达」
+         *     并**重算计费**（迟到的失败回执会退回差额）。
+         *
+         *     需要 scope `sms:send`（与发短信同属发送链路）。
+         *
+         *     **当前状态**：报文解析、状态映射、幂等与计费重算均已实现；
+         *     缺上游的**验签算法与共享密钥**。验签器未装配时返回 501 并说明解除条件
+         *     （不是 401——那会让上游去查自己的密钥配置）。
+         *
+         *     报文：
+         *     - `batch_no`：我方批次号（提交时返回的 `id` 对应的 message_id）
+         *     - `seq`：号码在批次内的序号。**缺失时整条回执被忽略**（204），
+         *       因为无法定位具体号码；不按比例猜测哪几条送达
+         *     - `status`：上游状态原文（delivered / failed 系列）；
+         *       无法识别的状态同样忽略（204，不当作送达也不当作失败）
+         *     - `provider_code`：上游错误码（可选）
+         */
+        post: operations["openSmsReceipt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/open/sms/signatures": {
         parameters: {
             query?: never;
@@ -20442,6 +20477,47 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    openSmsReceipt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    batch_no: string;
+                    seq?: number;
+                    status: string;
+                    provider_code?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 已受理（applied / ignored / no_batch 均返回 204） */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["UnprocessableEntity"];
+            429: components["responses"]["TooManyRequests"];
+            /**
+             * @description 回执验签未接入（未注入 `ReceiptVerifier`）。detail 给出解除条件；
+             *     本请求未做任何修改。
+             */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     openListSmsSignatures: {
