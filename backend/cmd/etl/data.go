@@ -160,8 +160,9 @@ func runData(args []string) int {
 		migrate.SmsMessagesTable{},
 		migrate.SmsPricingRulesTable{},
 	}
-	// sms 同构表（10 张）：列名一一对应、金额已是分，用声明式清单。
+	// 同构表（列名一一对应、金额已是分）：用声明式清单批量落地。
 	tables = append(tables, migrate.SMSUniformTables()...)
+	tables = append(tables, migrate.PlatformUniformTables()...)
 
 	if dryRun {
 		fmt.Printf("dry-run：将迁移 %d 张表（%s），不写入\n", len(tables), tableNames(tables))
