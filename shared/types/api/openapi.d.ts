@@ -8658,6 +8658,21 @@ export interface components {
             enabled?: boolean;
         };
         /**
+         * @description 开放 API 调用记录投影。不下发 user_id / api_key_id——调用方就是这把密钥。
+         *     `path` 不含 query string（写入侧已截断）。
+         */
+        OpenCallLog: {
+            id?: string;
+            method?: string;
+            path?: string;
+            status?: number;
+            business_code?: number;
+            ip_address?: string;
+            duration_ms?: number;
+            request_id?: string;
+            created_at?: string;
+        };
+        /**
          * @description 开放 API 的订单只读投影。**刻意裁剪**：不下发 user_id / product_id /
          *     service_id / 商品快照，也不下发内部运营状态。
          */
@@ -20309,9 +20324,7 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PagedEnvelope"] & {
                         data?: {
-                            list?: {
-                                [key: string]: unknown;
-                            }[];
+                            list?: components["schemas"]["OpenCallLog"][];
                         };
                     };
                 };

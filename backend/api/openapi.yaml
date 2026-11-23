@@ -12174,7 +12174,7 @@ paths:
   /api/v1/open/call_logs:
     get:
       operationId: openListCallLogs
-      x-implemented: false
+      x-implemented: true
       summary: 本密钥调用记录
       description: '需要 scope `key:read`。'
       tags: [open-api]
@@ -12199,8 +12199,7 @@ paths:
                           list:
                             type: array
                             items:
-                              type: object
-                              additionalProperties: true
+                              $ref: '#/components/schemas/OpenCallLog'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -17281,6 +17280,22 @@ components:
           type: boolean
 
     # ── 开放 API 密钥 / 实名 ──
+    OpenCallLog:
+      type: object
+      description: |
+        开放 API 调用记录投影。不下发 user_id / api_key_id——调用方就是这把密钥。
+        `path` 不含 query string（写入侧已截断）。
+      properties:
+        id: {type: string}
+        method: {type: string}
+        path: {type: string}
+        status: {type: integer}
+        business_code: {type: integer}
+        ip_address: {type: string}
+        duration_ms: {type: integer}
+        request_id: {type: string}
+        created_at: {type: string}
+
     OpenOrder:
       type: object
       description: |

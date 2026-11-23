@@ -11,9 +11,11 @@ import (
 	"context"
 	"sort"
 	"testing"
+	"time"
 
 	"caiwu/reconstruction/internal/billing"
 	"caiwu/reconstruction/internal/finance"
+	"caiwu/reconstruction/internal/identity"
 	"caiwu/reconstruction/internal/notification"
 	"caiwu/reconstruction/internal/platform/authz"
 )
@@ -166,10 +168,15 @@ func TestOpenWiredRoutesGetRealHandlers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构造 OpenLedgerHandler 失败: %v", err)
 	}
+	callLogsH, err := buildingOpenCallLogsHandlerForTest()
+	if err != nil {
+		t.Fatalf("构造 OpenCallLogsHandler 失败: %v", err)
+	}
 	m := openRealHandlers(&apiHandlers{
-		openBilling: billingH,
-		openOrders:  ordersH,
-		openLedger:  ledgerH,
+		openBilling:  billingH,
+		openOrders:   ordersH,
+		openLedger:   ledgerH,
+		openCallLogs: callLogsH,
 		// marketing 为 nil 时回执不应被登记——但那样 apiRoutes 里那条
 		// wired=true 的 open 路由就无人服务，下面的循环会报出来。
 		marketing: mustMarketingHandlerForTest(t),
@@ -329,3 +336,50 @@ func (noopLedgerReader) QueryAdmin(context.Context, *finance.LedgerQuery) ([]fin
 func (noopLedgerReader) ReadServiceLedger(context.Context, uint64, uint64, int, int) (finance.ServiceLedgerResult, error) {
 	return finance.ServiceLedgerResult{}, nil
 }
+
+// buildingOpenCallLogsHandlerForTest 构造只验证键格式的调用记录开放 handler。
+func buildingOpenCallLogsHandlerForTest() (*identity.OpenCallLogsHandler, error) {
+	secrets, err := identity.NewCodeSecrets("test-secret-key-for-call-logs-only")
+	if err != nil {
+		return nil, err
+	}
+	_ = secrets
+	svc, err := identity.NewAPIKeyService(identity.APIKeyServiceDeps{
+		Repo:   noopAPIKeyAdminRepo{},
+		Cipher: noopCipher{},
+		IsDup:  func(error) bool { return false },
+	})
+	if err != nil {
+		return nil, err
+	}
+	return identity.NewOpenCallLogsHandler(svc)
+}
+
+// noopAPIKeyAdminRepo 是空实现的密钥仓储。
+type noopAPIKeyAdminRepo struct{}
+
+func (noopAPIKeyAdminRepo) Create(context.Context, identity.APIKey, string) (uint64, error) {
+	return 0, nil
+}
+func (noopAPIKeyAdminRepo) GetByIDForUser(context.Context, uint64, uint64) (identity.APIKey, error) {
+	return identity.APIKey{}, identity.ErrAPIKeyNotFound
+}
+func (noopAPIKeyAdminRepo) ListByUser(context.Context, uint64) ([]identity.APIKey, error) {
+	return nil, nil
+}
+func (noopAPIKeyAdminRepo) Update(context.Context, uint64, uint64, identity.APIKeyPatch) (int64, error) {
+	return 0, nil
+}
+func (noopAPIKeyAdminRepo) Delete(context.Context, uint64, uint64) (int64, error) { return 0, nil }
+func (noopAPIKeyAdminRepo) SetDisabled(context.Context, uint64, uint64, bool, time.Time) (int64, error) {
+	return 0, nil
+}
+func (noopAPIKeyAdminRepo) CountByUser(context.Context, uint64) (int64, error) { return 0, nil }
+func (noopAPIKeyAdminRepo) ListCallLogs(context.Context, uint64, uint64, int32, int32) ([]identity.APICallLog, int64, error) {
+	return nil, 0, nil
+}
+
+// noopCipher 是空实现的密钥加密器。
+type noopCipher struct{}
+
+func (noopCipher) Encrypt(string) (string, error) { return "x", nil }

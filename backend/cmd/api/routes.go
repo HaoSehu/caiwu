@@ -695,7 +695,7 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/open/orders", authOpen, "billing", true, ""},
 	{http.MethodGet, "/open/orders/{id}", authOpen, "billing", true, ""},
 	{http.MethodGet, "/open/ledger_entries", authOpen, "finance", true, ""},
-	{http.MethodGet, "/open/call_logs", authOpen, "identity", false, "开放 API 调用日志投影未实现"},
+	{http.MethodGet, "/open/call_logs", authOpen, "identity", true, ""},
 	{http.MethodGet, "/open/sms/messages", authOpen, "sms", false, "开放 API 短信投影未实现"},
 	{http.MethodPost, "/open/sms/messages", authOpen, "sms", false, "开放 API 短信投影未实现"},
 	{http.MethodGet, "/open/sms/messages/{message_id}", authOpen, "sms", false, "开放 API 短信投影未实现"},
@@ -866,6 +866,8 @@ type apiHandlers struct {
 	// openOrders / openLedger 是开放 API 的订单与流水只读投影。
 	openOrders *billing.OpenOrdersHandler
 	openLedger *finance.OpenLedgerHandler
+	// openCallLogs 是开放 API 的调用记录只读投影。
+	openCallLogs *identity.OpenCallLogsHandler
 	// marketingGroups 是管理端营销组（列表 + 新建，2 条）。
 	//
 	// 与 catalogExtra 分开：后者是只读投影，营销组带写路径与独立仓储约束。
@@ -3706,6 +3708,16 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	h.openLedger, err = finance.NewOpenLedgerHandler(ledgerQuery)
 	if err != nil {
 		return nil, err
+	}
+	// 调用记录投影：需要 APIKeyService（apiKeyAdmin 在缺 APP_KEY 时为 nil，
+	// 那种部署下本端点由 notWiredHandler 兜成 503——与密钥写端点同口径）。
+	if apiKeyAdmin != nil {
+		if svc, ok := apiKeyAdmin.(*identity.APIKeyService); ok {
+			h.openCallLogs, err = identity.NewOpenCallLogsHandler(svc)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	return h, nil
