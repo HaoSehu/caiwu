@@ -81,6 +81,17 @@ APP_KEY 缺失不再阻断启动、sms nil panic、回调唯一键、验证码�
 | **混付 / 充值网关** | 仍需注入 `Precreator` + `PaymentGatewayQuerier`（接口已定义，单方法）。接入步骤见 [gateway-integration.md](../docs/deployment/gateway-integration.md)。 |
 | **实名回调验签** | 仍需注入 `SignatureVerifier`（接口已定义）。同上指南。 |
 
+**开放 API 业务投影**：25 条中**已补 24 条**（账单 2 / 订单 2 / 流水 1 /
+调用记录 1 / 短信 4 / 服务读 3 / 服务写 13）。仅剩 `POST /open/sms/messages`
+（发短信，需计费扣条与风控链路）。
+
+服务写端点的开放版**复用 client 端同一 handler**，只把身份来源换成
+`OpenUserResolver`（HMAC）。身份走 **context 注入**而非改 handler 字段——
+同一实例服务两条链路，改字段会连带把 client 端切成 HMAC（越权面）。
+
+**上线检查清单**：[docs/deployment/go-live-checklist.md](../docs/deployment/go-live-checklist.md)
+（环境变量 → 迁移 → 数据迁移 → 部署 → 8 条冒烟 → 观察项）。
+
 ## BLOCKED 清单
 
 | 端点 / 能力 | 解除条件 |
