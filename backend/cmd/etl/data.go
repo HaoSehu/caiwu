@@ -121,8 +121,39 @@ func runData(args []string) int {
 		return exitConnect
 	}
 
+	// **顺序即依赖顺序**：被引用的表在前。
+	//   roles → admin_users → admin_user_roles → admin_login_logs
+	//   users → identity 其余 → finance → billing
 	tables := []migrate.Table{
+		migrate.RolesTable{},
+		migrate.AdminUsersTable{},
+		migrate.AdminUserRolesTable{},
+		migrate.AdminLoginLogsTable{},
+
 		migrate.UsersTable{},
+		migrate.APIKeysTable{},
+
+		migrate.FinanceAccountsTable{},
+		migrate.FinanceLedgerTable{},
+
+		migrate.BillingInvoicesTable{},
+		migrate.BillingInvoiceItemsTable{},
+		migrate.BillingOrdersTable{},
+		migrate.BillingPaymentsTable{},
+		migrate.BillingRechargeRecordsTable{},
+
+		migrate.ProductTypesTable{},
+		migrate.ProductsTable{},
+		migrate.ServicesTable{},
+
+		migrate.ContentCategoriesTable{},
+		migrate.ContentArticlesTable{},
+		migrate.TicketsTable{},
+		migrate.TicketRepliesTable{},
+
+		migrate.ReferralRewardsTable{},
+		migrate.ReferralWithdrawalsTable{},
+		migrate.ReferralAccountLogsTable{},
 	}
 
 	if dryRun {
