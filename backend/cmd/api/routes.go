@@ -696,11 +696,11 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/open/orders/{id}", authOpen, "billing", true, ""},
 	{http.MethodGet, "/open/ledger_entries", authOpen, "finance", true, ""},
 	{http.MethodGet, "/open/call_logs", authOpen, "identity", true, ""},
-	{http.MethodGet, "/open/sms/messages", authOpen, "sms", false, "开放 API 短信投影未实现"},
+	{http.MethodGet, "/open/sms/messages", authOpen, "sms", true, ""},
 	{http.MethodPost, "/open/sms/messages", authOpen, "sms", false, "开放 API 短信投影未实现"},
-	{http.MethodGet, "/open/sms/messages/{message_id}", authOpen, "sms", false, "开放 API 短信投影未实现"},
-	{http.MethodGet, "/open/sms/signatures", authOpen, "sms", false, "开放 API 短信投影未实现"},
-	{http.MethodGet, "/open/sms/packages", authOpen, "sms", false, "开放 API 短信投影未实现"},
+	{http.MethodGet, "/open/sms/messages/{message_id}", authOpen, "sms", true, ""},
+	{http.MethodGet, "/open/sms/signatures", authOpen, "sms", true, ""},
+	{http.MethodGet, "/open/sms/packages", authOpen, "sms", true, ""},
 }
 
 // apiDeps 是装配层的运行期依赖。
@@ -868,6 +868,8 @@ type apiHandlers struct {
 	openLedger *finance.OpenLedgerHandler
 	// openCallLogs 是开放 API 的调用记录只读投影。
 	openCallLogs *identity.OpenCallLogsHandler
+	// openSms 是开放 API 的短信只读投影（消息 / 签名 / 资源包）。
+	openSms *sms.OpenSmsHandler
 	// marketingGroups 是管理端营销组（列表 + 新建，2 条）。
 	//
 	// 与 catalogExtra 分开：后者是只读投影，营销组带写路径与独立仓储约束。
@@ -3718,6 +3720,10 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 				return nil, err
 			}
 		}
+	}
+	h.openSms, err = sms.NewOpenSmsHandler(smsMessageSvc, smsSigSvc, smsPackSvc)
+	if err != nil {
+		return nil, err
 	}
 
 	return h, nil

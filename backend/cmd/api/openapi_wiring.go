@@ -323,6 +323,12 @@ func openRealHandlers(h *apiHandlers) map[string]http.Handler {
 		m["GET /open/orders"] = http.HandlerFunc(wrapChi(h.openOrders.MountOpen, "GET", "/open/orders"))
 		m["GET /open/orders/{id}"] = http.HandlerFunc(wrapChi(h.openOrders.MountOpen, "GET", "/open/orders/{id}"))
 	}
+	if h.openSms != nil {
+		m["GET /open/sms/messages"] = http.HandlerFunc(wrapChi(h.openSms.MountOpen, "GET", "/open/sms/messages"))
+		m["GET /open/sms/messages/{message_id}"] = http.HandlerFunc(wrapChi(h.openSms.MountOpen, "GET", "/open/sms/messages/{message_id}"))
+		m["GET /open/sms/signatures"] = http.HandlerFunc(wrapChi(h.openSms.MountOpen, "GET", "/open/sms/signatures"))
+		m["GET /open/sms/packages"] = http.HandlerFunc(wrapChi(h.openSms.MountOpen, "GET", "/open/sms/packages"))
+	}
 	if h.openCallLogs != nil {
 		m["GET /open/call_logs"] = http.HandlerFunc(wrapChi(h.openCallLogs.MountOpen, "GET", "/open/call_logs"))
 	}

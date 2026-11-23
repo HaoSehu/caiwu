@@ -18,6 +18,8 @@ import (
 	"caiwu/reconstruction/internal/identity"
 	"caiwu/reconstruction/internal/notification"
 	"caiwu/reconstruction/internal/platform/authz"
+	"caiwu/reconstruction/internal/platform/errs"
+	"caiwu/reconstruction/internal/sms"
 )
 
 // TestOpenScopeMapCoversAllOpenRoutes 每条 open 路由都必须有 scope 映射。
@@ -172,11 +174,16 @@ func TestOpenWiredRoutesGetRealHandlers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构造 OpenCallLogsHandler 失败: %v", err)
 	}
+	smsH, err := buildingOpenSmsHandlerForTest()
+	if err != nil {
+		t.Fatalf("构造 OpenSmsHandler 失败: %v", err)
+	}
 	m := openRealHandlers(&apiHandlers{
 		openBilling:  billingH,
 		openOrders:   ordersH,
 		openLedger:   ledgerH,
 		openCallLogs: callLogsH,
+		openSms:      smsH,
 		// marketing 为 nil 时回执不应被登记——但那样 apiRoutes 里那条
 		// wired=true 的 open 路由就无人服务，下面的循环会报出来。
 		marketing: mustMarketingHandlerForTest(t),
@@ -383,3 +390,64 @@ func (noopAPIKeyAdminRepo) ListCallLogs(context.Context, uint64, uint64, int32, 
 type noopCipher struct{}
 
 func (noopCipher) Encrypt(string) (string, error) { return "x", nil }
+
+// buildingOpenSmsHandlerForTest 构造只验证键格式的短信开放 handler。
+func buildingOpenSmsHandlerForTest() (*sms.OpenSmsHandler, error) {
+	msgSvc, err := sms.NewMessageReadService(noopMessageReadRepo{})
+	if err != nil {
+		return nil, err
+	}
+	sigSvc, err := sms.NewSignatureService(noopSignatureRepo{}, nil)
+	if err != nil {
+		return nil, err
+	}
+	packSvc, err := sms.NewPackageService(noopResourcePackRepo{}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return sms.NewOpenSmsHandler(msgSvc, sigSvc, packSvc)
+}
+
+type noopMessageReadRepo struct{}
+
+func (noopMessageReadRepo) ListMessages(context.Context, sms.MessageListQuery) ([]sms.MessageRecord, int64, error) {
+	return nil, 0, nil
+}
+func (noopMessageReadRepo) GetMessage(context.Context, uint64, uint64) (*sms.MessageRecord, error) {
+	return nil, errs.New(errs.CodePLTNotFound, "not found")
+}
+func (noopMessageReadRepo) ListRecipients(context.Context, uint64, int, int) ([]sms.RecipientRecord, int64, error) {
+	return nil, 0, nil
+}
+func (noopMessageReadRepo) AggregateMessages(context.Context, sms.MessageAggregateQuery) ([]sms.AggregateRecord, error) {
+	return nil, nil
+}
+
+type noopSignatureRepo struct{}
+
+func (noopSignatureRepo) List(context.Context, sms.SignatureQuery) ([]sms.Signature, error) {
+	return nil, nil
+}
+func (noopSignatureRepo) Count(context.Context, sms.SignatureQuery) (int64, error) { return 0, nil }
+func (noopSignatureRepo) GetOwned(context.Context, uint64, uint64) (*sms.Signature, error) {
+	return nil, errs.New(errs.CodePLTNotFound, "not found")
+}
+
+type noopResourcePackRepo struct{}
+
+func (noopResourcePackRepo) ListByUser(context.Context, uint64, time.Time, int32, int32) ([]sms.ResourcePack, error) {
+	return nil, nil
+}
+func (noopResourcePackRepo) CountByUser(context.Context, uint64) (int64, error) { return 0, nil }
+func (noopResourcePackRepo) GetOwned(context.Context, uint64, uint64) (*sms.ResourcePack, error) {
+	return nil, errs.New(errs.CodePLTNotFound, "not found")
+}
+func (noopResourcePackRepo) ListTransactions(context.Context, uint64, uint64, int32, int32) ([]sms.PackTransaction, error) {
+	return nil, nil
+}
+func (noopResourcePackRepo) CountTransactions(context.Context, uint64, uint64) (int64, error) {
+	return 0, nil
+}
+func (noopResourcePackRepo) ListCatalog(context.Context) ([]sms.PackageSKU, error) {
+	return nil, nil
+}

@@ -12212,7 +12212,7 @@ paths:
   /api/v1/open/sms/messages:
     get:
       operationId: openListSmsMessages
-      x-implemented: false
+      x-implemented: true
       summary: 短信发送记录
       description: '需要 scope `sms:read`。'
       tags: [open-api]
@@ -12308,7 +12308,7 @@ paths:
           type: string
     get:
       operationId: openGetSmsMessage
-      x-implemented: false
+      x-implemented: true
       summary: 短信批次详情
       description: '需要 scope `sms:read`。'
       tags: [open-api]
@@ -12343,7 +12343,7 @@ paths:
   /api/v1/open/sms/signatures:
     get:
       operationId: openListSmsSignatures
-      x-implemented: false
+      x-implemented: true
       summary: 短信签名列表
       description: '需要 scope `sms:read`。'
       tags: [open-api]
@@ -12378,7 +12378,7 @@ paths:
   /api/v1/open/sms/packages:
     get:
       operationId: openListSmsPackages
-      x-implemented: false
+      x-implemented: true
       summary: 短信资源包余量
       description: '需要 scope `sms:read`。'
       tags: [open-api]
