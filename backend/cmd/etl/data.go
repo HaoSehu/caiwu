@@ -160,6 +160,19 @@ func runData(args []string) int {
 		migrate.SmsMessagesTable{},
 		migrate.SmsPricingRulesTable{},
 	}
+	// 有列名/量纲差异但映射确定的表。
+	tables = append(tables,
+		migrate.AccountTransactionsTable{},
+		migrate.FinanceConsumptionsTable{},
+		migrate.FinanceFundingLotsTable{},
+		migrate.PaymentCallbacksTable{},
+		migrate.GatewayLogsTable{},
+		migrate.ActivityLogsTable{},
+		migrate.CouponsTable{},
+		migrate.CouponCampaignsTable{},
+		migrate.UserCouponsTable{},
+	)
+
 	// 同构表（列名一一对应、金额已是分）：用声明式清单批量落地。
 	tables = append(tables, migrate.SMSUniformTables()...)
 	tables = append(tables, migrate.PlatformUniformTables()...)
