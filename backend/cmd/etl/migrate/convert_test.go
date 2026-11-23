@@ -155,3 +155,28 @@ func TestNullIfEmpty(t *testing.T) {
 		t.Fatalf("非空应返回值，实际 %v", got)
 	}
 }
+
+// TestPercentToBps：百分数 → 基点（12.50% → 1250）。
+func TestPercentToBps(t *testing.T) {
+	cases := map[string]uint32{
+		"0.00": 0, "12.50": 1250, "100.00": 10000, "0.01": 1, "33.33": 3333,
+	}
+	for in, want := range cases {
+		got, err := percentToBps(in)
+		if err != nil {
+			t.Fatalf("percentToBps(%q): %v", in, err)
+		}
+		if got != want {
+			t.Errorf("percentToBps(%q) = %d，期望 %d", in, got, want)
+		}
+	}
+}
+
+// TestPercentToBpsRejectsOutOfRange：超出 0-100 必须报错。
+func TestPercentToBpsRejectsOutOfRange(t *testing.T) {
+	for _, bad := range []string{"-1", "101", "abc"} {
+		if _, err := percentToBps(bad); err == nil {
+			t.Errorf("percentToBps(%q) 应报错", bad)
+		}
+	}
+}

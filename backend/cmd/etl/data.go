@@ -154,7 +154,14 @@ func runData(args []string) int {
 		migrate.ReferralRewardsTable{},
 		migrate.ReferralWithdrawalsTable{},
 		migrate.ReferralAccountLogsTable{},
+
+		migrate.SmsAccountsTable{},
+		migrate.SmsSignaturesTable{},
+		migrate.SmsMessagesTable{},
+		migrate.SmsPricingRulesTable{},
 	}
+	// sms 同构表（10 张）：列名一一对应、金额已是分，用声明式清单。
+	tables = append(tables, migrate.SMSUniformTables()...)
 
 	if dryRun {
 		fmt.Printf("dry-run：将迁移 %d 张表（%s），不写入\n", len(tables), tableNames(tables))
