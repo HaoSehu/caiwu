@@ -121,68 +121,17 @@ func runData(args []string) int {
 		return exitConnect
 	}
 
-	// **顺序即依赖顺序**：被引用的表在前。
-	//   roles → admin_users → admin_user_roles → admin_login_logs
-	//   users → identity 其余 → finance → billing
-	tables := []migrate.Table{
-		migrate.RolesTable{},
-		migrate.AdminUsersTable{},
-		migrate.AdminUserRolesTable{},
-		migrate.AdminLoginLogsTable{},
+	// 完整清单由 migrate.AllTables() 提供（含依赖顺序），
+	// 测试 TestAllTablesCovered 用同一份，避免两处漂移。
+	tables := migrate.AllTables()
 
-		migrate.UsersTable{},
-		migrate.APIKeysTable{},
-
-		migrate.FinanceAccountsTable{},
-		migrate.FinanceLedgerTable{},
-
-		migrate.BillingInvoicesTable{},
-		migrate.BillingInvoiceItemsTable{},
-		migrate.BillingOrdersTable{},
-		migrate.BillingPaymentsTable{},
-		migrate.BillingRechargeRecordsTable{},
-
-		migrate.ProductTypesTable{},
-		migrate.ProductsTable{},
-		migrate.ServicesTable{},
-
-		migrate.ContentCategoriesTable{},
-		migrate.ContentArticlesTable{},
-		migrate.TicketsTable{},
-		migrate.TicketRepliesTable{},
-
-		migrate.ReferralRewardsTable{},
-		migrate.ReferralWithdrawalsTable{},
-		migrate.ReferralAccountLogsTable{},
-
-		migrate.SmsAccountsTable{},
-		migrate.SmsSignaturesTable{},
-		migrate.SmsMessagesTable{},
-		migrate.SmsPricingRulesTable{},
+	// 明确列出**不迁移**的表：静默跳过会让「旧库有数据、新库为空」
+	// 在上线后才发现。
+	skipped := migrate.SkippedTables()
+	fmt.Printf("将迁移 %d 张表；有意跳过 %d 张（原因见下）\n", len(tables), len(skipped))
+	for name, reason := range skipped {
+		fmt.Printf("  跳过 %-45s %s\n", name, reason)
 	}
-	// 有列名/量纲差异但映射确定的表。
-	tables = append(tables,
-		migrate.AccountTransactionsTable{},
-		migrate.FinanceConsumptionsTable{},
-		migrate.FinanceFundingLotsTable{},
-		migrate.PaymentCallbacksTable{},
-		migrate.GatewayLogsTable{},
-		migrate.ActivityLogsTable{},
-		migrate.CouponsTable{},
-		migrate.CouponCampaignsTable{},
-		migrate.UserCouponsTable{},
-	)
-	// 结构变化较大、但映射确定的表。
-	tables = append(tables,
-		migrate.UserAccountsTable{},
-		migrate.MemberLevelGroupDiscountsTable{},
-		migrate.FinanceRefundsTable{},
-		migrate.FinanceRefundAllocationsTable{},
-	)
-
-	// 同构表（列名一一对应、金额已是分）：用声明式清单批量落地。
-	tables = append(tables, migrate.SMSUniformTables()...)
-	tables = append(tables, migrate.PlatformUniformTables()...)
 
 	if dryRun {
 		fmt.Printf("dry-run：将迁移 %d 张表（%s），不写入\n", len(tables), tableNames(tables))

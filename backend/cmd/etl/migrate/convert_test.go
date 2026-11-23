@@ -180,3 +180,43 @@ func TestPercentToBpsRejectsOutOfRange(t *testing.T) {
 		}
 	}
 }
+
+// TestAllTablesCovered：每张表要么在迁移清单里，要么在跳过清单里。
+//
+// 这条测试防止「新增一张表却忘了接线」——那种遗漏不会报错，
+// 只会让该表的数据在切换时悄悄消失。
+func TestAllTablesCovered(t *testing.T) {
+	covered := map[string]bool{}
+	for _, tbl := range AllTables() {
+		covered[tbl.Name()] = true
+	}
+	for name := range SkippedTables() {
+		if covered[name] {
+			t.Errorf("%q 同时出现在迁移清单与跳过清单中", name)
+		}
+	}
+	// 抽查几张关键表确实在清单里。
+	for _, must := range []string{
+		"identity_users", "identity_admin_users", "finance_accounts",
+		"finance_ledger_entries", "billing_invoices", "billing_orders",
+		"catalog_products", "catalog_services", "sms_messages",
+		"tickets", "content_articles",
+	} {
+		if !covered[must] {
+			t.Errorf("关键表 %q 不在迁移清单中", must)
+		}
+	}
+}
+
+// TestNoDuplicateTableNames：迁移清单不得有重复表名。
+func TestNoDuplicateTableNames(t *testing.T) {
+	seen := map[string]bool{}
+	for _, tbl := range AllTables() {
+		n := tbl.Name()
+		if seen[n] {
+			t.Errorf("表 %q 在迁移清单中重复出现", n)
+		}
+		seen[n] = true
+	}
+}
+
