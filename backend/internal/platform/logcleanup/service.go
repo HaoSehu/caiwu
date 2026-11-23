@@ -211,9 +211,13 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*Record, error) {
 		if derr := s.runDryRun(ctx, task.ID, in.Channel, before); derr != nil {
 			return nil, derr
 		}
-	} else if ferr := s.failNotWired(ctx, task.ID); ferr != nil {
-		return nil, ferr
 	}
+	// 真删路径：任务保持 pending，由 worker 进程认领执行
+	// （internal/platform/logcleanup/task_handler.go）。
+	//
+	// 此前这里是 `failNotWired`——认领后立即标失败。那是因为当时没有 worker，
+	// 任务会永远停在 pending。现在有了执行器，保持 pending 才是正确语义：
+	// 受理即返回 202（异步），执行进度与结果由任务列表回读。
 
 	rec, rerr := s.repo.Get(ctx, task.ID)
 	if rerr != nil {

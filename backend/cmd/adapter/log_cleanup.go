@@ -46,6 +46,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"caiwu/reconstruction/internal/platform/logcleanup"
@@ -306,3 +307,120 @@ func copyRaw(b []byte) json.RawMessage {
 	copy(cp, b)
 	return cp
 }
+
+// DeleteRowsBefore 分批删除某通道在 before 之前的行，返回删除总数。
+//
+// # 为什么分批
+//
+// 单条 `DELETE ... WHERE created_at < ?` 在百万行级别会长时间持有行锁与
+// undo 空间（InnoDB 下删除不是立即回收），期间业务写入会被拖慢甚至锁等待超时。
+// 按主键范围每批 `deleteBatchSize` 行，批间不持有长事务，
+// 对在线业务的影响可控。
+//
+// # 为什么用 id 而不是 created_at 切片
+//
+// 时间列不是唯一的（同毫秒多行），用它做游标会漏删或重删。
+// 取每批的 MAX(id) 作为下一批的起点，保证「只删 before 之前的」且不重复。
+//
+// 表不存在时返回 (0, nil)：尚未迁移的部署上清理是空操作。
+func (r *LogCleanupRepo) DeleteRowsBefore(
+	ctx context.Context, channel logcleanup.Channel, before time.Time,
+) (uint64, error) {
+	if err := r.ready(); err != nil {
+		return 0, err
+	}
+	s, err := spec(channel)
+	if err != nil {
+		return 0, err
+	}
+	if before.IsZero() {
+		return 0, errors.New("adapter: DeleteRowsBefore 的 before 不能为零值")
+	}
+
+	var total uint64
+	var cursor uint64 // 上一批的最大 id；0 表示从头开始
+	for {
+		deleted, maxID, derr := r.deleteBatch(ctx, s, before, cursor)
+		if derr != nil {
+			if isMissingTable(derr) {
+				slog.WarnContext(ctx, "清理目标表不存在，按空操作处理",
+					slog.String("channel", string(channel)), slog.String("table", s.Table))
+				return total, nil
+			}
+			return total, fmt.Errorf("adapter: 删除清理行失败（channel=%s）: %w", channel, derr)
+		}
+		total += deleted
+		if deleted == 0 {
+			return total, nil
+		}
+		cursor = maxID
+	}
+}
+
+// deleteBatch 删一批并返回 (删除行数, 本批最大 id)。
+func (r *LogCleanupRepo) deleteBatch(ctx context.Context, s logcleanup.ChannelSpec,
+	before time.Time, afterID uint64) (uint64, uint64, error) {
+	// 先取本批的 id 上界，再按 id 范围删——这样一次事务/语句内既有确定的
+	// 边界，也不会因为「删除时新行插入」而漏删已选中的行。
+	selectQ := "SELECT id FROM `" + s.Table +
+		"` WHERE `" + s.TimeColumn + "` < ? AND id > ? ORDER BY id ASC LIMIT ?"
+	args := []any{before.UTC(), afterID, deleteBatchSize}
+	if s.FilterColumn != "" {
+		selectQ = "SELECT id FROM `" + s.Table +
+			"` WHERE `" + s.TimeColumn + "` < ? AND id > ? AND `" + s.FilterColumn + "` = ?" +
+			" ORDER BY id ASC LIMIT ?"
+		args = []any{before.UTC(), afterID, s.FilterValue, deleteBatchSize}
+	}
+
+	rows, qerr := r.db.QueryContext(ctx, selectQ, args...)
+	if qerr != nil {
+		return 0, 0, qerr
+	}
+	var ids []uint64
+	var maxID uint64
+	for rows.Next() {
+		var id uint64
+		if serr := rows.Scan(&id); serr != nil {
+			_ = rows.Close()
+			return 0, 0, serr
+		}
+		ids = append(ids, id)
+		if id > maxID {
+			maxID = id
+		}
+	}
+	cerr := rows.Err()
+	if clErr := rows.Close(); clErr != nil && cerr == nil {
+		cerr = clErr
+	}
+	if cerr != nil {
+		return 0, 0, cerr
+	}
+	if len(ids) == 0 {
+		return 0, 0, nil
+	}
+
+	// id 来自上面刚读出的行，仍是**值**参数化（构造 IN 占位符），不拼值。
+	placeholders := make([]string, len(ids))
+	delArgs := make([]any, len(ids))
+	for i, id := range ids {
+		placeholders[i] = "?"
+		delArgs[i] = id
+	}
+	delQ := "DELETE FROM `" + s.Table + "` WHERE id IN (" + strings.Join(placeholders, ",") + ")"
+	res, derr := r.db.ExecContext(ctx, delQ, delArgs...)
+	if derr != nil {
+		return 0, 0, derr
+	}
+	n, rerr := res.RowsAffected()
+	if rerr != nil {
+		return 0, 0, rerr
+	}
+	return uint64(n), maxID, nil
+}
+
+// deleteBatchSize 是单批删除行数。
+//
+// 500 是本仓其它批处理的同量级取值（cpumodel / media 迁移）。太小会让
+// 百万行表的删除退化成上千次往返；太大则单次事务的 undo 与锁持有时间变长。
+const deleteBatchSize = 500

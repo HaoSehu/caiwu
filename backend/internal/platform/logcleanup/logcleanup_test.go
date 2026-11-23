@@ -614,8 +614,13 @@ func TestCreateDryRunDefaultsTrueAndCounts(t *testing.T) {
 	}
 }
 
-// TestCreateDryRunFalseMarksFailed 非 dry_run 走桩执行器：failed + 原因。
-func TestCreateDryRunFalseMarksFailed(t *testing.T) {
+// TestCreateDryRunFalseLeavesPending 非 dry_run 保持 pending，等 worker 认领。
+//
+// **行为在 2026-11-23 变更**：此前没有 worker 进程，任务会永远停在 pending，
+// 所以走 `failNotWired` 认领后立即标失败。现在 `cmd/worker` 会消费 pending
+// 任务（internal/platform/logcleanup/task_handler.go），保持 pending 才是
+// 正确的异步语义：受理即 202，进度与结果由任务列表回读。
+func TestCreateDryRunFalseLeavesPending(t *testing.T) {
 	repo := newFakeRepo()
 	tasks := newFakeTasks(repo)
 	r := newRouterWithTasks(t, repo, tasks, adminClaims())
@@ -627,12 +632,8 @@ func TestCreateDryRunFalseMarksFailed(t *testing.T) {
 	}
 	body := decodeBody(t, rec.Body.Bytes())
 	data := body["data"].(map[string]any)
-	if data["status"] != "failed" {
-		t.Fatalf("非 dry_run 在无执行器时应 failed（不得假装成功），实际 %v", data["status"])
-	}
-	errText, _ := data["error"].(string)
-	if !strings.Contains(errText, "执行器未接入") {
-		t.Fatalf("失败原因应写明「执行器未接入」，实际 %q", errText)
+	if data["status"] != "pending" {
+		t.Fatalf("非 dry_run 应保持 pending 等 worker 认领，实际 %v", data["status"])
 	}
 	if data["deleted_rows"] != nil {
 		t.Fatalf("未执行的任务不得有 deleted_rows，实际 %v", data["deleted_rows"])
@@ -642,7 +643,7 @@ func TestCreateDryRunFalseMarksFailed(t *testing.T) {
 	calls := repo.countCalls
 	repo.mu.Unlock()
 	if calls != 0 {
-		t.Fatalf("非 dry_run 不应调用计数，实际调用 %d 次", calls)
+		t.Fatalf("受理阶段不应调用计数（那是 worker 的活），实际调用 %d 次", calls)
 	}
 }
 

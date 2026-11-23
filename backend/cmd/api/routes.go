@@ -2771,16 +2771,14 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
-	// **后台任务只进不出**：API 进程只负责「创建任务」，仓库内没有任何
-	// worker 进程或 goroutine 去 Claim 并执行。除数据库备份/优化外（它们由
-	// 桩执行器当场标为失败并给出原因），插件扫描/升级、媒体迁移、日志清理
-	// 创建后会永远停在 pending。
+	// API 只负责「创建任务」，执行者是独立的 `cmd/worker` 进程。
+	// 两者共用同一张表：API 写 pending，worker 认领并写终态。
 	//
-	// 这是**功能未实现**，不是运行时缺陷：不伪造成功、不丢任务，人也看得到
-	// 一条 pending 记录。但运维必须知道，否则会把「任务一直没跑」当成故障排查。
-	slog.Warn("后台任务无执行器：任务可创建但不会被执行" +
-		"（插件扫描/升级、媒体迁移、日志清理创建后停在 pending；" +
-		"数据库备份/优化会立即标记失败并给出 ExecutorNotWiredCause）")
+	// **部署时必须同时运行 worker**，否则任务会停在 pending。
+	// 当前 worker 已注册的处理器：日志清理（真实执行）、数据库备份/优化
+	// （明确标失败，缺 mysqldump 与对象存储）；插件扫描/升级与媒体迁移
+	// 还没有执行实现，会被 worker 判为「无处理器」并标失败。
+	slog.Info("后台任务由独立 worker 进程执行；未部署 worker 时任务会停在 pending")
 
 	// ── services 插件类端点（电源/重装/VNC/NAT/安全组/流量包/升级）──────
 	//
