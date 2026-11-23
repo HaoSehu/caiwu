@@ -274,7 +274,7 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/admin/finance/stuck_payments", authAdmin, "finance", true, ""},
 	{http.MethodGet, "/admin/finance/reports/new_customer_daily", authAdmin, "finance", true, ""},
 	// 财务写路径：重放在无回补记录时拒绝，调账到「参数校验 + 501」（见 BLOCKED）。
-	{http.MethodPost, "/admin/finance/stuck_payments/{id}/replay", authAdmin, "finance", false, "滞留重放服务未注入（StuckReplay 未装配）"},
+	{http.MethodPost, "/admin/finance/stuck_payments/{id}/replay", authAdmin, "finance", true, ""},
 	{http.MethodPost, "/admin/finance/accounts/{id}/manual_adjustments", authAdmin, "finance", false, "手工调账落库未实现（缺审批表）"},
 	// 推荐提现：列表只读 + 打款确认（不动余额）。
 	{http.MethodGet, "/admin/referral_withdrawals", authAdmin, "finance", true, ""},
@@ -2044,6 +2044,30 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	billingBalance, err := adapter.NewBalanceBridge(db, accounts, ledgerSvc, debitLots)
 	if err != nil {
 		return nil, err
+	}
+
+	// ── 滞留回补重放（运维能力）──────────────────────────────────────
+	//
+	// 服务层与适配器早已齐备，此前只是没装配，端点因此恒 503。
+	// 重放依赖余额回补通道（billingBalance），而它在上面才构造完成，
+	// 因此这里用字段赋值补上，而不是塞进前面的 NewHandler 调用。
+	pendingReplayRepo, err := adapter.NewFinanceStuckReplayRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	replayer, err := adapter.NewFinanceBalanceReplayer(billingBalance)
+	if err != nil {
+		return nil, err
+	}
+	// auditor 用仓储自身：它已实现 RecordOps（写 platform_activity_logs）。
+	// 重放是资金写动作，审计缺失必须让构造失败而不是静默不记。
+	stuckReplay, err := finance.NewStuckReplayService(
+		pendingReplayRepo, financeOpSvc, replayer, pendingReplayRepo)
+	if err != nil {
+		return nil, err
+	}
+	if sErr := h.finance.SetStuckReplay(stuckReplay); sErr != nil {
+		return nil, sErr
 	}
 
 	billingOrderSvc, err := billing.NewOrderService(billingOrders)

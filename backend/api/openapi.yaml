@@ -5325,7 +5325,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/IdempotencyKeyRequired'
       operationId: adminReplayStuckPayment
-      x-implemented: false
+      x-implemented: true
       summary: 重放滞留回补
       description: 重放预扣余额回补；同幂等键重复重放返回首次结果。
       tags: [finance-ops]

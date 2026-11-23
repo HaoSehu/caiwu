@@ -160,6 +160,30 @@ func NewHandler(deps HandlerDeps) (*Handler, error) {
 	}, nil
 }
 
+// SetStuckReplay 在构造后补装滞留回放能力。
+//
+// # 为什么要晚绑定
+//
+// 重放依赖余额回补通道（`BalanceBridge`），而后者的构造又依赖账户、台账、
+// 批次记录器——整条链在装配函数里位于 `NewHandler` 之后。用 Option 只能
+// 在构造时一次性给定，拿不到那时还不存在的通道。
+//
+// 只允许装配一次：重复写入会让两个重放实现混用（表现为「重放成功但余额
+// 没回来」）。
+func (h *Handler) SetStuckReplay(svc *StuckReplayService) error {
+	if h == nil {
+		return errors.New("finance: Handler 为 nil")
+	}
+	if svc == nil {
+		return errors.New("finance: StuckReplayService 不能为 nil")
+	}
+	if h.stuckReplay != nil {
+		return errors.New("finance: 滞留回放已装配，不允许重复改写")
+	}
+	h.stuckReplay = svc
+	return nil
+}
+
 // MountClient 注册客户端路由（装配层负责套 `requireAuth(manager, authz.TypClient)`）。
 //
 // 路径相对 `/api/v1` 挂载点，即最终为 `/api/v1/client/finance/*`。
