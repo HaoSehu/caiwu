@@ -5060,6 +5060,12 @@ type Querier interface {
 	// `WHERE id = ?` 不带状态条件：状态判定在 Go 侧（CanPublish）已完成，
 	// 且行锁已持有；在 SQL 里再写一份状态白名单会让两处判定漂移。
 	MarkProductReleasePublished(ctx context.Context, arg MarkProductReleasePublishedParams) (sql.Result, error)
+	// 业务发送的结果回填：状态 + 成功/失败数 + 计费条数 + 上游批次号。
+	//
+	// 与 `MarkTestMessageResult` 的区别：那条是**控制台测试发送**专用，
+	// 注释里明写「billable_count / balance_cost_cents 全部留 0」（自测不计费）。
+	// 业务发送必须落计费条数，否则列表显示「计费 0 条」而实际已扣费。
+	MarkSmsMessageResult(ctx context.Context, arg MarkSmsMessageResultParams) error
 	// 把某批次的按量扣费标为已退（投递失败时）。**不删行**：保留审计。
 	MarkSmsPaygRefunded(ctx context.Context, arg MarkSmsPaygRefundedParams) error
 	// 回填批次结果。

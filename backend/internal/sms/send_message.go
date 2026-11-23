@@ -90,6 +90,15 @@ type MessageSender interface {
 	//
 	// **必须幂等**：同一 batchID 重复调用只扣一次。
 	ChargeBilling(ctx context.Context, userID, batchID uint64, plan *BillingPlan) error
+	// MarkResult 回填发送结果（成功数 / 失败数 / 上游批次号 / 状态）。
+	//
+	// **必须调用**：不回填的话批次永远停在 pending、收件人也看不到结果，
+	// 用户在列表里只能看到一条「发送中」的记录（真库端到端验证时发现
+	// 这里原本完全没调用）。
+	//
+	// chargeCents 是本次实际扣除的金额（走资源包时为 0——包已预付）。
+	MarkResult(ctx context.Context, batchID uint64, res *TestSendResult,
+		status string, chargeCents int64) error
 	// RefundBilling 在**发送彻底失败**时退回扣费。
 	RefundBilling(ctx context.Context, userID, batchID uint64, plan *BillingPlan) error
 }
@@ -223,17 +232,32 @@ func (s *SendMessageService) Send(ctx context.Context, userID uint64,
 		Phones: phones, Signature: sig.Name, Content: content,
 	})
 	if sendErr != nil || res == nil || strings.TrimSpace(res.ProviderBatchID) == "" {
-		// 投递失败：**退费**（钱不该为一条没发出的短信买单）。
-		if rerr := s.sender.RefundBilling(ctx, userID, batchID, plan); rerr != nil {
-			return batchID, errors.Join(
-				fmt.Errorf("sms: 发送失败且退费失败（需人工核对）: %w", rerr),
-				sendErr)
-		}
+		// 投递失败：**先回填 failed，再退费**。
+		//
+		// 顺序理由：回填失败只影响展示（用户看到「发送中」），而退费失败
+		// 影响资金。先回填能把「这条确实发了但失败了」这个事实固定下来，
+		// 后续对账才有依据。
+		_ = s.sender.MarkResult(ctx, batchID, &TestSendResult{}, testBatchStatusFailed, 0)
+		_ = s.senderRefund(ctx, userID, batchID, plan)
 		if sendErr != nil {
 			return batchID, fmt.Errorf("sms: 发送失败（已退费）: %w", sendErr)
 		}
 		return batchID, errs.New(errs.CodePLTInternal,
 			"sms: 上游未返回批次号（已退费，无法对账）")
+	}
+
+	// 7. 回填成功结果（部分成功记为 partial，全部失败记 failed）。
+	status := testBatchStatusSuccess
+	switch {
+	case res.Accepted == 0:
+		status = testBatchStatusFailed
+	case res.Rejected > 0:
+		status = testBatchStatusPartial
+	}
+	if merr := s.sender.MarkResult(ctx, batchID, res, status, plan.AmountCents); merr != nil {
+		// 短信已发出（上游已接受），回填失败属需人工核对的降级状态：
+		// 不能返回成功，否则用户以为对账数据齐全。
+		return batchID, fmt.Errorf("sms: 发送已提交但回填结果失败: %w", merr)
 	}
 	return batchID, nil
 }

@@ -158,6 +158,28 @@ func (r *SmsMessageSender) InsertBatch(ctx context.Context, in sms.TestBatchInse
 	return r.testRepo.InsertTestBatch(ctx, in)
 }
 
+// MarkResult 回填发送结果。
+func (r *SmsMessageSender) MarkResult(ctx context.Context, batchID uint64,
+	res *sms.TestSendResult, status string, chargeCents int64) error {
+	if res == nil {
+		res = &sms.TestSendResult{}
+	}
+	// 业务发送用**专用回填**：测试发送那条刻意不写计费列（自测不计费），
+	// 复用它会让列表显示「计费 0 条」而实际已扣费。
+	if err := r.q.MarkSmsMessageResult(ctx, dbgen.MarkSmsMessageResultParams{
+		Status:            status,
+		ProviderMessageID: res.ProviderBatchID,
+		SuccessCount:      uint32(res.Accepted),
+		FailedCount:       uint32(res.Rejected),
+		BillableCount:     uint32(res.Accepted),
+		BalanceCostCents:  uint32(chargeCents),
+		ID:                batchID,
+	}); err != nil {
+		return fmt.Errorf("adapter: 回填业务发送结果失败: %w", err)
+	}
+	return nil
+}
+
 // ChargeBilling 执行扣费。
 //
 // 资源包：按条扣 remaining_count（CAS，剩余不足返回错误）。

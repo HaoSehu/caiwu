@@ -3790,6 +3790,8 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	}
 	// 业务发送：需要计费仓储 + 投递网关 + 号码加密/哈希。
 	// 三者在缺 APP_KEY 或未配网关时不可用——那种部署下发送端点保持 503。
+	slog.Info("smsSend 装配检查", slog.Bool("sender", smsTestSender != nil),
+		slog.Bool("cipher", cipher != nil), slog.Bool("hasher", smsPhoneHasher != nil))
 	if smsTestSender != nil && cipher != nil && smsPhoneHasher != nil {
 		if sender, sErr := adapter.NewSmsMessageSender(db); sErr == nil {
 			h.smsSend, err = sms.NewSendMessageService(sender, smsTestSender,
@@ -3797,6 +3799,9 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 			if err != nil {
 				return nil, err
 			}
+			slog.Info("smsSend 已装配")
+		} else {
+			slog.Warn("NewSmsMessageSender 失败", slog.String("error", sErr.Error()))
 		}
 	}
 	h.openServices, err = catalog.NewOpenServicesHandler(services, runtimeBridge)

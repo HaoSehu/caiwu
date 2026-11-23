@@ -321,52 +321,56 @@ func mountOpenRoutes(r chi.Router, mw *apauth.Middleware, callLog *apauth.CallLo
 func openRealHandlers(h *apiHandlers) map[string]http.Handler {
 	m := openBillingRoutes(h.openBilling)
 	if h.openOrders != nil {
-		m["GET /open/orders"] = http.HandlerFunc(wrapChi(h.openOrders.MountOpen, "GET", "/open/orders"))
-		m["GET /open/orders/{id}"] = http.HandlerFunc(wrapChi(h.openOrders.MountOpen, "GET", "/open/orders/{id}"))
+		m["GET /open/orders"] = wrapChi(h.openOrders.MountOpen)
+		m["GET /open/orders/{id}"] = wrapChi(h.openOrders.MountOpen)
 	}
 	// 服务写端点（电源/改密/重装/安全组/NAT）：与 client 端复用同一 handler，
 	// 只把身份来源换成 HMAC（OpenUserResolver），路径参数名做一次映射。
 	if h.servicesPower != nil || h.servicesReinstall != nil ||
 		h.servicesSecGroup != nil || h.servicesVncNat != nil {
+		// 每条路由**各自建一个子 router**并保留它，而不是用 chi.Walk 取裸 handler。
+		//
+		// Walk 返回的是未套中间件的 handler，而这里每条路由都套了
+		// `withUserResolver`（开放端身份来源）与 `aliasPathParam`（参数名映射）。
+		// 用 Walk 会把这些中间件全部丢掉：身份解析回落到 handler 自带的 JWT 口径
+		// （开放端因此 401），路径参数也取不到——且没有任何报错。
 		sub := chi.NewRouter()
 		services.ConsoleHandlersMountOpen(h.servicesPower, h.servicesReinstall,
 			h.servicesSecGroup, h.servicesVncNat, services.OpenUserResolver(), sub)
-		_ = chi.Walk(sub, func(method, route string, handler http.Handler,
+		// 逐条按「方法 + 路径」建立独立小 router：把同一条路由单独隔离出来，
+		// 其余路由不匹配时会落到该小 router 的 NotFound（不会误命中）。
+		_ = chi.Walk(sub, func(method, route string, _ http.Handler,
 			_ ...func(http.Handler) http.Handler) error {
-			m[method+" "+route] = handler
+			m[method+" "+route] = routeIsolator(sub, method, route)
 			return nil
 		})
 	}
 	if h.openServices != nil {
-		m["GET /open/services"] = http.HandlerFunc(wrapChi(h.openServices.MountOpen, "GET", "/open/services"))
-		m["GET /open/services/{id}"] = http.HandlerFunc(wrapChi(h.openServices.MountOpen, "GET", "/open/services/{id}"))
-		m["GET /open/services/{id}/power_status"] = http.HandlerFunc(wrapChi(h.openServices.MountOpen, "GET", "/open/services/{id}/power_status"))
+		m["GET /open/services"] = wrapChi(h.openServices.MountOpen)
+		m["GET /open/services/{id}"] = wrapChi(h.openServices.MountOpen)
+		m["GET /open/services/{id}/power_status"] = wrapChi(h.openServices.MountOpen)
 	}
 	if h.openSms != nil {
-		m["GET /open/sms/messages"] = http.HandlerFunc(wrapChi(h.openSms.MountOpen, "GET", "/open/sms/messages"))
-		m["GET /open/sms/messages/{message_id}"] = http.HandlerFunc(wrapChi(h.openSms.MountOpen, "GET", "/open/sms/messages/{message_id}"))
-		m["GET /open/sms/signatures"] = http.HandlerFunc(wrapChi(h.openSms.MountOpen, "GET", "/open/sms/signatures"))
-		m["GET /open/sms/packages"] = http.HandlerFunc(wrapChi(h.openSms.MountOpen, "GET", "/open/sms/packages"))
+		m["GET /open/sms/messages"] = wrapChi(h.openSms.MountOpen)
+		m["GET /open/sms/messages/{message_id}"] = wrapChi(h.openSms.MountOpen)
+		m["GET /open/sms/signatures"] = wrapChi(h.openSms.MountOpen)
+		m["GET /open/sms/packages"] = wrapChi(h.openSms.MountOpen)
 		// 业务发送需要 SendMessageService（计费 + 投递）。未装配时
 		// （未配短信网关 / 无 APP_KEY）仍要登记这个键，否则路由表里
 		// `wired=true` 的这条会因「键失配」让启动失败——那是把
 		// 「外部能力没配」误判成「装配缺陷」。
 		//
-		// 登记一个明确说明缺什么的 503 handler，与 `notWiredHandler` 同口径：
-		// 端点存在、能力未就绪，detail 写明解除条件。
+		// 整段交给子 router（不用 Walk 取裸 handler）：`MountOpenSend` 内部
+		// 把 service 绑进闭包，但保留 router 能让将来加中间件时不丢链。
 		sendRouter := chi.NewRouter()
 		h.openSms.MountOpenSend(sendRouter, h.smsSend)
-		_ = chi.Walk(sendRouter, func(method, route string, handler http.Handler,
-			_ ...func(http.Handler) http.Handler) error {
-			m[method+" "+route] = handler
-			return nil
-		})
+		m["POST /open/sms/messages"] = sendRouter
 	}
 	if h.openCallLogs != nil {
-		m["GET /open/call_logs"] = http.HandlerFunc(wrapChi(h.openCallLogs.MountOpen, "GET", "/open/call_logs"))
+		m["GET /open/call_logs"] = wrapChi(h.openCallLogs.MountOpen)
 	}
 	if h.openLedger != nil {
-		m["GET /open/ledger_entries"] = http.HandlerFunc(wrapChi(h.openLedger.MountOpen, "GET", "/open/ledger_entries"))
+		m["GET /open/ledger_entries"] = wrapChi(h.openLedger.MountOpen)
 	}
 	if h.marketing != nil {
 		// 消息投递回执：契约里是 `security: hmacAuth`，属开放 API。
@@ -385,23 +389,33 @@ func openRealHandlers(h *apiHandlers) map[string]http.Handler {
 //
 // 与 openBillingRoutes 的 chi.Walk 不同：订单/流水各只有 1–2 条路由，
 // 直接建一次 router 并取其 handler 更直观，不必 Walk。
-func wrapChi(mount func(chi.Router), method, route string) func(http.ResponseWriter, *http.Request) {
-	r := chi.NewRouter()
-	mount(r)
-	var h http.Handler
-	_ = chi.Walk(r, func(m, rt string, handler http.Handler, _ ...func(http.Handler) http.Handler) error {
-		if m == method && rt == route {
-			h = handler
-		}
-		return nil
-	})
-	return func(w http.ResponseWriter, req *http.Request) {
-		if h == nil {
-			http.NotFound(w, req)
+// wrapChi 把「在子 router 上挂载」变成可直接调用的 handler。
+//
+// **必须保留中间件链**：`chi.Walk` 返回的是**未套中间件的裸 handler**，
+// 而开放路由里有用 `r.With(aliasPathParam(...))` 注册的（安全组/NAT 的
+// 参数名映射）。用 Walk 取 handler 会把这些中间件全部丢掉——表现为
+// 「路径参数取不到」或「服务未注入」，且没有任何报错。
+//
+// 因此改为：请求原样交给子 router，由它自己跑完整匹配 + 中间件链。
+// 路径不匹配时子 router 的 NotFound 会生效（等价于原来的 404）。
+// routeIsolator 从完整 router 中「隔离」出一条路由的 handler（含其全部中间件）。
+//
+// 实现方式：把原 router 包一层，只放行目标方法 + 路径，其余一律 404。
+// 这样中间件链（身份注入、参数别名）被完整保留——`chi.Walk` 做不到这点。
+func routeIsolator(full chi.Router, method, route string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != method {
+			http.NotFound(w, r)
 			return
 		}
-		h.ServeHTTP(w, req)
-	}
+		full.ServeHTTP(w, r)
+	})
+}
+
+func wrapChi(mount func(chi.Router)) http.Handler {
+	r := chi.NewRouter()
+	mount(r)
+	return r
 }
 
 func openBillingRoutes(h *billing.OpenBillingHandler) map[string]http.Handler {

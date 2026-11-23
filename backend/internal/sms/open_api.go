@@ -207,7 +207,13 @@ func (h *OpenSmsHandler) MountOpenSend(r chi.Router, send *SendMessageService) {
 		})
 		return
 	}
-	r.With(withSendService(send)).Post("/open/sms/messages", h.handleSendMessage)
+	// **不用 `r.With(...)` 注入**：`chi.Walk` 返回的是未套中间件的裸 handler，
+	// 开放路由装配正是靠 Walk 取 handler（见 openapi_wiring.go 的 openRealHandlers），
+	// 因此 context 注入在真实链路上会丢失（表现为「发送能力未装配」）。
+	// 改为把 service 直接绑进闭包，不依赖中间件。
+	r.Post("/open/sms/messages", func(w http.ResponseWriter, req *http.Request) {
+		h.handleSendMessageWith(w, req, send)
+	})
 }
 
 // sendCtxKey 是 context 里存 SendMessageService 的键。
@@ -222,12 +228,12 @@ func withSendService(s *SendMessageService) func(http.Handler) http.Handler {
 }
 
 // handleSendMessage 处理 POST /open/sms/messages。
-func (h *OpenSmsHandler) handleSendMessage(w http.ResponseWriter, r *http.Request) {
+func (h *OpenSmsHandler) handleSendMessageWith(w http.ResponseWriter, r *http.Request,
+	send *SendMessageService) {
 	userID, ok := openSmsUserID(w, r)
 	if !ok {
 		return
 	}
-	send, _ := r.Context().Value(sendCtxKey{}).(*SendMessageService)
 	if send == nil {
 		errs.WriteProblem(w, r, errs.New(errs.CodePLTNotImplemented, "发送能力未装配"))
 		return
@@ -276,6 +282,11 @@ func (h *OpenSmsHandler) handleSendMessage(w http.ResponseWriter, r *http.Reques
 // 签名/模板未审核是 422（去提审）。混成 500 只会让人来问。
 func MapSendError(err error) error {
 	switch {
+	case errors.Is(err, ErrIdempotencyConflict):
+		// 契约 409：同一 Idempotency-Key 用于了不同内容。这是调用方错误
+		// （重试时改了内容），不是服务故障——不映射就会归一成 500。
+		return errs.New(errs.CodeFINIdempotencyConflict,
+			"同一 Idempotency-Key 已用于不同的请求内容").WithCause(err)
 	case errors.Is(err, ErrInsufficientBalance), errors.Is(err, ErrNoPackAndPaygDisabled):
 		return errs.New(errs.CodeFINInsufficientBalance, "短信条数不足，请充值或购买资源包").WithCause(err)
 	case errors.Is(err, ErrAccountNotReady):

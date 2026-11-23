@@ -571,6 +571,9 @@ func (noopMessageSender) ChargeBilling(context.Context, uint64, uint64, *sms.Bil
 func (noopMessageSender) RefundBilling(context.Context, uint64, uint64, *sms.BillingPlan) error {
 	return nil
 }
+func (noopMessageSender) MarkResult(context.Context, uint64, *sms.TestSendResult, string, int64) error {
+	return nil
+}
 
 type stubSenderForTest struct{}
 

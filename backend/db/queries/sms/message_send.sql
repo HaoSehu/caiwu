@@ -68,3 +68,19 @@ INSERT INTO sms_payg_charges (
 UPDATE sms_payg_charges
 SET status = 'refunded'
 WHERE batch_id = ? AND user_id = ? AND status = 'charged';
+
+-- name: MarkSmsMessageResult :exec
+-- 业务发送的结果回填：状态 + 成功/失败数 + 计费条数 + 上游批次号。
+--
+-- 与 `MarkTestMessageResult` 的区别：那条是**控制台测试发送**专用，
+-- 注释里明写「billable_count / balance_cost_cents 全部留 0」（自测不计费）。
+-- 业务发送必须落计费条数，否则列表显示「计费 0 条」而实际已扣费。
+UPDATE sms_messages
+SET status = ?,
+    provider_message_id = ?,
+    success_count = ?,
+    failed_count = ?,
+    billable_count = ?,
+    balance_cost_cents = ?,
+    finished_at = NOW(3)
+WHERE id = ?;

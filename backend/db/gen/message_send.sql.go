@@ -196,6 +196,46 @@ func (q *Queries) InsertSmsPaygCharge(ctx context.Context, arg InsertSmsPaygChar
 	)
 }
 
+const markSmsMessageResult = `-- name: MarkSmsMessageResult :exec
+UPDATE sms_messages
+SET status = ?,
+    provider_message_id = ?,
+    success_count = ?,
+    failed_count = ?,
+    billable_count = ?,
+    balance_cost_cents = ?,
+    finished_at = NOW(3)
+WHERE id = ?
+`
+
+type MarkSmsMessageResultParams struct {
+	Status            string `db:"status" json:"status"`
+	ProviderMessageID string `db:"provider_message_id" json:"provider_message_id"`
+	SuccessCount      uint32 `db:"success_count" json:"success_count"`
+	FailedCount       uint32 `db:"failed_count" json:"failed_count"`
+	BillableCount     uint32 `db:"billable_count" json:"billable_count"`
+	BalanceCostCents  uint32 `db:"balance_cost_cents" json:"balance_cost_cents"`
+	ID                uint64 `db:"id" json:"id"`
+}
+
+// 业务发送的结果回填：状态 + 成功/失败数 + 计费条数 + 上游批次号。
+//
+// 与 `MarkTestMessageResult` 的区别：那条是**控制台测试发送**专用，
+// 注释里明写「billable_count / balance_cost_cents 全部留 0」（自测不计费）。
+// 业务发送必须落计费条数，否则列表显示「计费 0 条」而实际已扣费。
+func (q *Queries) MarkSmsMessageResult(ctx context.Context, arg MarkSmsMessageResultParams) error {
+	_, err := q.db.ExecContext(ctx, markSmsMessageResult,
+		arg.Status,
+		arg.ProviderMessageID,
+		arg.SuccessCount,
+		arg.FailedCount,
+		arg.BillableCount,
+		arg.BalanceCostCents,
+		arg.ID,
+	)
+	return err
+}
+
 const markSmsPaygRefunded = `-- name: MarkSmsPaygRefunded :exec
 UPDATE sms_payg_charges
 SET status = 'refunded'

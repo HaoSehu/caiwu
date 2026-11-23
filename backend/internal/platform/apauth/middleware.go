@@ -316,6 +316,11 @@ func (m *Middleware) serve(w http.ResponseWriter, r *http.Request, next http.Han
 		BodyDigest(body),
 	)
 	if !Verify([]byte(secret), canonical, creds.Signature) {
+		m.deps.Logger.WarnContext(r.Context(), "SIGDEBUG",
+			slog.String("canonical", canonical),
+			slog.String("got_sig", creds.Signature),
+			slog.Int("secret_len", len(secret)),
+			slog.String("secret_prefix", secret[:min(8, len(secret))]))
 		m.fail(w, r, creds.APIID, "signature_mismatch")
 		return
 	}
