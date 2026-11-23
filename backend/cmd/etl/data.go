@@ -172,6 +172,13 @@ func runData(args []string) int {
 		migrate.CouponCampaignsTable{},
 		migrate.UserCouponsTable{},
 	)
+	// 结构变化较大、但映射确定的表。
+	tables = append(tables,
+		migrate.UserAccountsTable{},
+		migrate.MemberLevelGroupDiscountsTable{},
+		migrate.FinanceRefundsTable{},
+		migrate.FinanceRefundAllocationsTable{},
+	)
 
 	// 同构表（列名一一对应、金额已是分）：用声明式清单批量落地。
 	tables = append(tables, migrate.SMSUniformTables()...)
