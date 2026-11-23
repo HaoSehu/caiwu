@@ -109,6 +109,8 @@ type HandlerDeps struct {
 	// StuckReplay 滞留回补的按 id 重放；**可为 nil**，未接线时该端点保持
 	// 「路径不存在」（见 MountAdminFinanceWrites）。
 	StuckReplay *StuckReplayService
+	// Adjustments 是手工调账执行器；**可为 nil**，未接线时端点返回 501。
+	Adjustments *AdjustmentExecutor
 	// Accounts 提供余额读取（finance.AccountReader）。
 	Accounts AccountReader
 	// Ledger 提供流水查询（本文件定义的 LedgerQueryReader）。
@@ -134,6 +136,8 @@ type Handler struct {
 	referralWithdrawalActions *ReferralWithdrawalActionService
 	// stuckReplay 是滞留回补的按 id 重放；nil 时路由不挂载（见 MountAdminFinanceWrites）。
 	stuckReplay *StuckReplayService
+	// adjustments 是手工调账执行器；nil 时端点返回 501（装配缺口）。
+	adjustments *AdjustmentExecutor
 }
 
 // NewHandler 构造 Handler；任一依赖为 nil 即拒绝（fail-closed）。
@@ -157,7 +161,26 @@ func NewHandler(deps HandlerDeps) (*Handler, error) {
 		referralWithdrawals:       deps.ReferralWithdrawals,
 		referralWithdrawalActions: deps.ReferralWithdrawalActions,
 		stuckReplay:               deps.StuckReplay,
+		adjustments:               deps.Adjustments,
 	}, nil
+}
+
+// SetAdjustments 在构造后补装手工调账执行器。
+//
+// 晚绑定的理由与 SetStuckReplay 相同：执行器依赖账户服务与账本写入，
+// 两者都在 NewHandler 之后才构造完成。只允许装配一次。
+func (h *Handler) SetAdjustments(exec *AdjustmentExecutor) error {
+	if h == nil {
+		return errors.New("finance: Handler 为 nil")
+	}
+	if exec == nil {
+		return errors.New("finance: AdjustmentExecutor 不能为 nil")
+	}
+	if h.adjustments != nil {
+		return errors.New("finance: 手工调账执行器已装配，不允许重复改写")
+	}
+	h.adjustments = exec
+	return nil
 }
 
 // SetStuckReplay 在构造后补装滞留回放能力。

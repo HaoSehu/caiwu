@@ -275,7 +275,7 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/admin/finance/reports/new_customer_daily", authAdmin, "finance", true, ""},
 	// 财务写路径：重放在无回补记录时拒绝，调账到「参数校验 + 501」（见 BLOCKED）。
 	{http.MethodPost, "/admin/finance/stuck_payments/{id}/replay", authAdmin, "finance", true, ""},
-	{http.MethodPost, "/admin/finance/accounts/{id}/manual_adjustments", authAdmin, "finance", false, "手工调账落库未实现（缺审批表）"},
+	{http.MethodPost, "/admin/finance/accounts/{id}/manual_adjustments", authAdmin, "finance", true, ""},
 	// 推荐提现：列表只读 + 打款确认（不动余额）。
 	{http.MethodGet, "/admin/referral_withdrawals", authAdmin, "finance", true, ""},
 	{http.MethodPost, "/admin/referral_withdrawals/{id}/payment_confirmations", authAdmin, "finance", true, ""},
@@ -697,7 +697,7 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/open/ledger_entries", authOpen, "finance", true, ""},
 	{http.MethodGet, "/open/call_logs", authOpen, "identity", true, ""},
 	{http.MethodGet, "/open/sms/messages", authOpen, "sms", true, ""},
-	{http.MethodPost, "/open/sms/messages", authOpen, "sms", false, "开放 API 短信投影未实现"},
+	{http.MethodPost, "/open/sms/messages", authOpen, "sms", true, ""},
 	{http.MethodGet, "/open/sms/messages/{message_id}", authOpen, "sms", true, ""},
 	{http.MethodGet, "/open/sms/signatures", authOpen, "sms", true, ""},
 	{http.MethodGet, "/open/sms/packages", authOpen, "sms", true, ""},
@@ -870,6 +870,8 @@ type apiHandlers struct {
 	openCallLogs *identity.OpenCallLogsHandler
 	// openSms 是开放 API 的短信只读投影（消息 / 签名 / 资源包）。
 	openSms *sms.OpenSmsHandler
+	// smsSend 是业务发送（开放 API POST /open/sms/messages）。
+	smsSend *sms.SendMessageService
 	// openServices 是开放 API 的服务只读投影。
 	openServices *catalog.OpenServicesHandler
 	// marketingGroups 是管理端营销组（列表 + 新建，2 条）。
@@ -2069,6 +2071,28 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if sErr := h.finance.SetStuckReplay(stuckReplay); sErr != nil {
 		return nil, sErr
 	}
+
+	// ── 手工调账（双人复核）──────────────────────────────────────────
+	//
+	// 三件：调账单仓储（迁移 000049）、账户服务（改余额）、台账写入（留痕）。
+	// 台账写入用 LedgerService.Write：它要求 AccountLock（ApplyDelta 在
+	// 同一事务里构造并传入），从而保证 balance_after 以加锁时刻余额为准。
+	adjRepo, err := adapter.NewFinanceAdjustmentRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	adjustmentSvc, err := finance.NewManualAdjustmentService(adjRepo, nil)
+	if err != nil {
+		return nil, err
+	}
+	adjustmentExec, err := finance.NewAdjustmentExecutor(adjustmentSvc, accounts,
+		func(ctx context.Context, e *finance.LedgerEntry, lock *finance.AccountLock) (uint64, error) {
+			return ledgerSvc.Write(ctx, e, lock)
+		}, pendingReplayRepo, nil)
+	if err != nil {
+		return nil, err
+	}
+	h.finance.SetAdjustments(adjustmentExec)
 
 	billingOrderSvc, err := billing.NewOrderService(billingOrders)
 	if err != nil {
@@ -3750,6 +3774,17 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	h.openSms, err = sms.NewOpenSmsHandler(smsMessageSvc, smsSigSvc, smsPackSvc)
 	if err != nil {
 		return nil, err
+	}
+	// 业务发送：需要计费仓储 + 投递网关 + 号码加密/哈希。
+	// 三者在缺 APP_KEY 或未配网关时不可用——那种部署下发送端点保持 503。
+	if smsTestSender != nil && cipher != nil && smsPhoneHasher != nil {
+		if sender, sErr := adapter.NewSmsMessageSender(db); sErr == nil {
+			h.smsSend, err = sms.NewSendMessageService(sender, smsTestSender,
+				cipher, smsPhoneHasher, nil)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	h.openServices, err = catalog.NewOpenServicesHandler(services, runtimeBridge)
 	if err != nil {

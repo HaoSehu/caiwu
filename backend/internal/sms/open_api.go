@@ -15,7 +15,10 @@
 package sms
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 
@@ -177,3 +180,106 @@ func notFoundIfSms(err error) error {
 	}
 	return errs.New(errs.CodePLTNotFound, "短信批次不存在").WithCause(err)
 }
+
+// ── 业务发送（POST /open/sms/messages）────────────────────────────────
+
+// openSendBody 是契约 `openSendSms` 的请求体。
+type openSendBody struct {
+	SignatureID  string   `json:"signature_id"`
+	TemplateID   *string  `json:"template_id,omitempty"`
+	PhoneNumbers []string `json:"phone_numbers"`
+	Content      string   `json:"content"`
+}
+
+// MountOpenSend 注册业务发送路由。
+//
+// 与只读投影分开：它需要 `SendMessageService`（计费 + 投递），
+// 而只读投影只需要读服务。装配时两者可能一个有一个没有。
+func (h *OpenSmsHandler) MountOpenSend(r chi.Router, send *SendMessageService) {
+	if send == nil {
+		return
+	}
+	r.With(withSendService(send)).Post("/open/sms/messages", h.handleSendMessage)
+}
+
+// sendCtxKey 是 context 里存 SendMessageService 的键。
+type sendCtxKey struct{}
+
+func withSendService(s *SendMessageService) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), sendCtxKey{}, s)))
+		})
+	}
+}
+
+// handleSendMessage 处理 POST /open/sms/messages。
+func (h *OpenSmsHandler) handleSendMessage(w http.ResponseWriter, r *http.Request) {
+	userID, ok := openSmsUserID(w, r)
+	if !ok {
+		return
+	}
+	send, _ := r.Context().Value(sendCtxKey{}).(*SendMessageService)
+	if send == nil {
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTNotImplemented, "发送能力未装配"))
+		return
+	}
+
+	var body openSendBody
+	if err := httpx.DecodeJSON(w, r, &body, 1<<20); err != nil {
+		errs.WriteProblem(w, r, err)
+		return
+	}
+	sigID, err := parseUintParam(body.SignatureID)
+	if err != nil {
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTValidationFailed, "signature_id 非法"))
+		return
+	}
+	var tplID *uint64
+	if body.TemplateID != nil && *body.TemplateID != "" {
+		id, perr := parseUintParam(*body.TemplateID)
+		if perr != nil {
+			errs.WriteProblem(w, r, errs.New(errs.CodePLTValidationFailed, "template_id 非法"))
+			return
+		}
+		tplID = &id
+	}
+
+	batchID, serr := send.Send(r.Context(), userID, SendMessageInput{
+		SignatureID:    sigID,
+		TemplateID:     tplID,
+		PhoneNumbers:   body.PhoneNumbers,
+		Content:        body.Content,
+		IdempotencyKey: r.Header.Get("Idempotency-Key"),
+	})
+	if serr != nil {
+		errs.WriteProblem(w, r, MapSendError(serr))
+		return
+	}
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
+		"id":     formatOpenID(batchID),
+		"status": "accepted",
+	})
+}
+
+// MapSendError 把发送错误翻成对外的 HTTP 语义。
+//
+// 三类不同的用户动作：资源/余额不足是 409（充值或买包），账户停用是 403，
+// 签名/模板未审核是 422（去提审）。混成 500 只会让人来问。
+func MapSendError(err error) error {
+	switch {
+	case errors.Is(err, ErrInsufficientBalance), errors.Is(err, ErrNoPackAndPaygDisabled):
+		return errs.New(errs.CodeFINInsufficientBalance, "短信条数不足，请充值或购买资源包").WithCause(err)
+	case errors.Is(err, ErrAccountNotReady):
+		return errs.New(errs.CodeIDNForbidden, "短信账户不可用").WithCause(err)
+	case errors.Is(err, ErrSignatureNotApproved):
+		return errs.New(errs.CodePLTValidationFailed, "签名未通过审核").WithCause(err)
+	case errors.Is(err, ErrTemplateNotApproved):
+		return errs.New(errs.CodePLTValidationFailed, "模板未通过审核").WithCause(err)
+	default:
+		return err
+	}
+}
+
+// formatOpenID 把内部 ID 转成对外字符串。
+func formatOpenID(v uint64) string { return strconv.FormatUint(v, 10) }

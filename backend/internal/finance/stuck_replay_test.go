@@ -822,24 +822,25 @@ const manualAdjustmentPath = "/admin/finance/accounts/61/manual_adjustments"
 // 理由必须 ≥5 字符：契约与领域层的 `validateAdjustmentReason` 同一口径。
 const manualAdjustmentValidBody = `{"direction":"credit","amount_cents":10000,"reason":"客户补偿与对账差异"}`
 
-// TestManualAdjustmentNotImplemented 参数合法 → 501（能力缺失），且零副作用。
+// TestManualAdjustmentNotWiredIs501 执行器未装配 → 501（装配缺口），且零副作用。
 //
-// 501 而不是 404/500：缺的是「审批表 + 双人复核状态机」这项能力，
-// 不是临时故障（503 会被网关按「稍后重试」处理），也不是服务端 bug。
-func TestManualAdjustmentNotImplemented(t *testing.T) {
+// **行为在 2026-11-23 变更**：审批表（000049）与执行器都已落地，
+// 装配后端点会真实落单。但当 `HandlerDeps.Adjustments` 为 nil（例如
+// 本测试夹具）时，仍必须 501 而不是 500——缺的是装配，不是服务端故障。
+func TestManualAdjustmentNotWiredIs501(t *testing.T) {
 	f := newSRSFixture(t, true)
 	f.asAdmin()
 	w := f.do(manualAdjustmentPath, manualAdjustmentValidBody, srsHeaders())
 	if w.Code != http.StatusNotImplemented {
-		t.Fatalf("调账未接表应 501，实际 %d：%s", w.Code, w.Body.String())
+		t.Fatalf("执行器未装配应 501，实际 %d：%s", w.Code, w.Body.String())
 	}
 	p := finProblem(t, w)
 	if p.Code != errs.CodePLTNotImplemented {
 		t.Fatalf("错误码应为 PLT_NOT_IMPLEMENTED，实际 %s", p.Code)
 	}
-	for _, want := range []string{"finance_adjustment_requests", "双人复核", "解除条件"} {
+	for _, want := range []string{"未装配", "未做任何修改"} {
 		if !strings.Contains(p.Detail, want) {
-			t.Fatalf("detail 必须写明缺什么与解除条件，缺 %q：%s", want, p.Detail)
+			t.Fatalf("detail 必须写明装配缺口与零副作用，缺 %q：%s", want, p.Detail)
 		}
 	}
 }

@@ -54,6 +54,12 @@ func (s AdjustmentStatus) Valid() bool {
 	return false
 }
 
+// ErrAdjustmentNotFound 表示调账单不存在。
+//
+// 用哨兵而不是 errs 业务码：调用方（HTTP 层）要把它翻成 404，
+// 而「找不到」不属于入参错误。
+var ErrAdjustmentNotFound = errors.New("finance: 调账单不存在")
+
 // ManualAdjustmentRepository 是调账单的持久化契约。
 type ManualAdjustmentRepository interface {
 	Insert(ctx context.Context, a *ManualAdjustment) (uint64, error)

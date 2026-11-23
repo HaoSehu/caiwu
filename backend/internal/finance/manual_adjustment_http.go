@@ -50,6 +50,7 @@ package finance
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -156,13 +157,35 @@ func (h *Handler) handleAdminAdjustFinanceAccount(w http.ResponseWriter, r *http
 		h.writeError(w, r, verr)
 		return
 	}
-	// 参数合法、能力缺失：501 而不是 422 / 500（见文件头）。
-	//
-	// 接线时只需把这一行替换成「用 `ManualAdjustment` 落单」：注意符号约定，
-	// 领域模型的 `ManualAdjustment.AmountCents` 是「正=调增、负=调减」，
-	// 而契约把它拆成 direction + 正数，换算为
-	// `amount = credit ? +cents : -cents`。
-	h.writeError(w, r, errs.New(errs.CodePLTNotImplemented, manualAdjustmentUnavailableDetail))
+	if h.adjustments == nil {
+		// 未装配执行器：仍 501，但 detail 改为「装配缺口」而非「缺表」。
+		h.writeError(w, r, errs.New(errs.CodePLTNotImplemented,
+			"手工调账执行器未装配（HandlerDeps.Adjustments 为 nil）。"+
+				"本请求未做任何修改。"))
+		return
+	}
+
+	// 落单为 **pending**：复核与执行由复核人用**自己的令牌**另起请求完成。
+	// 绝不在同一请求里既申请又执行——那样双人复核退化为「调用方填个 ID」。
+	accountID, perr := positiveUint64(chi.URLParam(r, "id"), "id")
+	if perr != nil {
+		h.writeError(w, r, perr)
+		return
+	}
+	adj, aerr := h.adjustments.Request(ctx, accountID, body.Direction,
+		body.AmountCents, strings.TrimSpace(body.Reason), operatorID)
+	if aerr != nil {
+		h.writeError(w, r, aerr)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
+		"id":           strconv.FormatUint(adj.ID, 10),
+		"user_id":      strconv.FormatUint(adj.UserID, 10),
+		"amount_cents": adj.AmountCents,
+		"status":       string(adj.Status),
+		"reason":       adj.Reason,
+		"message":      "调账单已提交，待复核人批准后执行",
+	})
 }
 
 // MountAdminFinanceWrites 注册本批的两条**资金写**路由。

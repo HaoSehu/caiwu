@@ -188,12 +188,17 @@ func TestOpenWiredRoutesGetRealHandlers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构造 OpenSmsHandler 失败: %v", err)
 	}
+	sendSvc, err := buildingSendMessageServiceForTest()
+	if err != nil {
+		t.Fatalf("构造 SendMessageService 失败: %v", err)
+	}
 	m := openRealHandlers(&apiHandlers{
 		openBilling:  billingH,
 		openOrders:   ordersH,
 		openLedger:   ledgerH,
 		openCallLogs: callLogsH,
 		openSms:      smsH,
+		smsSend:      sendSvc,
 		openServices: svcOpenH,
 		// marketing 为 nil 时回执不应被登记——但那样 apiRoutes 里那条
 		// wired=true 的 open 路由就无人服务，下面的循环会报出来。
@@ -538,3 +543,45 @@ func TestOpenServiceWriteRoutesMounted(t *testing.T) {
 		}
 	}
 }
+
+// buildingSendMessageServiceForTest 构造只验证键格式的发送服务。
+func buildingSendMessageServiceForTest() (*sms.SendMessageService, error) {
+	return sms.NewSendMessageService(noopMessageSender{}, stubSenderForTest{},
+		stubCipherForTest{}, stubHasherForTest{}, nil)
+}
+
+type noopMessageSender struct{}
+
+func (noopMessageSender) LoadApprovedSignature(context.Context, uint64, uint64) (*sms.Signature, error) {
+	return nil, sms.ErrSignatureNotApproved
+}
+func (noopMessageSender) LoadApprovedTemplate(context.Context, uint64, *uint64) (*sms.TemplateView, error) {
+	return nil, nil
+}
+func (noopMessageSender) AccountReady(context.Context, uint64) error { return nil }
+func (noopMessageSender) PlanBilling(context.Context, uint64, int64) (*sms.BillingPlan, error) {
+	return &sms.BillingPlan{}, nil
+}
+func (noopMessageSender) InsertBatch(context.Context, sms.TestBatchInsert) (uint64, error) {
+	return 0, nil
+}
+func (noopMessageSender) ChargeBilling(context.Context, uint64, uint64, *sms.BillingPlan) error {
+	return nil
+}
+func (noopMessageSender) RefundBilling(context.Context, uint64, uint64, *sms.BillingPlan) error {
+	return nil
+}
+
+type stubSenderForTest struct{}
+
+func (stubSenderForTest) SendTest(context.Context, sms.TestSendRequest) (*sms.TestSendResult, error) {
+	return &sms.TestSendResult{ProviderBatchID: "x"}, nil
+}
+
+type stubCipherForTest struct{}
+
+func (stubCipherForTest) Encrypt(string) (string, error) { return "enc", nil }
+
+type stubHasherForTest struct{}
+
+func (stubHasherForTest) Hash(string) string { return "h" }

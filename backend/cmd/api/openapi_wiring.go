@@ -347,6 +347,17 @@ func openRealHandlers(h *apiHandlers) map[string]http.Handler {
 		m["GET /open/sms/messages/{message_id}"] = http.HandlerFunc(wrapChi(h.openSms.MountOpen, "GET", "/open/sms/messages/{message_id}"))
 		m["GET /open/sms/signatures"] = http.HandlerFunc(wrapChi(h.openSms.MountOpen, "GET", "/open/sms/signatures"))
 		m["GET /open/sms/packages"] = http.HandlerFunc(wrapChi(h.openSms.MountOpen, "GET", "/open/sms/packages"))
+		if h.smsSend != nil {
+			// 业务发送单独挂：它需要 SendMessageService（计费 + 投递），
+			// 只读投影不需要。未装配时该键不存在，路由落到 503 桩。
+			sendRouter := chi.NewRouter()
+			h.openSms.MountOpenSend(sendRouter, h.smsSend)
+			_ = chi.Walk(sendRouter, func(method, route string, handler http.Handler,
+				_ ...func(http.Handler) http.Handler) error {
+				m[method+" "+route] = handler
+				return nil
+			})
+		}
 	}
 	if h.openCallLogs != nil {
 		m["GET /open/call_logs"] = http.HandlerFunc(wrapChi(h.openCallLogs.MountOpen, "GET", "/open/call_logs"))

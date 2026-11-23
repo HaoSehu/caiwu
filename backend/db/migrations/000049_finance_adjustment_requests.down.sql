@@ -1,0 +1,11 @@
+-- 回滚 000049：删除手工调账审批单。
+--
+-- ⚠️ **已执行的调账单会随之消失**，而它们对应的台账行仍在
+-- `finance_ledger_entries` 里。回滚后「这笔钱为什么变了」将失去业务单据
+-- 追溯，只剩台账行本身。
+--
+-- 因此回滚前先导出：
+--   SELECT * FROM finance_adjustment_requests WHERE status = 'executed';
+--
+-- 这也是本表**不建议回滚**的原因——它是审计证据，不是可重建的派生数据。
+DROP TABLE IF EXISTS finance_adjustment_requests;

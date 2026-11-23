@@ -5450,7 +5450,7 @@ paths:
       - $ref: '#/components/parameters/ResourceId'
     post:
       operationId: adminAdjustFinanceAccount
-      x-implemented: false
+      x-implemented: true
       summary: 手工调增/调减余额
       description: |
         **高风险操作**：必须留操作人、原因与审计；走账本 + 批次 + 余额同事务，
@@ -12250,7 +12250,7 @@ paths:
 
     post:
       operationId: openSendSms
-      x-implemented: false
+      x-implemented: true
       summary: 发送短信（开放 API 硬上限 1000 个号码）
       description: |
         需要 scope `sms:send`。**资金相关**（按量扣费），必须带 `Idempotency-Key`。

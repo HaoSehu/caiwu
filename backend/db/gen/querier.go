@@ -38,6 +38,8 @@ type Querier interface {
 	// `CAST(COALESCE(template_id, 0) AS CHAR)`，NULL 会变成字符串 `"0"`，
 	// 前端会把它当成模板 ID 0 去跳转。
 	AggregateSmsMessagesByTemplate(ctx context.Context, arg AggregateSmsMessagesByTemplateParams) ([]AggregateSmsMessagesByTemplateRow, error)
+	// CAS：只有 pending 能被复核通过。
+	ApproveAdjustmentRequest(ctx context.Context, arg ApproveAdjustmentRequestParams) (int64, error)
 	// 审批通过：发布包 reviewing → approved，记审批人。
 	//
 	// WHERE 带 `status = 'reviewing'`：即使行锁被绕过也不会把已发布/已下线的
@@ -157,6 +159,8 @@ type Querier interface {
 	CommitDeductRef(ctx context.Context, ref string) (int64, error)
 	// 标记完成。`finished_at` 与 status 必须同时写（有 CHECK 约束保证一致）。
 	CompleteBackgroundTask(ctx context.Context, arg CompleteBackgroundTaskParams) (int64, error)
+	// 扣减资源包（CAS：剩余足够才扣）。返回 0 行 = 余量不足（并发耗尽）。
+	ConsumeSmsPack(ctx context.Context, arg ConsumeSmsPackParams) (int64, error)
 	// 一次性消费：状态从 active 推进到 consumed，同时累加尝试次数。
 	// 以 status = 'active' 为条件：并发两次提交只有一次能消费成功，
 	// 另一条 0 行返回，调用方按「验证码已失效」处理（防重放）。
@@ -168,6 +172,8 @@ type Querier interface {
 	// ListAccountLogsByUser 的配对数。WHERE 必须与列表**逐字一致**。
 	CountAccountLogsByUser(ctx context.Context, arg CountAccountLogsByUserParams) (int64, error)
 	CountAckPendingOperations(ctx context.Context) (int64, error)
+	// 与 ListAdjustmentRequests 逐字一致的 WHERE，否则分页会「最后一页为空」。
+	CountAdjustmentRequests(ctx context.Context, arg CountAdjustmentRequestsParams) (int64, error)
 	// ListAdminCoupons 的配对数。WHERE 必须与列表**逐字一致**。
 	CountAdminCoupons(ctx context.Context, arg CountAdminCouponsParams) (int64, error)
 	CountAdminInvoices(ctx context.Context, arg CountAdminInvoicesParams) (int64, error)
@@ -837,6 +843,12 @@ type Querier interface {
 	// 同键不同摘要 → 409。缺这条查询就只能靠唯一键撞 1062 来发现重放，
 	// 而那时已经丢失了「上次的 request_hash」这个判定依据。
 	FindTestBatchByIdempotency(ctx context.Context, arg FindTestBatchByIdempotencyParams) (FindTestBatchByIdempotencyRow, error)
+	// 找**未过期且有剩余**的资源包（FEFO：先到期的先用）。
+	//
+	// 不看 status：`expired` / `depleted` 是派生状态，可能与 remaining/expires_at
+	// 短暂不一致；以 remaining_count > 0 AND expires_at > now 为准（与
+	// ListByUser 注释里的口径一致）。
+	FindUsableSmsPack(ctx context.Context, arg FindUsableSmsPackParams) (FindUsableSmsPackRow, error)
 	// ---------------------------------------------------------------------------
 	// 代登录：目标会员可用性
 	// ---------------------------------------------------------------------------
@@ -879,6 +891,7 @@ type Querier interface {
 	// 产品类型当前生效的属性 Schema 原文（config_options 的形状定义）。
 	// 无行返回 sql.ErrNoRows：上层按「尚未配置属性」处理（这不是错误）。
 	GetActiveAttributeSchemaJSON(ctx context.Context, productTypeCode string) (json.RawMessage, error)
+	GetAdjustmentRequest(ctx context.Context, id uint64) (FinanceAdjustmentRequest, error)
 	// ---------------------------------------------------------------------------
 	// 管理员与 RBAC（identity_admin_users / identity_roles / identity_admin_user_roles）
 	// ---------------------------------------------------------------------------
@@ -1599,6 +1612,14 @@ type Querier interface {
 	// billing_mode 来自产品类型（LEFT JOIN）：未登记的产品类型得到空串，
 	// 上层按 recurring（更严格的单次数量上限）处理。
 	GetSiteProductByID(ctx context.Context, id uint64) (GetSiteProductByIDRow, error)
+	// 业务发送的读写：资源包扣减/回补、按量记账、账户与签名/模板读取。
+	//
+	// # 为什么要这些（此前只有测试发送）
+	//
+	// 业务发送必须**先扣条再发送**：资源包优先（用户已预付），不足走按量。
+	// 此前 sms 域没有任何扣减/记账查询，因此开放 API 的发短信端点无法实现。
+	// 账户状态（发送前校验：active 且非欠费）。
+	GetSmsAccount(ctx context.Context, userID uint64) (GetSmsAccountRow, error)
 	// sms 域：账户与签名查询（只读）
 	//
 	// # 对应端点与 Go 实现
@@ -1759,6 +1780,11 @@ type Querier interface {
 	// 签名不存在（含已删除）时预览仍要能给出「命中哪条通用规则」，
 	// 因此调用方在无行时按「无签名上下文」继续，而不是直接 404。
 	GetSmsSignatureForResolve(ctx context.Context, id uint64) (GetSmsSignatureForResolveRow, error)
+	// 读取**已通过审核**的签名（含平台预留签名 is_platform=1）。
+	//
+	// 与 `GetSmsSignatureOwned` 的区别：那条排除平台签名（会员端只该看自己的），
+	// 这条允许平台签名——业务发送可以使用平台预留给全租户的签名。
+	GetSmsSignatureForSend(ctx context.Context, arg GetSmsSignatureForSendParams) (GetSmsSignatureForSendRow, error)
 	// 读取「模板可绑定的签名」，归属与平台豁免**写进 WHERE**。
 	//
 	// 允许的两类：
@@ -1936,6 +1962,8 @@ type Querier interface {
 	//
 	// 参数：id、user_id。
 	GetSmsSignatureProviderState(ctx context.Context, arg GetSmsSignatureProviderStateParams) (GetSmsSignatureProviderStateRow, error)
+	// 读取已通过审核的模板（模板无平台预留，必须属于该租户）。
+	GetSmsTemplateForSend(ctx context.Context, arg GetSmsTemplateForSendParams) (GetSmsTemplateForSendRow, error)
 	// 单个租户自建模板。越权（他人模板）与不存在同形：查无此行。
 	// 平台模板被显式排除（`is_platform = 0`）：详情端点只服务租户自建模板，
 	// 与旧实现 SmsTemplateService::findForUserOrFail 同口径。
@@ -2176,6 +2204,13 @@ type Querier interface {
 	//   · `api_id` 撞 uk_api_id 时 MySQL 报 1062，由服务层重试（最多 3 次）；
 	//   · created_at / updated_at 走列默认值 CURRENT_TIMESTAMP(3)，不在此赋值。
 	InsertAPIKey(ctx context.Context, arg InsertAPIKeyParams) (sql.Result, error)
+	// 手工调账审批单的读写。
+	//
+	// 状态机全部用 CAS（`WHERE status='…'` + 返回受影响行数）：
+	// 两个复核人同时点「通过」时，只有一个能让 status 从 pending 变成 approved，
+	// 另一个拿到 0 行。若用「先查后写」，两者都会读到 pending 然后都写成功，
+	// 一次调账被复核两次——审计上无法解释。
+	InsertAdjustmentRequest(ctx context.Context, arg InsertAdjustmentRequestParams) (sql.Result, error)
 	// ---------------------------------------------------------------------------
 	// 管理员登录审计（identity_admin_login_logs）
 	// ---------------------------------------------------------------------------
@@ -2511,6 +2546,8 @@ type Querier interface {
 	//
 	// 参数：pack_id, user_id, delta_count, count_after, operator_id, remark。
 	InsertSmsPackTransactionGrant(ctx context.Context, arg InsertSmsPackTransactionGrantParams) error
+	// 按量扣费记账。`uk_batch` 保证一个批次只扣一次（重试幂等）。
+	InsertSmsPaygCharge(ctx context.Context, arg InsertSmsPaygChargeParams) (sql.Result, error)
 	// 发放资源包。
 	//
 	// `package_no` 由服务层生成（唯一键 uk_package_no 兜底）。
@@ -2679,6 +2716,8 @@ type Querier interface {
 	// attempts 已达上限的行不参与校验（等同失效，但保留行供审计）。
 	// 排序 id DESC：最近的优先，命中概率最高。
 	ListActiveVerificationChallenges(ctx context.Context, arg ListActiveVerificationChallengesParams) ([]ListActiveVerificationChallengesRow, error)
+	// 管理端列表：可按状态过滤（空状态串表示全部），按 id 倒序。
+	ListAdjustmentRequests(ctx context.Context, arg ListAdjustmentRequestsParams) ([]FinanceAdjustmentRequest, error)
 	// 管理端券列表。
 	//
 	// 列集与 GetCouponByID **逐字一致**（列表/详情不得分叉：少一列会让详情
@@ -4865,6 +4904,8 @@ type Querier interface {
 	//   · users.deleted_at IS NULL  且  status = 1  → 1
 	//   · 其余（NULL deleted_at 但 status≠1、或已软删）→ 0
 	LookupAPIKeyByApiID(ctx context.Context, apiID string) (LookupAPIKeyByApiIDRow, error)
+	// CAS：只有 approved 能被标记为已执行（写台账之后）。
+	MarkAdjustmentExecuted(ctx context.Context, arg MarkAdjustmentExecutedParams) (int64, error)
 	// 打款确认的 CAS 更新：已通过(1) → 已打款(3)。
 	//
 	// **WHERE 里的 status = 1 是核心**：
@@ -5019,6 +5060,8 @@ type Querier interface {
 	// `WHERE id = ?` 不带状态条件：状态判定在 Go 侧（CanPublish）已完成，
 	// 且行锁已持有；在 SQL 里再写一份状态白名单会让两处判定漂移。
 	MarkProductReleasePublished(ctx context.Context, arg MarkProductReleasePublishedParams) (sql.Result, error)
+	// 把某批次的按量扣费标为已退（投递失败时）。**不删行**：保留审计。
+	MarkSmsPaygRefunded(ctx context.Context, arg MarkSmsPaygRefundedParams) error
 	// 回填批次结果。
 	//
 	// 上游失败时也要写（`status='failed'`）：行已在库里，静默留着 pending
@@ -5103,6 +5146,8 @@ type Querier interface {
 	//      status = 'failed'/'unknown', error_code = 'worker_lease_expired') 收口；
 	//      漏掉会留下 status='processing' 的悬挂日志行（ListAttemptsByDelivery 会暴露它）。
 	RecoverExpiredLease(ctx context.Context, arg RecoverExpiredLeaseParams) (sql.Result, error)
+	// CAS：只有 pending 能被驳回。
+	RejectAdjustmentRequest(ctx context.Context, arg RejectAdjustmentRequestParams) (int64, error)
 	// 审批驳回：发布包 reviewing → draft（退回可编辑）。
 	//
 	// 退回 draft 而不是 offline：驳回的目的是让提交人改完重新提交，
@@ -5172,6 +5217,9 @@ type Querier interface {
 	ResolveAlert(ctx context.Context, arg ResolveAlertParams) (int64, error)
 	// 恢复软删。`deleted_at IS NOT NULL` 条件让「恢复未删除商品」变成 0 行受影响。
 	RestoreProduct(ctx context.Context, id uint64) (sql.Result, error)
+	// 退回资源包（投递彻底失败时）。**不退回已过期/已耗尽的包**：
+	// 那会让用户凭空获得一条已失效的额度。
+	RestoreSmsPack(ctx context.Context, arg RestoreSmsPackParams) (int64, error)
 	// 把 failed / dead 的记录重置为 pending。
 	//
 	// 四个列必须同时写：

@@ -925,6 +925,32 @@ type FinanceAccount struct {
 	UpdatedAt time.Time `db:"updated_at" json:"updated_at"`
 }
 
+// 手工调账审批单：双人复核状态机 + 台账追溯
+type FinanceAdjustmentRequest struct {
+	ID uint64 `db:"id" json:"id"`
+	// 被调账会员（identity_users.id，跨域只存 ID）
+	UserID uint64 `db:"user_id" json:"user_id"`
+	// 调账金额（分）：正=调增，负=调减，禁止 0
+	AmountCents int64 `db:"amount_cents" json:"amount_cents"`
+	// 调账理由（必填，写进审计）
+	Reason string `db:"reason" json:"reason"`
+	// 申请人（identity_admin_users.id）
+	RequestedBy uint64 `db:"requested_by" json:"requested_by"`
+	// 复核人：**必须不同于申请人**
+	ApprovedBy sql.NullInt64 `db:"approved_by" json:"approved_by"`
+	// pending / approved / executed / rejected
+	Status string `db:"status" json:"status"`
+	// 驳回理由（rejected 时必填）
+	RejectReason string `db:"reject_reason" json:"reject_reason"`
+	// 执行后写入的台账行（finance_ledger_entries.id）
+	LedgerEntryID sql.NullInt64 `db:"ledger_entry_id" json:"ledger_entry_id"`
+	CreatedAt     time.Time     `db:"created_at" json:"created_at"`
+	// 复核通过时刻
+	ApprovedAt sql.NullTime `db:"approved_at" json:"approved_at"`
+	// 执行（写台账）时刻
+	ExecutedAt sql.NullTime `db:"executed_at" json:"executed_at"`
+}
+
 // 消费映射：出账从哪个批次扣、已回补/已追认多少
 type FinanceConsumption struct {
 	ID        uint64 `db:"id" json:"id"`
