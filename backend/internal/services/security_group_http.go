@@ -78,6 +78,9 @@ type SecurityGroupHandlerDeps struct {
 type SecurityGroupHandler struct {
 	groups     *SecurityGroupUseCase
 	claimsFrom func(ctx context.Context) (*authz.Claims, bool)
+	// resolver 决定「本次操作的归属用户」从哪来（JWT 或 HMAC）。
+	// nil 时回落 claimsFrom（会员端默认）。
+	resolver      UserResolver
 }
 
 // NewSecurityGroupHandler 构造。
@@ -88,7 +91,8 @@ func NewSecurityGroupHandler(deps SecurityGroupHandlerDeps) (*SecurityGroupHandl
 	case deps.ClaimsFrom == nil:
 		return nil, errs.New(errs.CodePLTInternal, "services: Deps.ClaimsFrom 不能为 nil（handler 装配缺失）")
 	}
-	return &SecurityGroupHandler{groups: deps.SecurityGroups, claimsFrom: deps.ClaimsFrom}, nil
+	return &SecurityGroupHandler{groups: deps.SecurityGroups,
+		resolver: ClaimsUserResolver(deps.ClaimsFrom), claimsFrom: deps.ClaimsFrom}, nil
 }
 
 // MountClientSecurityGroup 注册安全组路由（装配层负责套 requireAuth(client)）。
@@ -368,6 +372,14 @@ func (h *SecurityGroupHandler) handleCreateSecurityGroupRule(w http.ResponseWrit
 // 单独一份而不是复用既有 handler 的方法：四个 handler 类型互不引用，
 // 而把本方法提取成包级函数需要改 http.go（不在本批的「只新增」偏好内）。
 func (h *SecurityGroupHandler) clientUserID(w http.ResponseWriter, r *http.Request) (uint64, bool) {
+	// 开放端在挂载时把解析器注入 context（只影响本次请求，
+	// 不会把 client 端连带切成 HMAC 身份）。
+	if res := resolverFrom(r.Context()); res != nil {
+		return res(w, r)
+	}
+	if h.resolver != nil {
+		return h.resolver(w, r)
+	}
 	claims, ok := h.claimsFrom(r.Context())
 	if !ok || claims == nil || claims.Subject == "" {
 		errs.WriteProblem(w, r, errs.New(errs.CodeIDNUnauthenticated, "缺少有效的访问令牌"))

@@ -68,6 +68,9 @@ type VncNatHandler struct {
 	vncTicket  *VncTicketUseCase
 	natRules   *NatRuleUseCase
 	claimsFrom func(ctx context.Context) (*authz.Claims, bool)
+	// resolver 决定「本次操作的归属用户」从哪来（JWT 或 HMAC）。
+	// nil 时回落 claimsFrom（会员端默认）。
+	resolver      UserResolver
 }
 
 // NewVncNatHandler 构造。
@@ -83,6 +86,7 @@ func NewVncNatHandler(deps VncNatHandlerDeps) (*VncNatHandler, error) {
 	return &VncNatHandler{
 		vncTicket:  deps.VncTicket,
 		natRules:   deps.NatRules,
+		resolver:      ClaimsUserResolver(deps.ClaimsFrom),
 		claimsFrom: deps.ClaimsFrom,
 	}, nil
 }
@@ -295,6 +299,14 @@ func missingField(field string) error {
 
 // clientUserID 从 claims 解析当前会员 ID（与 http.go 共用同一实现）。
 func (h *VncNatHandler) clientUserID(w http.ResponseWriter, r *http.Request) (uint64, bool) {
+	// 开放端在挂载时把解析器注入 context（只影响本次请求，
+	// 不会把 client 端连带切成 HMAC 身份）。
+	if res := resolverFrom(r.Context()); res != nil {
+		return res(w, r)
+	}
+	if h.resolver != nil {
+		return h.resolver(w, r)
+	}
 	return requireClientUserID(w, r, h.claimsFrom)
 }
 

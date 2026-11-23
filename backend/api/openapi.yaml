@@ -11462,7 +11462,7 @@ paths:
           type: string
     post:
       operationId: openPowerAction
-      x-implemented: false
+      x-implemented: true
       summary: 执行电源操作
       description: '需要 scope `service:operate`。**资金无关但影响业务连续性**，需要 Idempotency-Key。'
       tags: [open-api]
@@ -11504,7 +11504,7 @@ paths:
           type: string
     post:
       operationId: openResetPassword
-      x-implemented: false
+      x-implemented: true
       summary: 重置实例密码
       description: '需要 scope `service:operate`。'
       tags: [open-api]
@@ -11543,7 +11543,7 @@ paths:
           type: string
     get:
       operationId: openGetReinstallOptions
-      x-implemented: false
+      x-implemented: true
       summary: 可重装系统列表
       description: '需要 scope `service:read`。'
       tags: [open-api]
@@ -11593,7 +11593,7 @@ paths:
           type: string
     post:
       operationId: openReinstall
-      x-implemented: false
+      x-implemented: true
       summary: 执行重装
       description: '需要 scope `service:operate`。**破坏性操作**，必须带 Idempotency-Key。'
       tags: [open-api]
@@ -11634,7 +11634,7 @@ paths:
           type: string
     get:
       operationId: openListSecurityGroups
-      x-implemented: false
+      x-implemented: true
       summary: 安全组列表
       description: '需要 scope `network:read`。'
       tags: [open-api]
@@ -11670,7 +11670,7 @@ paths:
 
     post:
       operationId: openCreateSecurityGroup
-      x-implemented: false
+      x-implemented: true
       summary: 创建安全组
       description: '需要 scope `network:write`。'
       tags: [open-api]
@@ -11718,7 +11718,7 @@ paths:
           type: string
     get:
       operationId: openListSecurityRules
-      x-implemented: false
+      x-implemented: true
       summary: 安全组规则列表
       description: '需要 scope `network:read`。'
       tags: [open-api]
@@ -11752,7 +11752,7 @@ paths:
 
     post:
       operationId: openCreateSecurityRule
-      x-implemented: false
+      x-implemented: true
       summary: 新增安全组规则
       description: '需要 scope `network:write`。'
       tags: [open-api]
@@ -11812,7 +11812,7 @@ paths:
           type: string
     delete:
       operationId: openDeleteSecurityRule
-      x-implemented: false
+      x-implemented: true
       summary: 删除安全组规则
       description: '需要 scope `network:write`。'
       tags: [open-api]
@@ -11844,7 +11844,7 @@ paths:
           type: string
     post:
       operationId: openApplySecurityGroup
-      x-implemented: false
+      x-implemented: true
       summary: 应用安全组
       description: '需要 scope `network:write`。'
       tags: [open-api]
@@ -11871,7 +11871,7 @@ paths:
           type: string
     get:
       operationId: openListNatForwardings
-      x-implemented: false
+      x-implemented: true
       summary: NAT 转发列表
       description: '需要 scope `network:read`。'
       tags: [open-api]
@@ -11905,7 +11905,7 @@ paths:
 
     post:
       operationId: openCreateNatForwarding
-      x-implemented: false
+      x-implemented: true
       summary: 创建 NAT 转发
       description: '需要 scope `network:write`。'
       tags: [open-api]
@@ -11959,7 +11959,7 @@ paths:
           type: string
     delete:
       operationId: openDeleteNatForwarding
-      x-implemented: false
+      x-implemented: true
       summary: 删除 NAT 转发
       description: '需要 scope `network:write`。'
       tags: [open-api]

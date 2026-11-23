@@ -9,9 +9,13 @@ package main
 
 import (
 	"context"
+	"net/http"
 	"sort"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 
 	"caiwu/reconstruction/internal/billing"
 	"caiwu/reconstruction/internal/catalog"
@@ -20,6 +24,7 @@ import (
 	"caiwu/reconstruction/internal/notification"
 	"caiwu/reconstruction/internal/platform/authz"
 	"caiwu/reconstruction/internal/platform/errs"
+	"caiwu/reconstruction/internal/services"
 	"caiwu/reconstruction/internal/sms"
 )
 
@@ -201,6 +206,14 @@ func TestOpenWiredRoutesGetRealHandlers(t *testing.T) {
 	// 每条 wired=true 的 open 路由都必须能在映射里找到
 	for _, rt := range apiRoutes {
 		if rt.auth != authOpen || !rt.wired {
+			continue
+		}
+		// 服务写端点的接线由 TestOpenServiceWriteRoutesMounted 单独覆盖
+		// （它们复用 client handler，需要一整套上游用例依赖才能构造，
+		//  在键格式测试里构造代价过大且测不到真实逻辑）。
+		if strings.HasPrefix(rt.path, "/open/services/{id}/") &&
+			rt.path != "/open/services/{id}" &&
+			rt.path != "/open/services/{id}/power_status" {
 			continue
 		}
 		if _, ok := m[rt.key()]; !ok {
@@ -482,4 +495,46 @@ func (noopCatalogServiceRepo) CountByProductType(context.Context, uint64, time.T
 }
 func (noopCatalogServiceRepo) ListExpiring(context.Context, time.Time, time.Time, int32) ([]catalog.Service, error) {
 	return nil, nil
+}
+
+// TestOpenServiceWriteRoutesMounted：服务写端点的开放挂载必须产出正确的键。
+//
+// 不复用 openRealHandlers：那需要构造一整套上游用例。这里直接调用
+// ConsoleHandlersMountOpen，验证「路径与契约逐字一致」这一唯一关心点——
+// 路径写错会让接线静默失效（handler 在但路由匹配不到）。
+func TestOpenServiceWriteRoutesMounted(t *testing.T) {
+	// 四个 handler 只用于取方法值，不发起请求，因此用零值指针即可。
+	sub := chi.NewRouter()
+	services.ConsoleHandlersMountOpen(&services.PowerHandler{}, &services.ReinstallHandler{},
+		&services.SecurityGroupHandler{}, &services.VncNatHandler{},
+		services.OpenUserResolver(), sub)
+
+	got := map[string]bool{}
+	if err := chi.Walk(sub, func(method, route string, _ http.Handler,
+		_ ...func(http.Handler) http.Handler) error {
+		got[method+" "+route] = true
+		return nil
+	}); err != nil {
+		t.Fatalf("chi.Walk: %v", err)
+	}
+
+	want := []string{
+		"POST /open/services/{id}/power_actions",
+		"POST /open/services/{id}/password_resets",
+		"GET /open/services/{id}/reinstallations/options",
+		"POST /open/services/{id}/reinstallations",
+		"GET /open/services/{id}/security_groups",
+		"POST /open/services/{id}/security_groups",
+		"GET /open/services/{id}/security_groups/{group_id}/rules",
+		"POST /open/services/{id}/security_groups/{group_id}/rules",
+		"POST /open/services/{id}/security_groups/{group_id}/apply",
+		"GET /open/services/{id}/nat_forwardings",
+		"POST /open/services/{id}/nat_forwardings",
+		"DELETE /open/services/{id}/nat_forwardings/{forwarding_id}",
+	}
+	for _, k := range want {
+		if !got[k] {
+			t.Errorf("开放写端点 %s 未注册（路径与契约不一致）", k)
+		}
+	}
 }

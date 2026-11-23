@@ -62,6 +62,9 @@ type ReinstallHandler struct {
 	options    *ReinstallOptionsUseCase
 	reinstall  *ReinstallUseCase
 	claimsFrom func(ctx context.Context) (*authz.Claims, bool)
+	// resolver 决定「本次操作的归属用户」从哪来（JWT 或 HMAC）。
+	// nil 时回落 claimsFrom（会员端默认）。
+	resolver      UserResolver
 }
 
 // NewReinstallHandler 构造。
@@ -77,6 +80,7 @@ func NewReinstallHandler(deps ReinstallHandlerDeps) (*ReinstallHandler, error) {
 	return &ReinstallHandler{
 		options:    deps.Options,
 		reinstall:  deps.Reinstall,
+		resolver:      ClaimsUserResolver(deps.ClaimsFrom),
 		claimsFrom: deps.ClaimsFrom,
 	}, nil
 }
@@ -203,6 +207,14 @@ func (h *ReinstallHandler) handleCreateReinstallation(w http.ResponseWriter, r *
 // 复用包级 `requireClientUserID` 而不是再写一份：身份解析的分叉就是越权面
 // （见该函数的注释）。
 func (h *ReinstallHandler) clientUserID(w http.ResponseWriter, r *http.Request) (uint64, bool) {
+	// 开放端在挂载时把解析器注入 context（只影响本次请求，
+	// 不会把 client 端连带切成 HMAC 身份）。
+	if res := resolverFrom(r.Context()); res != nil {
+		return res(w, r)
+	}
+	if h.resolver != nil {
+		return h.resolver(w, r)
+	}
 	return requireClientUserID(w, r, h.claimsFrom)
 }
 

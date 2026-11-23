@@ -30,6 +30,7 @@ import (
 	"caiwu/reconstruction/internal/platform/authz"
 	"caiwu/reconstruction/internal/platform/errs"
 	"caiwu/reconstruction/internal/platform/ratelimit"
+	"caiwu/reconstruction/internal/services"
 )
 
 // openScopeMap 是「路由键 → 所需 scope」的唯一映射。
@@ -322,6 +323,19 @@ func openRealHandlers(h *apiHandlers) map[string]http.Handler {
 	if h.openOrders != nil {
 		m["GET /open/orders"] = http.HandlerFunc(wrapChi(h.openOrders.MountOpen, "GET", "/open/orders"))
 		m["GET /open/orders/{id}"] = http.HandlerFunc(wrapChi(h.openOrders.MountOpen, "GET", "/open/orders/{id}"))
+	}
+	// 服务写端点（电源/改密/重装/安全组/NAT）：与 client 端复用同一 handler，
+	// 只把身份来源换成 HMAC（OpenUserResolver），路径参数名做一次映射。
+	if h.servicesPower != nil || h.servicesReinstall != nil ||
+		h.servicesSecGroup != nil || h.servicesVncNat != nil {
+		sub := chi.NewRouter()
+		services.ConsoleHandlersMountOpen(h.servicesPower, h.servicesReinstall,
+			h.servicesSecGroup, h.servicesVncNat, services.OpenUserResolver(), sub)
+		_ = chi.Walk(sub, func(method, route string, handler http.Handler,
+			_ ...func(http.Handler) http.Handler) error {
+			m[method+" "+route] = handler
+			return nil
+		})
 	}
 	if h.openServices != nil {
 		m["GET /open/services"] = http.HandlerFunc(wrapChi(h.openServices.MountOpen, "GET", "/open/services"))
