@@ -709,6 +709,104 @@ func TestAdminLoginDisabledIsForbidden(t *testing.T) {
 	}
 }
 
+// TestAdminGetMe 当前位置的管理员资料与登录响应同形（admin/roles/scopes）。
+func TestAdminGetMe(t *testing.T) {
+	f := newHTTPFixture(t, "###00000000000000000000000000000000")
+	f.asAdmin()
+
+	w := f.do(t, http.MethodGet, "/admin/auth/me", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("期望 200，得到 %d（body=%s）", w.Code, w.Body.String())
+	}
+	var body adminMeResponse
+	decodeData(t, w, &body)
+	if body.Admin.ID != "1" || body.Admin.Username != "admin" || body.Admin.DisplayName != "nick" {
+		t.Fatalf("身份字段错误：%+v", body.Admin)
+	}
+	if len(body.Roles) != 1 || body.Roles[0] != "ops" {
+		t.Fatalf("应返回角色标识，得到 %v", body.Roles)
+	}
+	if len(body.Scopes) != 1 || body.Scopes[0] != "user.manage" {
+		t.Fatalf("应返回权限码并集，得到 %v", body.Scopes)
+	}
+}
+
+// TestAdminGetMeRecomputesScopes 角色改完后 /me 必须立刻反映，不能沿用旧值。
+func TestAdminGetMeRecomputesScopes(t *testing.T) {
+	f := newHTTPFixture(t, "###00000000000000000000000000000000")
+	f.asAdmin()
+
+	// 运行期给角色加一个权限码：资料查询应回源重算而不是读缓存。
+	f.admins.roles[1].Permissions = append(f.admins.roles[1].Permissions, "invoice.manage")
+
+	w := f.do(t, http.MethodGet, "/admin/auth/me", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("期望 200，得到 %d（body=%s）", w.Code, w.Body.String())
+	}
+	var body adminMeResponse
+	decodeData(t, w, &body)
+	if len(body.Scopes) != 2 || body.Scopes[1] != "invoice.manage" {
+		t.Fatalf("权限码应回源重算，得到 %v", body.Scopes)
+	}
+}
+
+// TestAdminGetMeDisabledIsForbidden 已禁用的管理员不能再取资料（403 而非 404）。
+func TestAdminGetMeDisabledIsForbidden(t *testing.T) {
+	f := newHTTPFixture(t, "###00000000000000000000000000000000")
+	f.asAdmin()
+	f.admins.admins[1].Status = AdminDisabled
+
+	w := f.do(t, http.MethodGet, "/admin/auth/me", "")
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("禁用管理员必须 403，得到 %d（body=%s）", w.Code, w.Body.String())
+	}
+	if code := problemCode(t, w); code != errs.CodeIDNForbidden {
+		t.Fatalf("期望 IDN_FORBIDDEN，得到 %s", code)
+	}
+}
+
+// TestAdminGetMeUnknownAdminIsForbidden ID 指向已不存在的行同样是 403。
+func TestAdminGetMeUnknownAdminIsForbidden(t *testing.T) {
+	f := newHTTPFixture(t, "###00000000000000000000000000000000")
+	f.asAdmin()
+	delete(f.admins.admins, 1)
+
+	w := f.do(t, http.MethodGet, "/admin/auth/me", "")
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("不存在的管理员必须 403，得到 %d（body=%s）", w.Code, w.Body.String())
+	}
+}
+
+// TestAdminLogout 登出同时吊销当前 jti 并写主体水位。
+func TestAdminLogout(t *testing.T) {
+	f := newHTTPFixture(t, "###00000000000000000000000000000000")
+	f.asAdmin()
+
+	w := f.do(t, http.MethodPost, "/admin/auth/logout", "")
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("期望 204，得到 %d（body=%s）", w.Code, w.Body.String())
+	}
+	if f.revoker.revoked == nil || f.revoker.revoked.ID != "jti-a" {
+		t.Fatalf("必须按 jti 吊销当前令牌，得到 %+v", f.revoker.revoked)
+	}
+	if f.revoker.subjectPrincipal != authz.TypAdmin || f.revoker.subject != "1" {
+		t.Fatalf("必须写 admin 主体水位，得到 %q/%q",
+			f.revoker.subjectPrincipal, f.revoker.subject)
+	}
+}
+
+// TestAdminLogoutRevokeFailureIs500 吊销失败必须是 500（不能假装已登出）。
+func TestAdminLogoutRevokeFailureIs500(t *testing.T) {
+	f := newHTTPFixture(t, "###00000000000000000000000000000000")
+	f.asAdmin()
+	f.revoker.err = errors.New("redis down")
+
+	w := f.do(t, http.MethodPost, "/admin/auth/logout", "")
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("吊销失败必须 500，得到 %d（body=%s）", w.Code, w.Body.String())
+	}
+}
+
 // TestLoginIssuerFailureIs500 签发器故障是 500，且不得下发空令牌。
 func TestLoginIssuerFailureIs500(t *testing.T) {
 	hash := testHash(t, "passw0rd-x")

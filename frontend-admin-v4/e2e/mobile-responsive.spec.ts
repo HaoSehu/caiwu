@@ -78,7 +78,7 @@ async function mockEmptyListApis(page: Page) {
   await page.route('**/v2/admin/**', (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
-    if (path.endsWith('/auth/info') || path.endsWith('/dashboard/stats') || path.endsWith('/monthly-revenue')) {
+    if (path.endsWith('/auth/me') || path.endsWith('/dashboard/stats') || path.endsWith('/monthly_revenue')) {
       return route.fallback();
     }
     // 统一返回空集合形态：各端点读 list / items / data 任一字段均不报错

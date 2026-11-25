@@ -33,14 +33,16 @@ export interface AdminMfaDisablePayload {
 }
 
 export const adminAuthApi = {
-  login: (data: AdminLoginPayload) => request.post({ url: '/v2/admin/login', data }),
+  // 登录已切 Go：`/admin/auth/login` 只接受 username/password（DisallowUnknownFields）。
+  login: (data: AdminLoginPayload) => request.post({ url: '/admin/auth/login', data }),
   // 双因素第二步：挑战凭证 + 动态码换正式令牌，两条登录路径共用同一接口层。
-  verifyMfa: (data: AdminMfaChallengePayload) => request.post({ url: '/v2/admin/login/mfa', data }),
-  info: () => request.get({ url: '/v2/admin/auth/info' }),
+  verifyMfa: (data: AdminMfaChallengePayload) => request.post({ url: '/admin/auth/login/mfa', data }),
+  // 当前管理员资料：后端每次回源重算权限码，刷新页面即反映角色调整。
+  info: () => request.get({ url: '/admin/auth/me' }),
   updateProfile: (data: AdminProfilePayload) => request.put({ url: '/v2/admin/auth/profile', data }),
   updatePassword: (data: AdminPasswordPayload) => request.put({ url: '/v2/admin/auth/password', data }),
   mfaSetup: () => request.post({ url: '/v2/admin/auth/mfa/setup' }),
   mfaEnable: (data: AdminMfaEnablePayload) => request.post({ url: '/v2/admin/auth/mfa/enable', data }),
   mfaDisable: (data: AdminMfaDisablePayload) => request.post({ url: '/v2/admin/auth/mfa/disable', data }),
-  logout: () => request.post({ url: '/v2/admin/auth/logout' }),
+  logout: () => request.post({ url: '/admin/auth/logout' }),
 };

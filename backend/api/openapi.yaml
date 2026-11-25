@@ -10736,6 +10736,66 @@ paths:
                     type: string
                   data:
                     $ref: '#/components/schemas/DashboardSummary'
+
+  /api/v1/admin/dashboard/stats:
+    get:
+      operationId: adminGetDashboardStats
+      x-implemented: true
+      summary: 经营看板指标
+      description: |
+        KPI、待办与服务概览。金额一律**整数分**（`*_cents`），前端负责按元展示。
+
+        与 `/admin/dashboard/summary` 的分工：那份是**运维摘要**（告警、对账差异、
+        待核销操作、待退款账单），本端点是**经营看板**（营业额、用户、账单、服务、
+        待办），两者字段无交集。
+
+        时间口径按服务端时区（Asia/Shanghai）切分，不是 UTC。
+      tags: [admin-ops]
+      responses:
+        '200':
+          description: 指标
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/DashboardViewStats'
+
+  /api/v1/admin/dashboard/monthly_revenue:
+    get:
+      operationId: adminGetDashboardMonthlyRevenue
+      x-implemented: true
+      summary: 本月收入结构
+      description: |
+        按商品与按日的收入分布，金额一律整数分。
+
+        净收入口径 = 实收 − 累计退款（下限 0），只统计商品销售类账单
+        （`new` / `renew` / `upgrade`）：充值、扣款、推荐奖励与红字账单不计入。
+        按商品聚合最多保留 8 项，其余合并为「其他」。
+      tags: [admin-ops]
+      responses:
+        '200':
+          description: 收入结构
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/DashboardMonthlyRevenue'
   # ─────────────────────────────────────────────
   # 公开站点（site）— 全部显式 security: []
   # ─────────────────────────────────────────────
@@ -12660,6 +12720,73 @@ paths:
       responses:
         '204':
           description: 已禁用
+
+  /api/v1/admin/auth/me:
+    get:
+      operationId: adminGetMe
+      x-implemented: true
+      summary: 当前管理员资料与权限码
+      description: >-
+        刷新页面时重建菜单用。权限码**每次回源重算**（不读令牌里的 `scopes`），
+        因此角色调整后刷新即生效；字段与登录成功响应同名（admin/roles/scopes），
+        前端两条路径可共用同一套归一化逻辑。
+      tags: [auth]
+      responses:
+        '200':
+          description: 当前管理员
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [admin, roles, scopes]
+                    properties:
+                      admin:
+                        type: object
+                        required: [id, username, display_name]
+                        properties:
+                          id:
+                            type: string
+                          username:
+                            type: string
+                          display_name:
+                            type: string
+                      roles:
+                        type: array
+                        items:
+                          type: string
+                      scopes:
+                        type: array
+                        description: 角色权限码并集（去重，保序）
+                        items:
+                          type: string
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/admin/auth/logout:
+    post:
+      operationId: adminLogout
+      x-implemented: true
+      summary: 管理员登出
+      description: >-
+        按 `jti` 吊销当前令牌，并写主体水位覆盖该管理员的其它会话（含刷新令牌）。
+        当前令牌随即失效，客户端应回登录页。
+      tags: [auth]
+      responses:
+        '204':
+          description: 已登出
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
 
   /api/v1/admin/billing/invoices/{id}/manual_reversal:
     parameters:
@@ -17948,6 +18075,121 @@ components:
           $ref: '#/components/schemas/Money'
         today_recharge_cents:
           $ref: '#/components/schemas/Money'
+
+    # ── 经营看板 ──
+    # 与上面的 DashboardSummary（运维摘要）刻意分开：两份数据的来源与
+    # 变更节奏都不同，合并成一个 schema 会让「加一个运维计数器」变成
+    # 一次影响前端看板的契约变更。
+    DashboardViewStats:
+      type: object
+      required: [counts, todos, services, today, yesterday, month]
+      properties:
+        counts:
+          type: object
+          required: [total_users, total_invoices, active_services]
+          properties:
+            total_users:
+              type: integer
+              minimum: 0
+            total_invoices:
+              type: integer
+              minimum: 0
+            active_services:
+              type: integer
+              minimum: 0
+        todos:
+          type: object
+          required: [unpaid_invoices, open_tickets, pending_verifications, pending_withdrawals]
+          properties:
+            unpaid_invoices:
+              type: integer
+              minimum: 0
+            open_tickets:
+              type: integer
+              minimum: 0
+            pending_verifications:
+              type: integer
+              minimum: 0
+              description: |
+                认证中（`verification_status=1`）。注意：旧 PHP 模型的
+                `PENDING_REVIEW=4` 在真实库里不存在（列是 0..3 的闭集）。
+            pending_withdrawals:
+              type: integer
+              minimum: 0
+        services:
+          type: object
+          required: [total, expiring_soon]
+          properties:
+            total:
+              type: integer
+              minimum: 0
+            expiring_soon:
+              type: integer
+              minimum: 0
+              description: 运行中且 7 天内到期（已过期的不计入）。
+        today:
+          $ref: '#/components/schemas/DashboardPeriodStats'
+        yesterday:
+          $ref: '#/components/schemas/DashboardPeriodStats'
+        month:
+          $ref: '#/components/schemas/DashboardPeriodStats'
+
+    DashboardPeriodStats:
+      type: object
+      required: [income_cents, new_users, new_invoices]
+      properties:
+        income_cents:
+          allOf:
+            - $ref: '#/components/schemas/Money'
+          description: 净收入（实收 − 累计退款，下限 0），排除充值/扣款/返利/红字账单。
+        new_users:
+          type: integer
+          minimum: 0
+        new_invoices:
+          type: integer
+          minimum: 0
+
+    DashboardMonthlyRevenue:
+      type: object
+      required: [revenue_by_product, daily_revenue, month_label]
+      properties:
+        revenue_by_product:
+          type: array
+          items:
+            type: object
+            required: [label, amount_cents, count]
+            properties:
+              label:
+                type: string
+              amount_cents:
+                $ref: '#/components/schemas/Money'
+              count:
+                type: integer
+                minimum: 0
+        daily_revenue:
+          type: array
+          items:
+            type: object
+            required: [date, day, amount_cents, count, new_users]
+            properties:
+              date:
+                type: string
+                format: date
+              day:
+                type: integer
+                minimum: 1
+                maximum: 31
+              amount_cents:
+                $ref: '#/components/schemas/Money'
+              count:
+                type: integer
+                minimum: 0
+              new_users:
+                type: integer
+                minimum: 0
+        month_label:
+          type: string
+          examples: ['2026年11月']
 
     # ── 站点 ──
     SiteConfig:

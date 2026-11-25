@@ -110,6 +110,7 @@ import (
 	"caiwu/reconstruction/internal/platform/background"
 	"caiwu/reconstruction/internal/platform/config"
 	"caiwu/reconstruction/internal/platform/dashboard"
+	"caiwu/reconstruction/internal/platform/dashboardview"
 	platformdb "caiwu/reconstruction/internal/platform/database"
 	"caiwu/reconstruction/internal/platform/errs"
 	"caiwu/reconstruction/internal/platform/logcleanup"
@@ -265,6 +266,9 @@ var apiRoutes = []apiRoute{
 	{http.MethodPost, "/admin/auth/mfa/setup", authAdmin, "identity", true, ""},
 	{http.MethodPost, "/admin/auth/mfa/enable", authAdmin, "identity", true, ""},
 	{http.MethodPost, "/admin/auth/mfa/disable", authAdmin, "identity", true, ""},
+	// 管理端自助会话：刷新页面重建权限、主动登出（只校验 admin 令牌）
+	{http.MethodGet, "/admin/auth/me", authAdmin, "identity", true, ""},
+	{http.MethodPost, "/admin/auth/logout", authAdmin, "identity", true, ""},
 
 	// ── finance ─────────────────────────────────────────────────────────
 	{http.MethodGet, "/client/finance/balance", authClient, "finance", true, ""},
@@ -448,6 +452,10 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/admin/logs/{channel}", authAdmin, "platform", true, ""},
 	{http.MethodGet, "/admin/log_summaries/{channel}", authAdmin, "platform", true, ""},
 	{http.MethodGet, "/admin/dashboard/summary", authAdmin, "platform", true, ""},
+	// 经营看板：与上面的运维摘要字段无交集，数据来自 identity / billing /
+	// catalog / ticket / referral 五张只读投影（见 platform/dashboardview）。
+	{http.MethodGet, "/admin/dashboard/stats", authAdmin, "platform", true, ""},
+	{http.MethodGet, "/admin/dashboard/monthly_revenue", authAdmin, "platform", true, ""},
 	// 集成插件（7 条）
 	{http.MethodGet, "/admin/integration_plugins", authAdmin, "plugin", true, ""},
 	{http.MethodGet, "/admin/integration_plugins/{id}/config", authAdmin, "plugin", true, ""},
@@ -820,6 +828,7 @@ type apiHandlers struct {
 	platformLogQuery    *logquery.Handler
 	platformLogClean    *logcleanup.Handler
 	platformDashboard   *dashboard.Handler
+	platformDashView    *dashboardview.Handler
 	menuProfiles        *menuprofiles.Handler
 	marketing           *notification.MarketingHandler
 	contentAdminWrite   *content.AdminWriteHandler
@@ -1177,6 +1186,9 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		}
 		if handlers.platformDashboard != nil {
 			handlers.platformDashboard.MountAdmin(r)
+		}
+		if handlers.platformDashView != nil {
+			handlers.platformDashView.MountAdmin(r)
 		}
 		if handlers.platformLogClean != nil {
 			handlers.platformLogClean.MountAdmin(r)
@@ -3403,6 +3415,28 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		return nil, err
 	}
 
+	// 经营看板：与上面的运维摘要共用同一个 `dashboard.view` 权限码，
+	// 但数据源完全不同（营业额 / 用户 / 账单 / 服务 / 待办 vs 告警 / 对账）。
+	dashboardViewRepo, err := adapter.NewDashboardViewRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	dashboardViewSvc, err := dashboardview.NewService(dashboardview.ServiceDeps{
+		Stats:   dashboardViewRepo,
+		Revenue: dashboardViewRepo,
+		// 时区必须显式给：缺省会让「今日」「本月」按 UTC 切，与财务口径差 8 小时且不报错。
+		Location: time.FixedZone("CST", 8*3600),
+	})
+	if err != nil {
+		return nil, err
+	}
+	h.platformDashView, err = dashboardview.NewHandler(dashboardview.Deps{
+		Service: dashboardViewSvc, ClaimsFrom: claimsFromContext,
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	menuProfilesRepo, err := adapter.NewMenuProfilesRepo(menus)
 	if err != nil {
 		return nil, err
@@ -3987,6 +4021,9 @@ func probeCovered(h *apiHandlers) map[string]bool {
 	}
 	if h.platformDashboard != nil {
 		h.platformDashboard.MountAdmin(probe)
+	}
+	if h.platformDashView != nil {
+		h.platformDashView.MountAdmin(probe)
 	}
 	if h.platformLogClean != nil {
 		h.platformLogClean.MountAdmin(probe)

@@ -124,9 +124,12 @@ const dailyRevenue = computed(() => monthlyRevenue.value.daily_revenue || []);
 const productChartData = computed(() => {
   const grouped = new Map<string, number>();
 
+  // amount_cents 是整数分。图表统一以「元」绘制（tooltip / 轴标签 / 汇总都走
+  // formatMoney，它按元格式化）——在这里一次性换算，避免每个展示点各除一次、
+  // 漏掉一个就出现 100 倍差。
   revenueByProduct.value.forEach((item) => {
-    const name = String(item.label || item.product_name || item.name || '未知产品').trim() || '未知产品';
-    const value = Number(item.income ?? item.amount ?? item.value ?? 0);
+    const name = String(item.label || '未知产品').trim() || '未知产品';
+    const value = Number(item.amount_cents ?? 0) / 100;
 
     grouped.set(name, (grouped.get(name) || 0) + value);
   });
@@ -241,7 +244,7 @@ function renderDailyChart() {
     xAxis: {
       type: 'category',
       boundaryGap: true,
-      data: dailyRevenue.value.map((item) => item.date || item.day || ''),
+      data: dailyRevenue.value.map((item) => item.date || ''),
       axisLabel: {
         color: axisColor,
         formatter: (value: string) => String(value).slice(5),
@@ -274,7 +277,7 @@ function renderDailyChart() {
         yAxisIndex: 0,
         areaStyle: { opacity: DAILY_AREA_OPACITY },
         tooltip: { valueFormatter: (value: unknown) => formatMoney(value) },
-        data: dailyRevenue.value.map((item) => Number(item.amount ?? item.income ?? 0)),
+        data: dailyRevenue.value.map((item) => Number(item.amount_cents ?? 0) / 100),
       },
       {
         name: '新增用户',
@@ -330,8 +333,10 @@ async function loadDashboard(options: { silent?: boolean } = {}) {
   } catch (error) {
     monthlyRevenue.value = {};
     dashboardStats.value = {};
-    // 静默刷新（keep-alive 复访）失败不打断阅读，但首屏失败必须提示，避免空白图表被当成「无数据」
-    if (!silent) Message.error(errorMessage(error, '仪表盘数据加载失败'));
+    if (!silent) {
+      // 静默刷新（keep-alive 复访）失败不打断阅读，但首屏失败必须提示，避免空白图表被当成「无数据」
+      Message.error(errorMessage(error, '仪表盘数据加载失败'));
+    }
   } finally {
     loading.value = false;
     await nextTick();

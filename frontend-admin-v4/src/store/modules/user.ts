@@ -14,10 +14,59 @@ export interface AdminLoginResult {
 }
 
 interface AdminLoginResponse {
+  // Go 契约字段
+  access_token?: string;
+  roles?: string[];
+  scopes?: string[];
+  // 旧 Laravel 契约字段（未迁移端仍在用，保留兼容）
   token?: string;
   mfa_required?: boolean;
   challenge_token?: string;
-  admin?: Partial<UserInfo> & { permissions?: string[] };
+  admin?: Partial<UserInfo> & {
+    permissions?: string[];
+    display_name?: string;
+  };
+}
+
+/**
+ * 脱下 Go 的 `{code, message, data}` 信封。
+ *
+ * 共享客户端的 `send()` 返回的是**响应体**而不是业务 payload（控制台侧也是调
+ * `dataEnvelope()` 自己取 `data`）。把信封直接塞给归一化函数的话，
+ * `access_token`/`scopes` 全是 undefined，表现是「登录成功但没有菜单」
+ * （权限空集→无可用页面），很容易被误判成后端权限数据问题。
+ */
+function unwrapAuthPayload(raw: unknown): AdminLoginResponse {
+  if (raw && typeof raw === 'object' && 'code' in raw && 'data' in raw) {
+    const inner = (raw as { data?: unknown }).data;
+    if (inner && typeof inner === 'object') return inner as AdminLoginResponse;
+  }
+  return (raw || {}) as AdminLoginResponse;
+}
+
+/**
+ * 把登录/资料响应归一化成会话快照。
+ *
+ * Go 侧返回 `access_token + admin{id,username,display_name} + roles[] + scopes[]`，
+ * 旧 Laravel 返回 `token + admin{nickname,role,permissions}`。
+ * 两条路径都走这一个函数，避免「登录能用、刷新丢权限」这类分叉。
+ */
+function normalizeAuthPayload(res: AdminLoginResponse): { token: string; userInfo: UserInfo } {
+  const admin = res.admin || {};
+  const token = String(res.token || res.access_token || '');
+  const roleList = Array.isArray(res.roles) ? res.roles.map(String).filter(Boolean) : [];
+  const legacyRole = typeof admin.role === 'string' && admin.role ? admin.role : '';
+  // 后端字段先展开，再由本地归一化字段覆盖：
+  // 否则后端显式返回 permissions: undefined 时会把兜底的 [] 覆盖掉。
+  return {
+    token,
+    userInfo: {
+      ...admin,
+      name: admin.display_name || admin.nickname || admin.username || admin.email || '管理员',
+      roles: roleList.length ? roleList : legacyRole ? [legacyRole] : [],
+      permissions: Array.isArray(res.scopes) ? res.scopes : admin.permissions || [],
+    },
+  };
 }
 
 const InitUserInfo: UserInfo = {
@@ -51,11 +100,10 @@ export const useUserStore = defineStore('user', {
   actions: {
     async login(userInfo: Record<string, unknown>): Promise<AdminLoginResult> {
       const username = String(userInfo.username || userInfo.account || '');
-      const payload = {
-        ...userInfo,
-        username,
-      };
-      const res = (await adminAuthApi.login(payload)) as AdminLoginResponse;
+      // Go 登录端点用 DisallowUnknownFields：多传 account 等字段会直接 422，
+      // 因此只发契约声明的两个字段。
+      const payload = { username, password: String(userInfo.password || '') };
+      const res = unwrapAuthPayload(await adminAuthApi.login(payload));
 
       // 启用双因素时后端不签令牌，只发 5 分钟一次性挑战凭证。
       // 此时绝不能写入任何会话状态，否则刷新页面会带着空 token 进入受保护路由。
@@ -73,25 +121,16 @@ export const useUserStore = defineStore('user', {
     },
     // 双因素第二步：用挑战凭证 + 动态码换令牌，成功后才落会话。
     async completeMfaLogin(challengeToken: string, code: string): Promise<void> {
-      const res = (await adminAuthApi.verifyMfa({ challenge_token: challengeToken, code })) as AdminLoginResponse;
+      const res = unwrapAuthPayload(await adminAuthApi.verifyMfa({ challenge_token: challengeToken, code }));
       this.applySession(res);
     },
     // 登录成功后的会话落地（账号密码登录与双因素登录共用同一口径）。
     applySession(res: AdminLoginResponse) {
-      const token = String(res.token || '');
+      const { token, userInfo } = normalizeAuthPayload(res);
       setAdminToken(token);
       this.token = token;
-      const admin = res.admin || {};
-      const role = typeof admin.role === 'string' && admin.role ? admin.role : '';
-      // 后端字段先展开，再由本地归一化字段覆盖：
-      // 否则后端显式返回 permissions: undefined 时会把兜底的 [] 覆盖掉。
-      this.userInfo = {
-        ...admin,
-        name: admin.nickname || admin.username || admin.email || '管理员',
-        roles: role ? [role] : [],
-        permissions: admin.permissions || [],
-      };
-      // 登录响应本身已带完整资料，视为已水合，守卫无需再补一次 /auth/info。
+      this.userInfo = userInfo;
+      // 登录响应本身已带完整资料，视为已水合，守卫无需再补一次 /auth/me。
       this.profileHydrated = true;
       this.profileSyncedAt = Date.now();
       pendingUserInfoRequest = null;
@@ -111,17 +150,8 @@ export const useUserStore = defineStore('user', {
         throw new Error('未登录');
       }
       this.token = token;
-      const res = (await adminAuthApi.info()) as {
-        admin?: Partial<UserInfo> & { permissions?: string[] };
-      };
-      const admin = res.admin || {};
-      const role = typeof admin.role === 'string' && admin.role ? admin.role : '';
-      this.userInfo = {
-        ...admin,
-        name: admin.nickname || admin.username || admin.email || '管理员',
-        roles: role ? [role] : [],
-        permissions: admin.permissions || [],
-      };
+      const res = unwrapAuthPayload(await adminAuthApi.info());
+      this.userInfo = normalizeAuthPayload(res).userInfo;
       // 与 Cookie 中的最新 token 保持一致，避免 localStorage 残留旧值
       this.syncTokenFromSession();
       // 请求在途期间可能已被登出或 401 清理：此时不得把资料标记为可用，

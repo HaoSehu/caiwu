@@ -53,7 +53,7 @@ import { computed } from 'vue';
 import { useRouter } from 'vue-router';
 
 import type { DashboardStats } from '@/api/admin';
-import { formatMetricMoney } from '@/utils/format';
+import { formatMetricCents } from '@/utils/format';
 
 defineOptions({ name: 'DashboardTopPanel' });
 
@@ -109,8 +109,9 @@ const cards = computed(() => [
   {
     key: 'today_income',
     label: '今日营业额',
-    value: formatMetricMoney(props.stats?.today?.income),
-    trend: buildTrend(props.stats?.today?.income, props.stats?.yesterday?.income),
+    // income_cents 是整数分，formatMetricMoney 按元展示。
+    value: formatMetricCents(props.stats?.today?.income_cents),
+    trend: buildTrend(props.stats?.today?.income_cents, props.stats?.yesterday?.income_cents),
     hint: `今日新增账单 ${countText(props.stats?.today?.new_invoices)}`,
     icon: IconSafe,
     tone: 'brand',
@@ -119,7 +120,7 @@ const cards = computed(() => [
   {
     key: 'month_income',
     label: '本月营业额',
-    value: formatMetricMoney(props.stats?.month?.income),
+    value: formatMetricCents(props.stats?.month?.income_cents),
     trend: null,
     hint: `本月新增账单 ${countText(props.stats?.month?.new_invoices)}`,
     icon: IconBarChart,

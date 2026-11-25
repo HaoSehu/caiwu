@@ -3,10 +3,10 @@ import type { Page } from '@playwright/test';
 import { collectConsoleErrors, expect, mockDashboard, test } from './fixtures';
 
 /**
- * 刷新性能回归：守卫不得在每次刷新时都串行请求 /v2/admin/auth/info。
+ * 刷新性能回归：守卫不得在每次刷新时都串行请求 /admin/auth/me。
  *
  * 背景：user store 只持久化 userInfo，permission store 的 menuBuilt 刷新即 false，
- * 原守卫因此每次刷新都要先 await /v2/admin/auth/info（生产 ttfb 约 540-650ms）才放行目标路由，
+ * 原守卫因此每次刷新都要先 await /admin/auth/me（生产 ttfb 约 540-650ms）才放行目标路由，
  * 这段等待完全落在首屏白屏区间。修复后 profileSyncedAt 一并持久化，
  * 未过期时直接用本地资料重建菜单（buildMenus 为同步纯计算），不再发请求。
  *
@@ -35,7 +35,7 @@ async function waitForMenu(page: Page) {
   await page.locator('.arco-menu-item').first().waitFor({ state: 'attached' });
 }
 
-test('刷新复用本地资料：不再重复请求 /v2/admin/auth/info', async ({ page }) => {
+test('刷新复用本地资料：不再重复请求 /admin/auth/me', async ({ page }) => {
   const errors = collectConsoleErrors(page);
   const authRequests = watchAuthInfo(page);
   await mockDashboard(page);
@@ -58,7 +58,7 @@ test('刷新复用本地资料：不再重复请求 /v2/admin/auth/info', async 
   expect(errors).toEqual([]);
 });
 
-test('本地资料超过有效期后仍回源一次 /v2/admin/auth/info', async ({ page }) => {
+test('本地资料超过有效期后仍回源一次 /admin/auth/me', async ({ page }) => {
   const errors = collectConsoleErrors(page);
   const authRequests = watchAuthInfo(page);
   await mockDashboard(page);
@@ -89,7 +89,7 @@ test('本地资料超过有效期后仍回源一次 /v2/admin/auth/info', async 
 test('有本地资料但无 token 时不得视为已水合，直接回登录页', async ({ page }) => {
   // 只种持久化资料、不种 Cookie：模拟 token 已过期/被清理但 localStorage 仍有 userInfo 的残留现场。
   // afterHydrate 必须以 Cookie 里的 token 为准，否则残留资料会让守卫误判为已登录。
-  // 故意不 mock /auth/info：这条路径本就不该发出该请求。
+  // 故意不 mock /auth/me：这条路径本就不该发出该请求。
   await page.addInitScript(() => {
     localStorage.setItem(
       'user',
@@ -104,6 +104,6 @@ test('有本地资料但无 token 时不得视为已水合，直接回登录页'
   await page.goto('/admin/dashboard', { waitUntil: 'domcontentloaded' });
 
   await expect(page).toHaveURL(/\/admin\/login/);
-  // 未登录就不该去打 auth/info（登录页自身不发这个请求）
+  // 未登录就不该去打 auth/me（登录页自身不发这个请求）
   expect(authRequests.length).toBe(0);
 });

@@ -70,13 +70,15 @@ owner: backend-platform
 
 **注意**：退款在权益回收未接入前返回 `409 BIL_REFUND_REQUIRES_ENTITLEMENT`。
 
-### identity（18 + auth 域 5 条待接线）
+### identity（20 + auth 域 5 条待接线）
 
 | 方法 | 路径 | 鉴权 |
 | --- | --- | --- |
 | POST | `/api/v1/client/auth/login` | public |
 | POST | `/api/v1/admin/auth/login` | public |
 | POST | `/api/v1/client/auth/logout` | client |
+| GET | `/api/v1/admin/auth/me` | admin（自助，不校验权限码） |
+| POST | `/api/v1/admin/auth/logout` | admin（自助，不校验权限码） |
 | GET | `/api/v1/client/auth/me` | client |
 | PATCH | `/api/v1/client/auth/me` | client |
 | POST | `/api/v1/client/auth/me/password` | client |
@@ -371,6 +373,25 @@ secrets 端点写入前加密成 `enc:` + Laravel 信封（与旧库逐字节兼
 `POST /admin/finance/accounts/{id}/manual_adjustments`、open API 全部端点。
 短信计费口径为本地计费（上游接受数）；送达回执入口
 `POST /open/sms/receipts` 为骨架，验签器未注入时返回 501。
+
+已补齐（2026-11-25）：经营看板两条端点
+`GET /admin/dashboard/stats`、`GET /admin/dashboard/monthly_revenue`
+（`internal/platform/dashboardview`）。与既有的 `/admin/dashboard/summary`
+**分工不同**：summary 是运维摘要（告警 / 对账差异 / 待核销 / 待退款），
+看板两条是经营指标（营业额 / 用户 / 账单 / 服务 / 待办）。两者字段无交集。
+
+看板的口径与旧 Laravel `/v2/admin/dashboard/*` 的差异（**均为有意为之**）：
+
+| 项 | 旧（Laravel） | 新（Go） | 理由 |
+| --- | --- | --- | --- |
+| 金额单位 | 元（float） | **整数分**（`*_cents`） | 全仓金额硬规则；float 汇总有分位误差 |
+| 净收入 | `paid_amount − 退款` | `paid_cents − refund_cents` | 新库 `paid_cents` 即实收投影（ETL 一对一映射） |
+| 收入排除类型 | recharge/deduction/referral_credit/refund | 同 | 与 `finance.ProductIncome` 报表同源白名单 |
+| 待审实名 | `verification_status = 4` | **`= 1`** | 真实库该列是 `0..3` 闭集，**不存在 4**（旧 PHP 常量与库结构不符，按 4 查恒为 0，会把真实待办永远藏起来） |
+| 路径命名 | `monthly-revenue` | `monthly_revenue` | 仓库规则要求路径段用下划线 |
+
+> ⚠️ 前端消费方必须**解 `{code,message,data}` 信封**：旧 `/v2` 的响应体就是
+> 业务 payload，Go 是信封。漏解包不会报错，只会静默渲染成一片 0。
 
 ## 管理端路由级权限
 

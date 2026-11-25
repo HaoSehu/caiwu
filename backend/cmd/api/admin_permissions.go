@@ -9,7 +9,7 @@
 // docs/reviews/admin-permission-map.md。
 //
 // **未出现在本表里的 admin 路由 = 仅需 admin 令牌、不校验具体权限码**
-// （目前只有 MFA 自助的 setup/enable/disable 三条，见 AdminSelfServiceRoutes）。
+// （目前只有 MFA 自助与登出/看自己资料，见 adminSelfServiceRoutes）。
 package main
 
 var adminRoutePermissions = map[string]string{
@@ -39,6 +39,8 @@ var adminRoutePermissions = map[string]string{
 	"GET /admin/coupons":                                                     "coupon.list",
 	"GET /admin/cpu_models":                                                  "product.list",
 	"GET /admin/dashboard/summary":                                           "dashboard.view",
+	"GET /admin/dashboard/stats":                                             "dashboard.view",
+	"GET /admin/dashboard/monthly_revenue":                                   "dashboard.view",
 	"GET /admin/database/backups":                                            "database.view",
 	"GET /admin/database/backups/{id}/download":                              "database.manage",
 	"GET /admin/database/status":                                             "database.view",
@@ -216,9 +218,11 @@ var adminRoutePermissions = map[string]string{
 
 // adminSelfServiceRoutes 是「仅需 admin 令牌、不校验具体权限码」的 admin 路由。
 //
-// 它们操作的是**当前登录管理员自己**的状态（MFA 绑定），任何已登录管理员都应能
-// 管理自己的二次验证，与业务权限无关。权限中间件对它们只做令牌校验，直接放行。
+// 它们操作的是**当前登录管理员自己**的状态（MFA 绑定、会话），任何已登录管理员都应能
+// 管理自己的二次验证与登出，与业务权限无关。权限中间件对它们只做令牌校验，直接放行。
 var adminSelfServiceRoutes = map[string]bool{
+	"GET /admin/auth/me":           true,
+	"POST /admin/auth/logout":      true,
 	"POST /admin/auth/mfa/disable": true,
 	"POST /admin/auth/mfa/enable":  true,
 	"POST /admin/auth/mfa/setup":   true,

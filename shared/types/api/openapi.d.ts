@@ -5230,6 +5230,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/dashboard/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 经营看板指标
+         * @description KPI、待办与服务概览。金额一律**整数分**（`*_cents`），前端负责按元展示。
+         *
+         *     与 `/admin/dashboard/summary` 的分工：那份是**运维摘要**（告警、对账差异、
+         *     待核销操作、待退款账单），本端点是**经营看板**（营业额、用户、账单、服务、
+         *     待办），两者字段无交集。
+         *
+         *     时间口径按服务端时区（Asia/Shanghai）切分，不是 UTC。
+         */
+        get: operations["adminGetDashboardStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/dashboard/monthly_revenue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 本月收入结构
+         * @description 按商品与按日的收入分布，金额一律整数分。
+         *
+         *     净收入口径 = 实收 − 累计退款（下限 0），只统计商品销售类账单
+         *     （`new` / `renew` / `upgrade`）：充值、扣款、推荐奖励与红字账单不计入。
+         *     按商品聚合最多保留 8 项，其余合并为「其他」。
+         */
+        get: operations["adminGetDashboardMonthlyRevenue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/site/config": {
         parameters: {
             query?: never;
@@ -6252,6 +6302,46 @@ export interface paths {
          * @description **削弱账号安全**，独立限流 + 写审计。
          */
         post: operations["adminMfaDisable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 当前管理员资料与权限码
+         * @description 刷新页面时重建菜单用。权限码**每次回源重算**（不读令牌里的 `scopes`）， 因此角色调整后刷新即生效；字段与登录成功响应同名（admin/roles/scopes）， 前端两条路径可共用同一套归一化逻辑。
+         */
+        get: operations["adminGetMe"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 管理员登出
+         * @description 按 `jti` 吊销当前令牌，并写主体水位覆盖该管理员的其它会话（含刷新令牌）。 当前令牌随即失效，客户端应回登录页。
+         */
+        post: operations["adminLogout"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9006,6 +9096,54 @@ export interface components {
             requires_refund_count?: number;
             today_income_cents?: components["schemas"]["Money"];
             today_recharge_cents?: components["schemas"]["Money"];
+        };
+        DashboardViewStats: {
+            counts: {
+                total_users: number;
+                total_invoices: number;
+                active_services: number;
+            };
+            todos: {
+                unpaid_invoices: number;
+                open_tickets: number;
+                /**
+                 * @description 认证中（`verification_status=1`）。注意：旧 PHP 模型的
+                 *     `PENDING_REVIEW=4` 在真实库里不存在（列是 0..3 的闭集）。
+                 */
+                pending_verifications: number;
+                pending_withdrawals: number;
+            };
+            services: {
+                total: number;
+                /** @description 运行中且 7 天内到期（已过期的不计入）。 */
+                expiring_soon: number;
+            };
+            today: components["schemas"]["DashboardPeriodStats"];
+            yesterday: components["schemas"]["DashboardPeriodStats"];
+            month: components["schemas"]["DashboardPeriodStats"];
+        };
+        DashboardPeriodStats: {
+            /** @description 净收入（实收 − 累计退款，下限 0），排除充值/扣款/返利/红字账单。 */
+            income_cents: components["schemas"]["Money"];
+            new_users: number;
+            new_invoices: number;
+        };
+        DashboardMonthlyRevenue: {
+            revenue_by_product: {
+                label: string;
+                amount_cents: components["schemas"]["Money"];
+                count: number;
+            }[];
+            daily_revenue: {
+                /** Format: date */
+                date: string;
+                day: number;
+                amount_cents: components["schemas"]["Money"];
+                count: number;
+                new_users: number;
+            }[];
+            /** @example 2026年11月 */
+            month_label: string;
         };
         SiteConfig: {
             site_name: string;
@@ -19131,6 +19269,56 @@ export interface operations {
             };
         };
     };
+    adminGetDashboardStats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 指标 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["DashboardViewStats"];
+                    };
+                };
+            };
+        };
+    };
+    adminGetDashboardMonthlyRevenue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 收入结构 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["DashboardMonthlyRevenue"];
+                    };
+                };
+            };
+        };
+    };
     siteGetConfig: {
         parameters: {
             query?: never;
@@ -20742,6 +20930,61 @@ export interface operations {
                 };
                 content?: never;
             };
+        };
+    };
+    adminGetMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前管理员 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            admin: {
+                                id: string;
+                                username: string;
+                                display_name: string;
+                            };
+                            roles: string[];
+                            /** @description 角色权限码并集（去重，保序） */
+                            scopes: string[];
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    adminLogout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已登出 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
         };
     };
     adminManualReversal: {

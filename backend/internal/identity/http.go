@@ -358,6 +358,10 @@ func (h *Handler) MountClient(r chi.Router) {
 
 // MountAdmin 注册管理端路由（装配层负责套 `requireAuth(manager, authz.TypAdmin)`）。
 func (h *Handler) MountAdmin(r chi.Router) {
+	// 自助会话：刷新页面重建权限、主动登出。
+	// 与 MFA 自助同属「只校验 admin 令牌、不校验具体权限码」的那一组。
+	r.Get("/admin/auth/me", h.handleAdminGetMe)
+	r.Post("/admin/auth/logout", h.handleAdminLogout)
 	r.Get("/admin/identity/users", h.handleAdminListUsers)
 	r.Get("/admin/identity/users/{id}", h.handleAdminGetUser)
 	r.Post("/admin/identity/users/{id}/disable", h.handleAdminDisableUser)
@@ -503,6 +507,47 @@ func (h *Handler) handleAdminLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, newAdminLoginResponse(token, res))
+}
+
+// handleAdminGetMe 处理 GET /admin/auth/me。
+//
+// 身份只来自 claims，权限码每次回源重算（不读令牌里的 scopes）：
+// 管理员改完角色后刷新页面就应当生效，而不是等令牌过期。
+func (h *Handler) handleAdminGetMe(w http.ResponseWriter, r *http.Request) {
+	adminID, err := h.adminUserID(r.Context())
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	profile, err := h.admins.Profile(r.Context(), adminID)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newAdminMeResponse(profile))
+}
+
+// handleAdminLogout 处理 POST /admin/auth/logout。
+//
+// 与会员端登出同口径（见 handleClientLogout 的长注释）：先按 jti 吊销当前令牌，
+// 再写主体水位覆盖该管理员的其它会话。管理端会话权限更大，既然不做区分，
+// 就不能只吊销「本设备」。
+func (h *Handler) handleAdminLogout(w http.ResponseWriter, r *http.Request) {
+	c, err := h.adminClaims(r.Context())
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	if revErr := h.revoker.Revoke(r.Context(), c); revErr != nil {
+		h.writeError(w, r, errs.New(errs.CodePLTInternal, "登出失败，请重试").WithCause(revErr))
+		return
+	}
+	if subErr := h.revoker.RevokeAllForSubject(r.Context(), authz.TypAdmin, c.Subject); subErr != nil {
+		slog.WarnContext(r.Context(), "登出时写主体水位失败：其它会话可能仍可用",
+			slog.String("subject", c.Subject),
+			slog.String("error", subErr.Error()))
+	}
+	httpx.NoContent(w)
 }
 
 // ── 会员端 ──────────────────────────────────────────────────────────────
@@ -784,6 +829,27 @@ func (h *Handler) requireAdmin(ctx context.Context) error {
 		return err
 	}
 	return authz.RequireType(c, authz.TypAdmin)
+}
+
+// adminUserID 返回管理端当前管理员 ID；角色不符 403，主体非法 403。
+func (h *Handler) adminUserID(ctx context.Context) (uint64, error) {
+	c, err := h.adminClaims(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return subjectID(c)
+}
+
+// adminClaims 读取 claims 并校验令牌端为 admin。
+func (h *Handler) adminClaims(ctx context.Context) (*authz.Claims, error) {
+	c, err := h.claims(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if terr := authz.RequireType(c, authz.TypAdmin); terr != nil {
+		return nil, terr
+	}
+	return c, nil
 }
 
 // subjectID 把 claims.sub 解析为 uint64 用户 ID。
@@ -1112,6 +1178,37 @@ type adminIdentityDTO struct {
 	ID          string `json:"id"`
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
+}
+
+// adminMeResponse 是 GET /admin/auth/me 的载荷。
+//
+// 字段与登录成功响应保持同名同义（admin/roles/scopes），前端两条路径
+// 可以共用同一个归一化函数，不必为「刷新」单独写一套映射。
+type adminMeResponse struct {
+	Admin  adminIdentityDTO `json:"admin"`
+	Roles  []string         `json:"roles"`
+	Scopes []string         `json:"scopes"`
+}
+
+// newAdminMeResponse 映射管理员资料。
+func newAdminMeResponse(p *AdminProfile) adminMeResponse {
+	roles := make([]string, 0, len(p.Roles))
+	for i := range p.Roles {
+		roles = append(roles, p.Roles[i].Name)
+	}
+	scopes := p.Scopes
+	if scopes == nil {
+		scopes = []string{} // 序列化为 [] 而不是 null
+	}
+	return adminMeResponse{
+		Admin: adminIdentityDTO{
+			ID:          idString(p.Admin.ID),
+			Username:    p.Admin.Username,
+			DisplayName: p.Admin.Nickname,
+		},
+		Roles:  roles,
+		Scopes: scopes,
+	}
 }
 
 // newAdminLoginResponse 映射管理员登录结果。

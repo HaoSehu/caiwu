@@ -1,39 +1,36 @@
 // ─── Dashboard ────────────────────────────────────────────────
 import type { PagedListParams } from '../types';
 
+/** 区间指标。金额一律**整数分**（Go 侧 `*_cents`），展示层按元格式化。 */
+export interface DashboardPeriod {
+  income_cents?: number;
+  new_users?: number;
+  new_invoices?: number;
+}
+
 export interface DashboardStats {
-  today?: {
-    income?: number | string;
-    new_invoices?: number | string;
-    new_users?: number | string;
-  };
+  /** 今日（服务端时区切分） */
+  today?: DashboardPeriod;
   /** 昨日同口径数据，用于指标卡环比 */
-  yesterday?: {
-    income?: number | string;
-    new_invoices?: number | string;
-    new_users?: number | string;
-  };
-  month?: {
-    income?: number | string;
-    new_invoices?: number | string;
-    new_users?: number | string;
-  };
+  yesterday?: DashboardPeriod;
+  /** 本月累计 */
+  month?: DashboardPeriod;
   counts?: {
-    active_services?: number | string;
-    total_invoices?: number | string;
-    total_users?: number | string;
+    active_services?: number;
+    total_invoices?: number;
+    total_users?: number;
   };
   /** 待办中心：需人工介入的处理项 */
   todos?: {
-    unpaid_invoices?: number | string;
-    open_tickets?: number | string;
-    pending_verifications?: number | string;
-    pending_withdrawals?: number | string;
+    unpaid_invoices?: number;
+    open_tickets?: number;
+    pending_verifications?: number;
+    pending_withdrawals?: number;
   };
   /** 服务与资源概览 */
   services?: {
-    total?: number | string;
-    expiring_soon?: number | string;
+    total?: number;
+    expiring_soon?: number;
   };
 }
 
@@ -41,19 +38,18 @@ export interface MonthlyRevenue {
   month_label?: string;
   revenue_by_product?: Array<{
     label?: string;
-    product_name?: string;
-    name?: string;
-    income?: number | string;
-    amount?: number | string;
-    value?: number | string;
+    /** 整数分 */
+    amount_cents?: number;
+    count?: number;
   }>;
   daily_revenue?: Array<{
     date?: string;
-    day?: string | number;
-    income?: number | string;
-    amount?: number | string;
+    day?: number;
+    /** 整数分 */
+    amount_cents?: number;
+    count?: number;
     /** 当日新增用户数，与收入同轴展示 */
-    new_users?: number | string;
+    new_users?: number;
   }>;
 }
 

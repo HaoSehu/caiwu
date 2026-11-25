@@ -61,7 +61,7 @@ export async function seedAdminSession(page: Page, token = E2E_ADMIN_TOKEN) {
 /** 当前登录用户信息：守卫在菜单未构建时会调用。 */
 export async function mockAuthInfo(page: Page, data: Record<string, unknown> = E2E_ADMIN_INFO) {
   // 末尾必须带通配：请求层会给 GET 追加 `?_t=` 时间戳防缓存，精确路径匹配不到
-  await page.route('**/v2/admin/auth/info*', (route) => route.fulfill(jsonResponse(envelope(data))));
+  await page.route('**/admin/auth/me*', (route) => route.fulfill(jsonResponse(envelope(data))));
 }
 
 /** 一次性配齐「已登录 + 用户信息」。 */
@@ -82,8 +82,9 @@ export async function mockDashboard(
   monthly: Record<string, unknown> = {},
 ) {
   await mockAuthenticatedSession(page);
-  await page.route('**/v2/admin/dashboard/stats*', (route) => route.fulfill(jsonResponse(envelope(stats))));
-  await page.route('**/v2/admin/dashboard/monthly-revenue*', (route) => route.fulfill(jsonResponse(envelope(monthly))));
+  // 已切 Go（internal/platform/dashboardview），金额单位为整数分。
+  await page.route('**/admin/dashboard/stats*', (route) => route.fulfill(jsonResponse(envelope(stats))));
+  await page.route('**/admin/dashboard/monthly_revenue*', (route) => route.fulfill(jsonResponse(envelope(monthly))));
 }
 
 /** 收集页面控制台错误与未捕获异常，用于断言无 JS 异常。 */

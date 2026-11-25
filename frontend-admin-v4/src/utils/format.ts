@@ -52,6 +52,19 @@ export function formatMetricMoney(value?: unknown): string {
   return `¥${formatMoneyAmount(amount)}`;
 }
 
+/**
+ * 按「整数分」格式化的指标金额。
+ *
+ * 新后端（Go）的金额字段一律是整数分（`*_cents`），与 `formatMetricMoney`
+ * 的「元」入参不同。两者分开而不是自动猜单位：单位猜错会让金额差 100 倍，
+ * 而且在没有任何报错的情况下显示成一个看起来合理的数字。
+ */
+export function formatMetricCents(cents?: unknown): string {
+  const value = Number(cents ?? 0);
+  if (!Number.isFinite(value)) return '-';
+  return formatMetricMoney(value / 100);
+}
+
 /** 字段值兜底：空字符串/undefined/null 显示 '-'，其余转为字符串返回 */
 export function fieldValue(value?: unknown): string {
   if (value === '' || value === undefined || value === null) return '-';

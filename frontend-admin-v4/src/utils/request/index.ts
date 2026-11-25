@@ -35,7 +35,8 @@ const httpClient = createHttpClient({
   // 拦截器保持静默，避免与页面提示重复弹窗。
   showError: () => {},
   onUnauthorized: () => redirectToLoginOnAuthFailure(),
-  resolveToken: (config) => config.url === '/admin/auth/login' ? null : getAdminToken(),
+  resolveToken: (config) =>
+    config.url === '/admin/auth/login' || config.url === '/admin/auth/login/mfa' ? null : getAdminToken(),
   // 管理端页面兜底文案依赖「原始错误文案不是中文」这条判断：
   // 传输层错误保留 axios 原始文案（如 Network Error），errorMessage() 才会回退到页面场景文案
   // （如「导出数据库备份失败」）；否则会被统一中文提示覆盖成「网络异常」。

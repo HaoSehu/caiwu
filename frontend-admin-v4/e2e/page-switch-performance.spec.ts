@@ -147,7 +147,7 @@ test('keep-alive：参数化路由必须按 path 分实例，从商品 1 切到�
   await mockAuthenticatedSession(page);
   // Playwright 后注册的 route 优先匹配，兜底必须先注册，否则会盖住商品详情 mock。
   await page.route('**/v2/admin/**', (route) => {
-    // /auth/info 必须落回 mockAuthenticatedSession 的 handler，否则权限菜单为空、页面被判无权限
+    // /auth/me 必须落回 mockAuthenticatedSession 的 handler，否则权限菜单为空、页面被判无权限
     if (/\/auth\/info/.test(route.request().url())) return route.fallback();
     const emptyPayload = { list: [] as unknown[], total: 0, tree: [] as unknown[] };
     return route.fulfill({ ...JSON_HEADERS, body: JSON.stringify(envelope(emptyPayload)) });
@@ -196,7 +196,7 @@ test('tab 组：推广页切到「奖励记录」会重新请求该 tab 数据',
     }
   });
   await page.route('**/v2/admin/**', (route) => {
-    // /auth/info 必须落回 mockAuthenticatedSession 的 handler，否则权限菜单为空、页面被判无权限
+    // /auth/me 必须落回 mockAuthenticatedSession 的 handler，否则权限菜单为空、页面被判无权限
     if (/\/auth\/info/.test(route.request().url())) return route.fallback();
     const emptyPayload = { list: [] as unknown[], total: 0 };
     return route.fulfill({ ...JSON_HEADERS, body: JSON.stringify(envelope(emptyPayload)) });

@@ -55,6 +55,18 @@ type AdminLoginResult struct {
 	ChallengeToken string
 }
 
+// AdminProfile 是「当前登录管理员」的自助查询结果。
+//
+// 与 AdminLoginResult 分开：那份带 MFA 挑战等登录态字段，本结构只描述
+// 「这个令牌背后的管理员现在能做什么」，刷新页面时用它重建菜单。
+type AdminProfile struct {
+	Admin *AdminUser
+	// Roles 与登录响应同口径（主角色优先，去重）
+	Roles []AdminRole
+	// Scopes 是角色权限码并集，与令牌里的 scopes 一致
+	Scopes []string
+}
+
 // HasPermission 报告结果是否含指定权限码（跨全部角色取并集）。
 func (r *AdminLoginResult) HasPermission(code string) bool {
 	if r == nil || code == "" {
@@ -405,23 +417,9 @@ func (s *AdminService) issueMFAChallenge(ctx context.Context, admin *AdminUser, 
 // 「双因素看起来生效了，但审计里查不到」缺陷。
 func (s *AdminService) completeLogin(ctx context.Context, admin *AdminUser,
 	env LoginEnv, now time.Time) (*AdminLoginResult, error) {
-	roles, err := s.repo.RolesByAdmin(ctx, admin.ID)
+	roles, err := s.rolesOf(ctx, admin)
 	if err != nil {
-		return nil, fmt.Errorf("identity: 读取管理员角色失败: %w", err)
-	}
-	if len(roles) == 0 && admin.RoleID != 0 {
-		// 关联表为空时回落到主角色：旧库 `role_id` 与关联表并存，部分存量
-		// 管理员只有主角色、关联表未回填。缺了就报「无权限」会让这些人
-		// 在迁移后集体失去管理端访问。
-		role, roleErr := s.repo.RoleByID(ctx, admin.RoleID)
-		if roleErr != nil {
-			if errors.Is(roleErr, ErrRoleNotFound) {
-				return nil, errs.New(errs.CodePLTInternal,
-					"identity: 管理员的主角色不存在（数据完整性缺陷）").WithCause(roleErr)
-			}
-			return nil, fmt.Errorf("identity: 读取管理员主角色失败: %w", roleErr)
-		}
-		roles = []AdminRole{*role}
+		return nil, err
 	}
 	scopes, err := mergeScopes(roles)
 	if err != nil {
@@ -442,6 +440,71 @@ func (s *AdminService) completeLogin(ctx context.Context, admin *AdminUser,
 	ignoreErr(s.repo.RecordLogin(ctx, admin.ID, env.ClientIP, now))
 
 	return &AdminLoginResult{Admin: admin, Roles: roles, Scopes: scopes}, nil
+}
+
+// rolesOf 读取管理员的全部角色，关联表为空时回落主角色。
+//
+// 抽成独立方法：登录收尾与 `/admin/auth/me` 必须用**同一套**回落规则，
+// 否则会出现「登录拿得到的权限，刷新页面后消失」这类只在特定数据形态下
+// 复现的缺陷（关联表未回填的存量管理员正是这种形态）。
+func (s *AdminService) rolesOf(ctx context.Context, admin *AdminUser) ([]AdminRole, error) {
+	roles, err := s.repo.RolesByAdmin(ctx, admin.ID)
+	if err != nil {
+		return nil, fmt.Errorf("identity: 读取管理员角色失败: %w", err)
+	}
+	if len(roles) == 0 && admin.RoleID != 0 {
+		// 关联表为空时回落到主角色：旧库 `role_id` 与关联表并存，部分存量
+		// 管理员只有主角色、关联表未回填。缺了就报「无权限」会让这些人
+		// 在迁移后集体失去管理端访问。
+		role, roleErr := s.repo.RoleByID(ctx, admin.RoleID)
+		if roleErr != nil {
+			if errors.Is(roleErr, ErrRoleNotFound) {
+				return nil, errs.New(errs.CodePLTInternal,
+					"identity: 管理员的主角色不存在（数据完整性缺陷）").WithCause(roleErr)
+			}
+			return nil, fmt.Errorf("identity: 读取管理员主角色失败: %w", roleErr)
+		}
+		roles = []AdminRole{*role}
+	}
+	return roles, nil
+}
+
+// Profile 返回「当前令牌对应的管理员」资料与权限码（供 GET /admin/auth/me）。
+//
+// 不复用 claims 里的 scopes：角色可能已被调整，刷新页面时应当拿到**当下**的
+// 权限集合；令牌里的 scopes 只代表签发那一刻。这与旧系统 `/admin/auth/info`
+// 的行为一致，也是「改权限后刷新即生效」的前提。
+//
+// 已禁用/已删除的管理员按 403 处理（不是 404）：对持令牌的调用方来说，
+// 「你的账号不再可用」与「这个 ID 不存在」是同一件事，回 404 只会让前端
+// 把它当成资源缺失而继续留在控制台里。
+func (s *AdminService) Profile(ctx context.Context, id uint64) (*AdminProfile, error) {
+	if s == nil || s.repo == nil {
+		return nil, errs.New(errs.CodePLTInternal,
+			"identity: AdminService 未初始化（必须用 NewAdminService 构造）")
+	}
+	if id == 0 {
+		return nil, errs.New(errs.CodeIDNUnauthenticated, "")
+	}
+	admin, err := s.repo.Get(ctx, id)
+	if err != nil {
+		if errors.Is(err, ErrAdminNotFound) {
+			return nil, errs.New(errs.CodeIDNForbidden, "").WithCause(err)
+		}
+		return nil, fmt.Errorf("identity: 查询管理员失败: %w", err)
+	}
+	if admin.Status != AdminEnabled {
+		return nil, errs.New(errs.CodeIDNForbidden, "")
+	}
+	roles, err := s.rolesOf(ctx, admin)
+	if err != nil {
+		return nil, err
+	}
+	scopes, err := mergeScopes(roles)
+	if err != nil {
+		return nil, err
+	}
+	return &AdminProfile{Admin: admin, Roles: roles, Scopes: scopes}, nil
 }
 
 // adminRowConsistent 校验管理员行的 MFA 三列一致性。
