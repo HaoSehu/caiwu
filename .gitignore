@@ -87,6 +87,10 @@ frontend-user-v4-console/.env*
 *.swo
 .DS_Store
 
+# 本地工具配置目录（含 SFTP 主机/账号与扫描配置，禁止入库）
+/.arts/
+/.security/
+
 # Composer
 backend/composer.phar
 backend/composer-setup.php
