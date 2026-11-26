@@ -211,19 +211,19 @@ func (r *CatalogServiceRepo) ListByUserFiltered(ctx context.Context, f catalog.S
 	out := make([]catalog.Service, 0)
 	for rows.Next() {
 		var (
-			svc      catalog.Service
-			id       uint64
-			userID   uint64
-			product  uint64
-			name     string
-			domain   string
-			cycle    string
-			cents    int64
-			status   int8
-			expires  sql.NullTime
-			renew    int8
+			svc       catalog.Service
+			id        uint64
+			userID    uint64
+			product   uint64
+			name      string
+			domain    string
+			cycle     string
+			cents     int64
+			status    int8
+			expires   sql.NullTime
+			renew     int8
 			suspended sql.NullString
-			created  sql.NullTime
+			created   sql.NullTime
 		)
 		if serr := rows.Scan(&id, &userID, &product, &name, &domain, &cycle, &cents,
 			&status, &expires, &renew, &suspended, &created); serr != nil {

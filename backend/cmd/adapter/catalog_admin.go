@@ -196,32 +196,32 @@ func (r *CatalogAdminRepo) ListProductsForDisplay(
 	out := make([]catalog.AdminProductDisplay, 0)
 	for rows.Next() {
 		var (
-			d            catalog.AdminProductDisplay
-			id           uint64
-			name         string
-			groupIDCol   sql.NullInt64
-			serviceType  sql.NullString
-			productType  string
-			console      string
-			purchaseKey  sql.NullString
-			displayName  sql.NullString
-			remark       sql.NullString
-			pricingRaw   []byte
-			setupFee     int64
-			configRaw    []byte
-			requiresRaw  []byte
-			stock        int32
-			statusCol    int8
-			sortOrder    int32
-			autoSetup    int8
-			isDeleted    bool
-			g1ID         sql.NullInt64
-			g1Name       sql.NullString
-			g2ID         sql.NullInt64
-			g2Name       sql.NullString
-			g3Name       sql.NullString
-			services     int64
-			activeSvc    int64
+			d           catalog.AdminProductDisplay
+			id          uint64
+			name        string
+			groupIDCol  sql.NullInt64
+			serviceType sql.NullString
+			productType string
+			console     string
+			purchaseKey sql.NullString
+			displayName sql.NullString
+			remark      sql.NullString
+			pricingRaw  []byte
+			setupFee    int64
+			configRaw   []byte
+			requiresRaw []byte
+			stock       int32
+			statusCol   int8
+			sortOrder   int32
+			autoSetup   int8
+			isDeleted   bool
+			g1ID        sql.NullInt64
+			g1Name      sql.NullString
+			g2ID        sql.NullInt64
+			g2Name      sql.NullString
+			g3Name      sql.NullString
+			services    int64
+			activeSvc   int64
 		)
 		if serr := rows.Scan(&id, &name, &groupIDCol, &serviceType, &productType,
 			&console, &purchaseKey, &displayName, &remark,

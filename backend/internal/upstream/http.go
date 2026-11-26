@@ -120,7 +120,7 @@ type Deps struct {
 //
 // 无内部可变状态，可并发共享；零值不可用，必须以 NewHandler 构造。
 type Handler struct {
-	stats SupplierStatsReader
+	stats          SupplierStatsReader
 	suppliers      *SupplierService
 	supplierWriter SupplierWriter
 	bindings       *BindingService
@@ -860,7 +860,6 @@ func safeRawJSON(raw json.RawMessage) json.RawMessage {
 	return raw
 }
 
-
 // ── 供应商概览（adminGetSupplierSummary）──────────────────────────────
 
 // SupplierStats 是管理端供应商列表的头部计数。
@@ -877,7 +876,6 @@ type SupplierStats struct {
 type SupplierStatsReader interface {
 	SupplierStats(ctx context.Context) (SupplierStats, error)
 }
-
 
 // handleSupplierStats 处理 GET /admin/upstream/suppliers/summary。
 //

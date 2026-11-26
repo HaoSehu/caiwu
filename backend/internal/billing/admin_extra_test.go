@@ -102,8 +102,8 @@ func (m *memAdminOrders) GetAdmin(_ context.Context, id uint64) (*AdminOrderReco
 
 // memAdminInvoices 是 `AdminInvoiceRepository` 的内存实现。
 type memAdminInvoices struct {
-	items        []AdminInvoiceRecord
-	refunds      []AdminRefundRecord
+	items   []AdminInvoiceRecord
+	refunds []AdminRefundRecord
 	// invoiceLines / invoicePayments 是账单详情的明细与支付记录，
 	// 与列表中用的 items（账单行）区分开。
 	invoiceLines    []AdminInvoiceItemRecord

@@ -274,8 +274,6 @@ func (s *ServiceService) ListByUserFiltered(ctx context.Context, f ServiceListFi
 	}, nil
 }
 
-
-//
 // `before` 是扫描截止时刻（通常是 now + 提醒提前量）。窗口为
 // `(before-30d, before]`：
 //   - 已过期超过 30 天的历史数据不再提醒，否则每次扫描都会把陈年旧账

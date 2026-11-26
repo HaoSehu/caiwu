@@ -49,12 +49,12 @@ type memSignatureWriteRepo struct {
 	// err 若非 nil，所有方法都返回它（模拟仓储故障）。
 	err error
 	// lastNameTaken* 记录最近一次 NameTaken 的参数（断言用）。
-	gotUserID       uint64
-	gotNormalized   string
-	gotExcludeID    uint64
+	gotUserID     uint64
+	gotNormalized string
+	gotExcludeID  uint64
 	// lastApprovedProviderSignID 记录最近一次 Approve 传入的上游签名 ID。
 	lastApprovedProviderSignID string
-	gotUpdateExpect SignatureStatus
+	gotUpdateExpect            SignatureStatus
 }
 
 func newMemSignatureWriteRepo(rows ...*SignatureWriteRecord) *memSignatureWriteRepo {
@@ -2044,7 +2044,6 @@ func TestAdminRejectSignatureIgnoresProviderSignID(t *testing.T) {
 		t.Error("驳回不应写入上游签名 ID")
 	}
 }
-
 
 // newAuditTestService 构造一个只关心签名审核的写服务（其余依赖用内存替身）。
 func newAuditTestService(t *testing.T, sigs SignatureWriteRepository) *WriteService {

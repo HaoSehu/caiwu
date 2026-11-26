@@ -189,25 +189,25 @@ func NewWriteService(deps WriteDeps) (*WriteService, error) {
 		entropy = func(b []byte) error { _, err := rand.Read(b); return err }
 	}
 	svc := &WriteService{
-		signatures:     deps.Signatures,
-		templates:      deps.Templates,
-		channels:       deps.Channels,
-		secrets:        deps.Secrets,
-		cipher:         deps.Cipher,
-		grants:         deps.Grants,
-		accounts:       deps.Accounts,
-		pricing:        deps.Pricing,
-		guards:         deps.Guards,
-		provider:       deps.Provider,
-		providerStates: deps.ProviderStates,
+		signatures:        deps.Signatures,
+		templates:         deps.Templates,
+		channels:          deps.Channels,
+		secrets:           deps.Secrets,
+		cipher:            deps.Cipher,
+		grants:            deps.Grants,
+		accounts:          deps.Accounts,
+		pricing:           deps.Pricing,
+		guards:            deps.Guards,
+		provider:          deps.Provider,
+		providerStates:    deps.ProviderStates,
 		platformTemplates: deps.PlatformTemplates,
 		globalSettings:    deps.GlobalSettings,
-		clock:          clock,
-		entropy:        entropy,
-		testStore:      deps.TestStore,
-		testSender:     deps.TestSender,
-		phoneHasher:    deps.PhoneHasher,
-		phoneCipher:    deps.PhoneCipher,
+		clock:             clock,
+		entropy:           entropy,
+		testStore:         deps.TestStore,
+		testSender:        deps.TestSender,
+		phoneHasher:       deps.PhoneHasher,
+		phoneCipher:       deps.PhoneCipher,
 	}
 	return svc, nil
 }
@@ -1143,7 +1143,6 @@ func int64Ptr(v int64) *int64 {
 	return &out
 }
 
-
 // ── 平台免审核模板（adminCreate/Update/DeleteSmsPlatformTemplate）────────
 
 // CreatePlatformTemplate 新建平台模板（创建即 approved，不进审核流）。
@@ -1205,7 +1204,6 @@ func (s *WriteService) DeletePlatformTemplate(ctx context.Context, id uint64) er
 	}
 	return s.platformTemplates.DeletePlatformTemplate(ctx, id)
 }
-
 
 // loadTemplateForWrite 按 ID 读模板（**不按租户过滤**，平台模板用）。
 //

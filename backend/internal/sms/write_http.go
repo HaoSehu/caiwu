@@ -777,7 +777,6 @@ func parseRFC3339Ptr(raw, field string) (*time.Time, error) {
 	return &t, nil
 }
 
-
 // ── 平台免审核模板 ─────────────────────────────────────────────────────
 
 // handleCreatePlatformTemplate 处理 POST /admin/sms/templates/platform。
@@ -838,7 +837,6 @@ func (h *WriteHandler) handleDeletePlatformTemplate(w http.ResponseWriter, r *ht
 	}
 	httpx.NoContent(w)
 }
-
 
 // ── 全局「允许租户提交模板」开关 ────────────────────────────────────────
 

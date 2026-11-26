@@ -499,8 +499,10 @@ func nullTimeToNull(v *time.Time) sql.NullTime {
 // 已软删的文章不应计入任何一项（旧后台的 Eloquent 默认作用域同样过滤软删）。
 //
 // 列名与取值的**真源是表结构**（000018_content.up.sql）：
-//   类型列叫 `content_type`（取值 notice / help），**不是** `kind`；
-//   状态列 `status` 是 TINYINT（0 草稿 / 1 已发布 / 2 已下线），**不是**字符串。
+//
+//	类型列叫 `content_type`（取值 notice / help），**不是** `kind`；
+//	状态列 `status` 是 TINYINT（0 草稿 / 1 已发布 / 2 已下线），**不是**字符串。
+//
 // 与领域模型 `ArticleStatus` 的字符串枚举不同——那是 Go 侧的表示，
 // 落库仍是整型。写错任何一处，计数都会恒为 0 且不报错。
 const contentSummarySQL = `

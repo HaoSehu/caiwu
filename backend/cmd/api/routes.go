@@ -2760,7 +2760,7 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		TestSender:  smsTestSender,
 		PhoneHasher: smsPhoneHasher,
 		PhoneCipher: cipher,
-		Guards: smsWriteGuards,
+		Guards:      smsWriteGuards,
 		// 平台免审核模板写路径（同一个仓储）。
 		PlatformTemplates: smsWriteRepo,
 		// 全局开关走 platform/settings（跨域经 adapter 接缝）。

@@ -269,11 +269,11 @@ type Handler struct {
 	verificationDirectory VerificationDirectory
 	// verificationStats 为 nil 时 summary 端点返回 500（不编造 0）。
 	verificationStats AdminVerificationStatsReader
-	userDetails           AdminUserDetailReader
-	verifications         *VerificationService
-	claimsFrom            func(ctx context.Context) (*authz.Claims, bool)
-	issuer                TokenIssuer
-	revoker               TokenRevoker
+	userDetails       AdminUserDetailReader
+	verifications     *VerificationService
+	claimsFrom        func(ctx context.Context) (*authz.Claims, bool)
+	issuer            TokenIssuer
+	revoker           TokenRevoker
 	// apiKeys 读/切换 API 密钥；nil 表示未接线，此时不挂载密钥路由（见 apikey.go）。
 	apiKeys APIKeyRepository
 	// apiKeyAdmin 是密钥写路径（创建/更新/删除/调用记录）。
@@ -1430,7 +1430,6 @@ var (
 	_ TokenIssuer  = (*authz.Manager)(nil)
 	_ TokenRevoker = (*authz.Manager)(nil)
 )
-
 
 // handleAdminVerificationStats 处理 GET /admin/identity/verifications/summary。
 //

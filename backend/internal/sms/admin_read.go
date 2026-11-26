@@ -309,11 +309,11 @@ type MonitorRepository interface {
 // MonitorTrendPoint 是单日聚合点。
 type MonitorTrendPoint struct {
 	// Bucket 是日期（YYYY-MM-DD，按服务端时区切分）。
-	Bucket      string
-	Sent        int64
-	Success     int64
-	Failed      int64
-	Blocked     int64
+	Bucket  string
+	Sent    int64
+	Success int64
+	Failed  int64
+	Blocked int64
 }
 
 // MonitorMessageFilter 是管理端消息列表的过滤条件。
@@ -535,8 +535,8 @@ type AdminReadService struct {
 	routes    ChannelRouteRepository
 	pricing   PricingRepository
 	// detail 读账户详情的四个扩展块；可为 nil（未注入时详情只回扁平概览）。
-	detail    SmsAccountDetailReader
-	clock     func() time.Time
+	detail SmsAccountDetailReader
+	clock  func() time.Time
 }
 
 // AdminReadDeps 是 AdminReadService 的依赖集合。
@@ -549,8 +549,8 @@ type AdminReadDeps struct {
 	Routes    ChannelRouteRepository
 	Pricing   PricingRepository
 	// Detail 读账户详情扩展块；可为 nil。
-	Detail    SmsAccountDetailReader
-	Clock     func() time.Time
+	Detail SmsAccountDetailReader
+	Clock  func() time.Time
 }
 
 // NewAdminReadService 构造管理端只读服务；任一依赖为 nil 即拒绝。
@@ -1794,7 +1794,6 @@ func newPricingDTO(p *Pricing) pricingDTO {
 //
 //  5. `cmd/api/routes.go` 的 `probe` 装配（启动期自检）也要挂一次。
 
-
 // ── 短信签名与模板概览（adminGetSmsSignatureSummary / TemplateSummary）──
 
 // SmsAuditStats 是「待审 / 通过 / 驳回 / 下线」四态计数。
@@ -1817,8 +1816,6 @@ type SmsAuditStatsReader interface {
 	SignatureStats(ctx context.Context) (SmsAuditStats, error)
 	TemplateStats(ctx context.Context) (SmsAuditStats, error)
 }
-
-
 
 // handleMonitorTrends 处理 GET /admin/sms/monitor/trends。
 //
@@ -1952,7 +1949,6 @@ func (h *AdminReadHandler) handleListMonitorMessages(w http.ResponseWriter, r *h
 	}{List: out, Total: total})
 }
 
-
 // smsTimeString 把时间格式化为 RFC3339 字符串（零值回空串）。
 //
 // 与 `smsFormatOptionalTime` 的区别：那个返回 `*string`（用于可空列），
@@ -1963,7 +1959,6 @@ func smsTimeString(t time.Time) string {
 	}
 	return t.UTC().Format(time.RFC3339)
 }
-
 
 // handleGetTemplate 处理 GET /admin/sms/templates/{id}。
 func (h *AdminReadHandler) handleGetTemplate(w http.ResponseWriter, r *http.Request) {
@@ -1983,7 +1978,6 @@ func (h *AdminReadHandler) handleGetTemplate(w http.ResponseWriter, r *http.Requ
 	httpx.WriteJSON(w, http.StatusOK, rec)
 }
 
-
 // ── 账户详情扩展（adminGetSmsAccount 的子结构）────────────────────────────
 //
 // 前端账户抽屉读五个键：account / anti_abuse / smart_check / packages /
@@ -1996,10 +1990,10 @@ func (h *AdminReadHandler) handleGetTemplate(w http.ResponseWriter, r *http.Requ
 
 // SmsAntiAbuseConfig 是租户级防刷配置（`sms_accounts` 上的列）。
 type SmsAntiAbuseConfig struct {
-	Enabled        bool
-	IntervalSec    int64
-	PhoneHourLimit int64
-	PhoneDayLimit  int64
+	Enabled         bool
+	IntervalSec     int64
+	PhoneHourLimit  int64
+	PhoneDayLimit   int64
 	AccountDayLimit int64
 }
 
@@ -2045,7 +2039,6 @@ type SmsAccountDetailExtra struct {
 type SmsAccountDetailReader interface {
 	AccountDetailExtra(ctx context.Context, userID uint64) (*SmsAccountDetailExtra, error)
 }
-
 
 // newAdminAccountDetailDTO 组装账户详情（五个键）。
 //

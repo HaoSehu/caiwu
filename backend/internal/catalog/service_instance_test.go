@@ -336,9 +336,9 @@ func TestServiceListFilteredByStatus(t *testing.T) {
 // TestServiceListFilteredByScope 三种状态范围：active / expiring / expired。
 func TestServiceListFilteredByScope(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
-	soon := now.Add(5 * 24 * time.Hour)   // 5 天后到期 → expiring
-	past := now.Add(-24 * time.Hour)      // 已过期 → expired
-	far := now.Add(200 * 24 * time.Hour)  // 远期 → 都不属于
+	soon := now.Add(5 * 24 * time.Hour)  // 5 天后到期 → expiring
+	past := now.Add(-24 * time.Hour)     // 已过期 → expired
+	far := now.Add(200 * 24 * time.Hour) // 远期 → 都不属于
 
 	running := testService(1, 7, ServiceActive, &soon)
 	expired := testService(2, 7, ServiceActive, &past)

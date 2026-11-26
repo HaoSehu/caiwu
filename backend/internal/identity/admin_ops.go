@@ -471,8 +471,6 @@ func adminVerificationLabel(s VerificationStatus) string {
 	}
 }
 
-
-
 // ── 实名概览（adminGetVerificationSummary）────────────────────────────
 
 // VerificationStats 是管理端实名列表的头部计数。

@@ -142,14 +142,14 @@ type Deps struct {
 //
 // 零值不可用；必须以 NewHandler 构造（fail-closed）。
 type Handler struct {
-	products      *ProductService
-	groups        *GroupService
-	services      *ServiceService
+	products            *ProductService
+	groups              *GroupService
+	services            *ServiceService
 	adminProducts       AdminProductLister
 	adminProductDisplay AdminProductDisplayLister
 	adminProductSummary AdminProductSummarizer
 	runtime             ServiceRuntimeReader
-	claimsFrom    func(ctx context.Context) (*authz.Claims, bool)
+	claimsFrom          func(ctx context.Context) (*authz.Claims, bool)
 }
 
 // NewHandler 构造 handler。
@@ -470,11 +470,11 @@ func parseServiceListFilter(r *http.Request, userID uint64,
 	preq httpx.PageRequest) (ServiceListFilter, error) {
 	q := r.URL.Query()
 	f := ServiceListFilter{
-		UserID:    userID,
-		Keyword:   strings.TrimSpace(q.Get("keyword")),
-		Limit:     clampToInt32(preq.PageSize),
-		Offset:    clampToInt32(preq.Offset()),
-		Now:       time.Now().UTC(),
+		UserID:  userID,
+		Keyword: strings.TrimSpace(q.Get("keyword")),
+		Limit:   clampToInt32(preq.PageSize),
+		Offset:  clampToInt32(preq.Offset()),
+		Now:     time.Now().UTC(),
 	}
 	// 「即将到期」窗口固定 30 天，与 services/overview 的 expiring 判定一致。
 	f.ExpiringBefore = f.Now.Add(30 * 24 * time.Hour)

@@ -102,8 +102,8 @@ type CouponHandler struct {
 	summarizer         CouponSummarizer
 	campaignSummarizer CouponCampaignSummarizer
 	claimsFrom         func(ctx context.Context) (*authz.Claims, bool)
-	now        func() time.Time
-	limiter    ratelimit.AllowChecker
+	now                func() time.Time
+	limiter            ratelimit.AllowChecker
 }
 
 // NewCouponHandler 构造；任一依赖为 nil 即拒绝。
@@ -125,8 +125,8 @@ func NewCouponHandler(deps CouponDeps) (*CouponHandler, error) {
 		summarizer:         deps.Summarizer,
 		campaignSummarizer: deps.CampaignSummarizer,
 		claimsFrom:         deps.ClaimsFrom,
-		now:        now,
-		limiter:    deps.Limiter,
+		now:                now,
+		limiter:            deps.Limiter,
 	}, nil
 }
 

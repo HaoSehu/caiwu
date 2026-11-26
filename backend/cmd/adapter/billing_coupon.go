@@ -952,7 +952,7 @@ func (r *BillingCouponRepo) CouponSummary(ctx context.Context, now time.Time) (b
 		return billing.CouponSummary{}, errCouponRepoNotReady
 	}
 	var (
-		out        billing.CouponSummary
+		out     billing.CouponSummary
 		totalOn int64
 	)
 	err := r.db.QueryRowContext(ctx, couponSummarySQL, now).Scan(

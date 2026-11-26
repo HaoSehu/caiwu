@@ -271,7 +271,6 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 	}
 }
 
-
 // ── 短信签名/模板概览（adminGetSmsSignatureSummary / TemplateSummary）──
 
 // adminSignatureStats 处理 GET /admin/sms/signatures/summary。
@@ -311,7 +310,6 @@ func writeSmsAuditStats(w http.ResponseWriter, got SmsAuditStats) {
 		Offline  int64 `json:"offline"`
 	}{Pending: got.Pending, Approved: got.Approved, Rejected: got.Rejected, Offline: got.Offline})
 }
-
 
 // handleAdminGetSignature 处理 GET /admin/sms/signatures/{id}。
 //

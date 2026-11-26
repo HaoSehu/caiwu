@@ -50,11 +50,11 @@ package adapter
 
 import (
 	"context"
-	"time"
 	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"caiwu/reconstruction/db/gen"
 	"caiwu/reconstruction/internal/ticket"
@@ -386,7 +386,6 @@ func (r *TicketExtraRepo) TicketSummary(ctx context.Context) (ticket.TicketSumma
 	}
 	return out, nil
 }
-
 
 // ticketSummaryExtraSQL 是工单摘要的三个补充计数。
 //

@@ -1028,7 +1028,6 @@ func (s *WriteService) SyncTemplate(ctx context.Context, userID, id uint64) (*Te
 	return s.loadTemplateOwned(ctx, userID, id)
 }
 
-
 // ── 批量同步（管理端）────────────────────────────────────────────────────
 
 // SyncPendingSignatures 批量同步待审签名的上游状态。

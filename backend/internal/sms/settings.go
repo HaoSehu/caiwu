@@ -744,7 +744,6 @@ func itoa(v int) string {
 	return string(buf[i:])
 }
 
-
 // ── 全局「允许租户提交模板」开关（admin 端）──────────────────────────────
 
 // GlobalSettingsGateway 读写信箱域外的**平台级**设置（`platform_settings`）。

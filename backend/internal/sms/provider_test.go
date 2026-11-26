@@ -1213,7 +1213,6 @@ func TestNormalizeProviderStatusEmptyIsPending(t *testing.T) {
 // ptrStatus 返回指向 v 的新指针。
 func ptrStatus(v SignatureStatus) *SignatureStatus { return &v }
 
-
 // ListPendingSignatureStates 是批量同步的测试替身。
 func (m *memProviderStates) ListPendingSignatureStates(
 	_ context.Context, _ int,
