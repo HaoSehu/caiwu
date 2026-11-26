@@ -73,8 +73,70 @@ function v2ServiceRuntime(id: number | string) {
   );
 }
 
+/** Go 服务状态（字符串）→ 前端数字码（0 开通中 1 运行中 2 已暂停 3 已删除 4 异常）。 */
+const SERVICE_STATUS_FROM_GO: Record<string, number> = {
+  provisioning: 0,
+  active: 1,
+  suspended: 2,
+  terminated: 3,
+  failed: 4,
+};
+
+/** 前端数字状态 → Go 的筛选参数值。 */
+const SERVICE_STATUS_TO_GO: Record<string, string> = {
+  '0': 'provisioning',
+  '1': 'active',
+  '2': 'suspended',
+  '3': 'terminated',
+  '4': 'failed',
+};
+
+/**
+ * 把 Go 的 `serviceResponse` 归一化成页面消费的 ServiceInstance。
+ *
+ * 三处差异（与前几批同源）：
+ *   - **状态**：Go 是 `active/suspended/...` 字符串，页面用数字 0..4；
+ *   - **金额**：Go 的 `amount_cents` 是分；
+ *   - **自动续费**：Go 是 boolean，页面用 `auto_renew` 的 0/1。
+ */
+function normalizeGoService(raw: unknown): ServiceInstance {
+  const row = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const statusRaw = typeof row.status === 'string' ? row.status : '';
+  const mappedStatus = SERVICE_STATUS_FROM_GO[statusRaw];
+
+  return {
+    ...row,
+    id: Number(row.id ?? 0),
+    status: mappedStatus ?? (row.status as number | string | undefined),
+    name: row.name as string | undefined,
+    auto_renew: row.auto_renew ? 1 : 0,
+    expires_at: row.expires_at as string | undefined,
+    created_at: row.created_at as string | undefined,
+    billing_cycle: row.billing_cycle as string | undefined,
+    // 列表不返回商品信息（Go 的 serviceResponse 只有 catalog_services 的列），
+    // 页面会显示成空——与旧 /v2 相比这是可见的信息缺失，已在文档登记。
+  } as ServiceInstance;
+}
+
 export default {
-  services: (params?: QueryParams) => getEnvelope<PagedList<ServiceInstance>>('/v2/client/services', { params }),
+  services: async (params?: QueryParams) => {
+    // 参数名与取值翻译：页面用数字 status，Go 用字符串枚举。
+    const wire: Record<string, unknown> = {};
+    const src = (params || {}) as Record<string, unknown>;
+    for (const key of ['page', 'page_size', 'keyword', 'status_scope', 'quick_filter']) {
+      if (src[key] !== undefined && src[key] !== '') wire[key] = src[key];
+    }
+    if (src.status !== undefined && src.status !== '') {
+      const mapped = SERVICE_STATUS_TO_GO[String(src.status)];
+      if (mapped) wire.status = mapped;
+    }
+    const page = await getEnvelope<PagedList<ServiceInstance>>('/client/services', { params: wire });
+    // 保留信封形状（调用方按 res.data.list 取），只替换 list 里的每一项。
+    return dataEnvelope(page, {
+      ...(page.data || {}),
+      list: ((page.data?.list || []) as unknown[]).map(normalizeGoService),
+    }) as typeof page;
+  },
   groupedOverview: () => getEnvelope<ServiceOverviewPayload>('/v2/client/services/grouped-overview'),
   serviceDetail: (id: number | string) => v2ServiceDetail(id, { silentError: true }),
   serviceConnection: (id: number | string) => v2ServiceConnection(id),
@@ -94,15 +156,25 @@ export default {
     getEnvelope<ServiceRenewPreview>(`/v2/client/services/${id}/renewals`, { params }),
   createRenewOrder: (id: number | string, data: Record<string, unknown>) =>
     postEnvelope<{ id?: number; status?: number; service_id?: number }>(`/v2/client/services/${id}/renewals`, data),
+  // Go 侧是 PATCH /auto_renew（旧 /v2 是 PUT /renewals/auto）。
+  // 但 Go 的 renewals 预览/下单是**报价单模型**（quote_id/currency），
+  // 与页面的 cycles/available_coupons 结构不兼容，因此续费仍走 /v2，
+  // 只有这个独立的自动续费开关可以安全切换。
   updateAutoRenew: (id: number | string, data: Record<string, unknown>) =>
-    request.put(`/v2/client/services/${id}/renewals/auto`, data),
+    request.patch(`/client/services/${id}/auto_renew`, data),
   servicePower: (id: number | string, data: Record<string, unknown>) =>
     postEnvelope<ServicePowerActionPayload>(`/v2/client/services/${id}/power-actions`, data),
   serviceModuleStatus: (id: number | string, params?: QueryParams) =>
-    request.get(`/v2/client/services/${id}/module-status`, { params }),
+    request.get(`/client/services/${id}/module_status`, { params }),
+  // Go 侧是 power_state，返回 `{state, updated_at}`；旧 /v2 返回 `{power_status, power_label}`。
+  // 这里把 state 映射到 power_status，power_label 由调用方按 state 查表（页面目前不消费）。
   servicePowerStatus: (id: number | string) =>
-    getEnvelope<{ service_id?: number; power_status?: string; power_label?: string }>(
-      `/v2/client/services/${id}/power-status`,
+    getEnvelope<{ state?: string; updated_at?: string | null }>(`/client/services/${id}/power_state`).then((res) =>
+      dataEnvelope(res, {
+        service_id: Number(id),
+        power_status: res.data?.state ?? '',
+        power_label: res.data?.state ?? '',
+      }),
     ),
   serviceReinstallOptions: (id: number | string, params?: QueryParams) =>
     getEnvelope<ServiceReinstallOptionsPayload>(`/v2/client/services/${id}/reinstallations/options`, { params }),
@@ -111,7 +183,7 @@ export default {
   serviceReinstall: (id: number | string, data: Record<string, unknown>) =>
     postEnvelope<ServiceReinstallPayload>(`/v2/client/services/${id}/reinstallations`, data),
   serviceOperationLogs: (id: number | string, params?: QueryParams) =>
-    getEnvelope<ServiceOperationLogPayload>(`/v2/client/services/${id}/operation-logs`, { params }),
+    getEnvelope<ServiceOperationLogPayload>(`/client/services/${id}/operation_logs`, { params }),
   serviceMonitor: (id: number | string, params?: QueryParams, config: Record<string, unknown> = {}) =>
     request.get(`/v2/client/services/${id}/monitor`, { params, ...config }),
   serviceMonitorBatch: (id: number | string, params?: QueryParams, config: Record<string, unknown> = {}) =>

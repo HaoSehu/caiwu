@@ -1,4 +1,4 @@
-import { request } from '@/utils/request';
+import { request, unwrapData } from '@/utils/request';
 
 import type { PagedListParams } from './types';
 
@@ -198,40 +198,52 @@ function toPriceRecord(value: unknown): Record<string, string | number> {
   }, {});
 }
 
-function normalizeV2ProductListItem(item: ProductV2SummaryRecord): ProductRecord {
-  const primaryPrice = toRecord(item.primary_price);
-  const lifecycleStatus = String(item.lifecycle_status || 'active');
-  const monthlyPriceValue = item.monthly_price ?? (primaryPrice.cycle === 'monthly' ? primaryPrice.amount : undefined);
-  const monthlyPrice =
-    monthlyPriceValue === undefined || monthlyPriceValue === null ? undefined : String(monthlyPriceValue);
+/**
+ * 把 Go 的 `productResponse` 归一化成商品目录页消费的 ProductRecord。
+ *
+ * Go 侧字段是 `*_cents`（分）与布尔 `auto_setup`，而页面按「元」与数字 0/1 用；
+ * 展示字段（分组名 / 服务数 / 月价）由后端 JOIN 补齐，这里是最后的形状对齐。
+ *
+ * 状态：Go 是 `on_sale` / `off_sale` 字符串，页面用数字 1 / 0。
+ */
+function normalizeGoAdminProduct(raw: unknown): ProductRecord {
+  const row = toRecord(unwrapData(raw));
+  const statusRaw = typeof row.status === 'string' ? row.status : '';
+  const isDeleted = Boolean(row.is_deleted);
+  // 已删行统一标记成「已删除」，避免页面对 on_sale 的下架商品与已删商品同色。
+  const status = isDeleted ? 2 : statusRaw === 'off_sale' ? 0 : 1;
+  const monthly = row.monthly_price_cents;
 
   return {
-    ...item,
-    name: String(item.name || item.display_name || item.product_display_name || item.id || ''),
-    display_name: String(item.display_name || item.name || ''),
-    product_display_name: String(item.product_display_name || item.display_name || item.name || ''),
-    product_type: String(item.product_type || item.type || ''),
-    type: String(item.type || item.product_type || ''),
-    product_type_label: String(item.product_type_label || item.type_label || ''),
-    type_label: String(item.type_label || item.product_type_label || ''),
-    effective_product_group_full_name: String(item.effective_product_group_full_name || item.category_full_name || ''),
-    monthly_price: monthlyPrice,
-    primary_cycle: String(item.primary_cycle ?? primaryPrice.cycle ?? ''),
-    is_deleted: Boolean(item.is_deleted ?? lifecycleStatus === 'deleted'),
-    lifecycle_status: lifecycleStatus,
-  };
-}
-
-function normalizeV2ProductList(response: {
-  list?: ProductV2SummaryRecord[];
-  total?: number;
-  page?: number;
-  page_size?: number;
-}) {
-  return {
-    ...response,
-    list: Array.isArray(response.list) ? response.list.map((item) => normalizeV2ProductListItem(item)) : [],
-  };
+    ...row,
+    id: row.id as ProductRecord['id'],
+    name: String(row.name || ''),
+    display_name: String(row.display_name || row.name || ''),
+    product_display_name: String(row.display_name || row.name || ''),
+    product_type: String(row.product_type || ''),
+    type: String(row.product_type || ''),
+    product_type_label: String(row.product_type || ''),
+    type_label: String(row.product_type || ''),
+    // 页面读 effective_product_group_full_name 渲染分类路径。
+    effective_product_group_full_name: String(row.category_full_name || ''),
+    category_full_name: String(row.category_full_name || ''),
+    first_product_group_id: row.first_product_group_id,
+    first_product_group_name: row.first_product_group_name,
+    second_product_group_id: row.second_product_group_id,
+    second_product_group_name: row.second_product_group_name,
+    third_product_group_name: row.third_product_group_name,
+    // 月价：Go 给分，页面按元展示。
+    monthly_price: monthly === undefined || monthly === null ? undefined : String(Number(monthly) / 100),
+    stock: row.stock as number | undefined,
+    status,
+    sort_order: row.sort_order as number | undefined,
+    auto_setup: row.auto_setup ? 1 : 0,
+    services_count: row.services_count as number | undefined,
+    active_services_count: row.active_services_count as number | undefined,
+    is_deleted: isDeleted,
+    lifecycle_status: isDeleted ? 'deleted' : 'active',
+    updated_at: row.updated_at as string | null | undefined,
+  } as ProductRecord;
 }
 
 function normalizeV2ProductDetail(response: V2ProductDetailResponse): ProductRecord {
@@ -388,14 +400,30 @@ async function fetchV2ProductCategoryTree(params?: ProductGroupV2ListParams) {
 }
 
 export const productApi = {
-  summary: () => request.get<ProductSummary>({ url: '/v2/admin/products/summary' }),
-  list: (params: ProductListParams) =>
-    request
-      .get<{ list?: ProductV2SummaryRecord[]; total?: number; page?: number; page_size?: number }>({
-        url: '/v2/admin/products',
-        params: compactQueryParams(params),
-      })
-      .then((response) => normalizeV2ProductList(response)),
+  // 已切 Go：七个计数（含已删商品；stock=-1 不限量不算低库存）。
+  summary: async () => unwrapData<ProductSummary>(await request.get({ url: '/admin/catalog/products/summary' })),
+  list: async (params: ProductListParams) => {
+    // 参数名翻译：页面用 status 数字与 keyword，Go 用字符串状态与自身白名单。
+    const wire: Record<string, unknown> = {};
+    const src = compactQueryParams(params) as Record<string, unknown>;
+    for (const key of ['page', 'page_size', 'keyword', 'group_id', 'product_type']) {
+      if (src[key] !== undefined && src[key] !== '') wire[key] = src[key];
+    }
+    if (src.status !== undefined && src.status !== '') {
+      wire.status = String(src.status) === '0' ? 'off_sale' : 'on_sale';
+    }
+    const page = await request.get({
+      url: '/admin/catalog/products',
+      params: wire,
+    });
+    const data = unwrapData<{ list?: unknown[]; total?: number; page?: number; page_size?: number }>(page);
+    return {
+      list: (data?.list || []).map(normalizeGoAdminProduct),
+      total: data?.total ?? 0,
+      page: data?.page ?? 1,
+      page_size: data?.page_size ?? 20,
+    };
+  },
   detail: (id: number | string) =>
     request
       .get<V2ProductDetailResponse>({ url: `/v2/admin/products/${id}` })

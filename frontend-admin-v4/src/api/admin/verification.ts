@@ -12,7 +12,7 @@ export const verificationsApi = {
     request.get<{
       stats?: Record<string, number>;
       config?: Record<string, unknown>;
-    }>({ url: '/v2/admin/verifications/summary' }),
+    }>({ url: '/admin/identity/verifications/summary' }),
   detail: (id: number | string) => request.get<VerificationRecord>({ url: `/v2/admin/verifications/${id}` }),
   history: (id: number | string) =>
     request.get<{ user_name?: string; list?: VerificationRecord[] }>({

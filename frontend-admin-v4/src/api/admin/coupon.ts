@@ -1,4 +1,4 @@
-import { request } from '@/utils/request';
+import { request, unwrapData } from '@/utils/request';
 
 import type {
   CouponCampaignListParams,
@@ -134,19 +134,84 @@ export const couponsApi = {
     }),
   productTree: () => buildCouponProductTree(),
   summary: (params?: Record<string, unknown>) =>
-    request.get<{ enabled?: boolean; [key: string]: unknown }>({ url: '/v2/admin/coupons/summary', params }),
-  list: (params: CouponListParams) =>
-    request.get<{ list?: CouponRecord[]; total?: number; page?: number; page_size?: number }>({
-      url: '/v2/admin/coupons',
-      params,
-    }),
-  create: (data: CouponPayload) => request.post<CouponRecord>({ url: '/v2/admin/coupons', data }),
-  update: (id: number | string, data: CouponPayload) =>
-    request.put<CouponRecord>({ url: `/v2/admin/coupons/${id}`, data }),
+    request.get<{ enabled?: boolean; [key: string]: unknown }>({ url: '/admin/coupons/summary', params }),
+  list: async (params: CouponListParams) =>
+    unwrapData<{ list?: CouponRecord[]; total?: number; page?: number; page_size?: number }>(
+      await request.get({ url: '/admin/coupons', params }),
+    ),
+  create: async (data: CouponPayload) =>
+    unwrapData<CouponRecord>(await request.post({ url: '/admin/coupons', data: toCouponInput(data) })),
+  // Go 侧更新是 PATCH（部分更新）；旧 /v2 用 PUT 全量覆盖。
+  update: async (id: number | string, data: CouponPayload) =>
+    unwrapData<CouponRecord>(await request.patch({ url: `/admin/coupons/${id}`, data: toCouponInput(data) })),
+  // Go 侧启用/停用是 PUT（不是旧 /v2 的 PATCH），且只接 `enabled`。
   toggleStatus: (id: number | string, enabled: boolean) =>
-    request.patch({ url: `/v2/admin/coupons/${id}/status`, data: { enabled } }),
+    request.put({ url: `/admin/coupons/${id}/status`, data: { enabled } }),
   delete: (id: number | string) => request.delete({ url: `/v2/admin/coupons/${id}` }),
 };
+
+/** Go `CouponInput` 的请求形状（`coupon_http.go` 的 `couponInput`）。 */
+interface CouponInputWire {
+  name: string;
+  discount_type: 'fixed' | 'percent';
+  /** fixed 下是整数分；percent 下是万分比（9000 = 9 折） */
+  value: number;
+  scope: 'all' | 'product';
+  scope_ids?: string[];
+  min_amount_cents?: number;
+  max_discount_cents?: number;
+  claim_limit_per_user?: number;
+  total_quantity?: number | null;
+  valid_from?: string | null;
+  valid_to?: string | null;
+  high_value?: boolean;
+}
+
+/**
+ * 把前端表单的优惠券 payload 翻译成 Go 契约。
+ *
+ * 旧 `/v2` 与新契约**字段名和值语义都不同**，直接透传会 422 或写错金额：
+ *
+ * | 前端表单 | Go 契约 | 说明 |
+ * | --- | --- | --- |
+ * | `discount_type: percentage` | `percent` | 枚举改名 |
+ * | `discount_value`（元） | `value`（**分**或万分比） | fixed 要 ×100；percent 原样 |
+ * | `min_amount`（元） | `min_amount_cents`（分） | ×100 |
+ * | `max_discount_amount`（元） | `max_discount_cents`（分） | ×100 |
+ * | `per_user_limit` | `claim_limit_per_user` | 改名 |
+ * | `total_usage_limit` | `total_quantity` | 改名 |
+ * | `starts_at` / `expires_at` | `valid_from` / `valid_to` | 改名 |
+ * | `product_ids` | `scope_ids`（scope=product 时） | 语义收窄 |
+ *
+ * **Go 契约没有的字段**（billing_cycles / first_order_only / only_old_client /
+ * is_discount / status / sort_order / remark / user_ids / requires_product_ids /
+ * distribution_type / discount_scope）在本函数里被丢弃——后端不接受，传了会 422。
+ * 这是当前契约的真实缺口，不是本函数的疏漏。
+ */
+function toCouponInput(data: CouponPayload): CouponInputWire {
+  const isPercent = data.discount_type === 'percentage';
+  const productIDs = (data.product_ids || []).map((id) => String(id));
+  // 两个分支都是 ×100，但**含义不同**：
+  //   fixed：表单是元 → 契约要分；
+  //   percent：表单是折扣值（90 = 9 折）→ 契约要万分比（9000 = 9 折）。
+  const value = Math.round(Number(data.discount_value) * 100);
+  const input: CouponInputWire = {
+    name: data.name,
+    discount_type: isPercent ? 'percent' : 'fixed',
+    value,
+    scope: productIDs.length ? 'product' : 'all',
+    min_amount_cents: Math.round(Number(data.min_amount || 0) * 100),
+    valid_from: data.starts_at || null,
+    valid_to: data.expires_at || null,
+  };
+  if (productIDs.length) input.scope_ids = productIDs;
+  if (data.max_discount_amount != null) {
+    input.max_discount_cents = Math.round(Number(data.max_discount_amount) * 100);
+  }
+  if (data.per_user_limit != null) input.claim_limit_per_user = Number(data.per_user_limit);
+  if (data.total_usage_limit != null) input.total_quantity = Number(data.total_usage_limit);
+  return input;
+}
 
 // 商品树加载单例缓存：同一次页面生命周期内复用结果，避免并发重复请求。
 // 商品树由 1 次根分组 + 每个有子级分组各 1 次 + 1 次批量产品组成（实测 23 个串行请求），

@@ -26,10 +26,6 @@ function postEnvelope<T>(url: string, data?: Record<string, unknown>, config?: R
   return request.post<ApiEnvelope<T>, ApiEnvelope<T>>(url, data, config);
 }
 
-function putEnvelope<T>(url: string, data?: Record<string, unknown>) {
-  return request.put<ApiEnvelope<T>, ApiEnvelope<T>>(url, data);
-}
-
 /**
  * 验证码发送载荷。
  *
@@ -48,19 +44,32 @@ export const clientAuthApi = {
   login: ({ account, password }: { account: string; password: string }) =>
     request.post<ClientTokenPayload>('/client/auth/login', { account, password }, SILENT_ERROR_CONFIG),
   loginByCode: (data: Record<string, unknown>) =>
-    postEnvelope<ClientAuthSessionPayload>('/v2/client/auth/login-by-code', data),
-  register: (data: Record<string, unknown>) => postEnvelope<ClientAuthSessionPayload>('/v2/client/register', data),
+    postEnvelope<ClientAuthSessionPayload>('/client/auth/login/code', data),
+  register: (data: Record<string, unknown>) => postEnvelope<ClientAuthSessionPayload>('/client/auth/register', data),
+  // Go 侧无「代登录码兑换」端点，保留 /v2。
   exchangeLoginAsCode: (data: Record<string, unknown>) =>
     postEnvelope<ClientAuthSessionPayload>('/v2/client/auth/login-as/exchange', data),
-  captchaConfig: () => request.get('/v2/client/auth/captcha-config'),
+  captchaConfig: () => request.get('/client/auth/captcha/config'),
   info: () => request.get<ClientMePayload>('/client/auth/me', SILENT_ERROR_CONFIG),
-  updateProfile: (data: Record<string, unknown>) => request.put('/v2/client/auth/profile', data),
-  changePassword: (data: Record<string, unknown>) => request.put('/v2/client/password', data),
-  updatePhone: (data: Record<string, unknown>) => request.put('/v2/client/auth/phone', data),
-  updateEmail: (data: Record<string, unknown>) => request.put('/v2/client/auth/email', data),
-  alipayAccount: () => getEnvelope<ClientAlipayAccount>('/v2/client/auth/alipay-account'),
+  // Go 侧资料更新是 PATCH（部分更新）；旧 /v2 是 PUT。
+  updateProfile: (data: Record<string, unknown>) => request.patch('/client/auth/me', data),
+  // Go 侧改密在 /client/auth/me/password，字段是 new_password（旧库 password）。
+  changePassword: (data: Record<string, unknown>) =>
+    request.post('/client/auth/me/password', {
+      old_password: data.old_password,
+      new_password: data.new_password ?? data.password,
+    }),
+  // 改绑手机/邮箱同样是 PATCH。
+  updatePhone: (data: Record<string, unknown>) => request.patch('/client/auth/me/phone', data),
+  updateEmail: (data: Record<string, unknown>) => request.patch('/client/auth/me/email', data),
+  alipayAccount: () => getEnvelope<ClientAlipayAccount>('/client/auth/me/alipay_account'),
   updateAlipayAccount: (data: Record<string, unknown>) =>
-    putEnvelope<ClientAlipayAccount>('/v2/client/auth/alipay-account', data),
+    request.patch<ApiEnvelope<ClientAlipayAccount>, ApiEnvelope<ClientAlipayAccount>>(
+      '/client/auth/me/alipay_account',
+      data,
+    ),
+  // 实名验证：Go 是**会话模型**（POST /client/verification/sessions），
+  // 旧的 init/qrcode/close/status/restart 五条语义不同，暂保留 /v2。
   initVerification: (data: Record<string, unknown>) =>
     postEnvelope<ClientVerificationPayload>('/v2/client/verification/init', data, SILENT_ERROR_CONFIG),
   verificationQrcode: (data: Record<string, unknown>) =>
@@ -71,18 +80,24 @@ export const clientAuthApi = {
     getEnvelope<ClientVerificationPayload>('/v2/client/verification/status', { params, ...SILENT_ERROR_CONFIG }),
   restartVerification: () =>
     postEnvelope<ClientVerificationPayload>('/v2/client/verification/restart', undefined, SILENT_ERROR_CONFIG),
-  verificationFeeConfig: () => request.get('/v2/client/verification/fee-config'),
-  notificationPreferences: () => getEnvelope<ClientNotificationPreferences>('/v2/client/auth/notification-preferences'),
+  verificationFeeConfig: () => request.get('/client/verification/fee_config'),
+  notificationPreferences: () => getEnvelope<ClientNotificationPreferences>('/client/auth/me/notification_preferences'),
+  // Go 侧通知偏好同样是 PATCH。
   updateNotificationPreferences: (data: Record<string, unknown>) =>
-    putEnvelope<ClientNotificationPreferences>('/v2/client/auth/notification-preferences', data),
+    request.patch<ApiEnvelope<ClientNotificationPreferences>, ApiEnvelope<ClientNotificationPreferences>>(
+      '/client/auth/me/notification_preferences',
+      data,
+    ),
+  // 发码：Go 侧是 /client/auth/codes/sms 与 /codes/email。
   sendPhoneCode: (data: SendAccountCodePayload, config?: RequestConfig) =>
-    request.post('/v2/client/auth/phone-code', data, config),
+    request.post('/client/auth/codes/sms', data, config),
   sendEmailCode: (data: SendAccountCodePayload, config?: RequestConfig) =>
-    request.post('/v2/client/auth/email-code', data, config),
+    request.post('/client/auth/codes/email', data, config),
+  // 改绑前的「验证当前绑定」两步在 Go 侧没有独立端点（改绑走 PATCH /me/phone 的验证码流程），保留 /v2。
   verifyBoundPhoneCode: (data: Record<string, unknown>) =>
     request.post('/v2/client/auth/phone/verify-bound-code', data),
   verifyBoundEmailCode: (data: Record<string, unknown>) =>
     request.post('/v2/client/auth/email/verify-bound-code', data),
-  resetPassword: (data: Record<string, unknown>) => request.post('/v2/client/auth/reset-password', data),
+  resetPassword: (data: Record<string, unknown>) => request.post('/client/auth/password/reset', data),
   logout: () => request.post('/client/auth/logout'),
 };

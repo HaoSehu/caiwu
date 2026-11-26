@@ -36,26 +36,26 @@ function patchEnvelope<T>(url: string, data?: Payload) {
 
 const apiKeyApi = {
   /** 密钥列表：单用户最多 2 个，后端不回分页信封，直接返回完整列表。 */
-  list: () => getEnvelope<ApiKeyListPayload>('/v2/client/api-keys'),
+  list: () => getEnvelope<ApiKeyListPayload>('/client/api_keys'),
 
   /** 创建：响应含一次性明文 secret，调用方必须立即展示并引导用户保存。 */
-  create: (data: ApiKeySavePayload) => postEnvelope<ApiKeyCreatedPayload>('/v2/client/api-keys', data as Payload),
+  create: (data: ApiKeySavePayload) => postEnvelope<ApiKeyCreatedPayload>('/client/api_keys', data as Payload),
 
   /** 更新可编辑字段（名称、权限模板、IP 白名单、限流、过期时间）。后端路由是 PATCH。 */
   update: (id: number | string, data: ApiKeySavePayload) =>
-    patchEnvelope<ApiKeyRecord>(`/v2/client/api-keys/${id}`, data as Payload),
+    patchEnvelope<ApiKeyRecord>(`/client/api_keys/${id}`, data as Payload),
 
   /** 禁用：动作名词风格与既有 /cancellations 一致，用 POST 而非 PUT。 */
-  disable: (id: number | string) => postEnvelope<ApiKeyRecord>(`/v2/client/api-keys/${id}/disablings`),
+  disable: (id: number | string) => postEnvelope<ApiKeyRecord>(`/client/api_keys/${id}/disable`),
 
-  enable: (id: number | string) => postEnvelope<ApiKeyRecord>(`/v2/client/api-keys/${id}/enablings`),
+  enable: (id: number | string) => postEnvelope<ApiKeyRecord>(`/client/api_keys/${id}/enable`),
 
   /** 物理删除，不可恢复。 */
-  remove: (id: number | string) => request.delete<ApiEnvelope<null>, ApiEnvelope<null>>(`/v2/client/api-keys/${id}`),
+  remove: (id: number | string) => request.delete<ApiEnvelope<null>, ApiEnvelope<null>>(`/client/api_keys/${id}`),
 
   /** 单个密钥的调用记录（分页）。 */
   callLogs: (id: number | string, params?: ApiCallLogFilters) =>
-    getEnvelope<ApiKeyCallLogListPayload>(`/v2/client/api-keys/${id}/call-logs`, { params: params as QueryParams }),
+    getEnvelope<ApiKeyCallLogListPayload>(`/client/api_keys/${id}/call_logs`, { params: params as QueryParams }),
 };
 
 export default apiKeyApi;

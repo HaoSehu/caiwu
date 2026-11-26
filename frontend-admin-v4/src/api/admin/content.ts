@@ -1,4 +1,4 @@
-import { request } from '@/utils/request';
+import { request, unwrapData } from '@/utils/request';
 
 import type {
   ContentArticlePayload,
@@ -15,50 +15,58 @@ import type {
   MediaStorageDriver,
 } from './types';
 
-interface PagedResult<T> {
-  list?: T[];
-  total?: number;
-  page?: number;
-  page_size?: number;
-}
-
 type MediaReindexV2Result = MediaReindexResult & {
   detail?: {
     media?: MediaReindexResult;
   };
 };
 
-function pageList<T>(response: PagedResult<T> | T[]): T[] {
-  return Array.isArray(response) ? response : response.list || [];
-}
-
 function normalizeMediaReindex(response: MediaReindexV2Result): MediaReindexResult {
   return response.detail?.media || response;
 }
 
 export const contentApi = {
-  summary: () => request.get<Record<string, unknown>>({ url: '/v2/admin/content/summary' }),
+  // 已切 Go：全量口径五计数（软删文章不计入）。
+  summary: async () => unwrapData<Record<string, unknown>>(await request.get({ url: '/admin/content/summary' })),
   categories: {
-    list: (params: { content_type: string }) =>
-      request.get<PagedResult<ContentCategoryRecord>>({ url: '/v2/admin/content/categories', params }).then(pageList),
-    create: (data: ContentCategoryPayload) =>
-      request.post<ContentCategoryRecord>({ url: '/v2/admin/content/categories', data }),
+    // 已切 Go。两点与旧 /v2 不同：
+    //   1. Go 返回的是**全部**分类（含禁用），不接受 `content_type` 过滤参数；
+    //      前端按 kind 自行筛选即可，不要把参数当过滤条件依赖。
+    //   2. 响应比常规端点多一层：`{code,message,data:{data:[...]}}`
+    //      （`adminCategoryListResponse{Data: ...}` 再套成功信封）。
+    // 分类的「修改 / 删除」Go 侧尚无路由（admin_write.go 只挂了文章删除与分类创建），
+    // 因此这两条暂时保留 /v2，等后端补齐再切。
+    list: async (params?: { content_type?: string }) => {
+      const payload = unwrapData<{ data?: ContentCategoryRecord[] } | ContentCategoryRecord[]>(
+        await request.get({ url: '/admin/content/categories', params }),
+      );
+      const rows = Array.isArray(payload) ? payload : payload?.data || [];
+      // 保留原有的「按内容类型过滤」行为：Go 侧不过滤，这里本地筛。
+      return params?.content_type ? rows.filter((row) => !row.kind || row.kind === params.content_type) : rows;
+    },
+    create: async (data: ContentCategoryPayload) =>
+      unwrapData<ContentCategoryRecord>(await request.post({ url: '/admin/content/categories', data })),
     update: (id: number | string, data: ContentCategoryPayload) =>
       request.put<ContentCategoryRecord>({ url: `/v2/admin/content/categories/${id}`, data }),
     delete: (id: number | string) => request.delete({ url: `/v2/admin/content/categories/${id}` }),
   },
   articles: {
-    list: (params: ContentListParams) =>
-      request.get<{ list?: ContentArticleRecord[]; total?: number; page?: number; page_size?: number }>({
-        url: '/v2/admin/content/articles',
-        params,
-      }),
-    detail: (id: number | string) => request.get<ContentArticleRecord>({ url: `/v2/admin/content/articles/${id}` }),
-    create: (data: ContentArticlePayload) =>
-      request.post<ContentArticleRecord>({ url: '/v2/admin/content/articles', data }),
-    update: (id: number | string, data: ContentArticlePayload) =>
-      request.put<ContentArticleRecord>({ url: `/v2/admin/content/articles/${id}`, data }),
-    delete: (id: number | string) => request.delete({ url: `/v2/admin/content/articles/${id}` }),
+    list: async (params: ContentListParams) =>
+      unwrapData<{ list?: ContentArticleRecord[]; total?: number; page?: number; page_size?: number }>(
+        await request.get({ url: '/admin/content/articles', params }),
+      ),
+    detail: async (id: number | string) =>
+      unwrapData<ContentArticleRecord>(await request.get({ url: `/admin/content/articles/${id}` })),
+    create: async (data: ContentArticlePayload) =>
+      unwrapData<ContentArticleRecord>(await request.post({ url: '/admin/content/articles', data })),
+    // Go 侧更新是 PATCH（部分更新）；旧 /v2 是 PUT 全量覆盖。
+    // 用 PATCH 与后端语义一致：只发要改的字段，未提供的字段保持不变。
+    update: async (id: number | string, data: ContentArticlePayload) =>
+      unwrapData<ContentArticleRecord>(await request.patch({ url: `/admin/content/articles/${id}`, data })),
+    delete: (id: number | string) => request.delete({ url: `/admin/content/articles/${id}` }),
+    // Go 侧新增：上线走独立状态机（创建一律为草稿，不存在「创建即上线」后门）。
+    publish: async (id: number | string) =>
+      unwrapData<ContentArticleRecord>(await request.post({ url: `/admin/content/articles/${id}/publish` })),
   },
 };
 

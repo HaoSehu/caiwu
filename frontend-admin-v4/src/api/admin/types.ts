@@ -437,6 +437,8 @@ export interface ContentListParams {
 export interface ContentCategoryRecord {
   id: number | string;
   name?: string;
+  /** 内容类型（notice / help）。Go 的分类列表返回全部类型，前端按此本地筛选。 */
+  kind?: string;
   slug?: string | null;
   description?: string | null;
   status?: number | string;
@@ -480,24 +482,35 @@ export interface ContentArticleRecord {
   [key: string]: unknown;
 }
 
+/**
+ * 内容文章写入体：与 Go `internal/content/http.go` 的 `articleWriteRequest` 对齐。
+ *
+ * 差异要点（Go 侧用 `DisallowUnknownFields`，多一个字段就 422）：
+ * - 内容类型键是 `kind`（notice / help），不是 `content_type`；
+ * - 布尔字段是 boolean，不是 0/1；
+ * - **没有** `status`：创建一律为草稿，上线走 `publish` 端点；
+ * - **没有** `require_reread`：响应里是 `require_reread_at`。
+ */
 export interface ContentArticlePayload {
-  content_type: string;
-  category_id: number;
+  kind: string;
+  /** Go 侧是字符串 ID（十进制字符串，前端不得转 Number） */
+  category_id: string | null;
   title: string;
-  slug: string | null;
+  slug: string;
   summary: string | null;
   content: string;
   keywords: string | null;
-  status: number;
-  is_pinned: number;
-  is_recommended: number;
+  is_pinned: boolean;
+  is_recommended: boolean;
   cover_image: string | null;
   sort_order: number;
   publish_at: string | null;
   operator: string | null;
   remark: string | null;
-  require_reread?: boolean;
 }
+
+/** 内容文章状态：Go 的 `ArticleStatus` 是字符串枚举。 */
+export type ContentArticleStatus = 'draft' | 'published' | 'offline';
 
 // ─── Media ────────────────────────────────────────────────────
 export interface MediaFileRecord {

@@ -23,8 +23,8 @@
                 <a-option v-for="item in categories" :key="item.id" :label="item.name || '-'" :value="item.id" />
               </a-select>
             </a-form-item>
-            <a-form-item field="status" label="状态">
-              <a-select v-model="form.status" placeholder="请选择状态">
+            <a-form-item field="status" label="状态" extra="状态由「发布 / 下线」操作变更，保存表单不会改变它">
+              <a-select v-model="form.status" disabled placeholder="请选择状态">
                 <a-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
               </a-select>
             </a-form-item>
@@ -278,9 +278,10 @@ interface ArticleForm {
   summary: string;
   content: string;
   keywords: string;
-  status: number;
-  is_pinned: number;
-  is_recommended: number;
+  // 状态用 Go 的字符串枚举（draft / published / offline），见 internal/content/model.go
+  status: string;
+  is_pinned: boolean;
+  is_recommended: boolean;
   cover_image: string;
   sort_order: number;
   publish_at: string;
@@ -316,15 +317,14 @@ const articleLabel = computed(() => (contentType.value === 'help' ? '帮助文�
 const isCoverVideo = computed(() => isUrlVideo(form.cover_image));
 
 const statusOptions = [
-  { label: '草稿', value: 0 },
-  { label: '已发布', value: 1 },
-  { label: '已下线', value: 2 },
+  { label: '草稿', value: 'draft' },
+  { label: '已发布', value: 'published' },
+  { label: '已下线', value: 'offline' },
 ];
 
 const rules: Record<string, FieldRule[]> = {
   title: [{ required: true, message: '请输入标题' }],
   category_id: [{ required: true, message: '请选择分类' }],
-  status: [{ required: true, message: '请选择状态' }],
   content: [{ required: true, message: '请输入正文内容' }],
 };
 
@@ -338,9 +338,9 @@ function createDefault(): ArticleForm {
     summary: '',
     content: '',
     keywords: '',
-    status: 1,
-    is_pinned: 0,
-    is_recommended: 0,
+    status: 'draft',
+    is_pinned: false,
+    is_recommended: false,
     cover_image: '',
     sort_order: 0,
     publish_at: '',
@@ -366,11 +366,11 @@ function goBack() {
 }
 
 function handlePinnedChange(value: unknown) {
-  if (Number(value) === 1 && Number(form.is_recommended) === 1) form.is_recommended = 0;
+  if (Boolean(value) && form.is_recommended) form.is_recommended = false;
 }
 
 function handleRecommendedChange(value: unknown) {
-  if (Number(value) === 1 && Number(form.is_pinned) === 1) form.is_pinned = 0;
+  if (Boolean(value) && form.is_pinned) form.is_pinned = false;
 }
 
 function fillForm(row: ContentArticleRecord) {
@@ -383,9 +383,9 @@ function fillForm(row: ContentArticleRecord) {
     summary: String(row.summary || ''),
     content: String(row.content || ''),
     keywords: String(row.keywords || ''),
-    status: Number(row.status ?? 1),
-    is_pinned: Number(row.is_pinned || 0),
-    is_recommended: Number(row.is_recommended || 0),
+    status: String(row.status || 'draft'),
+    is_pinned: Boolean(Number(row.is_pinned || 0)),
+    is_recommended: Boolean(Number(row.is_recommended || 0)),
     cover_image: String(row.cover_image || ''),
     sort_order: Number(row.sort_order || 0),
     publish_at: String(row.publish_at || ''),
@@ -401,23 +401,27 @@ function buildPayload(): ContentArticlePayload | null {
     Message.warning('请选择分类');
     return null;
   }
+  // Go 侧 articleWriteRequest 的字段契约（用 DisallowUnknownFields，多一个字段就 422）：
+  //   - 内容类型键是 `kind`，不是 `content_type`
+  //   - 布尔字段是 boolean，不是 0/1
+  //   - **没有** `status`：创建一律为草稿，上线走 publish 端点；
+  //   - **没有** `require_reread`：详情响应里是 `require_reread_at`（时间戳语义）。
+  // 这里按契约构造，避免旧 /v2 的字段名把请求打成 422。
   return {
-    content_type: contentType.value,
-    category_id: Number(form.category_id),
+    kind: contentType.value,
+    category_id: String(form.category_id),
     title: form.title.trim(),
-    slug: form.slug.trim() || null,
+    slug: form.slug.trim() || '',
     summary: form.summary.trim() || null,
     content: form.content,
     keywords: form.keywords.trim() || null,
-    status: Number(form.status),
-    is_pinned: Number(form.is_pinned),
-    is_recommended: Number(form.is_recommended),
+    is_pinned: form.is_pinned,
+    is_recommended: form.is_recommended,
     cover_image: form.cover_image.trim() || null,
     sort_order: Number(form.sort_order || 0),
     publish_at: form.publish_at.trim() || null,
     operator: form.operator.trim() || null,
     remark: form.remark.trim() || null,
-    require_reread: form.require_reread || false,
   };
 }
 

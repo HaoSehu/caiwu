@@ -205,7 +205,7 @@ export const supplierApi = {
         params,
       })
       .then((response) => normalizeV2SupplierList(response)),
-  summary: () => request.get<SupplierSummary>({ url: '/v2/admin/suppliers/summary' }),
+  summary: () => request.get<SupplierSummary>({ url: '/admin/upstream/suppliers/summary' }),
   providerTypes: () =>
     request.get<ProviderTypeRecord[] | Record<string, string>>({ url: '/v2/admin/suppliers/provider-types' }),
   detail: async (id: number | string) => {

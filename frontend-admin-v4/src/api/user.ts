@@ -1,4 +1,4 @@
-import { request } from '@/utils/request';
+import { request, unwrapData } from '@/utils/request';
 
 import type { PagedListParams } from './types';
 
@@ -15,6 +15,8 @@ export interface PageParams {
 
 export interface AdminUser {
   id: number | string;
+  /** 登录账号（手机号/邮箱/用户名）；Go 侧 `account` */
+  account?: string;
   phone?: string;
   email?: string;
   nickname?: string;
@@ -178,18 +180,85 @@ async function v2UserServiceDetail(id: number | string, serviceId: number | stri
   };
 }
 
+/** Go 会员状态（字符串）→ 前端数字码（0 禁用 / 1 正常）。 */
+const USER_STATUS_FROM_GO: Record<string, number> = { active: 1, disabled: 0 };
+
+/**
+ * 把 Go 的 `adminUserDTO` 归一化成页面消费的 AdminUser。
+ *
+ * 三处系统性差异（与账单/订单同源）：
+ *   - **状态枚举**：Go 是 `active/disabled` 字符串，页面用数字 0/1；
+ *   - **字段名**：Go 的 `display_name` 对应页面的 `nickname`；
+ *   - **金额**：Go 的 `total_sales_cents` 是分，页面按元用 `cash_balance`。
+ * 漏任何一项都不会报错：状态列显示异常、昵称列空白、金额差 100 倍。
+ */
+function normalizeGoAdminUser(raw: unknown): AdminUser {
+  const row = unwrapData<Record<string, unknown>>(raw) || {};
+  const statusRaw = typeof row.status === 'string' ? row.status : '';
+  const mapped = USER_STATUS_FROM_GO[statusRaw];
+
+  return {
+    id: row.id as AdminUser['id'],
+    account: row.account as string | undefined,
+    display_name: row.display_name as string | undefined,
+    // 页面列用 nickname 渲染昵称；Go 的列名是 display_name。
+    nickname: row.display_name as string | undefined,
+    phone: row.phone_masked as string | undefined,
+    company: row.company as string | undefined,
+    member_level_id: row.member_level_id as string | null | undefined,
+    real_name: row.real_name as string | undefined,
+    status: mapped ?? (row.status as number | string | undefined),
+    // Go 的 verification_status 是字符串（none/pending/verified/failed），
+    // 页面用数字判断；这里保留原值并由页面自行兼容，同时给出 is_verified 布尔。
+    verification_status: row.verification_status as string | undefined,
+    is_verified: Boolean(row.verified),
+    created_at: row.created_at as string | undefined,
+    // Go 的用户 DTO 不返回余额（余额属 finance 域），页面会另调 finance 接口；
+    // 这里显式留空而不是填 0，避免把「没查」显示成「余额为 0」。
+  } as AdminUser;
+}
+
 export const userApi = {
-  list: (params: UserListParams) =>
-    request.get<{ list?: AdminUser[]; total?: number; page?: number; page_size?: number }>({
-      url: '/v2/admin/users',
-      params,
-    }),
-  detail: (id: number | string) => request.get<UserDetailResponse>({ url: `/v2/admin/users/${id}` }),
+  list: async (params: UserListParams) => {
+    // 参数名与取值都要翻译：页面用 keyword / 数字状态，Go 用 q / active|disabled。
+    const wire: Record<string, unknown> = { page: params.page, page_size: params.page_size };
+    const src = params as Record<string, unknown>;
+    if (src.keyword) wire.q = src.keyword;
+    if (src.user_id) wire.user_id = src.user_id;
+    if (src.status !== undefined && src.status !== '') {
+      wire.status = String(src.status) === '1' ? 'active' : 'disabled';
+    }
+    const page = unwrapData<{ list?: Record<string, unknown>[]; total?: number; page?: number; page_size?: number }>(
+      await request.get({ url: '/admin/identity/users', params: wire }),
+    );
+    return { ...page, list: (page?.list || []).map(normalizeGoAdminUser) };
+  },
+  detail: async (id: number | string): Promise<UserDetailResponse> => {
+    const row = unwrapData<Record<string, unknown>>(await request.get({ url: `/admin/identity/users/${id}` }));
+    // 详情页读 `response.user` / `response.stats` / `response.referral` 的嵌套形状。
+    // Go 详情把运营字段都摊在同一个对象里，这里把其余字段收进 stats，
+    // 让页面既拿得到用户本体，也拿得到「累计消费/服务数」这类统计。
+    const user = normalizeGoAdminUser(row);
+    const stats = row
+      ? {
+          total_sales_cents: row.total_sales_cents,
+          opened_product_count: row.opened_product_count,
+          last_login_at: row.last_login_at,
+          last_login_ip: row.last_login_ip,
+        }
+      : {};
+    return { user, stats: stats as Record<string, number | string>, referral: null };
+  },
+  // 以下 Go 侧尚无对应端点，保留 /v2：
+  // 创建、改资料、删除、调会员等级、调推广大使、补录充值、代登录、手工账单、
+  // 服务实例详情/连接/远程状态/电源动作/改密/转移/删除、API Key 管理、各类日志。
   create: (data: UserCreatePayload) => request.post({ url: '/v2/admin/users', data }),
   update: (id: number | string, data: UserUpdatePayload) => request.put({ url: `/v2/admin/users/${id}`, data }),
   delete: (id: number | string) => request.delete({ url: `/v2/admin/users/${id}` }),
+  // Go 侧是 POST /disable 与 /enable（不是 PATCH /status 带 enabled 字段），
+  // 且没有独立的「启用中」中间态——直接按布尔分流两条端点。
   toggleStatus: (id: number | string, enabled: boolean) =>
-    request.patch({ url: `/v2/admin/users/${id}/status`, data: { enabled } }),
+    request.post({ url: `/admin/identity/users/${id}/${enabled ? 'enable' : 'disable'}` }),
   adjustMemberLevel: (id: number | string, memberLevelId: number | null) =>
     request.patch({ url: `/v2/admin/users/${id}/member-level`, data: { member_level_id: memberLevelId } }),
   adjustPromotionAmbassador: (id: number | string, promotionAmbassadorId: number | null) =>

@@ -60,7 +60,8 @@ export default {
     postEnvelope<SmsSignatureRecord>(`/v2/client/sms/signatures/${id}/submissions`, {}),
   // 手动刷新上游审核结果（后端会打一次 MC 云签名列表）
   syncSignature: (id: number | string) =>
-    postEnvelope<SmsSignatureRecord>(`/v2/client/sms/signatures/${id}/upstream-syncs`, {}),
+    // 已切 Go：会员端刷新自己签名的上游审核状态。
+    postEnvelope<SmsSignatureRecord>(`/client/sms/signatures/${id}/sync`, {}),
   offlineSignature: (id: number | string) =>
     postEnvelope<SmsSignatureRecord>(`/v2/client/sms/signatures/${id}/offlinings`, {}),
 

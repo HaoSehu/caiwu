@@ -1,5 +1,5 @@
 import type { PagedListParams } from '@/api/types';
-import { request } from '@/utils/request';
+import { request, unwrapData } from '@/utils/request';
 
 /** 短信运营面（管理端）。租户自助发送走 /v2/client/sms，不在这里。 */
 
@@ -221,7 +221,10 @@ export const smsApi = {
   // 租户账户
   accounts: (params?: SmsAccountListParams) =>
     request.get<{ list: SmsAccountRecord[]; total: number }>({ url: '/v2/admin/sms/accounts', params }),
-  account: (userId: number | string) => request.get({ url: `/v2/admin/sms/accounts/${userId}` }),
+  // 已切 Go：返回 {account, anti_abuse, smart_check, packages, recent_charges} 五键。
+  // 需解信封——旧 /v2 直接返回扁平对象，不解包会让五个键全是 undefined。
+  account: async (userId: number | string) =>
+    unwrapData<Record<string, unknown>>(await request.get({ url: `/admin/sms/accounts/${userId}` })),
   updateAccount: (userId: number | string, data: Record<string, unknown>) =>
     request.patch({ url: `/v2/admin/sms/accounts/${userId}`, data }),
   grantPackage: (userId: number | string, data: Record<string, unknown>) =>
@@ -232,13 +235,24 @@ export const smsApi = {
     request.get<{ list: SmsSignatureRecord[]; total: number }>({ url: '/v2/admin/sms/signatures', params }),
   signatureSummary: () =>
     request.get<{ pending: number; approved: number; rejected: number; offline: number }>({
-      url: '/v2/admin/sms/signatures/summary',
+      url: '/admin/sms/signatures/summary',
     }),
-  signature: (id: number | string) => request.get({ url: `/v2/admin/sms/signatures/${id}` }),
+  // 已切 Go：管理端跨租户详情（会员端那条会因归属不符 404）。
+  signature: (id: number | string) => request.get({ url: `/admin/sms/signatures/${id}` }),
+  // 审核通过：Go 的请求体是 {note, reason, provider_sign_id}，
+  // 而页面传的是 {provider_sign_id, remark}——`remark` 会触发 422（Go 拒绝未知字段），
+  // 这里做一次字段改名。`provider_sign_id` 同名直通（该 ID 落库后签名才能真正发送）。
   approveSignature: (id: number | string, data: Record<string, unknown>) =>
-    request.post({ url: `/v2/admin/sms/signatures/${id}/approvals`, data }),
+    request.post({
+      url: `/admin/sms/signatures/${id}/approve`,
+      data: {
+        provider_sign_id: data.provider_sign_id ?? '',
+        note: data.note ?? data.remark ?? '',
+      },
+    }),
+  // 驳回：Go 的请求体是 {reason}，与页面同名。注意 Go 侧 reason 至少 5 字符。
   rejectSignature: (id: number | string, data: Record<string, unknown>) =>
-    request.post({ url: `/v2/admin/sms/signatures/${id}/rejections`, data }),
+    request.post({ url: `/admin/sms/signatures/${id}/reject`, data }),
   offlineSignature: (id: number | string, data: Record<string, unknown>) =>
     request.post({ url: `/v2/admin/sms/signatures/${id}/offlinings`, data }),
   // 上游审核状态同步：单条刷新 / 批量同步待审
@@ -246,7 +260,7 @@ export const smsApi = {
     request.post<SmsSignatureRecord>({ url: `/v2/admin/sms/signatures/${id}/upstream-syncs` }),
   syncAllSignatures: () =>
     request.post<{ configured: boolean; checked: number; updated: number }>({
-      url: '/v2/admin/sms/signatures/upstream-syncs',
+      url: '/admin/sms/signatures/upstream_syncs',
     }),
 
   // 模板管理（scope=tenant 租户模板；scope=platform 平台免审核模板）
@@ -254,32 +268,33 @@ export const smsApi = {
     request.get<{ list: SmsTemplateRecord[]; total: number }>({ url: '/v2/admin/sms/templates', params }),
   templateSummary: () =>
     request.get<{ pending: number; approved: number; rejected: number; offline: number }>({
-      url: '/v2/admin/sms/templates/summary',
+      url: '/admin/sms/templates/summary',
     }),
-  template: (id: number | string) => request.get({ url: `/v2/admin/sms/templates/${id}` }),
+  // 已切 Go：跨租户详情，形状与列表项一致。
+  template: (id: number | string) => request.get({ url: `/admin/sms/templates/${id}` }),
   approveTemplate: (id: number | string, data?: Record<string, unknown>) =>
     request.post({ url: `/v2/admin/sms/templates/${id}/approvals`, data }),
   rejectTemplate: (id: number | string, data: Record<string, unknown>) =>
     request.post({ url: `/v2/admin/sms/templates/${id}/rejections`, data }),
   offlineTemplate: (id: number | string, data: Record<string, unknown>) =>
-    request.post({ url: `/v2/admin/sms/templates/${id}/offlinings`, data }),
+    request.post({ url: `/admin/sms/templates/${id}/offline`, data }),
   syncTemplate: (id: number | string) =>
     request.post<SmsTemplateRecord>({ url: `/v2/admin/sms/templates/${id}/upstream-syncs` }),
   syncAllTemplates: () =>
     request.post<{ configured: boolean; checked: number; updated: number }>({
-      url: '/v2/admin/sms/templates/upstream-syncs',
+      url: '/admin/sms/templates/upstream_syncs',
     }),
   createPlatformTemplate: (data: Record<string, unknown>) =>
-    request.post({ url: '/v2/admin/sms/templates/platform', data }),
+    request.post({ url: '/admin/sms/templates/platform', data }),
   updatePlatformTemplate: (id: number | string, data: Record<string, unknown>) =>
-    request.put({ url: `/v2/admin/sms/templates/platform/${id}`, data }),
-  deletePlatformTemplate: (id: number | string) => request.delete({ url: `/v2/admin/sms/templates/platform/${id}` }),
+    request.put({ url: `/admin/sms/templates/platform/${id}`, data }),
+  deletePlatformTemplate: (id: number | string) => request.delete({ url: `/admin/sms/templates/platform/${id}` }),
 
   // 设置：允许租户提交模板
   templateSubmit: () =>
-    request.get<{ enabled: boolean; description: string }>({ url: '/v2/admin/sms/settings/template-submit' }),
+    request.get<{ enabled: boolean; description: string }>({ url: '/admin/sms/settings/template_submit' }),
   updateTemplateSubmit: (data: { enabled: boolean }) =>
-    request.put<{ enabled: boolean; description: string }>({ url: '/v2/admin/sms/settings/template-submit', data }),
+    request.put<{ enabled: boolean; description: string }>({ url: '/admin/sms/settings/template_submit', data }),
 
   // 全局监控
   monitorOverview: (params?: Record<string, unknown>) =>

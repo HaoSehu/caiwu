@@ -362,19 +362,21 @@ const categoryForm = reactive({
 });
 
 const statusOptions = [
-  { label: '草稿', value: 0 },
-  { label: '已发布', value: 1 },
-  { label: '已下线', value: 2 },
+  { label: '草稿', value: 'draft' },
+  { label: '已发布', value: 'published' },
+  { label: '已下线', value: 'offline' },
 ];
 const categoryRules: Record<string, FieldRule[]> = {
   name: [required('请输入分类名称')],
 };
 
-// 内容状态：与 shared/statusConfig 的语义标签保持一致，统一交给 StatusTag 渲染
+// 内容状态：Go 侧是字符串枚举（internal/content/model.go 的 ArticleStatus：
+// draft / published / offline）。旧 /v2 用数字 0/1/2，切 Go 后必须同步改，
+// 否则状态列会永远显示「未知」、按状态筛选也永远筛不到东西。
 const CONTENT_STATUS_MAP = {
-  0: { label: '草稿', tagType: 'info' },
-  1: { label: '已发布', tagType: 'success' },
-  2: { label: '已下线', tagType: 'warning' },
+  draft: { label: '草稿', tagType: 'info' },
+  published: { label: '已发布', tagType: 'success' },
+  offline: { label: '已下线', tagType: 'warning' },
 };
 
 const contentType = computed<ContentType>(() => (route.meta.contentType === 'help' ? 'help' : 'notice'));

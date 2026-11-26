@@ -111,3 +111,21 @@ export const request = {
   patch: <T = unknown>(config: AdminRequestConfig) => send<T>('patch', config),
   delete: <T = unknown>(config: AdminRequestConfig) => send<T>('delete', config),
 };
+
+/**
+ * 脱下 Go 的 `{code, message, data}` 信封。
+ *
+ * 旧 Laravel `/v2` 的响应体**就是业务 payload**，所以管理端各 API 层历史上都是
+ * 直接把返回值当数据用。切到 Go 后若不显式解包，`payload.list` / `payload.total`
+ * 全是 undefined——页面不会报错，只会静默渲染成空列表或一片 0，
+ * 看起来像「本来就没有数据」。
+ *
+ * 对已经是裸数据的响应（尚未迁移的端点）原样返回，因此可以安全地
+ * 在两种端点混用的过渡期统一使用。
+ */
+export function unwrapData<T>(raw: unknown): T {
+  if (raw && typeof raw === 'object' && 'code' in raw && 'data' in raw) {
+    return ((raw as { data?: unknown }).data ?? null) as T;
+  }
+  return raw as T;
+}
