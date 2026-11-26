@@ -394,6 +394,23 @@ type ProviderStateRepository interface {
 	GetTemplateProviderState(ctx context.Context, userID, id uint64) (*TemplateProviderState, error)
 	SaveTemplateProviderState(ctx context.Context, userID, id uint64,
 		expected SignatureStatus, next TemplateProviderWrite) error
+	// ListPendingSignatureStates 列出**待同步**的签名（跨租户，管理端批量用）。
+	//
+	// 「待同步」= 状态为 pending（还在等上游审核结果）。approved/rejected 是
+	// 终态，再同步不会改变任何东西，把它们也扫一遍只是浪费上游调用配额。
+	ListPendingSignatureStates(ctx context.Context, limit int) ([]SignatureProviderState, error)
+	// ListPendingTemplateStates 同上，针对模板。
+	ListPendingTemplateStates(ctx context.Context, limit int) ([]TemplateProviderState, error)
+}
+
+// BatchSyncResult 是批量同步的结果。
+//
+// `Configured=false` 表示上游客户端未装配（未配置短信插件）——此时**不报错**，
+// 而是如实告诉前端「没配置」，因为「没接上游」与「同步失败」是两回事。
+type BatchSyncResult struct {
+	Configured bool
+	Checked    int
+	Updated    int
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1009,4 +1026,115 @@ func (s *WriteService) SyncTemplate(ctx context.Context, userID, id uint64) (*Te
 		return nil, err
 	}
 	return s.loadTemplateOwned(ctx, userID, id)
+}
+
+
+// ── 批量同步（管理端）────────────────────────────────────────────────────
+
+// SyncPendingSignatures 批量同步待审签名的上游状态。
+//
+// # 与单条同步的关键差别
+//
+// 单条同步每次都会 `FetchSignatures()` 拉全量列表再本地匹配。批量同步
+// **只拉一次**，然后在本地对这 N 条做匹配——上游调用从 N 次降到 1 次，
+// 这是「批量」的全部意义。
+//
+// # 未配置上游时的语义
+//
+// `providerCapability` 在未装配时返回 `ErrProviderNotConfigured`（422）。
+// 批量端点把它翻译成 `Configured=false` 的**正常响应**而不是错误：
+// 前端拿它显示「未配置短信插件」，这比一个 422 更能说明问题。
+//
+// # 单条失败不中断整批
+//
+// 回写是逐条的 CAS。某一条因为并发被改过（ErrWriteConflict）时跳过它、
+// 继续处理其余——批量同步的目的就是「尽量多修一些」，中途整体回滚会让
+// 已经成功的那些白做。
+func (s *WriteService) SyncPendingSignatures(ctx context.Context) (BatchSyncResult, error) {
+	if err := s.ready(); err != nil {
+		return BatchSyncResult{}, err
+	}
+	client, states, err := s.providerCapability()
+	if err != nil {
+		if errors.Is(err, ErrProviderNotConfigured) {
+			return BatchSyncResult{Configured: false}, nil
+		}
+		return BatchSyncResult{}, err
+	}
+
+	pending, err := states.ListPendingSignatureStates(ctx, 50)
+	if err != nil {
+		return BatchSyncResult{}, err
+	}
+	out := BatchSyncResult{Configured: true, Checked: len(pending)}
+	if len(pending) == 0 {
+		return out, nil
+	}
+
+	// 一次拉全量，本地逐条匹配。
+	list, err := client.FetchSignatures(ctx)
+	if err != nil {
+		return BatchSyncResult{}, providerUpstreamFailure(err)
+	}
+	now := s.clock()
+	for i := range pending {
+		cur := &pending[i]
+		remote := matchProviderSignature(cur, list)
+		if remote == nil {
+			continue
+		}
+		next := planSignatureRemote(cur, remote, client.ProviderKey(), false, now)
+		if !signatureProviderWriteDiffers(cur, &next) {
+			continue
+		}
+		// 单条失败（CAS 冲突等）跳过，继续其余。
+		if serr := states.SaveSignatureProviderState(ctx, cur.UserID, cur.ID, cur.Status, next); serr == nil {
+			out.Updated++
+		}
+	}
+	return out, nil
+}
+
+// SyncPendingTemplates 批量同步待审模板的上游状态（与签名同构）。
+func (s *WriteService) SyncPendingTemplates(ctx context.Context) (BatchSyncResult, error) {
+	if err := s.ready(); err != nil {
+		return BatchSyncResult{}, err
+	}
+	client, states, err := s.providerCapability()
+	if err != nil {
+		if errors.Is(err, ErrProviderNotConfigured) {
+			return BatchSyncResult{Configured: false}, nil
+		}
+		return BatchSyncResult{}, err
+	}
+
+	pending, err := states.ListPendingTemplateStates(ctx, 50)
+	if err != nil {
+		return BatchSyncResult{}, err
+	}
+	out := BatchSyncResult{Configured: true, Checked: len(pending)}
+	if len(pending) == 0 {
+		return out, nil
+	}
+
+	list, err := client.FetchTemplates(ctx)
+	if err != nil {
+		return BatchSyncResult{}, providerUpstreamFailure(err)
+	}
+	now := s.clock()
+	for i := range pending {
+		cur := &pending[i]
+		remote := matchProviderTemplate(cur, list)
+		if remote == nil {
+			continue
+		}
+		next := planTemplateRemote(cur, remote, client.ProviderKey(), false, now)
+		if !templateProviderWriteDiffers(cur, &next) {
+			continue
+		}
+		if serr := states.SaveTemplateProviderState(ctx, cur.UserID, cur.ID, cur.Status, next); serr == nil {
+			out.Updated++
+		}
+	}
+	return out, nil
 }

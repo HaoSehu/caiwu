@@ -1605,19 +1605,44 @@ paths:
       x-implemented: true
       summary: 服务列表
       description: |
-        返回当前用户的服务实例（平铺，按仓储顺序）。
+        返回当前用户的服务实例（平铺，按 id 倒序）。
 
-        **当前实现只支持分页**：`group_by` / `status` / `q` / `sort` 都尚未实现，
-        因此不在契约里声明（声明了却不读，会让「筛选没生效」变成静默错误）。
+        支持四个筛选条件（与旧 `/v2` 对齐，2026-11-25 补齐）：
 
-        分组口径（一级菜单 code，而非 `product_type`；最多 5 组 + 「其他服务」）
-        来自旧系统 `ServiceOverviewService.php:231-250`，是
-        `GET /client/services/overview`（尚未实现）的设计依据，
-        见 `docs/DOMAIN-MODEL.md` R-16 与 `CAPABILITY-MATRIX.md` C-SVC-001。
+        - `keyword`：服务名或域名包含匹配（库 collation 大小写不敏感）
+        - `status`：精确状态
+        - `status_scope`：控制台快捷筛选，`active` / `expiring` / `expired`
+          （`expiring` 窗口固定 30 天）
+        - `quick_filter`：`auto_renew_enabled` / `auto_renew_disabled`
+
+        枚举取值非法时返回 422，不静默忽略——静默忽略会让「筛选生效」与
+        「筛选被丢弃」看起来一样。
+
+        `group_by` / `sort` 仍未实现，因此不在契约里声明。
       tags: [services]
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
+        - name: keyword
+          in: query
+          schema:
+            type: string
+          description: 服务名或域名包含匹配
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [provisioning, active, suspended, failed, terminated]
+        - name: status_scope
+          in: query
+          schema:
+            type: string
+            enum: [active, expiring, expired]
+        - name: quick_filter
+          in: query
+          schema:
+            type: string
+            enum: [auto_renew_enabled, auto_renew_disabled]
       responses:
         '200':
           description: 服务分页
@@ -6593,12 +6618,803 @@ paths:
   # ─────────────────────────────────────────────
   # 管理端 — 商品 / 目录 / 发布 / 供应商
   # ─────────────────────────────────────────────
+  /api/v1/admin/identity/verifications/summary:
+    get:
+      operationId: adminGetVerificationSummary
+      x-implemented: true
+      summary: 实名概览计数
+      description: 五个计数对应 identity_users.verification_status（0 未认证 / 1 认证中 / 2 已认证 / 3 认证失败）。旧后台的 unbound 在本库里即 0（没有独立的「未绑定」状态）。
+      tags: [admin-ops]
+      responses:
+        '200':
+          description: 概览
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [total, verified, pending, failed, unbound]
+                    properties:
+                      total:
+                        type: integer
+                        minimum: 0
+                      verified:
+                        type: integer
+                        minimum: 0
+                      pending:
+                        type: integer
+                        minimum: 0
+                      failed:
+                        type: integer
+                        minimum: 0
+                      unbound:
+                        type: integer
+                        minimum: 0
+  /api/v1/admin/coupons/summary:
+    get:
+      operationId: adminGetCouponSummary
+      x-implemented: true
+      summary: 券概览计数
+      description: expired 是派生状态（已过期且未禁用），与列表的 DeriveCouponStatus 同口径；active 与 expired 互斥，不会重复计数。
+      tags: [admin-ops]
+      responses:
+        '200':
+          description: 概览
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [total, expired, disabled, public_total, private_total, total_used]
+                    properties:
+                      total:
+                        type: integer
+                        minimum: 0
+                      expired:
+                        type: integer
+                        minimum: 0
+                      disabled:
+                        type: integer
+                        minimum: 0
+                      public_total:
+                        type: integer
+                        minimum: 0
+                      private_total:
+                        type: integer
+                        minimum: 0
+                      total_used:
+                        type: integer
+                        minimum: 0
+  /api/v1/admin/upstream/suppliers/summary:
+    get:
+      operationId: adminGetSupplierSummary
+      x-implemented: true
+      summary: 供应商概览计数
+      description: total 含已停用。取值对应 upstream_suppliers.status（0 停用 / 1 启用）。
+      tags: [admin-ops]
+      responses:
+        '200':
+          description: 概览
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [total, active, inactive]
+                    properties:
+                      total:
+                        type: integer
+                        minimum: 0
+                      active:
+                        type: integer
+                        minimum: 0
+                      inactive:
+                        type: integer
+                        minimum: 0
+  /api/v1/admin/sms/monitor/trends:
+    get:
+      operationId: adminGetSmsMonitorTrends
+      x-implemented: true
+      summary: 短信监控趋势
+      description: |
+        按天聚合发送量与成败数。**只返回有数据的日期**，前端按数组自行补齐。
+
+        只统计已结束的批次（`finished_at IS NOT NULL`）：未完成批次的成功/失败数
+        仍在增长，算进趋势会让曲线尾部反复跳动。
+      tags: [sms]
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: 趋势
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [granularity, list]
+                    properties:
+                      granularity:
+                        type: string
+                        enum: [day]
+                      list:
+                        type: array
+                        items:
+                          type: object
+                          required: [bucket, sent, success, failed, blocked]
+                          properties:
+                            bucket:
+                              type: string
+                              format: date
+                            sent:
+                              type: integer
+                              minimum: 0
+                            success:
+                              type: integer
+                              minimum: 0
+                            failed:
+                              type: integer
+                              minimum: 0
+                            blocked:
+                              type: integer
+                              minimum: 0
+                            success_rate:
+                              type: number
+                            block_rate:
+                              type: number
+
+  /api/v1/admin/sms/monitor/messages:
+    get:
+      operationId: adminListSmsMonitorMessages
+      x-implemented: true
+      summary: 短信消息批次（跨租户）
+      description: |
+        管理端监控用，跨租户按时间倒序。正文只返回前 60 字符的预览
+        （`content_rendered` 是 MEDIUMTEXT，整列拉取会让列表页很重）。
+      tags: [sms]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: user_id
+          in: query
+          schema:
+            type: string
+          description: 按租户过滤；不传表示全部
+        - name: status
+          in: query
+          schema:
+            type: string
+          description: 按批次状态过滤；不传表示全部
+      responses:
+        '200':
+          description: 批次列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [list, total]
+                    properties:
+                      total:
+                        type: integer
+                        minimum: 0
+                      list:
+                        type: array
+                        items:
+                          type: object
+                          required: [message_id, user_id, status, created_at]
+                          properties:
+                            message_id:
+                              type: string
+                            user_id:
+                              type: string
+                            source:
+                              type: string
+                            signature_name:
+                              type: string
+                            channel_name:
+                              type: string
+                            content_preview:
+                              type: string
+                            total_count:
+                              type: integer
+                              minimum: 0
+                            success_count:
+                              type: integer
+                              minimum: 0
+                            failed_count:
+                              type: integer
+                              minimum: 0
+                            blocked_count:
+                              type: integer
+                              minimum: 0
+                            billable_count:
+                              type: integer
+                              minimum: 0
+                            cost_cents:
+                              $ref: '#/components/schemas/Money'
+                            status:
+                              type: string
+                            error_code:
+                              type: integer
+                            error_message:
+                              type: string
+                            created_at:
+                              $ref: '#/components/schemas/Timestamp'
+
+  /api/v1/admin/sms/signatures/{id}:
+    get:
+      operationId: adminGetSmsSignature
+      x-implemented: true
+      summary: 短信签名单条详情
+      description: |
+        **跨租户读取**：管理端审核页需要打开任意租户的签名。
+
+        与 `/client/sms/signatures/{id}` 的关键差别是不校验归属——会员端那条
+        因归属不符返回 404，管理端点进去会是空白。
+      tags: [sms]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 签名详情
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/SmsSignature'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/admin/sms/signatures/upstream_syncs:
+    post:
+      operationId: adminBatchSyncSmsSignatures
+      x-implemented: true
+      summary: 批量同步签名上游状态
+      description: |
+        一次拉取上游全量签名列表，在本地批量匹配回写。单条同步每次都要
+        `FetchSignatures()`，批量把上游调用从 N 次降到 1 次——这是「批量」的全部意义。
+
+        只处理 `status = pending` 的签名：approved/rejected 是终态，再同步不会改变任何东西。
+
+        `configured=false` 表示未配置短信插件，是**正常响应**而非错误——
+        「没接上游」与「同步失败」是两回事。单条回写失败（如并发 CAS 冲突）
+        跳过该条、继续其余，不整体回滚。
+      tags: [sms]
+      responses:
+        '200':
+          description: 同步结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmsBatchSyncResult'
+
+  /api/v1/admin/sms/templates/upstream_syncs:
+    post:
+      operationId: adminBatchSyncSmsTemplates
+      x-implemented: true
+      summary: 批量同步模板上游状态
+      description: 与签名批量同步同构；只处理 `status = pending` 且非平台模板的条目。
+      tags: [sms]
+      responses:
+        '200':
+          description: 同步结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmsBatchSyncResult'
+
+  /api/v1/admin/sms/settings/template_submit:
+    get:
+      operationId: adminGetSmsTemplateSubmitSetting
+      x-implemented: true
+      summary: 全局「允许租户提交模板」开关
+      description: |
+        开关存在 `platform_settings`（分组 `notification`，键
+        `sms_allow_template_submit`）。**未设置时默认允许**——改成默认禁止
+        会让所有租户在升级后突然无法提交模板，属于破坏性变更。
+      tags: [sms]
+      responses:
+        '200':
+          description: 开关状态
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/SmsTemplateSubmitSetting'
+    put:
+      operationId: adminUpdateSmsTemplateSubmitSetting
+      x-implemented: true
+      summary: 更新全局「允许租户提交模板」开关
+      description: |
+        关闭后所有租户都无法提交短信模板。租户级 `allow_template_submit`
+        只能进一步收紧、不能放宽本开关。
+      tags: [sms]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: 更新后的开关
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/SmsTemplateSubmitSetting'
+
+  /api/v1/admin/sms/templates/{id}/offline:
+    post:
+      operationId: adminOfflineSmsTemplate
+      x-implemented: true
+      summary: 管理端强制下线短信模板
+      description: |
+        强制下线是运营侧撤回动作，**必须写明理由**（5..500 字符）。
+
+        允许从 `approved` 或 `pending` 出发：上游要求撤回时，不该逼运营先通过再下线。
+        与签名的 `/admin/sms/signatures/{id}/offline` 同口径。
+      tags: [sms]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  minLength: 5
+                  maxLength: 500
+      responses:
+        '200':
+          description: 更新后的模板
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/SmsTemplate'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/admin/sms/templates/platform:
+    post:
+      operationId: adminCreateSmsPlatformTemplate
+      x-implemented: true
+      summary: 新建平台免审核模板
+      description: |
+        平台模板由运营直接维护，**不进审核流**：创建即 `approved`，可被任意租户引用。
+
+        与租户模板的写路径分开实现：那一套每条 SQL 都带
+        `user_id = ? AND is_platform = 0`，是租户边界；平台模板恰好相反
+        （`user_id = 0, is_platform = 1`），混用只能靠布尔参数区分，
+        「忘了传对值」的后果是跨租户写。
+      tags: [sms]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, content]
+              properties:
+                name:
+                  type: string
+                  maxLength: 64
+                scene:
+                  type: string
+                content:
+                  type: string
+                remark:
+                  type: string
+                  maxLength: 255
+      responses:
+        '200':
+          description: 新建的模板
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/SmsTemplate'
+
+  /api/v1/admin/sms/templates/platform/{id}:
+    put:
+      operationId: adminUpdateSmsPlatformTemplate
+      x-implemented: true
+      summary: 更新平台免审核模板
+      description: '`WHERE id = ? AND is_platform = 1`：不带这个条件会让传错 ID 变成改到租户模板。'
+      tags: [sms]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, content]
+              properties:
+                name:
+                  type: string
+                  maxLength: 64
+                scene:
+                  type: string
+                content:
+                  type: string
+                remark:
+                  type: string
+                  maxLength: 255
+      responses:
+        '200':
+          description: 更新后的模板
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/SmsTemplate'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      operationId: adminDeleteSmsPlatformTemplate
+      x-implemented: true
+      summary: 删除平台免审核模板
+      description: 物理删除（平台模板没有租户数据引用顾虑）。
+      tags: [sms]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: 已删除
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/admin/sms/templates/{id}:
+    get:
+      operationId: adminGetSmsTemplate
+      x-implemented: true
+      summary: 短信模板单条详情
+      description: |
+        **跨租户读取**，且不过滤 `is_platform`——管理端两类模板都要能打开。
+
+        返回形状与列表项**完全一致**（复用同一套列与扫描），前端无需维护两个 DTO。
+      tags: [sms]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 模板详情
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/SmsTemplate'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/admin/sms/signatures/summary:
+    get:
+      operationId: adminGetSmsSignatureSummary
+      x-implemented: true
+      summary: 短信签名概览计数
+      description: 四态对应 sms_signatures.status 的 VARCHAR 枚举（不是整型）。草稿不计入。
+      tags: [admin-ops]
+      responses:
+        '200':
+          description: 概览
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [pending, approved, rejected, offline]
+                    properties:
+                      pending:
+                        type: integer
+                        minimum: 0
+                      approved:
+                        type: integer
+                        minimum: 0
+                      rejected:
+                        type: integer
+                        minimum: 0
+                      offline:
+                        type: integer
+                        minimum: 0
+  /api/v1/admin/sms/templates/summary:
+    get:
+      operationId: adminGetSmsTemplateSummary
+      x-implemented: true
+      summary: 短信模板概览计数
+      description: 同签名四态；排除平台模板（is_platform = 1），否则审核队列永远清不掉。
+      tags: [admin-ops]
+      responses:
+        '200':
+          description: 概览
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [pending, approved, rejected, offline]
+                    properties:
+                      pending:
+                        type: integer
+                        minimum: 0
+                      approved:
+                        type: integer
+                        minimum: 0
+                      rejected:
+                        type: integer
+                        minimum: 0
+                      offline:
+                        type: integer
+                        minimum: 0
+  /api/v1/admin/content/summary:
+    get:
+      operationId: adminGetContentSummary
+      x-implemented: true
+      summary: 内容概览计数
+      description: |
+        全量口径的五个计数（不受列表筛选影响）。已软删的文章不计入任何一项。
+
+        与旧后台 `AdminContentSummaryResource` 字段逐字一致。
+      tags: [content]
+      responses:
+        '200':
+          description: 概览
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [notices_total, helps_total, published_total, draft_total, pinned_total]
+                    properties:
+                      notices_total:
+                        type: integer
+                        minimum: 0
+                      helps_total:
+                        type: integer
+                        minimum: 0
+                      published_total:
+                        type: integer
+                        minimum: 0
+                      draft_total:
+                        type: integer
+                        minimum: 0
+                      pinned_total:
+                        type: integer
+                        minimum: 0
+
+  /api/v1/admin/catalog/products/summary:
+    get:
+      operationId: adminGetProductSummary
+      x-implemented: true
+      summary: 商品目录概览计数
+      description: |
+        七个计数。商品数**含已删**（管理端需要看到待恢复数量）；
+        低库存口径为「上架、未删、库存 0..5」，`stock = -1`（不限量）不算低库存。
+      tags: [catalog]
+      responses:
+        '200':
+          description: 概览
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, message, data]
+                properties:
+                  code:
+                    type: integer
+                    enum: [0]
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required:
+                      - first_product_groups_total
+                      - second_product_groups_total
+                      - third_product_groups_total
+                      - products_total
+                      - products_deleted
+                      - products_active
+                      - products_low_stock
+                    properties:
+                      first_product_groups_total:
+                        type: integer
+                        minimum: 0
+                      second_product_groups_total:
+                        type: integer
+                        minimum: 0
+                      third_product_groups_total:
+                        type: integer
+                        minimum: 0
+                      products_total:
+                        type: integer
+                        minimum: 0
+                      products_deleted:
+                        type: integer
+                        minimum: 0
+                      products_active:
+                        type: integer
+                        minimum: 0
+                      products_low_stock:
+                        type: integer
+                        minimum: 0
+
   /api/v1/admin/catalog/products:
     get:
       operationId: adminListProducts
       x-implemented: true
       summary: 商品列表
-      description: 默认含已下架商品；`status` / `group_id` 为实现已支持的过滤。
+      description: |
+        默认含已下架商品；`status` / `group_id` 为实现已支持的过滤。
+
+        响应在基础商品字段之上附带**展示投影**（JOIN 而来，仅本端点返回）：
+        `category_full_name`（一级/二级/三级拼接）、各级分组 id 与名称、
+        `monthly_price_cents`（月价，分）、`services_count` /
+        `active_services_count`（该商品下服务数）、`is_deleted`。
+
+        子查询计数而非 JOIN 聚合：一个商品可对应上千服务行，JOIN 后再
+        GROUP BY 会让代价随服务数线性上升。
       tags: [catalog]
       parameters:
         - $ref: '#/components/parameters/Page'
@@ -8428,7 +9244,25 @@ paths:
       operationId: adminGetSmsAccount
       x-implemented: true
       summary: 短信账户详情
+      description: |
+        账户详情抽屉读五个键：
+
+        - `account`：账户概览（与列表同形状）
+        - `anti_abuse` / `smart_check`：租户级配置（`sms_accounts` 上的列）
+        - `packages`：资源包（最近 20 条，未能用先）
+        - `recent_charges`：按量扣费（最近 20 条）
+
+        扩展块读取失败只留空，**不阻断**详情主体——少一块展示不该让整页 500。
+
+        `packages[].usable` 的判据是「状态 active **且** 未过期 **且** 有剩余」：
+        过期包的 status 可能还没被后台任务翻成 expired，只认 status 会误判为可用。
       tags: [sms]
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            type: string
       responses:
         '200':
           description: 账户
@@ -8444,7 +9278,77 @@ paths:
                   message:
                     type: string
                   data:
-                    $ref: '#/components/schemas/AdminSmsAccount'
+                    type: object
+                    required: [account, anti_abuse, smart_check, packages, recent_charges]
+                    properties:
+                      account:
+                        $ref: '#/components/schemas/AdminSmsAccount'
+                      anti_abuse:
+                        type: object
+                        required: [enabled, interval_seconds, phone_hour_limit, phone_day_limit, account_day_limit]
+                        properties:
+                          enabled:
+                            type: boolean
+                          interval_seconds:
+                            type: integer
+                            minimum: 0
+                          phone_hour_limit:
+                            type: integer
+                            minimum: 0
+                          phone_day_limit:
+                            type: integer
+                            minimum: 0
+                          account_day_limit:
+                            type: integer
+                            minimum: 0
+                      smart_check:
+                        type: object
+                        required: [enabled]
+                        properties:
+                          enabled:
+                            type: boolean
+                          overrides:
+                            type: ['object', 'null']
+                            description: 租户覆盖的阈值；null 表示全用平台默认
+                      packages:
+                        type: array
+                        items:
+                          type: object
+                          required: [package_no, name, remaining_count, status, usable]
+                          properties:
+                            package_no:
+                              type: string
+                            name:
+                              type: string
+                            remaining_count:
+                              type: integer
+                              minimum: 0
+                            expires_at:
+                              type: ['string', 'null']
+                              format: date-time
+                            status:
+                              type: string
+                              enum: [active, expired, depleted]
+                            usable:
+                              type: boolean
+                      recent_charges:
+                        type: array
+                        items:
+                          type: object
+                          required: [message_id, quantity, amount_cents, status, created_at]
+                          properties:
+                            message_id:
+                              type: string
+                            quantity:
+                              type: integer
+                              minimum: 0
+                            amount_cents:
+                              $ref: '#/components/schemas/Money'
+                            status:
+                              type: string
+                              enum: [charged, refunded, waived, failed]
+                            created_at:
+                              $ref: '#/components/schemas/Timestamp'
         '404':
           $ref: '#/components/responses/NotFound'
     patch:
@@ -8610,6 +9514,14 @@ paths:
       operationId: adminApproveSmsSignature
       x-implemented: true
       summary: 通过签名
+      description: |
+        审核通过时**可以**同时写入上游签名 ID（`provider_sign_id`）。
+
+        该字段是运营商审核通过后下发的标识，只有它（或上游签名名称）存在时，
+        签名才真正可用于发送。不传则保留列里已有的值（可能与上游同步先后到达）。
+
+        历史背景（2026-11-26 修复）：列注释原本写着「审核通过后回填」，
+        但实现只改 status 不动该列，导致审核通过的签名仍不可发送。
       tags: [sms]
       requestBody:
         required: true
@@ -8621,6 +9533,10 @@ paths:
                 note:
                   type: string
                   maxLength: 500
+                provider_sign_id:
+                  type: string
+                  maxLength: 120
+                  description: 上游签名 ID；空串表示不修改既有值
       responses:
         '200':
           description: 更新后的签名
@@ -15134,6 +16050,73 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/Refund'
+            items:
+              type: array
+              description: |
+                账单明细行（商品本体、配置项、优惠行）。
+                **只在详情端点有内容**，列表端点恒为空数组。
+              items:
+                $ref: '#/components/schemas/AdminInvoiceItem'
+            payments:
+              type: array
+              description: |
+                账单关联的支付记录，按发生顺序（id ASC）。
+                **只在详情端点有内容**，列表端点恒为空数组。
+              items:
+                $ref: '#/components/schemas/AdminInvoicePayment'
+
+    AdminInvoiceItem:
+      type: object
+      required: [id, item_name, item_type, quantity, unit_price_cents, discount_amount_cents, line_amount_cents]
+      properties:
+        id:
+          type: string
+        item_name:
+          type: string
+        item_type:
+          type: string
+          description: normal / config / addon / discount / refund 等
+        quantity:
+          type: integer
+          minimum: 0
+        unit_price_cents:
+          $ref: '#/components/schemas/Money'
+        discount_amount_cents:
+          $ref: '#/components/schemas/Money'
+        line_amount_cents:
+          $ref: '#/components/schemas/Money'
+
+    AdminInvoicePayment:
+      type: object
+      required: [id, payment_no, payment_type, amount_cents, status, created_at]
+      properties:
+        id:
+          type: string
+        payment_no:
+          type: string
+        gateway_key:
+          type: ['string', 'null']
+          description: 第三方网关标识；余额支付等无网关时为空。
+        plugin_key:
+          type: ['string', 'null']
+        plugin_name:
+          type: ['string', 'null']
+        payment_type:
+          type: string
+        option_name:
+          type: ['string', 'null']
+        amount_cents:
+          $ref: '#/components/schemas/Money'
+        status:
+          type: string
+          description: pending / succeeded / cancelled / refunded
+        gateway_trade_no:
+          type: ['string', 'null']
+        paid_at:
+          type: ['string', 'null']
+          format: date-time
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
 
     # ── 服务控制台 ──
     ServiceStatus:
@@ -18046,6 +19029,31 @@ components:
         resolved_at:
           type: ['string', 'null']
           format: date-time
+
+    SmsBatchSyncResult:
+      type: object
+      required: [configured, checked, updated]
+      properties:
+        configured:
+          type: boolean
+          description: 未配置短信插件时为 false（正常响应，不是错误）
+        checked:
+          type: integer
+          minimum: 0
+          description: 本次扫描的待同步条目数
+        updated:
+          type: integer
+          minimum: 0
+          description: 实际回写成功的条目数
+
+    SmsTemplateSubmitSetting:
+      type: object
+      required: [enabled, description]
+      properties:
+        enabled:
+          type: boolean
+        description:
+          type: string
 
     DashboardSummary:
       type: object

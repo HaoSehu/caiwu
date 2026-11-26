@@ -28,6 +28,15 @@ type ServiceRepository interface {
 	Get(ctx context.Context, id uint64) (*Service, error)
 	// ListByUser 列出某用户的服务实例（含已过期/已终止，用户需要看到历史）。
 	ListByUser(ctx context.Context, userID uint64, limit, offset int32) ([]Service, error)
+	// ListByUserFiltered 按条件列出某用户的服务实例。
+	//
+	// 与 ListByUser 并存而不是替换：ListByUser 是「无筛选」的最简路径，
+	// 被开放 API 与内部调用复用；筛选版只服务控制台的检索需求。
+	// 实现必须与 CountByUserFiltered 使用**同一套 WHERE 条件**，否则分页总数与
+	// 实际行数对不上（表现为「共 5 项」但翻到第 2 页仍有一行）。
+	ListByUserFiltered(ctx context.Context, f ServiceListFilter) ([]Service, error)
+	// CountByUserFiltered 统计满足条件的服务数（供分页元数据）。
+	CountByUserFiltered(ctx context.Context, f ServiceListFilter) (int64, error)
 	// CountByUser 统计某用户的服务实例总数（供分页元数据）。
 	CountByUser(ctx context.Context, userID uint64) (int64, error)
 	// CountByProductType 按商品类型分组统计某用户的活跃服务数。
@@ -53,6 +62,55 @@ type ServicePage struct {
 	PageSize   int32
 	Total      int64
 	TotalPages int32
+}
+
+// ServiceListFilter 是控制台服务列表的检索条件。
+//
+// 零值表示「不过滤」，与 `ListByUser` 的行为一致。四个条件之间是 AND，
+// 全部下推到 SQL——包括 keyword 的 LIKE。
+//
+// # 为什么 keyword 走 SQL 而不是服务层内存过滤
+//
+// 内存过滤与分页天然冲突：SQL 先分页再过滤，`total` 与当前页行数会对不上
+// （「共 20 项」但每页只剩 3 行）。要么把整页取回再过滤（页码失真），
+// 要么让数据库过滤。`LIKE '%x%'` 在单用户几十到几百条服务的规模上完全可以接受；
+// 若将来单用户实例上万，应改用前缀索引 + `LIKE 'x%'`。
+type ServiceListFilter struct {
+	UserID uint64
+	// Keyword 匹配服务名或域名（不区分大小写）。
+	Keyword string
+	// Status 限定状态；nil 表示不限。
+	Status *ServiceStatus
+	// StatusScope 是控制台的「状态范围」快捷筛选（active/expiring/expired）。
+	// 优先级低于 Status：两者同时给时以 Status 为准。
+	StatusScope string
+	// AutoRenew 限定自动续费开关；nil 表示不限。
+	AutoRenew *bool
+	// ExpiringBefore 是「即将到期」的判定边界，仅 StatusScope=expiring 时使用。
+	ExpiringBefore time.Time
+	// Now 是「已过期」的判定边界，仅 StatusScope=expired 时使用。
+	Now    time.Time
+	Limit  int32
+	Offset int32
+}
+
+// 控制台状态范围取值（`status_scope` 参数）。
+const (
+	// ServiceScopeActive 只看运行中。
+	ServiceScopeActive = "active"
+	// ServiceScopeExpiring 只看「运行中且即将到期」。
+	ServiceScopeExpiring = "expiring"
+	// ServiceScopeExpired 只看已过期（expires_at < now，且未终止）。
+	ServiceScopeExpired = "expired"
+)
+
+// ValidServiceScope 报告 scope 是否为合法取值（空串合法，表示不限）。
+func ValidServiceScope(scope string) bool {
+	switch scope {
+	case "", ServiceScopeActive, ServiceScopeExpiring, ServiceScopeExpired:
+		return true
+	}
+	return false
 }
 
 const (
@@ -170,7 +228,53 @@ func (s *ServiceService) ListByUser(ctx context.Context, userID uint64, page, pa
 	}, nil
 }
 
-// ListExpiring 列出即将到期但仍需提醒的服务（供续费提醒任务使用）。
+// ListByUserFiltered 按条件列出某用户的服务实例。
+//
+// 分页、越界与空页语义与 ListByUser 完全一致；差别只在 WHERE。
+func (s *ServiceService) ListByUserFiltered(ctx context.Context, f ServiceListFilter) (*ServicePage, error) {
+	if err := validateUserID(f.UserID); err != nil {
+		return nil, err
+	}
+	if !ValidServiceScope(f.StatusScope) {
+		return nil, errs.Newf(errs.CodePLTValidationFailed, "status_scope 非法: %s", f.StatusScope).
+			WithFields(errs.FieldError{Field: "status_scope", Message: "只支持 active / expiring / expired"})
+	}
+	// 入参是 limit/offset，归一化后再按页推导 offset：与 ListByUser 的分页口径一致。
+	pageSize, offset := normalizeServiceLimitOffset(f.Limit, f.Offset)
+	page := servicePageFromOffset(offset, pageSize)
+	f.Limit, f.Offset = pageSize, offset
+
+	total, err := s.repo.CountByUserFiltered(ctx, f)
+	if err != nil {
+		return nil, fmt.Errorf("catalog: 统计筛选后服务数失败: %w", err)
+	}
+	if total == 0 {
+		return emptyServicePage(page, pageSize, 0), nil
+	}
+
+	offset64 := int64(f.Offset)
+	if offset64 >= total || offset64 > maxServiceOffset {
+		return emptyServicePage(page, pageSize, total), nil
+	}
+
+	items, err := s.repo.ListByUserFiltered(ctx, f)
+	if err != nil {
+		return nil, fmt.Errorf("catalog: 查询用户服务实例失败: %w", err)
+	}
+	if items == nil {
+		items = []Service{}
+	}
+
+	return &ServicePage{
+		Items:      items,
+		Page:       page,
+		PageSize:   pageSize,
+		Total:      total,
+		TotalPages: serviceTotalPages(total, pageSize),
+	}, nil
+}
+
+
 //
 // `before` 是扫描截止时刻（通常是 now + 提醒提前量）。窗口为
 // `(before-30d, before]`：
@@ -191,6 +295,10 @@ func (s *ServiceService) CountByProductType(ctx context.Context, userID uint64, 
 	return s.repo.CountByProductType(ctx, userID, expiringBefore)
 }
 
+// ListExpiring 列出即将到期但仍需提醒的服务（供续费提醒任务使用）。
+//
+// `before` 是扫描截止时刻（通常是 now + 提醒提前量）。窗口为
+// [before-lookback, before)，由仓储侧派生两端参数。
 func (s *ServiceService) ListExpiring(ctx context.Context, before time.Time, limit int32) ([]Service, error) {
 	if before.IsZero() {
 		return nil, errs.New(errs.CodePLTValidationFailed,
@@ -235,7 +343,38 @@ func (s *ServiceService) countByUser(ctx context.Context, userID uint64) (int64,
 	return total, nil
 }
 
-// normalizeServicePaging 归一化分页参数。
+// normalizeServiceLimitOffset 归一化 (limit, offset)：
+// limit 归入 [1, maxServicePageSize]，offset 归为非负且对齐到整页。
+//
+// 与 normalizeServicePaging 的区别：那个吃 (page, pageSize)，这个吃仓储层的
+// (limit, offset)。筛选列表的调用方给的是后者，误用前者会让 offset 被当成
+// 页码（第 2 页变成 offset=2，第 1 页的前两行被跳过）。
+func normalizeServiceLimitOffset(limit, offset int32) (normLimit, normOffset int32) {
+	if limit <= 0 {
+		limit = defaultServicePageSize
+	}
+	if limit > maxServicePageSize {
+		limit = maxServicePageSize
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return limit, offset
+}
+
+// servicePageFromOffset 由 offset+limit 反推页码（从 1 开始）。
+func servicePageFromOffset(offset, limit int32) int32 {
+	if limit <= 0 {
+		return 1
+	}
+	page := offset/limit + 1
+	if page < 1 {
+		return 1
+	}
+	return page
+}
+
+// normalizeServicePaging 归一化分页参数（page 不小于 1，pageSize 归入默认值与上限之间）。
 func normalizeServicePaging(page, pageSize int32) (normPage, normSize int32) {
 	if page < 1 {
 		page = 1

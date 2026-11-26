@@ -743,3 +743,75 @@ func itoa(v int) string {
 	}
 	return string(buf[i:])
 }
+
+
+// ── 全局「允许租户提交模板」开关（admin 端）──────────────────────────────
+
+// GlobalSettingsGateway 读写信箱域外的**平台级**设置（`platform_settings`）。
+//
+// 由 `cmd/adapter` 用 platform/settings 的能力实现——sms 域不 import settings 域
+// （域间不互相 import 的硬规则）。
+//
+// 只开一个方法对：本域目前只需要一个全局开关，把整个 settings 能力搬进来
+// 会让 sms 域意外获得改任意平台设置的能力。
+type GlobalSettingsGateway interface {
+	// GetSetting 读平台设置；不存在返回 ("", false, nil)。
+	GetSetting(ctx context.Context, group, key string) (string, bool, error)
+	// UpsertSetting 写平台设置。
+	UpsertSetting(ctx context.Context, group, key, value string) error
+}
+
+// 全局开关用的分组与键（与 platform/settings 的白名单一致）。
+const (
+	TemplateSubmitGroup = "notification"
+	TemplateSubmitKey   = "sms_allow_template_submit"
+)
+
+// TemplateSubmitSetting 是全局开关的对外形状。
+type TemplateSubmitSetting struct {
+	Enabled     bool   `json:"enabled"`
+	Description string `json:"description"`
+}
+
+// templateSubmitDescription 是给运营商看的说明。
+//
+// 写死而不是从库里读：这条说明描述的是**这个开关本身的语义**，
+// 不是可配置内容；让运营改它只会让「开关做什么」变得不可信。
+const templateSubmitDescription = "关闭后所有租户都无法提交短信模板；" +
+	"租户级 allow_template_submit 只能进一步收紧，不能放宽"
+
+// GetTemplateSubmitSetting 读全局开关（未设置时默认**允许**提交）。
+//
+// 默认允许而不是禁止：这是既有系统的行为，改成默认禁止会让所有租户
+// 在升级后突然无法提交模板，属于破坏性变更。
+func (s *WriteService) GetTemplateSubmitSetting(ctx context.Context) (TemplateSubmitSetting, error) {
+	out := TemplateSubmitSetting{Enabled: true, Description: templateSubmitDescription}
+	if s == nil || s.globalSettings == nil {
+		return out, nil
+	}
+	raw, ok, err := s.globalSettings.GetSetting(ctx, TemplateSubmitGroup, TemplateSubmitKey)
+	if err != nil {
+		return out, err
+	}
+	if ok {
+		// 存的是 "0"/"1"（与平台设置的其它布尔键同口径）；其它值按「开」处理。
+		out.Enabled = raw != "0"
+	}
+	return out, nil
+}
+
+// UpdateTemplateSubmitSetting 写全局开关。
+func (s *WriteService) UpdateTemplateSubmitSetting(ctx context.Context, enabled bool) (TemplateSubmitSetting, error) {
+	if s == nil || s.globalSettings == nil {
+		return TemplateSubmitSetting{}, errs.New(errs.CodePLTInternal,
+			"sms: 全局设置网关未接线（无法写平台设置）")
+	}
+	value := "0"
+	if enabled {
+		value = "1"
+	}
+	if err := s.globalSettings.UpsertSetting(ctx, TemplateSubmitGroup, TemplateSubmitKey, value); err != nil {
+		return TemplateSubmitSetting{}, err
+	}
+	return TemplateSubmitSetting{Enabled: enabled, Description: templateSubmitDescription}, nil
+}

@@ -304,12 +304,19 @@ func TestTicketSummary_Success(t *testing.T) {
 	mock.ExpectQuery("COUNT(CASE WHEN status = 0 THEN 1 END)").
 		WillReturnRows(sqlmock.NewRows([]string{"open", "in_progress", "resolved", "closed", "unassigned"}).
 			AddRow(int64(3), int64(2), int64(1), int64(9), int64(4)))
+	// 三个补充计数（client_reply / closed_today / total）走另一条手写 SQL。
+	mock.ExpectQuery("AS client_reply").
+		WillReturnRows(sqlmock.NewRows([]string{"client_reply", "closed_today", "total"}).
+			AddRow(int64(5), int64(7), int64(20)))
 
 	got, err := repo.TicketSummary(context.Background())
 	if err != nil {
 		t.Fatalf("TicketSummary: %v", err)
 	}
-	want := ticket.TicketSummary{Open: 3, InProgress: 2, Resolved: 1, Closed: 9, Unassigned: 4}
+	want := ticket.TicketSummary{
+		Open: 3, InProgress: 2, Resolved: 1, Closed: 9, Unassigned: 4,
+		ClientReply: 5, ClosedToday: 7, Total: 20,
+	}
 	if got != want {
 		t.Fatalf("统计映射有误: %+v，期望 %+v", got, want)
 	}

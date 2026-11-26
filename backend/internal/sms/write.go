@@ -68,6 +68,10 @@ type WriteService struct {
 	// guards 是签名/模板 CRUD 的守卫（可空，见 client_write.go 文件头）。
 	// 漏装配时依赖它的两条端点返回 500，而不是静默跳过归属校验。
 	guards ClientWriteGuards
+	// platformTemplates 是平台免审核模板写路径（可空）。
+	platformTemplates PlatformTemplateRepository
+	// globalSettings 读写平台级设置（可空；未接线时全局开关读默认值、写报 500）。
+	globalSettings GlobalSettingsGateway
 	// provider 是上游提审网关的驱动（可空，见 provider.go）。
 	// 与 providerStates 成对：两者都没有 → 提审/同步端点 422「上游未接入」。
 	provider SmsProviderClient
@@ -123,6 +127,10 @@ type WriteDeps struct {
 	// 所有未同步的装配（含 20 余处测试 fixture）构造失败；而调用期拒绝
 	// 保证任何一次真实请求都不会跳过归属校验——安全属性没有打折。
 	Guards ClientWriteGuards
+	// PlatformTemplates 平台免审核模板写路径（可空）。
+	PlatformTemplates PlatformTemplateRepository
+	// GlobalSettings 读写平台级设置（可空）。
+	GlobalSettings GlobalSettingsGateway
 	// Provider 是上游提审网关的驱动（可空，与 ProviderStates 成对）。
 	//
 	// **缺失时不降级、不伪造成功**：签名/模板的「提交审核」与「同步上游」
@@ -192,6 +200,8 @@ func NewWriteService(deps WriteDeps) (*WriteService, error) {
 		guards:         deps.Guards,
 		provider:       deps.Provider,
 		providerStates: deps.ProviderStates,
+		platformTemplates: deps.PlatformTemplates,
+		globalSettings:    deps.GlobalSettings,
 		clock:          clock,
 		entropy:        entropy,
 		testStore:      deps.TestStore,
@@ -376,8 +386,9 @@ func (s *WriteService) DeleteSignature(ctx context.Context, userID, id uint64) e
 //
 // action ∈ approve / reject / admin_offline。reason 对 reject 与 admin_offline
 // 必填（5..500，按库宽收敛到 255）。
+// providerSignID 只在 approve 时使用（上游签名 ID）；其余动作为空串。
 func (s *WriteService) AdminDecideSignature(
-	ctx context.Context, id uint64, action, reason string, reviewerID uint64,
+	ctx context.Context, id uint64, action, reason, providerSignID string, reviewerID uint64,
 ) (*Signature, error) {
 	if err := s.ready(); err != nil {
 		return nil, err
@@ -399,7 +410,7 @@ func (s *WriteService) AdminDecideSignature(
 	now := s.clock()
 	switch action {
 	case "approve":
-		err = s.signatures.Approve(ctx, id, current.Status, reviewerID, now)
+		err = s.signatures.Approve(ctx, id, current.Status, providerSignID, reviewerID, now)
 	case "reject":
 		err = s.signatures.Reject(ctx, id, current.Status, note, reviewerID, now)
 	case "admin_offline":
@@ -540,6 +551,8 @@ func (s *WriteService) AdminDecideTemplate(
 		err = s.templates.ApproveTemplate(ctx, id, SignatureStatus(current.Status), reviewerID, now)
 	case "reject":
 		err = s.templates.RejectTemplate(ctx, id, SignatureStatus(current.Status), note, reviewerID, now)
+	case "admin_offline":
+		err = s.templates.AdminOfflineTemplate(ctx, id, SignatureStatus(current.Status), note, reviewerID, now)
 	default:
 		return nil, errs.Newf(errs.CodePLTInternal, "sms: 未登记的模板审核动作 %q", action)
 	}
@@ -1128,4 +1141,81 @@ func boolPtr(v bool) *bool {
 func int64Ptr(v int64) *int64 {
 	out := v
 	return &out
+}
+
+
+// ── 平台免审核模板（adminCreate/Update/DeleteSmsPlatformTemplate）────────
+
+// CreatePlatformTemplate 新建平台模板（创建即 approved，不进审核流）。
+func (s *WriteService) CreatePlatformTemplate(
+	ctx context.Context, in TemplateInput,
+) (*TemplateView, error) {
+	if err := s.ready(); err != nil {
+		return nil, err
+	}
+	if s.platformTemplates == nil {
+		return nil, errs.New(errs.CodePLTInternal, "平台模板写路径未接线")
+	}
+	validated, err := validateTemplateInput(in)
+	if err != nil {
+		return nil, err
+	}
+	variables := ExtractTemplateVariables(validated.Content)
+	id, err := s.platformTemplates.InsertPlatformTemplate(ctx, validated, variables)
+	if err != nil {
+		return nil, err
+	}
+	return s.loadTemplateForWrite(ctx, id)
+}
+
+// UpdatePlatformTemplate 更新平台模板。
+func (s *WriteService) UpdatePlatformTemplate(
+	ctx context.Context, id uint64, in TemplateInput,
+) (*TemplateView, error) {
+	if err := s.ready(); err != nil {
+		return nil, err
+	}
+	if s.platformTemplates == nil {
+		return nil, errs.New(errs.CodePLTInternal, "平台模板写路径未接线")
+	}
+	if id == 0 {
+		return nil, errInvalidID("模板 ID")
+	}
+	validated, err := validateTemplateInput(in)
+	if err != nil {
+		return nil, err
+	}
+	variables := ExtractTemplateVariables(validated.Content)
+	if err := s.platformTemplates.UpdatePlatformTemplate(ctx, id, validated, variables); err != nil {
+		return nil, err
+	}
+	return s.loadTemplateForWrite(ctx, id)
+}
+
+// DeletePlatformTemplate 物理删除平台模板。
+func (s *WriteService) DeletePlatformTemplate(ctx context.Context, id uint64) error {
+	if err := s.ready(); err != nil {
+		return err
+	}
+	if s.platformTemplates == nil {
+		return errs.New(errs.CodePLTInternal, "平台模板写路径未接线")
+	}
+	if id == 0 {
+		return errInvalidID("模板 ID")
+	}
+	return s.platformTemplates.DeletePlatformTemplate(ctx, id)
+}
+
+
+// loadTemplateForWrite 按 ID 读模板（**不按租户过滤**，平台模板用）。
+//
+// 与 `loadTemplateOwned` 的区别：那个强制 `user_id`，平台模板的
+// `user_id = 0` 会被判成「不属于任何租户」而 404。
+func (s *WriteService) loadTemplateForWrite(ctx context.Context, id uint64) (*TemplateView, error) {
+	rec, err := s.templates.GetTemplateForWrite(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	view := newTemplateViewFromWrite(rec)
+	return &view, nil
 }

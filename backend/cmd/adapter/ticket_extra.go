@@ -50,6 +50,7 @@ package adapter
 
 import (
 	"context"
+	"time"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -367,5 +368,49 @@ func (r *TicketExtraRepo) TicketSummary(ctx context.Context) (ticket.TicketSumma
 		Closed:     row.Closed,
 		Unassigned: row.Unassigned,
 	}
+	// 三个旧后台口径的补充计数（client_reply / closed_today / total）。
+	//
+	// 单独一条查询而不是扩 `GetTicketSummary`：那是 sqlc 生成物，
+	// 改它要重跑 generate，而本批不改 db/gen。三个计数都走
+	// `idx_status_updated` / `idx_type_status`，代价可控。
+	//
+	// `closed_today` 的「今日」由 Go 按服务端时区切好传入（同 dashboard 域），
+	// SQL 里**不写** CURDATE()——数据库会话时区是 UTC，会差 8 小时。
+	// TicketExtraRepo 内嵌 *TicketRepo，db 在父结构上。
+	xerr := r.TicketRepo.store.db.QueryRowContext(ctx, ticketSummaryExtraSQL,
+		r.summaryDayStart(ctx)).Scan(
+		&out.ClientReply, &out.ClosedToday, &out.Total,
+	)
+	if xerr != nil {
+		return out, fmt.Errorf("adapter: 读取工单补充统计失败: %w", xerr)
+	}
 	return out, nil
 }
+
+
+// ticketSummaryExtraSQL 是工单摘要的三个补充计数。
+//
+// 状态编码与表结构一致（000016_ticket.up.sql）：
+// 0 开启 / 1 客户回复 / 2 员工回复 / 3 已关闭。
+//   - client_reply：status = 1（等客服响应）
+//   - closed_today：status = 3 且 updated_at >= 今日起点
+//   - total：全表计数（含已关闭）
+const ticketSummaryExtraSQL = `
+SELECT
+  COALESCE(SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END), 0) AS client_reply,
+  COALESCE(SUM(CASE WHEN status = 3 AND updated_at >= ? THEN 1 ELSE 0 END), 0) AS closed_today,
+  COUNT(*) AS total
+FROM tickets`
+
+// summaryDayStart 返回「今日」的 UTC 起点（服务端时区 Asia/Shanghai）。
+//
+// 与 dashboard 域同一口径：数据库会话时区是 UTC，直接用 CURDATE()
+// 会把「今日」切成 UTC 的今天，与运营口径差 8 小时。
+func (r *TicketExtraRepo) summaryDayStart(_ context.Context) time.Time {
+	now := time.Now().In(ticketSummaryLocation)
+	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, ticketSummaryLocation)
+	return start.UTC()
+}
+
+// ticketSummaryLocation 是「今日」切分所用的时区（与装配层一致）。
+var ticketSummaryLocation = time.FixedZone("CST", 8*3600)

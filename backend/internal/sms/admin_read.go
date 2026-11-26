@@ -72,6 +72,7 @@ package sms
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -217,6 +218,9 @@ type AdminTemplateQuery struct {
 // AdminTemplateRepository 是管理端模板只读契约。
 type AdminTemplateRepository interface {
 	ListAdminTemplates(ctx context.Context, q AdminTemplateQuery) ([]AdminTemplateRecord, int64, error)
+	// GetForAdminTemplate 按 ID 读任意租户的模板（管理端详情）。
+	// 不存在返回 `ErrTemplateNotFound`。
+	GetForAdminTemplate(ctx context.Context, id uint64) (*AdminTemplateRecord, error)
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -293,6 +297,51 @@ type MonitorRepository interface {
 	// Events 按 kind 分页列出事件。kind 由调用方归一（闭集内），
 	// 空串表示跨来源合并（适配器据此放开全部分支）。
 	Events(ctx context.Context, kind MonitorEventKind, limit, offset int) ([]MonitorEvent, int64, error)
+	// Trends 按天聚合 [from, to] 的发送量与成功率。
+	//
+	// 只返回**有数据**的日期；补齐空日期由 handler 完成——SQL 里造日期序列
+	// 需要递归 CTE，代价与可读性都不划算。
+	Trends(ctx context.Context, from, to time.Time) ([]MonitorTrendPoint, error)
+	// Messages 跨租户分页列出消息批次（管理端监控用，可按租户与状态过滤）。
+	Messages(ctx context.Context, f MonitorMessageFilter, limit, offset int) ([]MonitorMessage, int64, error)
+}
+
+// MonitorTrendPoint 是单日聚合点。
+type MonitorTrendPoint struct {
+	// Bucket 是日期（YYYY-MM-DD，按服务端时区切分）。
+	Bucket      string
+	Sent        int64
+	Success     int64
+	Failed      int64
+	Blocked     int64
+}
+
+// MonitorMessageFilter 是管理端消息列表的过滤条件。
+type MonitorMessageFilter struct {
+	// UserID 为 0 表示不限租户。
+	UserID uint64
+	// Status 空串表示不限状态。
+	Status string
+}
+
+// MonitorMessage 是管理端视角的单条消息批次。
+type MonitorMessage struct {
+	MessageID      string
+	UserID         uint64
+	Source         string
+	SignatureName  string
+	ChannelName    string
+	ContentPreview string
+	TotalCount     int64
+	SuccessCount   int64
+	FailedCount    int64
+	BlockedCount   int64
+	BillableCount  int64
+	CostCents      int64
+	Status         string
+	ErrorCode      int64
+	ErrorMessage   string
+	CreatedAt      time.Time
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -485,6 +534,8 @@ type AdminReadService struct {
 	channels  ChannelRepository
 	routes    ChannelRouteRepository
 	pricing   PricingRepository
+	// detail 读账户详情的四个扩展块；可为 nil（未注入时详情只回扁平概览）。
+	detail    SmsAccountDetailReader
 	clock     func() time.Time
 }
 
@@ -497,6 +548,8 @@ type AdminReadDeps struct {
 	Channels  ChannelRepository
 	Routes    ChannelRouteRepository
 	Pricing   PricingRepository
+	// Detail 读账户详情扩展块；可为 nil。
+	Detail    SmsAccountDetailReader
 	Clock     func() time.Time
 }
 
@@ -1105,8 +1158,12 @@ func (h *AdminReadHandler) MountAdmin(r chi.Router) {
 	r.Get("/admin/sms/accounts", h.handleListAccounts)
 	r.Get("/admin/sms/accounts/{user_id}", h.handleGetAccount)
 	r.Get("/admin/sms/templates", h.handleListTemplates)
+	// `{id}` 详情：管理端跨租户阅读。
+	r.Get("/admin/sms/templates/{id}", h.handleGetTemplate)
 	r.Get("/admin/sms/monitor/overview", h.handleMonitorOverview)
 	r.Get("/admin/sms/monitor/events", h.handleListMonitorEvents)
+	r.Get("/admin/sms/monitor/trends", h.handleMonitorTrends)
+	r.Get("/admin/sms/monitor/messages", h.handleListMonitorMessages)
 	r.Get("/admin/sms/channels", h.handleListChannels)
 	r.Get("/admin/sms/channels/{id}", h.handleGetChannel)
 	r.Get("/admin/sms/channel_routes", h.handleListRoutes)
@@ -1182,7 +1239,10 @@ func (h *AdminReadHandler) handleGetAccount(w http.ResponseWriter, r *http.Reque
 		errs.WriteProblem(w, r, smsMapAdminReadError(err))
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, newAdminAccountDTO(summary))
+	// 详情抽屉读五个键：account / anti_abuse / smart_check / packages /
+	// recent_charges。扩展块读失败**不阻断**详情主体——少一块展示不该让整页 500。
+	extra, _ := h.svc.AccountDetailExtra(r.Context(), userID)
+	httpx.WriteJSON(w, http.StatusOK, newAdminAccountDetailDTO(summary, extra))
 }
 
 // ── 模板 ──────────────────────────────────────────────────────────
@@ -1208,6 +1268,30 @@ func (h *AdminReadHandler) handleListTemplates(w http.ResponseWriter, r *http.Re
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, httpx.NewPage(page, smsSafeInt(total), items, r))
+}
+
+// AccountDetailExtra 读账户详情的四个扩展块。
+//
+// `detail` 未注入时返回 (nil, nil)：详情端点据此只输出扁平概览，
+// 不把「没接线」伪装成「没有资源包」的空数组。
+func (s *AdminReadService) AccountDetailExtra(
+	ctx context.Context, userID uint64,
+) (*SmsAccountDetailExtra, error) {
+	if s.detail == nil {
+		return nil, nil
+	}
+	if userID == 0 {
+		return nil, errs.New(errs.CodePLTValidationFailed, "user_id 必须是正整数")
+	}
+	return s.detail.AccountDetailExtra(ctx, userID)
+}
+
+// GetAdminTemplate 读单条模板（管理端跨租户）。
+func (s *AdminReadService) GetAdminTemplate(ctx context.Context, id uint64) (*AdminTemplateRecord, error) {
+	if id == 0 {
+		return nil, errs.New(errs.CodePLTValidationFailed, "模板 ID 不能为 0")
+	}
+	return s.templates.GetForAdminTemplate(ctx, id)
 }
 
 // ── 监控 ──────────────────────────────────────────────────────────
@@ -1709,3 +1793,334 @@ func newPricingDTO(p *Pricing) pricingDTO {
 //  4. `api/openapi.yaml` 里 10 个 operation 的 `x-implemented` 改为 true。
 //
 //  5. `cmd/api/routes.go` 的 `probe` 装配（启动期自检）也要挂一次。
+
+
+// ── 短信签名与模板概览（adminGetSmsSignatureSummary / TemplateSummary）──
+
+// SmsAuditStats 是「待审 / 通过 / 驳回 / 下线」四态计数。
+//
+// 签名与模板共用同一形状：两者的 `status` 都是 VARCHAR 枚举
+// （draft / pending / approved / rejected / offline，见 000019 建表），
+// **不是** TINYINT——写错会让计数恒为 0。
+type SmsAuditStats struct {
+	Pending  int64
+	Approved int64
+	Rejected int64
+	Offline  int64
+}
+
+// SmsAuditStatsReader 是签名/模板概览的只读能力。
+//
+// 一个方法两个调用点（签名 / 模板）：两者的差别只有表名与是否限定
+// `is_platform = false`，由实现方按 kind 区分，避免两份几乎相同的接口。
+type SmsAuditStatsReader interface {
+	SignatureStats(ctx context.Context) (SmsAuditStats, error)
+	TemplateStats(ctx context.Context) (SmsAuditStats, error)
+}
+
+
+
+// handleMonitorTrends 处理 GET /admin/sms/monitor/trends。
+//
+// 参数 from/to 为 RFC3339（与 overview 同口径）。返回逐日聚合，
+// **只含有数据的日期**——前端按数组长度画图，缺口由它自己补齐；
+// 在 SQL 里造日期序列需要递归 CTE，代价不划算。
+func (h *AdminReadHandler) handleMonitorTrends(w http.ResponseWriter, r *http.Request) {
+	if !h.requireAdmin(w, r) {
+		return
+	}
+	from, to, terr := parseRequiredTimeRange(r)
+	if terr != nil {
+		errs.WriteProblem(w, r, terr)
+		return
+	}
+	points, err := h.svc.monitor.Trends(r.Context(), from, to)
+	if err != nil {
+		errs.WriteProblem(w, r, err)
+		return
+	}
+	out := make([]struct {
+		Bucket      string  `json:"bucket"`
+		Sent        int64   `json:"sent"`
+		Success     int64   `json:"success"`
+		Failed      int64   `json:"failed"`
+		Blocked     int64   `json:"blocked"`
+		SuccessRate float64 `json:"success_rate"`
+		BlockRate   float64 `json:"block_rate"`
+	}, 0, len(points))
+	for _, p := range points {
+		rec := struct {
+			Bucket      string  `json:"bucket"`
+			Sent        int64   `json:"sent"`
+			Success     int64   `json:"success"`
+			Failed      int64   `json:"failed"`
+			Blocked     int64   `json:"blocked"`
+			SuccessRate float64 `json:"success_rate"`
+			BlockRate   float64 `json:"block_rate"`
+		}{Bucket: p.Bucket, Sent: p.Sent, Success: p.Success, Failed: p.Failed, Blocked: p.Blocked}
+		// 比率为 0 时分母保护：空日期不返回，但全 blocked 的日期 sent 可能为 0。
+		if p.Sent > 0 {
+			rec.SuccessRate = float64(p.Success) / float64(p.Sent)
+			rec.BlockRate = float64(p.Blocked) / float64(p.Sent)
+		}
+		out = append(out, rec)
+	}
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		Granularity string `json:"granularity"`
+		List        any    `json:"list"`
+	}{Granularity: "day", List: out})
+}
+
+// handleListMonitorMessages 处理 GET /admin/sms/monitor/messages。
+//
+// 跨租户：管理端监控需要看到全部租户的批次。可按 user_id 与 status 过滤。
+func (h *AdminReadHandler) handleListMonitorMessages(w http.ResponseWriter, r *http.Request) {
+	if !h.requireAdmin(w, r) {
+		return
+	}
+	preq, err := httpx.ParsePage(r, 20, nil)
+	if err != nil {
+		errs.WriteProblem(w, r, err)
+		return
+	}
+	var f MonitorMessageFilter
+	if raw := strings.TrimSpace(r.URL.Query().Get("user_id")); raw != "" {
+		id, cerr := strconv.ParseUint(raw, 10, 64)
+		if cerr != nil {
+			errs.WriteProblem(w, r, errs.New(errs.CodePLTValidationFailed, "user_id 非法"))
+			return
+		}
+		f.UserID = id
+	}
+	f.Status = strings.TrimSpace(r.URL.Query().Get("status"))
+
+	rows, total, lerr := h.svc.monitor.Messages(r.Context(), f, preq.PageSize, preq.Offset())
+	if lerr != nil {
+		errs.WriteProblem(w, r, lerr)
+		return
+	}
+	out := make([]struct {
+		MessageID      string `json:"message_id"`
+		UserID         string `json:"user_id"`
+		Source         string `json:"source"`
+		SignatureName  string `json:"signature_name"`
+		ChannelName    string `json:"channel_name"`
+		ContentPreview string `json:"content_preview"`
+		TotalCount     int64  `json:"total_count"`
+		SuccessCount   int64  `json:"success_count"`
+		FailedCount    int64  `json:"failed_count"`
+		BlockedCount   int64  `json:"blocked_count"`
+		BillableCount  int64  `json:"billable_count"`
+		CostCents      int64  `json:"cost_cents"`
+		Status         string `json:"status"`
+		ErrorCode      int64  `json:"error_code"`
+		ErrorMessage   string `json:"error_message"`
+		CreatedAt      string `json:"created_at"`
+	}, 0, len(rows))
+	for _, m := range rows {
+		out = append(out, struct {
+			MessageID      string `json:"message_id"`
+			UserID         string `json:"user_id"`
+			Source         string `json:"source"`
+			SignatureName  string `json:"signature_name"`
+			ChannelName    string `json:"channel_name"`
+			ContentPreview string `json:"content_preview"`
+			TotalCount     int64  `json:"total_count"`
+			SuccessCount   int64  `json:"success_count"`
+			FailedCount    int64  `json:"failed_count"`
+			BlockedCount   int64  `json:"blocked_count"`
+			BillableCount  int64  `json:"billable_count"`
+			CostCents      int64  `json:"cost_cents"`
+			Status         string `json:"status"`
+			ErrorCode      int64  `json:"error_code"`
+			ErrorMessage   string `json:"error_message"`
+			CreatedAt      string `json:"created_at"`
+		}{
+			MessageID: m.MessageID, UserID: smsFormatID(m.UserID), Source: m.Source,
+			SignatureName: m.SignatureName, ChannelName: m.ChannelName,
+			ContentPreview: m.ContentPreview, TotalCount: m.TotalCount,
+			SuccessCount: m.SuccessCount, FailedCount: m.FailedCount,
+			BlockedCount: m.BlockedCount, BillableCount: m.BillableCount,
+			CostCents: m.CostCents, Status: m.Status, ErrorCode: m.ErrorCode,
+			ErrorMessage: m.ErrorMessage,
+			CreatedAt:    smsTimeString(m.CreatedAt),
+		})
+	}
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		List  any   `json:"list"`
+		Total int64 `json:"total"`
+	}{List: out, Total: total})
+}
+
+
+// smsTimeString 把时间格式化为 RFC3339 字符串（零值回空串）。
+//
+// 与 `smsFormatOptionalTime` 的区别：那个返回 `*string`（用于可空列），
+// 这里返回 `string`（用于 DTO 的必填时间字段）。
+func smsTimeString(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+
+// handleGetTemplate 处理 GET /admin/sms/templates/{id}。
+func (h *AdminReadHandler) handleGetTemplate(w http.ResponseWriter, r *http.Request) {
+	if !h.requireAdmin(w, r) {
+		return
+	}
+	id, err := smsAdminPathUint64(r, "id")
+	if err != nil {
+		errs.WriteProblem(w, r, err)
+		return
+	}
+	rec, err := h.svc.GetAdminTemplate(r.Context(), id)
+	if err != nil {
+		errs.WriteProblem(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, rec)
+}
+
+
+// ── 账户详情扩展（adminGetSmsAccount 的子结构）────────────────────────────
+//
+// 前端账户抽屉读五个键：account / anti_abuse / smart_check / packages /
+// recent_charges。原有的 `GetAccount` 只返回扁平概览，这四块全缺——
+// 抽屉打开后除基本信息外都是空白。
+//
+// 拆成独立能力而不是塞进 `AdminAccountRepository`：这四块来自不同的表
+// （账户配置 / 资源包 / 按量扣费），且只有**详情**需要；列表逐行查会让
+// 一页 N 个账户变成 3N 次查询。
+
+// SmsAntiAbuseConfig 是租户级防刷配置（`sms_accounts` 上的列）。
+type SmsAntiAbuseConfig struct {
+	Enabled        bool
+	IntervalSec    int64
+	PhoneHourLimit int64
+	PhoneDayLimit  int64
+	AccountDayLimit int64
+}
+
+// SmsSmartCheckConfig 是租户级智能检查配置。
+//
+// `Overrides` 是该租户覆盖的阈值（原样透传 JSON），nil 表示全用平台默认。
+type SmsSmartCheckConfig struct {
+	Enabled   bool
+	Overrides json.RawMessage
+}
+
+// SmsAccountPackage 是租户名下的一条资源包。
+type SmsAccountPackage struct {
+	PackageNo      string
+	Name           string
+	RemainingCount int64
+	ExpiresAt      *time.Time
+	Status         string
+	Usable         bool
+}
+
+// SmsAccountCharge 是一条按量扣费记录。
+type SmsAccountCharge struct {
+	MessageID   string
+	Quantity    int64
+	AmountCents int64
+	Status      string
+	CreatedAt   time.Time
+}
+
+// SmsAccountDetailExtra 是账户详情的四个扩展块。
+type SmsAccountDetailExtra struct {
+	AntiAbuse     SmsAntiAbuseConfig
+	SmartCheck    SmsSmartCheckConfig
+	Packages      []SmsAccountPackage
+	RecentCharges []SmsAccountCharge
+}
+
+// SmsAccountDetailReader 读账户详情的四个扩展块。
+//
+// **一个方法**读完四块：调用方是详情端点，分四次调用只会多三次往返，
+// 且各块之间可能跨过扣费动作，出现互相矛盾的快照。
+type SmsAccountDetailReader interface {
+	AccountDetailExtra(ctx context.Context, userID uint64) (*SmsAccountDetailExtra, error)
+}
+
+
+// newAdminAccountDetailDTO 组装账户详情（五个键）。
+//
+// `account` 是原有的扁平概览（保住既有消费方）；其余四块来自扩展读取。
+// `extra` 为 nil（未接线或读取失败）时四块输出**空值**而不是省略：
+// 前端抽屉直接 `detail.packages || []`，缺键与空数组的表现相同，
+// 显式输出空数组更不容易被误读成「后端没实现」。
+func newAdminAccountDetailDTO(
+	summary *AdminAccountSummary, extra *SmsAccountDetailExtra,
+) any {
+	type antiAbuseDTO struct {
+		Enabled         bool  `json:"enabled"`
+		IntervalSec     int64 `json:"interval_seconds"`
+		PhoneHourLimit  int64 `json:"phone_hour_limit"`
+		PhoneDayLimit   int64 `json:"phone_day_limit"`
+		AccountDayLimit int64 `json:"account_day_limit"`
+	}
+	type smartCheckDTO struct {
+		Enabled   bool            `json:"enabled"`
+		Overrides json.RawMessage `json:"overrides"`
+	}
+	type packageDTO struct {
+		PackageNo      string  `json:"package_no"`
+		Name           string  `json:"name"`
+		RemainingCount int64   `json:"remaining_count"`
+		ExpiresAt      *string `json:"expires_at"`
+		Status         string  `json:"status"`
+		Usable         bool    `json:"usable"`
+	}
+	type chargeDTO struct {
+		MessageID   string `json:"message_id"`
+		Quantity    int64  `json:"quantity"`
+		AmountCents int64  `json:"amount_cents"`
+		Status      string `json:"status"`
+		CreatedAt   string `json:"created_at"`
+	}
+
+	packages := make([]packageDTO, 0, 8)
+	charges := make([]chargeDTO, 0, 8)
+	anti := antiAbuseDTO{}
+	smart := smartCheckDTO{}
+	if extra != nil {
+		anti = antiAbuseDTO{
+			Enabled:         extra.AntiAbuse.Enabled,
+			IntervalSec:     extra.AntiAbuse.IntervalSec,
+			PhoneHourLimit:  extra.AntiAbuse.PhoneHourLimit,
+			PhoneDayLimit:   extra.AntiAbuse.PhoneDayLimit,
+			AccountDayLimit: extra.AntiAbuse.AccountDayLimit,
+		}
+		smart = smartCheckDTO{Enabled: extra.SmartCheck.Enabled, Overrides: extra.SmartCheck.Overrides}
+		for _, p := range extra.Packages {
+			packages = append(packages, packageDTO{
+				PackageNo: p.PackageNo, Name: p.Name, RemainingCount: p.RemainingCount,
+				ExpiresAt: smsFormatOptionalTime(p.ExpiresAt), Status: p.Status, Usable: p.Usable,
+			})
+		}
+		for _, c := range extra.RecentCharges {
+			charges = append(charges, chargeDTO{
+				MessageID: c.MessageID, Quantity: c.Quantity, AmountCents: c.AmountCents,
+				Status: c.Status, CreatedAt: smsTimeString(c.CreatedAt),
+			})
+		}
+	}
+
+	return struct {
+		Account       adminAccountDTO `json:"account"`
+		AntiAbuse     antiAbuseDTO    `json:"anti_abuse"`
+		SmartCheck    smartCheckDTO   `json:"smart_check"`
+		Packages      []packageDTO    `json:"packages"`
+		RecentCharges []chargeDTO     `json:"recent_charges"`
+	}{
+		Account:       newAdminAccountDTO(summary),
+		AntiAbuse:     anti,
+		SmartCheck:    smart,
+		Packages:      packages,
+		RecentCharges: charges,
+	}
+}

@@ -234,6 +234,7 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/client/services/{id}/power_state", authClient, "catalog", true, ""},
 	{http.MethodGet, "/client/services/{id}/operation_logs", authClient, "catalog", true, ""},
 	{http.MethodGet, "/admin/catalog/products", authAdmin, "catalog", true, ""},
+	{http.MethodGet, "/admin/catalog/products/summary", authAdmin, "catalog", true, ""},
 	{http.MethodGet, "/admin/product_groups", authAdmin, "catalog", true, ""},
 	{http.MethodGet, "/admin/marketing_groups", authAdmin, "catalog", true, ""},
 	{http.MethodPost, "/admin/marketing_groups", authAdmin, "catalog", true, ""},
@@ -358,6 +359,7 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/admin/identity/users/{id}/services", authAdmin, "identity", true, ""},
 	// 实名审核：{id} 是会员 ID（状态挂在 identity_users，无独立主键）。
 	{http.MethodGet, "/admin/identity/verifications", authAdmin, "identity", true, ""},
+	{http.MethodGet, "/admin/identity/verifications/summary", authAdmin, "identity", true, ""},
 	{http.MethodPost, "/admin/identity/verifications/{id}/approve", authAdmin, "identity", true, ""},
 	{http.MethodPost, "/admin/identity/verifications/{id}/reject", authAdmin, "identity", true, ""},
 
@@ -366,6 +368,7 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/site/articles/{slug}", authPublic, "content", true, ""},
 	{http.MethodGet, "/site/article_categories", authPublic, "content", true, ""},
 	{http.MethodGet, "/admin/content/articles", authAdmin, "content", true, ""},
+	{http.MethodGet, "/admin/content/summary", authAdmin, "content", true, ""},
 	{http.MethodPost, "/admin/content/articles", authAdmin, "content", true, ""},
 	{http.MethodPatch, "/admin/content/articles/{id}", authAdmin, "content", true, ""},
 	{http.MethodPost, "/admin/content/articles/{id}/publish", authAdmin, "content", true, ""},
@@ -424,6 +427,7 @@ var apiRoutes = []apiRoute{
 
 	// ── upstream ────────────────────────────────────────────────────────
 	{http.MethodGet, "/admin/upstream/suppliers", authAdmin, "upstream", true, ""},
+	{http.MethodGet, "/admin/upstream/suppliers/summary", authAdmin, "upstream", true, ""},
 	{http.MethodPost, "/admin/upstream/suppliers", authAdmin, "upstream", true, ""},
 	{http.MethodGet, "/admin/upstream/suppliers/{id}", authAdmin, "upstream", true, ""},
 	{http.MethodPost, "/admin/upstream/suppliers/{id}/status", authAdmin, "upstream", true, ""},
@@ -585,6 +589,7 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/client/coupons/public", authClient, "billing", true, ""},
 	{http.MethodPost, "/client/coupons/{id}/claim", authClient, "billing", true, ""},
 	{http.MethodGet, "/admin/coupons", authAdmin, "billing", true, ""},
+	{http.MethodGet, "/admin/coupons/summary", authAdmin, "billing", true, ""},
 	{http.MethodPost, "/admin/coupons", authAdmin, "billing", true, ""},
 	{http.MethodPatch, "/admin/coupons/{id}", authAdmin, "billing", true, ""},
 	{http.MethodPut, "/admin/coupons/{id}/status", authAdmin, "billing", true, ""},
@@ -622,6 +627,8 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/client/sms/signatures", authClient, "sms", true, ""},
 	{http.MethodGet, "/client/sms/signatures/{id}", authClient, "sms", true, ""},
 	{http.MethodGet, "/admin/sms/signatures", authAdmin, "sms", true, ""},
+	{http.MethodGet, "/admin/sms/signatures/{id}", authAdmin, "sms", true, ""},
+	{http.MethodGet, "/admin/sms/signatures/summary", authAdmin, "sms", true, ""},
 	// 模板与消息：同样只读、不依赖上游网关。
 	{http.MethodGet, "/client/sms/templates", authClient, "sms", true, ""},
 	{http.MethodGet, "/client/sms/templates/platform", authClient, "sms", true, ""},
@@ -651,7 +658,14 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/admin/sms/accounts", authAdmin, "sms", true, ""},
 	{http.MethodGet, "/admin/sms/accounts/{user_id}", authAdmin, "sms", true, ""},
 	{http.MethodGet, "/admin/sms/templates", authAdmin, "sms", true, ""},
+	{http.MethodGet, "/admin/sms/templates/{id}", authAdmin, "sms", true, ""},
+	{http.MethodPost, "/admin/sms/templates/platform", authAdmin, "sms", true, ""},
+	{http.MethodPut, "/admin/sms/templates/platform/{id}", authAdmin, "sms", true, ""},
+	{http.MethodDelete, "/admin/sms/templates/platform/{id}", authAdmin, "sms", true, ""},
+	{http.MethodGet, "/admin/sms/templates/summary", authAdmin, "sms", true, ""},
 	{http.MethodGet, "/admin/sms/monitor/overview", authAdmin, "sms", true, ""},
+	{http.MethodGet, "/admin/sms/monitor/trends", authAdmin, "sms", true, ""},
+	{http.MethodGet, "/admin/sms/monitor/messages", authAdmin, "sms", true, ""},
 	{http.MethodGet, "/admin/sms/monitor/events", authAdmin, "sms", true, ""},
 	{http.MethodGet, "/admin/sms/channels", authAdmin, "sms", true, ""},
 	{http.MethodGet, "/admin/sms/channels/{id}", authAdmin, "sms", true, ""},
@@ -664,6 +678,11 @@ var apiRoutes = []apiRoute{
 	{http.MethodPost, "/admin/sms/signatures/{id}/offline", authAdmin, "sms", true, ""},
 	{http.MethodPost, "/admin/sms/templates/{id}/approve", authAdmin, "sms", true, ""},
 	{http.MethodPost, "/admin/sms/templates/{id}/reject", authAdmin, "sms", true, ""},
+	{http.MethodPost, "/admin/sms/templates/{id}/offline", authAdmin, "sms", true, ""},
+	{http.MethodGet, "/admin/sms/settings/template_submit", authAdmin, "sms", true, ""},
+	{http.MethodPut, "/admin/sms/settings/template_submit", authAdmin, "sms", true, ""},
+	{http.MethodPost, "/admin/sms/signatures/upstream_syncs", authAdmin, "sms", true, ""},
+	{http.MethodPost, "/admin/sms/templates/upstream_syncs", authAdmin, "sms", true, ""},
 	{http.MethodPost, "/admin/sms/channels", authAdmin, "sms", true, ""},
 	{http.MethodPatch, "/admin/sms/channels/{id}", authAdmin, "sms", true, ""},
 	{http.MethodDelete, "/admin/sms/channels/{id}", authAdmin, "sms", true, ""},
@@ -1604,8 +1623,11 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		Groups:        groups,
 		Services:      services,
 		AdminProducts: adminProducts,
-		ClaimsFrom:    claimsFromContext,
-		Runtime:       runtimeBridge,
+		// 商品目录页需要分组名与服务数；同一个仓储实现两个能力。
+		AdminProductDisplay: adminProducts,
+		AdminProductSummary: adminProducts,
+		ClaimsFrom:          claimsFromContext,
+		Runtime:             runtimeBridge,
 	})
 	if err != nil {
 		return nil, err
@@ -1823,6 +1845,7 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		Profiles:              identityProfile,
 		UserServices:          adminOps,
 		VerificationDirectory: adminOps,
+		VerificationStats:     adminOps,
 		UserDetails:           adminOps,
 		Verifications:         verifications,
 		ClaimsFrom:            claimsFromContext,
@@ -1925,6 +1948,7 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		PublicArticles: contentAdmin,
 		AdminArticles:  contentAdmin,
 		ArticleUpdates: contentAdmin,
+		AdminSummary:   contentAdmin,
 		ClaimsFrom:     claimsFromContext,
 	})
 	if err != nil {
@@ -2012,6 +2036,7 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		SupplierWriter: supplierRepo,
 		Bindings:       bindings,
 		ClaimsFrom:     claimsFromContext,
+		Stats:          supplierRepo,
 	})
 	if err != nil {
 		return nil, err
@@ -2456,12 +2481,19 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
+	// 签名/模板概览的只读仓储：提前构造，供 sms.NewHandler 注入（
+	// 该 handler 的 MountAdmin 里挂着两条 summary 路由）。
+	smsStatsRepo, err := adapter.NewSmsAdminReadRepo(db)
+	if err != nil {
+		return nil, err
+	}
 	h.smsCore, err = sms.NewHandler(sms.Deps{
 		Accounts:   smsAccSvc,
 		Signatures: smsSigSvc,
 		// AccessInfoConfig 空值即用包内默认（开放 API 根地址与文档 URL）。
 		AccessInfo: sms.NewAccessInfoService(sms.AccessInfoConfig{}),
 		ClaimsFrom: claimsFromContext,
+		Stats:      smsStatsRepo,
 	})
 	if err != nil {
 		return nil, err
@@ -2697,6 +2729,26 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
+	// 全局「允许租户提交模板」开关走 platform/settings。settings 服务在
+	// 后面才构造（它依赖 cipher），这里提前建一份同参数的实例供 sms 域使用。
+	// 两份实例共享同一个 Repo 与 Cipher，行为一致；不合并是因为后面那份
+	// 还绑定了自己的 HTTP handler，提前合并会让装配顺序更难读。
+	smsSettingsRepo, err := adapter.NewSettingsRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	smsSettingsSvc, err := platformsettings.NewService(platformsettings.ServiceDeps{
+		Repo:   smsSettingsRepo,
+		Cipher: cipher,
+	})
+	if err != nil {
+		return nil, err
+	}
+	smsGlobalSettings, err := adapter.NewSmsGlobalSettings(smsSettingsSvc)
+	if err != nil {
+		return nil, err
+	}
+
 	smsWriteSvc, err := sms.NewWriteService(sms.WriteDeps{
 		Signatures:  smsWriteRepo,
 		Templates:   smsWriteRepo,
@@ -2708,7 +2760,11 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		TestSender:  smsTestSender,
 		PhoneHasher: smsPhoneHasher,
 		PhoneCipher: cipher,
-		Guards:      smsWriteGuards,
+		Guards: smsWriteGuards,
+		// 平台免审核模板写路径（同一个仓储）。
+		PlatformTemplates: smsWriteRepo,
+		// 全局开关走 platform/settings（跨域经 adapter 接缝）。
+		GlobalSettings: smsGlobalSettings,
 	})
 	if err != nil {
 		return nil, err
@@ -2750,6 +2806,8 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		Channels:  smsAdminReadRepo,
 		Routes:    smsAdminReadRepo,
 		Pricing:   smsAdminReadRepo,
+		// 账户详情的四个扩展块（防刷/智能检查/资源包/扣费）。
+		Detail: smsAdminReadRepo,
 	})
 	if err != nil {
 		return nil, err
@@ -3788,9 +3846,11 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		return nil, err
 	}
 	h.coupons, err = billing.NewCouponHandler(billing.CouponDeps{
-		Coupons:    couponSvc,
-		ClaimsFrom: claimsFromContext,
-		Limiter:    rateChecker,
+		Coupons:            couponSvc,
+		ClaimsFrom:         claimsFromContext,
+		Limiter:            rateChecker,
+		Summarizer:         couponRepo,
+		CampaignSummarizer: couponRepo,
 	})
 	if err != nil {
 		return nil, err

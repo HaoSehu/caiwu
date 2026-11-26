@@ -96,6 +96,12 @@ type fakeMonitorRepo struct {
 	gotKind   MonitorEventKind
 	gotLimit  int
 	gotOffset int
+
+	trends    []MonitorTrendPoint
+	trendsErr error
+	messages    []MonitorMessage
+	msgTotal    int64
+	messagesErr error
 }
 
 func (f *fakeMonitorRepo) Overview(_ context.Context, from, to time.Time) (*MonitorOverview, error) {
@@ -1385,3 +1391,31 @@ func TestAdminEmptyListsSerializeAsArrays(t *testing.T) {
 
 // ptrTime 返回时间指针（测试用）。
 func ptrTime(t time.Time) *time.Time { return &t }
+
+
+// Trends 是监控趋势的测试替身。
+func (f *fakeMonitorRepo) Trends(_ context.Context, _, _ time.Time) ([]MonitorTrendPoint, error) {
+	return f.trends, f.trendsErr
+}
+
+// Messages 是消息列表的测试替身。
+func (f *fakeMonitorRepo) Messages(
+	_ context.Context, _ MonitorMessageFilter, _, _ int,
+) ([]MonitorMessage, int64, error) {
+	return f.messages, f.msgTotal, f.messagesErr
+}
+
+
+// GetForAdminTemplate 是模板详情读取的测试替身。
+func (f *fakeAdminTemplateRepo) GetForAdminTemplate(_ context.Context, id uint64) (*AdminTemplateRecord, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	for i := range f.records {
+		if f.records[i].ID == id {
+			cp := f.records[i]
+			return &cp, nil
+		}
+	}
+	return nil, ErrTemplateNotFound
+}

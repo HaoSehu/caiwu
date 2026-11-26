@@ -145,8 +145,13 @@ func (h *WriteHandler) MountAdmin(r chi.Router) {
 	r.Post("/admin/sms/signatures/{id}/reject", h.handleRejectSignature)
 	r.Post("/admin/sms/signatures/{id}/offline", h.handleAdminOfflineSignature)
 
+	// 平台免审核模板（创建即 approved，不进审核流）。
+	r.Post("/admin/sms/templates/platform", h.handleCreatePlatformTemplate)
+	r.Put("/admin/sms/templates/platform/{id}", h.handleUpdatePlatformTemplate)
+	r.Delete("/admin/sms/templates/platform/{id}", h.handleDeletePlatformTemplate)
 	r.Post("/admin/sms/templates/{id}/approve", h.handleApproveTemplate)
 	r.Post("/admin/sms/templates/{id}/reject", h.handleRejectTemplate)
+	r.Post("/admin/sms/templates/{id}/offline", h.handleAdminOfflineTemplate)
 
 	r.Post("/admin/sms/channels", h.handleCreateChannel)
 	r.Patch("/admin/sms/channels/{id}", h.handleUpdateChannel)
@@ -160,6 +165,51 @@ func (h *WriteHandler) MountAdmin(r chi.Router) {
 	r.Patch("/admin/sms/accounts/{user_id}", h.handleUpdateAccount)
 
 	r.Put("/admin/sms/pricing", h.handleUpdatePricing)
+
+	// 全局「允许租户提交模板」开关。
+	r.Get("/admin/sms/settings/template_submit", h.handleGetTemplateSubmit)
+	r.Put("/admin/sms/settings/template_submit", h.handleUpdateTemplateSubmit)
+
+	// 批量同步待审项的上游状态（管理端）。
+	r.Post("/admin/sms/signatures/upstream_syncs", h.handleBatchSyncSignatures)
+	r.Post("/admin/sms/templates/upstream_syncs", h.handleBatchSyncTemplates)
+}
+
+// handleBatchSyncSignatures 处理 POST /admin/sms/signatures/upstream_syncs。
+//
+// 返回 `{configured, checked, updated}`。`configured=false` 表示未配置短信插件，
+// 是**正常响应**而不是错误——前端据此显示「未配置」而不是报错。
+func (h *WriteHandler) handleBatchSyncSignatures(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+	res, err := h.svc.SyncPendingSignatures(r.Context())
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		Configured bool `json:"configured"`
+		Checked    int  `json:"checked"`
+		Updated    int  `json:"updated"`
+	}{Configured: res.Configured, Checked: res.Checked, Updated: res.Updated})
+}
+
+// handleBatchSyncTemplates 处理 POST /admin/sms/templates/upstream_syncs。
+func (h *WriteHandler) handleBatchSyncTemplates(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+	res, err := h.svc.SyncPendingTemplates(r.Context())
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		Configured bool `json:"configured"`
+		Checked    int  `json:"checked"`
+		Updated    int  `json:"updated"`
+	}{Configured: res.Configured, Checked: res.Checked, Updated: res.Updated})
 }
 
 // MountClientProviderSync 注册两条**上游状态同步**路由（本批新增）。
@@ -725,4 +775,106 @@ func parseRFC3339Ptr(raw, field string) (*time.Time, error) {
 			WithFields(errs.FieldError{Field: field, Message: "需为 RFC3339 格式"})
 	}
 	return &t, nil
+}
+
+
+// ── 平台免审核模板 ─────────────────────────────────────────────────────
+
+// handleCreatePlatformTemplate 处理 POST /admin/sms/templates/platform。
+func (h *WriteHandler) handleCreatePlatformTemplate(w http.ResponseWriter, r *http.Request) {
+	var body templateInputBody
+	if err := httpx.DecodeJSON(w, r, &body, 128<<10); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	in, err := body.toInput()
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	view, err := h.svc.CreatePlatformTemplate(r.Context(), in)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, view)
+}
+
+// handleUpdatePlatformTemplate 处理 PUT /admin/sms/templates/platform/{id}。
+func (h *WriteHandler) handleUpdatePlatformTemplate(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	var body templateInputBody
+	if derr := httpx.DecodeJSON(w, r, &body, 128<<10); derr != nil {
+		h.writeError(w, r, derr)
+		return
+	}
+	in, err := body.toInput()
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	view, err := h.svc.UpdatePlatformTemplate(r.Context(), id, in)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, view)
+}
+
+// handleDeletePlatformTemplate 处理 DELETE /admin/sms/templates/platform/{id}。
+func (h *WriteHandler) handleDeletePlatformTemplate(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	if err := h.svc.DeletePlatformTemplate(r.Context(), id); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	httpx.NoContent(w)
+}
+
+
+// ── 全局「允许租户提交模板」开关 ────────────────────────────────────────
+
+// handleGetTemplateSubmit 处理 GET /admin/sms/settings/template_submit。
+func (h *WriteHandler) handleGetTemplateSubmit(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+	got, err := h.svc.GetTemplateSubmitSetting(r.Context())
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, got)
+}
+
+// handleUpdateTemplateSubmit 处理 PUT /admin/sms/settings/template_submit。
+func (h *WriteHandler) handleUpdateTemplateSubmit(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := httpx.DecodeJSON(w, r, &body, 8<<10); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	if body.Enabled == nil {
+		h.writeError(w, r, errs.New(errs.CodePLTValidationFailed, "enabled 不能为空"))
+		return
+	}
+	got, err := h.svc.UpdateTemplateSubmitSetting(r.Context(), *body.Enabled)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, got)
 }

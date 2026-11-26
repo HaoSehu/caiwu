@@ -621,3 +621,72 @@ func smsNullString(v sql.NullString) string {
 	}
 	return v.String
 }
+
+// ── 管理端签名单条详情（adminGetSmsSignature）────────────────────────────
+
+// adminSignatureDetailSQL 按 ID 读任意租户的签名（管理端跨租户详情）。
+//
+// **不带 user_id 过滤**——这是与 `GetOwned` 的根本区别。管理端审核需要看到
+// 任意租户的签名；用 `GetOwned` 会因归属不符返回 404，审核页点进去直接空白。
+//
+// 列集与 `GetSmsSignatureOwned` **逐字一致**，扫描目标也复用同一套映射，
+// 避免两处字段漂移（漏一列会让后面的列依次错位，且不报错）。
+const adminSignatureDetailSQL = `
+SELECT id, user_id, is_platform, name, normalized_name, status,
+       channel_type, sign_type, remark, reject_reason,
+       provider_sign_id, provider_sign_name, provider_status,
+       is_default, usage_count, submitted_at, reviewed_at, created_at
+FROM sms_signatures
+WHERE id = ?`
+
+// GetForAdmin 实现 sms.SignatureRepository（管理端跨租户详情）。
+func (r *SmsSignatureRepo) GetForAdmin(ctx context.Context, signatureID uint64) (*sms.SignatureWithUser, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	if signatureID == 0 {
+		return nil, errors.New("adapter: 签名 ID 不能为 0")
+	}
+
+	var (
+		sig       sms.Signature
+		channel   sql.NullString
+		signType  sql.NullString
+		remark    sql.NullString
+		reject    sql.NullString
+		provID    sql.NullString
+		provName  sql.NullString
+		provStat  sql.NullString
+		submitted sql.NullTime
+		reviewed  sql.NullTime
+		created   sql.NullTime
+		usage     int64
+	)
+	err := r.db.QueryRowContext(ctx, adminSignatureDetailSQL, signatureID).Scan(
+		&sig.ID, &sig.UserID, &sig.IsPlatform, &sig.Name, &sig.NormalizedName, &sig.Status,
+		&channel, &signType, &remark, &reject,
+		&provID, &provName, &provStat,
+		&sig.IsDefault, &usage, &submitted, &reviewed, &created,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, sms.ErrSignatureNotFound
+		}
+		return nil, fmt.Errorf("adapter: 查询管理端签名详情失败: %w", err)
+	}
+	sig.ChannelType = channel.String
+	sig.SignType = signType.String
+	sig.Remark = remark.String
+	sig.RejectReason = reject.String
+	sig.ProviderSignID = provID.String
+	sig.ProviderSignName = provName.String
+	sig.ProviderStatus = provStat.String
+	sig.UsageCount = usage
+	sig.SubmittedAt = smsNullTimeToPtr(submitted)
+	sig.ReviewedAt = smsNullTimeToPtr(reviewed)
+	sig.CreatedAt = smsNullTimeToPtr(created)
+
+	// 会员摘要由服务层补（仓储不持有 UserBriefReader——那会把展示依赖
+	// 塞进持久层，且让仓储的每次构造都被迫注入一个只读投影）。
+	return &sms.SignatureWithUser{Signature: sig}, nil
+}

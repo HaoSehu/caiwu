@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -57,6 +58,67 @@ func (m *memServices) CountByUser(_ context.Context, userID uint64) (int64, erro
 		}
 	}
 	return n, nil
+}
+
+// ListByUserFiltered 是带筛选的列表（内存实现）。
+//
+// 与生产 SQL 同口径：keyword 匹配 name/domain，status/scope/auto_renew 为 AND。
+func (m *memServices) ListByUserFiltered(_ context.Context, f ServiceListFilter) ([]Service, error) {
+	matched := m.filterServices(f)
+	start := int(f.Offset)
+	if start >= len(matched) {
+		return []Service{}, nil
+	}
+	end := start + int(f.Limit)
+	if end > len(matched) {
+		end = len(matched)
+	}
+	return matched[start:end], nil
+}
+
+// CountByUserFiltered 统计筛选后的服务数（与 ListByUserFiltered 同条件）。
+func (m *memServices) CountByUserFiltered(_ context.Context, f ServiceListFilter) (int64, error) {
+	return int64(len(m.filterServices(f))), nil
+}
+
+// filterServices 是两条筛选方法的共用条件（保证列表与计数不会漂移）。
+func (m *memServices) filterServices(f ServiceListFilter) []Service {
+	out := make([]Service, 0, len(m.items))
+	kw := strings.ToLower(strings.TrimSpace(f.Keyword))
+	for id := uint64(1); id <= uint64(len(m.items))+100; id++ {
+		s, ok := m.items[id]
+		if !ok || s.UserID != f.UserID {
+			continue
+		}
+		if kw != "" &&
+			!strings.Contains(strings.ToLower(s.Name), kw) &&
+			!strings.Contains(strings.ToLower(s.Domain), kw) {
+			continue
+		}
+		if f.Status != nil && s.Status != *f.Status {
+			continue
+		}
+		switch f.StatusScope {
+		case ServiceScopeActive:
+			if s.Status != ServiceActive {
+				continue
+			}
+		case ServiceScopeExpiring:
+			if s.Status != ServiceActive || s.ExpiresAt == nil ||
+				s.ExpiresAt.Before(f.Now) || !s.ExpiresAt.Before(f.ExpiringBefore) {
+				continue
+			}
+		case ServiceScopeExpired:
+			if s.Status != ServiceActive || s.ExpiresAt == nil || !s.ExpiresAt.Before(f.Now) {
+				continue
+			}
+		}
+		if f.AutoRenew != nil && s.AutoRenew != *f.AutoRenew {
+			continue
+		}
+		out = append(out, *s)
+	}
+	return out
 }
 
 // CountByProductType 按 ProductTypeCode 分组统计（内存实现）。
@@ -223,6 +285,141 @@ func TestServiceListByUserPaging(t *testing.T) {
 		if it.UserID != 7 {
 			t.Fatalf("混入其他用户的服务: %+v", it)
 		}
+	}
+}
+
+// ── 筛选列表 ──────────────────────────────────────────────────────────
+
+// TestServiceListFilteredByKeyword 关键词匹配服务名或域名，且不区分大小写。
+func TestServiceListFilteredByKeyword(t *testing.T) {
+	web := testService(1, 7, ServiceActive, nil)
+	web.Name, web.Domain = "Web Server", "web.example.com"
+	db := testService(2, 7, ServiceActive, nil)
+	db.Name, db.Domain = "Database", "db.example.com"
+	other := testService(3, 8, ServiceActive, nil)
+	other.Name = "Web Other"
+	s, _ := newTestServiceService(t, web, db, other)
+
+	page, err := s.ListByUserFiltered(context.Background(), ServiceListFilter{
+		UserID: 7, Keyword: "web", Limit: 20,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 1 || len(page.Items) != 1 {
+		t.Fatalf("关键词 web 应命中 1 条（且不含他人服务），实际 total=%d len=%d",
+			page.Total, len(page.Items))
+	}
+	if page.Items[0].Name != "Web Server" {
+		t.Errorf("命中的应是 Web Server，实际 %q", page.Items[0].Name)
+	}
+}
+
+// TestServiceListFilteredByStatus 精确状态筛选。
+func TestServiceListFilteredByStatus(t *testing.T) {
+	a := testService(1, 7, ServiceActive, nil)
+	b := testService(2, 7, ServiceSuspended, nil)
+	s, _ := newTestServiceService(t, a, b)
+
+	st := ServiceSuspended
+	page, err := s.ListByUserFiltered(context.Background(), ServiceListFilter{
+		UserID: 7, Status: &st, Limit: 20,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 1 || page.Items[0].Status != ServiceSuspended {
+		t.Fatalf("按 suspended 筛选应只剩 1 条，实际 total=%d", page.Total)
+	}
+}
+
+// TestServiceListFilteredByScope 三种状态范围：active / expiring / expired。
+func TestServiceListFilteredByScope(t *testing.T) {
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	soon := now.Add(5 * 24 * time.Hour)   // 5 天后到期 → expiring
+	past := now.Add(-24 * time.Hour)      // 已过期 → expired
+	far := now.Add(200 * 24 * time.Hour)  // 远期 → 都不属于
+
+	running := testService(1, 7, ServiceActive, &soon)
+	expired := testService(2, 7, ServiceActive, &past)
+	longTerm := testService(3, 7, ServiceActive, &far)
+	stopped := testService(4, 7, ServiceSuspended, &soon)
+	s, _ := newTestServiceService(t, running, expired, longTerm, stopped)
+
+	base := ServiceListFilter{
+		UserID: 7, Limit: 20, Now: now,
+		ExpiringBefore: now.Add(30 * 24 * time.Hour),
+	}
+
+	cases := []struct {
+		scope string
+		want  int
+	}{
+		// active 不看到期时间：三条 status=active 全部命中（suspended 的那条不算）。
+		{ServiceScopeActive, 3},
+		// expiring 只要「运行中且 30 天内到期」：只有 soon 那条。
+		{ServiceScopeExpiring, 1},
+		// expired 只要「运行中且已过期」：只有 past 那条。
+		{ServiceScopeExpired, 1},
+	}
+	for _, c := range cases {
+		f := base
+		f.StatusScope = c.scope
+		page, err := s.ListByUserFiltered(context.Background(), f)
+		if err != nil {
+			t.Fatalf("%s: %v", c.scope, err)
+		}
+		if len(page.Items) != c.want {
+			t.Errorf("%s 应命中 %d 条，实际 %d", c.scope, c.want, len(page.Items))
+		}
+	}
+}
+
+// TestServiceListFilteredByAutoRenew 自动续费开关筛选。
+func TestServiceListFilteredByAutoRenew(t *testing.T) {
+	on := testService(1, 7, ServiceActive, nil)
+	on.AutoRenew = true
+	off := testService(2, 7, ServiceActive, nil)
+	off.AutoRenew = false
+	s, _ := newTestServiceService(t, on, off)
+
+	v := true
+	page, err := s.ListByUserFiltered(context.Background(), ServiceListFilter{
+		UserID: 7, AutoRenew: &v, Limit: 20,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 1 || !page.Items[0].AutoRenew {
+		t.Fatalf("只开自动续费应剩 1 条，实际 total=%d", page.Total)
+	}
+}
+
+// TestServiceListFilteredRejectsUnknownScope 未知 scope 必须 422，不能静默忽略。
+func TestServiceListFilteredRejectsUnknownScope(t *testing.T) {
+	s, _ := newTestServiceService(t, testService(1, 7, ServiceActive, nil))
+
+	if _, err := s.ListByUserFiltered(context.Background(), ServiceListFilter{
+		UserID: 7, StatusScope: "bogus", Limit: 20,
+	}); err == nil {
+		t.Fatal("未知 status_scope 必须报错")
+	}
+}
+
+// TestServiceListFilteredDefaultsAllEmpty 全空条件等价于无筛选。
+func TestServiceListFilteredDefaultsAllEmpty(t *testing.T) {
+	var items []*Service
+	for i := uint64(1); i <= 3; i++ {
+		items = append(items, testService(i, 7, ServiceActive, nil))
+	}
+	s, _ := newTestServiceService(t, items...)
+
+	page, err := s.ListByUserFiltered(context.Background(), ServiceListFilter{UserID: 7, Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 3 || len(page.Items) != 3 {
+		t.Fatalf("空条件应返回全部 3 条，实际 total=%d len=%d", page.Total, len(page.Items))
 	}
 }
 

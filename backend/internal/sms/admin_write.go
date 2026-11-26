@@ -61,6 +61,22 @@ import (
 type reviewBody struct {
 	Note   string `json:"note"`
 	Reason string `json:"reason"`
+	// ProviderSignID 是**上游签名 ID**（运营商审核通过后下发）。
+	//
+	// 只有把运营商的签名 ID 落库，审核通过的签名才真正可用于发送。
+	// 旧 /v2 的管理端审核接口用同一个字段名，因此这里保持 `provider_sign_id`。
+	// 空串表示本次审核不带该 ID（平台预留签名，或由上游同步稍后回填）。
+	ProviderSignID string `json:"provider_sign_id"`
+}
+
+// providerSignIDFor 返回该动作要写入的上游签名 ID。
+//
+// 只有 approve 需要它：驳回/下线不涉及上游标识。
+func (b reviewBody) providerSignIDFor(action string) string {
+	if action != "approve" {
+		return ""
+	}
+	return strings.TrimSpace(b.ProviderSignID)
 }
 
 // reason 返回用于留痕的文本：reject/offline 用 reason，approve 用 note。
@@ -101,7 +117,8 @@ func (h *WriteHandler) decideSignature(w http.ResponseWriter, r *http.Request, a
 		h.writeError(w, r, err)
 		return
 	}
-	sig, err := h.svc.AdminDecideSignature(r.Context(), id, action, body.reasonFor(action), reviewerID)
+	sig, err := h.svc.AdminDecideSignature(r.Context(), id, action, body.reasonFor(action),
+		body.providerSignIDFor(action), reviewerID)
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -119,6 +136,13 @@ func (h *WriteHandler) handleApproveTemplate(w http.ResponseWriter, r *http.Requ
 
 func (h *WriteHandler) handleRejectTemplate(w http.ResponseWriter, r *http.Request) {
 	h.decideTemplate(w, r, "reject")
+}
+
+// handleAdminOfflineTemplate 处理 POST /admin/sms/templates/{id}/offline。
+//
+// 与签名同口径：强制下线是运营侧撤回，必须写明理由（5..500 字符）。
+func (h *WriteHandler) handleAdminOfflineTemplate(w http.ResponseWriter, r *http.Request) {
+	h.decideTemplate(w, r, "admin_offline")
 }
 
 // decideTemplate 是模板两个审核动作的公共骨架。

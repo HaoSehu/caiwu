@@ -591,6 +591,111 @@ FROM finance_refunds
 WHERE invoice_id = ?
 ORDER BY id DESC`
 
+// listInvoiceItemsSQL 读账单明细行。
+//
+// 排序用 `id ASC`（录入顺序）而不是金额：明细的展示顺序应当与下单构成一致，
+// 按金额排会让「配置项补贴在商品下面」这类固有结构被打乱。
+const listInvoiceItemsSQL = `
+SELECT id, item_name, item_type, quantity,
+       unit_price_cents, discount_amount_cents, line_amount_cents
+FROM billing_invoice_items
+WHERE invoice_id = ?
+ORDER BY id ASC`
+
+// listInvoicePaymentsSQL 读账单的支付记录。
+//
+// `ORDER BY id ASC`：支付有先后（部分支付、多次补付），按发生顺序展示
+// 才能读出一条资金时间线。`LEFT JOIN` 不需要——只按 invoice_id 过滤。
+const listInvoicePaymentsSQL = `
+SELECT id, payment_no,
+       COALESCE(gateway_key, ''), COALESCE(plugin_key, ''), COALESCE(plugin_name, ''),
+       payment_type, COALESCE(option_name, ''),
+       amount_cents, status,
+       COALESCE(gateway_trade_no, ''), paid_at, created_at
+FROM billing_payments
+WHERE invoice_id = ?
+ORDER BY id ASC`
+
+// ListItems 返回账单明细行。
+func (r *BillingAdminInvoiceExtraRepo) ListItems(
+	ctx context.Context, invoiceID uint64,
+) ([]billing.AdminInvoiceItemRecord, error) {
+	if r == nil || r.db == nil {
+		return nil, errAdminExtraRepoNotReady
+	}
+	if invoiceID == 0 {
+		return nil, errors.New("adapter: 账单 ID 不能为 0")
+	}
+	rows, err := billingConn(ctx, r.db).QueryContext(ctx, listInvoiceItemsSQL, invoiceID)
+	if err != nil {
+		return nil, fmt.Errorf("adapter: 查询账单 %d 的明细失败: %w", invoiceID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]billing.AdminInvoiceItemRecord, 0)
+	for rows.Next() {
+		var (
+			rec billing.AdminInvoiceItemRecord
+			qty uint64
+		)
+		if serr := rows.Scan(&rec.ID, &rec.ItemName, &rec.ItemType, &qty,
+			&rec.UnitPriceCents, &rec.DiscountAmountCents, &rec.LineAmountCents); serr != nil {
+			return nil, fmt.Errorf("adapter: 扫描账单明细行失败: %w", serr)
+		}
+		rec.Quantity = uint32(qty)
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("adapter: 遍历账单明细失败: %w", err)
+	}
+	return out, nil
+}
+
+// ListPayments 返回账单关联的支付记录。
+func (r *BillingAdminInvoiceExtraRepo) ListPayments(
+	ctx context.Context, invoiceID uint64,
+) ([]billing.AdminInvoicePaymentRecord, error) {
+	if r == nil || r.db == nil {
+		return nil, errAdminExtraRepoNotReady
+	}
+	if invoiceID == 0 {
+		return nil, errors.New("adapter: 账单 ID 不能为 0")
+	}
+	rows, err := billingConn(ctx, r.db).QueryContext(ctx, listInvoicePaymentsSQL, invoiceID)
+	if err != nil {
+		return nil, fmt.Errorf("adapter: 查询账单 %d 的支付记录失败: %w", invoiceID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]billing.AdminInvoicePaymentRecord, 0)
+	for rows.Next() {
+		var (
+			rec     billing.AdminInvoicePaymentRecord
+			paidAt  sql.NullTime
+			created sql.NullTime
+		)
+		if serr := rows.Scan(&rec.ID, &rec.PaymentNo,
+			&rec.GatewayKey, &rec.PluginKey, &rec.PluginName,
+			&rec.PaymentType, &rec.OptionName,
+			&rec.AmountCents, &rec.Status,
+			&rec.GatewayTradeNo, &paidAt, &created); serr != nil {
+			return nil, fmt.Errorf("adapter: 扫描支付记录失败: %w", serr)
+		}
+		if paidAt.Valid {
+			t := paidAt.Time
+			rec.PaidAt = &t
+		}
+		if created.Valid {
+			rec.CreatedAt = created.Time
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("adapter: 遍历支付记录失败: %w", err)
+	}
+	return out, nil
+}
+
 // ProvisionStatuses 批量返回服务实例的最近一次开通尝试结果。
 //
 // 取「每个 service_id 在 (attempted_at DESC, id DESC) 下的第一条」。

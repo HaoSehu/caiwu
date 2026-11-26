@@ -606,3 +606,18 @@ func TestSignatureSourceType(t *testing.T) {
 		}
 	}
 }
+
+
+// GetForAdmin 是管理端跨租户详情读取的测试替身。
+func (m *memSignatureRepo) GetForAdmin(_ context.Context, id uint64) (*SignatureWithUser, error) {
+	if m.getErr != nil {
+		return nil, m.getErr
+	}
+	for i := range m.sigs {
+		if m.sigs[i].ID == id {
+			cp := m.sigs[i]
+			return &SignatureWithUser{Signature: cp}, nil
+		}
+	}
+	return nil, ErrSignatureNotFound
+}

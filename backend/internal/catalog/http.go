@@ -66,6 +66,54 @@ type AdminProductLister interface {
 	ListProducts(ctx context.Context, q AdminProductQuery) ([]Product, int64, error)
 }
 
+// AdminProductSummary 是商品目录页头部的七项计数。
+//
+// 与旧后台 `AdminProductSummaryStatsResource` 逐字对应。全部是**全量**口径
+// （含已删商品），因为管理端要能看到「有 N 个已删商品待恢复」。
+type AdminProductSummary struct {
+	FirstGroupsTotal  int64
+	SecondGroupsTotal int64
+	ThirdGroupsTotal  int64
+	ProductsTotal     int64
+	ProductsDeleted   int64
+	ProductsActive    int64
+	ProductsLowStock  int64
+}
+
+// AdminProductSummarizer 是商品概览的只读能力。
+type AdminProductSummarizer interface {
+	ProductSummary(ctx context.Context) (AdminProductSummary, error)
+}
+
+// AdminProductDisplay 是管理端商品列表的展示行：商品本体 + JOIN 出来的分组与服务数。
+//
+// 分离而不是把这些字段塞进 `Product`：`Product` 是领域模型，分组名与服务数
+// 都是**跨表聚合的展示投影**，不属于商品本身的不变量。
+type AdminProductDisplay struct {
+	Product Product
+	// MonthlyPriceCents 是 monthly 周期价（分）；无该周期价时为 nil。
+	MonthlyPriceCents *int64
+	// ServicesCount / ActiveServices 是该商品下已开通的服务数与其中运行中的数量。
+	ServicesCount  int64
+	ActiveServices int64
+	// 分组链（三级可为空：商品可能只挂在二级分组下）。
+	FirstGroupID    *uint64
+	FirstGroupName  *string
+	SecondGroupID   *uint64
+	SecondGroupName *string
+	ThirdGroupName  *string
+	// IsDeleted 报告是否软删（管理端列表默认含已删，前端需要标记）。
+	IsDeleted bool
+}
+
+// AdminProductDisplayLister 是带展示字段的管理端商品列表能力。
+//
+// 与 AdminProductLister 并存：后者是纯商品行查询，被既有调用方与测试复用；
+// 本接口多查三张分组表 + 一次服务计数，只服务商品目录页。
+type AdminProductDisplayLister interface {
+	ListProductsForDisplay(ctx context.Context, q AdminProductQuery) ([]AdminProductDisplay, int64, error)
+}
+
 // Deps 是 HTTP 层的依赖集合。
 //
 // ClaimsFrom 由装配层注入（生产实现即 `authz.ClaimsFrom`，见 B1 批次），
@@ -81,6 +129,13 @@ type Deps struct {
 	// **可为 nil**：未接线时 power_state 端点降级为 unknown，而不是 500。
 	// 这是本包唯一的可选依赖——运行态是锦上添花，缺它不该让整个商品/服务域失效。
 	Runtime ServiceRuntimeReader
+	// AdminProductDisplay 读带分组名与服务数的管理端商品目录。
+	//
+	// **可为 nil**：未注入时管理端列表退回纯商品行（少分组名/服务数），
+	// 而不是让整个商品域不可用。
+	AdminProductDisplay AdminProductDisplayLister
+	// AdminProductSummary 读商品目录页的计数；可为 nil（未注入时 summary 端点 500）。
+	AdminProductSummary AdminProductSummarizer
 }
 
 // Handler 是 catalog 域的 HTTP handler。
@@ -90,8 +145,10 @@ type Handler struct {
 	products      *ProductService
 	groups        *GroupService
 	services      *ServiceService
-	adminProducts AdminProductLister
-	runtime       ServiceRuntimeReader
+	adminProducts       AdminProductLister
+	adminProductDisplay AdminProductDisplayLister
+	adminProductSummary AdminProductSummarizer
+	runtime             ServiceRuntimeReader
 	claimsFrom    func(ctx context.Context) (*authz.Claims, bool)
 }
 
@@ -221,6 +278,44 @@ func (h *Handler) MountClient(r chi.Router) {
 // MountAdmin 注册管理端路由（装配层负责套 requireAuth(admin)）。
 func (h *Handler) MountAdmin(r chi.Router) {
 	r.Get("/admin/catalog/products", h.handleAdminListProducts)
+	r.Get("/admin/catalog/products/summary", h.handleAdminProductSummary)
+}
+
+// handleAdminProductSummary 处理 GET /admin/catalog/products/summary。
+//
+// 注意路由注册顺序：`/summary` 必须在 `{id}` 之前匹配，否则会被当成 ID。
+// 本 handler 挂在 MountAdmin 内且 `{id}` 尚由 catalog admin 写路由注册，
+// 若将来两条合并到同一 router，需保证 summary 先注册。
+//
+// 鉴权由装配层的 admin 中间件承担（与本域其它 admin handler 同约定），
+// 这里不再重复校验 claims——重复校验会给「中间件漏配」制造一层假安全。
+func (h *Handler) handleAdminProductSummary(w http.ResponseWriter, r *http.Request) {
+	if h.adminProductSummary == nil {
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTInternal, "商品概览未接线"))
+		return
+	}
+	got, err := h.adminProductSummary.ProductSummary(r.Context())
+	if err != nil {
+		errs.WriteProblem(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		FirstGroupsTotal  int64 `json:"first_product_groups_total"`
+		SecondGroupsTotal int64 `json:"second_product_groups_total"`
+		ThirdGroupsTotal  int64 `json:"third_product_groups_total"`
+		ProductsTotal     int64 `json:"products_total"`
+		ProductsDeleted   int64 `json:"products_deleted"`
+		ProductsActive    int64 `json:"products_active"`
+		ProductsLowStock  int64 `json:"products_low_stock"`
+	}{
+		FirstGroupsTotal:  got.FirstGroupsTotal,
+		SecondGroupsTotal: got.SecondGroupsTotal,
+		ThirdGroupsTotal:  got.ThirdGroupsTotal,
+		ProductsTotal:     got.ProductsTotal,
+		ProductsDeleted:   got.ProductsDeleted,
+		ProductsActive:    got.ProductsActive,
+		ProductsLowStock:  got.ProductsLowStock,
+	})
 }
 
 // ── /site ──
@@ -307,6 +402,15 @@ func (h *Handler) clientUserID(w http.ResponseWriter, r *http.Request) (uint64, 
 }
 
 // handleClientListServices 列出当前用户的服务实例。
+//
+// 支持的筛选（与旧 /v2 对齐）：
+//
+//	keyword      服务名/域名包含匹配
+//	status       精确状态（active/suspended/provisioning/failed/terminated）
+//	status_scope active / expiring / expired（控制台快捷筛选）
+//	quick_filter auto_renew_enabled / auto_renew_disabled
+//
+// 全部为空时行为与「无筛选列表」一致。
 func (h *Handler) handleClientListServices(w http.ResponseWriter, r *http.Request) {
 	userID, ok := h.clientUserID(w, r)
 	if !ok {
@@ -319,21 +423,97 @@ func (h *Handler) handleClientListServices(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	res, err := h.services.ListByUser(r.Context(), userID,
-		clampToInt32(preq.Page), clampToInt32(preq.PageSize))
-	if err != nil {
-		errs.WriteProblem(w, r, classifyServiceError(err))
+	filter, ferr := parseServiceListFilter(r, userID, preq)
+	if ferr != nil {
+		errs.WriteProblem(w, r, ferr)
 		return
 	}
 
+	// 完全没有筛选条件时走原来的最简路径：少一次 COUNT 的形式变化，
+	// 也保证开放 API 等既有调用方的行为逐字不变。
+	if filterIsEmpty(filter) {
+		res, lerr := h.services.ListByUser(r.Context(), userID,
+			clampToInt32(preq.Page), clampToInt32(preq.PageSize))
+		if lerr != nil {
+			errs.WriteProblem(w, r, classifyServiceError(lerr))
+			return
+		}
+		items := make([]serviceResponse, 0, len(res.Items))
+		for i := range res.Items {
+			items = append(items, newServiceResponse(&res.Items[i]))
+		}
+		preq.Page = int(res.Page)
+		preq.PageSize = int(res.PageSize)
+		httpx.WriteJSON(w, http.StatusOK, httpx.NewPage(preq, safeInt(res.Total), items, r))
+		return
+	}
+
+	res, lerr := h.services.ListByUserFiltered(r.Context(), filter)
+	if lerr != nil {
+		errs.WriteProblem(w, r, classifyServiceError(lerr))
+		return
+	}
 	items := make([]serviceResponse, 0, len(res.Items))
 	for i := range res.Items {
 		items = append(items, newServiceResponse(&res.Items[i]))
 	}
-
 	preq.Page = int(res.Page)
 	preq.PageSize = int(res.PageSize)
 	httpx.WriteJSON(w, http.StatusOK, httpx.NewPage(preq, safeInt(res.Total), items, r))
+}
+
+// parseServiceListFilter 解析控制台服务列表的筛选参数。
+//
+// 枚举用白名单：未知取值直接 422 而不是静默忽略——静默忽略会让
+// 「筛选生效了」与「筛选被丢弃」看起来一样。
+func parseServiceListFilter(r *http.Request, userID uint64,
+	preq httpx.PageRequest) (ServiceListFilter, error) {
+	q := r.URL.Query()
+	f := ServiceListFilter{
+		UserID:    userID,
+		Keyword:   strings.TrimSpace(q.Get("keyword")),
+		Limit:     clampToInt32(preq.PageSize),
+		Offset:    clampToInt32(preq.Offset()),
+		Now:       time.Now().UTC(),
+	}
+	// 「即将到期」窗口固定 30 天，与 services/overview 的 expiring 判定一致。
+	f.ExpiringBefore = f.Now.Add(30 * 24 * time.Hour)
+
+	if raw := strings.TrimSpace(q.Get("status")); raw != "" {
+		st := ServiceStatus(raw)
+		if !st.Valid() {
+			return f, errs.New(errs.CodePLTValidationFailed,
+				"status 只支持 provisioning / active / suspended / failed / terminated")
+		}
+		f.Status = &st
+	}
+
+	if raw := strings.TrimSpace(q.Get("status_scope")); raw != "" {
+		if !ValidServiceScope(raw) {
+			return f, errs.New(errs.CodePLTValidationFailed, "status_scope 只支持 active / expiring / expired")
+		}
+		f.StatusScope = raw
+	}
+
+	switch raw := strings.TrimSpace(q.Get("quick_filter")); raw {
+	case "":
+	case "auto_renew_enabled":
+		v := true
+		f.AutoRenew = &v
+	case "auto_renew_disabled":
+		v := false
+		f.AutoRenew = &v
+	default:
+		return f, errs.New(errs.CodePLTValidationFailed,
+			"quick_filter 只支持 auto_renew_enabled / auto_renew_disabled")
+	}
+
+	return f, nil
+}
+
+// filterIsEmpty 报告筛选条件是否全空（用于走无筛选的最简路径）。
+func filterIsEmpty(f ServiceListFilter) bool {
+	return f.Keyword == "" && f.Status == nil && f.StatusScope == "" && f.AutoRenew == nil
 }
 
 // handleClientGetService 返回当前用户某个服务实例的详情。
@@ -585,6 +765,27 @@ func (h *Handler) handleAdminListProducts(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	// 有展示能力时走带 JOIN 的查询（分组名、服务数）；否则退回纯商品行。
+	// 这样既让商品目录页拿到完整列，又不强制所有装配方都实现新接口。
+	if h.adminProductDisplay != nil {
+		displays, total, lerr := h.adminProductDisplay.ListProductsForDisplay(r.Context(), AdminProductQuery{
+			Page:     clampToInt32(preq.Page),
+			PageSize: clampToInt32(preq.PageSize),
+			Status:   status,
+			GroupID:  groupID,
+		})
+		if lerr != nil {
+			errs.WriteProblem(w, r, lerr)
+			return
+		}
+		out := make([]productResponse, 0, len(displays))
+		for i := range displays {
+			out = append(out, newAdminProductDisplayResponse(&displays[i]))
+		}
+		httpx.WriteJSON(w, http.StatusOK, httpx.NewPage(preq, safeInt(total), out, r))
+		return
+	}
+
 	items, total, err := h.adminProducts.ListProducts(r.Context(), AdminProductQuery{
 		Page:     clampToInt32(preq.Page),
 		PageSize: clampToInt32(preq.PageSize),
@@ -601,6 +802,36 @@ func (h *Handler) handleAdminListProducts(w http.ResponseWriter, r *http.Request
 		out = append(out, newProductResponse(&items[i]))
 	}
 	httpx.WriteJSON(w, http.StatusOK, httpx.NewPage(preq, safeInt(total), out, r))
+}
+
+// newAdminProductDisplayResponse 组装管理端商品目录行。
+//
+// 在基础 DTO 之上补齐 JOIN 字段：分组链、月价、服务计数、软删标记。
+// `CategoryFullName` 是「一级 / 二级 / 三级」的展示串，与旧后台口径一致。
+func newAdminProductDisplayResponse(d *AdminProductDisplay) productResponse {
+	out := newProductResponse(&d.Product)
+	svc, act := d.ServicesCount, d.ActiveServices
+	out.ServicesCount = &svc
+	out.ActiveServices = &act
+	out.IsDeleted = d.IsDeleted
+	out.MonthlyPriceCents = d.MonthlyPriceCents
+	out.FirstGroupID = formatOptionalID(d.FirstGroupID)
+	out.FirstGroupName = d.FirstGroupName
+	out.SecondGroupID = formatOptionalID(d.SecondGroupID)
+	out.SecondGroupName = d.SecondGroupName
+	out.ThirdGroupName = d.ThirdGroupName
+
+	parts := make([]string, 0, 3)
+	for _, s := range []*string{d.FirstGroupName, d.SecondGroupName, d.ThirdGroupName} {
+		if s != nil && *s != "" {
+			parts = append(parts, *s)
+		}
+	}
+	if len(parts) > 0 {
+		full := strings.Join(parts, " / ")
+		out.CategoryFullName = &full
+	}
+	return out
 }
 
 // ── 请求解析 ──
@@ -690,6 +921,21 @@ type productResponse struct {
 	AutoSetup           bool             `json:"auto_setup"`
 	ConfigOptions       json.RawMessage  `json:"config_options,omitempty"`
 	PurchaseRequires    json.RawMessage  `json:"purchase_requires,omitempty"`
+
+	// ── 管理端展示字段（`catalog_products` 之外的 JOIN 结果，只在该端点填充）──
+	//
+	// 前端商品目录页需要这些列渲染列表；站点端点不返回它们（营销售卖页用不到，
+	// 多查三张分组表只是浪费）。
+	MonthlyPriceCents *int64  `json:"monthly_price_cents,omitempty"`
+	ServicesCount     *int64  `json:"services_count,omitempty"`
+	ActiveServices    *int64  `json:"active_services_count,omitempty"`
+	FirstGroupID      *string `json:"first_product_group_id,omitempty"`
+	FirstGroupName    *string `json:"first_product_group_name,omitempty"`
+	SecondGroupID     *string `json:"second_product_group_id,omitempty"`
+	SecondGroupName   *string `json:"second_product_group_name,omitempty"`
+	ThirdGroupName    *string `json:"third_product_group_name,omitempty"`
+	CategoryFullName  *string `json:"category_full_name,omitempty"`
+	IsDeleted         bool    `json:"is_deleted"`
 }
 
 // newProductResponse 把领域商品映射为响应 DTO。

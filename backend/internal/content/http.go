@@ -138,6 +138,26 @@ type AdminArticleLister interface {
 	ListAdmin(ctx context.Context, q AdminArticleQuery) ([]Article, int64, error)
 }
 
+// AdminContentSummary 是管理端内容概览的计数（`GET /admin/content/summary`）。
+//
+// 五个计数都是**全量**口径（不受列表筛选影响），与旧后台
+// `AdminContentSummaryResource` 逐字对应。
+type AdminContentSummary struct {
+	NoticesTotal   int64
+	HelpsTotal     int64
+	PublishedTotal int64
+	DraftTotal     int64
+	PinnedTotal    int64
+}
+
+// AdminContentSummarizer 是内容概览的只读能力。
+//
+// 与 `AdminArticleLister` 分开：summarizer 要的是**全表分组计数**，
+// 走 `ListAdmin` 会把每条文章都读出来再在 Go 里数——文章量大时是纯浪费。
+type AdminContentSummarizer interface {
+	ContentSummary(ctx context.Context) (AdminContentSummary, error)
+}
+
 // ArticleUpdater 是管理端修改文章的能力。
 //
 // 输入是领域定义的 ArticleInput（**全量替换**可编辑字段）：领域模型的
@@ -162,6 +182,8 @@ type HandlerDeps struct {
 	PublicArticles PublicArticleBySlugReader
 	// AdminArticles 提供管理端列表。
 	AdminArticles AdminArticleLister
+	// AdminSummary 读内容概览计数；可为 nil（未接线时该端点降级为 503）。
+	AdminSummary AdminContentSummarizer
 	// ArticleUpdates 提供管理端修改。
 	ArticleUpdates ArticleUpdater
 	// ClaimsFrom 从 context 读取已校验的 claims（装配层注入 authz.ClaimsFrom）。
@@ -176,6 +198,8 @@ type Handler struct {
 	categories     *CategoryService
 	publicArticles PublicArticleBySlugReader
 	adminArticles  AdminArticleLister
+	// adminSummary 为 nil 时 summary 端点返回 503 而不是编造 0。
+	adminSummary   AdminContentSummarizer
 	articleUpdates ArticleUpdater
 	claimsFrom     func(ctx context.Context) (*authz.Claims, bool)
 }
@@ -201,6 +225,7 @@ func NewHandler(deps HandlerDeps) (*Handler, error) {
 		categories:     deps.Categories,
 		publicArticles: deps.PublicArticles,
 		adminArticles:  deps.AdminArticles,
+		adminSummary:   deps.AdminSummary,
 		articleUpdates: deps.ArticleUpdates,
 		claimsFrom:     deps.ClaimsFrom,
 	}, nil
@@ -221,6 +246,40 @@ func (h *Handler) MountAdmin(r chi.Router) {
 	r.Post("/admin/content/articles", h.handleAdminCreateArticle)
 	r.Patch("/admin/content/articles/{id}", h.handleAdminUpdateArticle)
 	r.Post("/admin/content/articles/{id}/publish", h.handleAdminPublishArticle)
+	r.Get("/admin/content/summary", h.handleAdminContentSummary)
+}
+
+// handleAdminContentSummary 处理 GET /admin/content/summary。
+//
+// 返回全量口径的五个计数（不受列表筛选影响）。摘要器未接线时返回 500，
+// **不**返回全 0：全 0 会让管理端以为「库里没有内容」。
+func (h *Handler) handleAdminContentSummary(w http.ResponseWriter, r *http.Request) {
+	if err := h.requireAdmin(r.Context()); err != nil {
+		h.writeProblem(w, r, err)
+		return
+	}
+	if h.adminSummary == nil {
+		h.writeProblem(w, r, errs.New(errs.CodePLTInternal, "内容概览未接线"))
+		return
+	}
+	got, err := h.adminSummary.ContentSummary(r.Context())
+	if err != nil {
+		h.writeProblem(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		NoticesTotal   int64 `json:"notices_total"`
+		HelpsTotal     int64 `json:"helps_total"`
+		PublishedTotal int64 `json:"published_total"`
+		DraftTotal     int64 `json:"draft_total"`
+		PinnedTotal    int64 `json:"pinned_total"`
+	}{
+		NoticesTotal:   got.NoticesTotal,
+		HelpsTotal:     got.HelpsTotal,
+		PublishedTotal: got.PublishedTotal,
+		DraftTotal:     got.DraftTotal,
+		PinnedTotal:    got.PinnedTotal,
+	})
 }
 
 // Routes 返回包含本域全部路由的子路由器。

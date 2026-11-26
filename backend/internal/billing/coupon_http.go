@@ -80,6 +80,11 @@ type CouponDeps struct {
 	ClaimsFrom func(ctx context.Context) (*authz.Claims, bool)
 	// Now 是时间源（nil → time.Now）。派生状态与 429 判定都要用它。
 	Now func() time.Time
+	// Summarizer 读券与活动的头部计数；**可为 nil**（未注入时 summary 端点 500，
+	// 不伪造 0——「全站 0 张券」会被运营当真）。
+	Summarizer CouponSummarizer
+	// CampaignSummarizer 读活动计数；同样可为 nil。
+	CampaignSummarizer CouponCampaignSummarizer
 	// Limiter 是领取端点的限流器（契约 clientClaimCoupon 声明了 429）。
 	//
 	// **必填**：领取是「一人一张」的写操作，没有限流时脚本可以把它打成
@@ -93,8 +98,10 @@ type CouponDeps struct {
 //
 // 无内部可变状态，可并发共享；零值不可用，必须以 NewCouponHandler 构造。
 type CouponHandler struct {
-	coupons    *CouponService
-	claimsFrom func(ctx context.Context) (*authz.Claims, bool)
+	coupons            *CouponService
+	summarizer         CouponSummarizer
+	campaignSummarizer CouponCampaignSummarizer
+	claimsFrom         func(ctx context.Context) (*authz.Claims, bool)
 	now        func() time.Time
 	limiter    ratelimit.AllowChecker
 }
@@ -114,8 +121,10 @@ func NewCouponHandler(deps CouponDeps) (*CouponHandler, error) {
 		now = time.Now
 	}
 	return &CouponHandler{
-		coupons:    deps.Coupons,
-		claimsFrom: deps.ClaimsFrom,
+		coupons:            deps.Coupons,
+		summarizer:         deps.Summarizer,
+		campaignSummarizer: deps.CampaignSummarizer,
+		claimsFrom:         deps.ClaimsFrom,
 		now:        now,
 		limiter:    deps.Limiter,
 	}, nil
@@ -139,9 +148,51 @@ func (h *CouponHandler) MountClient(r chi.Router) {
 // 装配层负责套 `requireAuth(manager, authz.TypAdmin)`。
 func (h *CouponHandler) MountAdmin(r chi.Router) {
 	r.Get("/admin/coupons", h.adminList)
+	// `/summary` 必须在 `{id}` 之前注册，否则会被当成券 ID。
+	r.Get("/admin/coupons/summary", h.adminSummary)
 	r.Post("/admin/coupons", h.adminCreate)
 	r.Patch("/admin/coupons/{id}", h.adminUpdate)
 	r.Put("/admin/coupons/{id}/status", h.adminUpdateStatus)
+}
+
+// adminSummary 处理 GET /admin/coupons/summary。
+//
+// 七项计数 + 券功能总开关。`expired` 是**派生**口径（已过期且未禁用），
+// 与列表里 `DeriveCouponStatus` 的判定保持同一套规则。
+//
+// 鉴权由装配层的 admin 中间件承担（与本 handler 其它 admin 端点同约定）。
+func (h *CouponHandler) adminSummary(w http.ResponseWriter, r *http.Request) {
+	if h.summarizer == nil {
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTInternal, "券概览未接线"))
+		return
+	}
+	got, err := h.summarizer.CouponSummary(r.Context(), h.now().UTC())
+	if err != nil {
+		errs.WriteProblem(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		Total        int64 `json:"total"`
+		Active       int64 `json:"active"`
+		Expired      int64 `json:"expired"`
+		Disabled     int64 `json:"disabled"`
+		PublicTotal  int64 `json:"public_total"`
+		PrivateTotal int64 `json:"private_total"`
+		TotalUsed    int64 `json:"total_used"`
+		Enabled      bool  `json:"enabled"`
+	}{
+		Total:        got.Total,
+		Active:       got.Active,
+		Expired:      got.Expired,
+		Disabled:     got.Disabled,
+		PublicTotal:  got.PublicTotal,
+		PrivateTotal: got.PrivateTotal,
+		TotalUsed:    got.TotalUsed,
+		// 券功能总开关：Go 侧没有独立的「功能开关」配置，恒为 true。
+		// 旧后台有一个 `is_coupon_feature_enabled` 设置项；未实现前不能编造 false，
+		// 否则前端会把整个券模块藏起来。
+		Enabled: true,
+	})
 }
 
 // ─────────────────────────────────────────────────────────────

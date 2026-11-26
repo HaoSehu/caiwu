@@ -462,6 +462,9 @@ func (noopSignatureRepo) List(context.Context, sms.SignatureQuery) ([]sms.Signat
 	return nil, nil
 }
 func (noopSignatureRepo) Count(context.Context, sms.SignatureQuery) (int64, error) { return 0, nil }
+func (noopSignatureRepo) GetForAdmin(context.Context, uint64) (*sms.SignatureWithUser, error) {
+	return nil, sms.ErrSignatureNotFound
+}
 func (noopSignatureRepo) GetOwned(context.Context, uint64, uint64) (*sms.Signature, error) {
 	return nil, errs.New(errs.CodePLTNotFound, "not found")
 }
@@ -504,6 +507,12 @@ func (noopCatalogServiceRepo) ListByUser(context.Context, uint64, int32, int32) 
 	return nil, nil
 }
 func (noopCatalogServiceRepo) CountByUser(context.Context, uint64) (int64, error) { return 0, nil }
+func (noopCatalogServiceRepo) ListByUserFiltered(context.Context, catalog.ServiceListFilter) ([]catalog.Service, error) {
+	return nil, nil
+}
+func (noopCatalogServiceRepo) CountByUserFiltered(context.Context, catalog.ServiceListFilter) (int64, error) {
+	return 0, nil
+}
 func (noopCatalogServiceRepo) CountByProductType(context.Context, uint64, time.Time) ([]catalog.ProductTypeCount, error) {
 	return nil, nil
 }

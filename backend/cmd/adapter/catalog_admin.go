@@ -119,8 +119,199 @@ func (r *CatalogAdminRepo) ListProducts(ctx context.Context, q catalog.AdminProd
 	return out, total, nil
 }
 
-// catalogAdminStatusFilter 把域状态翻译成落库的 TINYINT 过滤值。
+// listProductsForDisplaySQL 是管理端商品目录的展示查询。
 //
+// # 为什么单独一条而不是扩展 ListProductsForAdmin
+//
+// 那条返回完整 `catalog_products` 行，被既有调用方（含测试）依赖。
+// 本查询多 JOIN 三级分组、左连服务计数，并允许软删行出现在结果里
+// （`deleted_at` 作为列返回，由前端标记，而不是在 SQL 里过滤掉——
+// 管理端需要能看到已删商品并恢复它）。
+//
+// # 服务计数用子查询而不是 JOIN
+//
+// `catalog_services` 一个商品可能对应上千行，直接 JOIN 后再 GROUP BY
+// 会把商品行放大再聚合，代价随服务数线性上升。相关子查询在
+// `idx_user_status_id` 之外的 `product_id` 索引上各扫一次，代价可控且结果确定。
+const listProductsForDisplaySQL = `
+SELECT p.id, p.name, p.product_group_id, p.service_type_code, p.product_type,
+       p.console_template, p.purchase_template_key, p.custom_display_name, p.remark,
+       p.pricing, p.setup_fee_cents, p.config_options, p.purchase_requires,
+       p.stock, p.status, p.sort_order, p.auto_setup, p.deleted_at IS NOT NULL AS is_deleted,
+       g1.id, g1.name, g2.id, g2.name, g3.name,
+       (SELECT COUNT(*) FROM catalog_services s WHERE s.product_id = p.id) AS services_count,
+       (SELECT COUNT(*) FROM catalog_services s WHERE s.product_id = p.id AND s.status = 1) AS active_services
+FROM catalog_products p
+LEFT JOIN catalog_third_product_groups g3 ON g3.id = p.product_group_id
+LEFT JOIN catalog_second_product_groups g2 ON g2.id = g3.second_product_group_id
+LEFT JOIN catalog_first_product_groups g1 ON g1.id = g2.first_product_group_id
+WHERE (? IS NULL OR p.status = ?)
+  AND (? IS NULL OR p.product_group_id = ?)
+ORDER BY p.sort_order ASC, p.id DESC
+LIMIT ? OFFSET ?`
+
+// countProductsForDisplaySQL 与展示查询**逐字同条件**的计数。
+const countProductsForDisplaySQL = `
+SELECT COUNT(*)
+FROM catalog_products p
+WHERE (? IS NULL OR p.status = ?)
+  AND (? IS NULL OR p.product_group_id = ?)`
+
+// ListProductsForDisplay 列出管理端商品（含 JOIN 出来的分组名与服务数）。
+func (r *CatalogAdminRepo) ListProductsForDisplay(
+	ctx context.Context, q catalog.AdminProductQuery,
+) ([]catalog.AdminProductDisplay, int64, error) {
+	if r == nil || r.db == nil {
+		return nil, 0, errCatalogAdminNotReady
+	}
+	lim, off, err := catalogAdminPageArgs(q.PageSize, q.Page)
+	if err != nil {
+		return nil, 0, err
+	}
+	status, err := catalogAdminStatusFilter(q.Status)
+	if err != nil {
+		return nil, 0, err
+	}
+	groupID, err := catalogAdminGroupFilter(q.GroupID)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	var total int64
+	if cerr := r.db.QueryRowContext(ctx, countProductsForDisplaySQL,
+		status, status, groupID, groupID).Scan(&total); cerr != nil {
+		return nil, 0, fmt.Errorf("adapter: 统计管理端商品失败: %w", cerr)
+	}
+	if total == 0 {
+		return []catalog.AdminProductDisplay{}, 0, nil
+	}
+
+	rows, err := r.db.QueryContext(ctx, listProductsForDisplaySQL,
+		status, status, groupID, groupID, lim, off)
+	if err != nil {
+		return nil, 0, fmt.Errorf("adapter: 查询管理端商品目录失败: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]catalog.AdminProductDisplay, 0)
+	for rows.Next() {
+		var (
+			d            catalog.AdminProductDisplay
+			id           uint64
+			name         string
+			groupIDCol   sql.NullInt64
+			serviceType  sql.NullString
+			productType  string
+			console      string
+			purchaseKey  sql.NullString
+			displayName  sql.NullString
+			remark       sql.NullString
+			pricingRaw   []byte
+			setupFee     int64
+			configRaw    []byte
+			requiresRaw  []byte
+			stock        int32
+			statusCol    int8
+			sortOrder    int32
+			autoSetup    int8
+			isDeleted    bool
+			g1ID         sql.NullInt64
+			g1Name       sql.NullString
+			g2ID         sql.NullInt64
+			g2Name       sql.NullString
+			g3Name       sql.NullString
+			services     int64
+			activeSvc    int64
+		)
+		if serr := rows.Scan(&id, &name, &groupIDCol, &serviceType, &productType,
+			&console, &purchaseKey, &displayName, &remark,
+			&pricingRaw, &setupFee, &configRaw, &requiresRaw,
+			&stock, &statusCol, &sortOrder, &autoSetup, &isDeleted,
+			&g1ID, &g1Name, &g2ID, &g2Name, &g3Name,
+			&services, &activeSvc); serr != nil {
+			return nil, 0, fmt.Errorf("adapter: 扫描管理端商品行失败: %w", serr)
+		}
+
+		p := catalog.Product{
+			ID: id, Name: name, ProductTypeCode: productType,
+			ConsoleTemplate: console, SetupFeeCents: setupFee,
+			Stock: stock, SortOrder: sortOrder, AutoSetup: autoSetup == 1,
+			Status: productStatusFromDB(statusCol),
+		}
+		if groupIDCol.Valid {
+			v := uint64(groupIDCol.Int64)
+			p.GroupID = &v
+		}
+		if serviceType.Valid {
+			p.ServiceTypeCode = &serviceType.String
+		}
+		if purchaseKey.Valid {
+			p.PurchaseTemplateKey = &purchaseKey.String
+		}
+		if displayName.Valid {
+			p.CustomDisplayName = &displayName.String
+		}
+		if remark.Valid {
+			p.Remark = &remark.String
+		}
+		if len(pricingRaw) > 0 {
+			p.PricingCents = map[catalog.BillingCycle]int64{}
+			var decoded map[string]int64
+			if uerr := json.Unmarshal(pricingRaw, &decoded); uerr == nil {
+				for k, v := range decoded {
+					p.PricingCents[catalog.BillingCycle(k)] = v
+					if k == "monthly" {
+						mv := v
+						d.MonthlyPriceCents = &mv
+					}
+				}
+			}
+		}
+		if len(configRaw) > 0 {
+			p.ConfigOptions = json.RawMessage(configRaw)
+		}
+		if len(requiresRaw) > 0 {
+			p.PurchaseRequires = json.RawMessage(requiresRaw)
+		}
+
+		d.Product = p
+		d.ServicesCount = services
+		d.ActiveServices = activeSvc
+		d.IsDeleted = isDeleted
+		if g1ID.Valid {
+			v := uint64(g1ID.Int64)
+			d.FirstGroupID = &v
+		}
+		if g1Name.Valid {
+			d.FirstGroupName = &g1Name.String
+		}
+		if g2ID.Valid {
+			v := uint64(g2ID.Int64)
+			d.SecondGroupID = &v
+		}
+		if g2Name.Valid {
+			d.SecondGroupName = &g2Name.String
+		}
+		if g3Name.Valid {
+			d.ThirdGroupName = &g3Name.String
+		}
+		out = append(out, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("adapter: 遍历管理端商品失败: %w", err)
+	}
+	return out, total, nil
+}
+
+// productStatusFromDB 把落库的 0/1 翻回域状态。
+func productStatusFromDB(v int8) catalog.ProductStatus {
+	if v == 1 {
+		return catalog.ProductOnSale
+	}
+	return catalog.ProductOffSale
+}
+
+// catalogAdminStatusFilter 把域状态翻译成落库的 TINYINT 过滤值。//
 // nil 表示不过滤（SQL NULL）。`sold_out` 是派生状态，无法用 status 列表达，
 // 因此报错而不是近似成 on_sale：近似会让「售罄商品」列表里混进有货商品。
 func catalogAdminStatusFilter(s *catalog.ProductStatus) (sql.NullInt16, error) {
@@ -283,4 +474,45 @@ func adminNullTime(v sql.NullTime) *time.Time {
 	}
 	t := v.Time
 	return &t
+}
+
+// ── 商品概览（adminGetProductSummary）────────────────────────────────────
+
+// productSummarySQL 一次查出七个计数。
+//
+// 三个分组计数各查一次子表——分组表之间没有公共过滤条件，UNION 反而更难读。
+// 用标量子查询合并到一条语句，保证七个数来自同一个读视图。
+//
+// 口径（与旧后台 `AdminProductSummaryStatsResource` 对齐）：
+//   - products_total     全部商品（**含已删**，管理端要看到待恢复数量）
+//   - products_deleted   已软删
+//   - products_active    上架且未删
+//   - products_low_stock 上架、未删、且 `stock >= 0 AND stock <= 5`
+//     （`stock = -1` 表示不限量，**不算**低库存）
+const productSummarySQL = `
+SELECT
+  (SELECT COUNT(*) FROM catalog_first_product_groups)  AS first_groups_total,
+  (SELECT COUNT(*) FROM catalog_second_product_groups) AS second_groups_total,
+  (SELECT COUNT(*) FROM catalog_third_product_groups)  AS third_groups_total,
+  COALESCE(SUM(CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END), 0) AS products_total,
+  COALESCE(SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS products_deleted,
+  COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status = 1 THEN 1 ELSE 0 END), 0) AS products_active,
+  COALESCE(SUM(CASE WHEN deleted_at IS NULL AND status = 1
+                     AND stock >= 0 AND stock <= 5 THEN 1 ELSE 0 END), 0) AS products_low_stock
+FROM catalog_products`
+
+// ProductSummary 实现 catalog.AdminProductSummarizer。
+func (r *CatalogAdminRepo) ProductSummary(ctx context.Context) (catalog.AdminProductSummary, error) {
+	if r == nil || r.db == nil {
+		return catalog.AdminProductSummary{}, errCatalogAdminNotReady
+	}
+	var out catalog.AdminProductSummary
+	err := r.db.QueryRowContext(ctx, productSummarySQL).Scan(
+		&out.FirstGroupsTotal, &out.SecondGroupsTotal, &out.ThirdGroupsTotal,
+		&out.ProductsTotal, &out.ProductsDeleted, &out.ProductsActive, &out.ProductsLowStock,
+	)
+	if err != nil {
+		return catalog.AdminProductSummary{}, fmt.Errorf("adapter: 统计商品概览失败: %w", err)
+	}
+	return out, nil
 }

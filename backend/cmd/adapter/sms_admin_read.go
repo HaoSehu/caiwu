@@ -1089,3 +1089,315 @@ func smsNullInt64Zero(v sql.NullInt64) int64 {
 	}
 	return v.Int64
 }
+
+// ── 短信签名/模板概览（adminGetSmsSignatureSummary / TemplateSummary）──
+
+// smsSignatureStatsSQL 一次查出签名四态计数。
+//
+// 取值真源：000019_sms.up.sql 的 `sms_signatures.status`
+// —— **VARCHAR** 枚举（draft / pending / approved / rejected / offline），
+// **不是** TINYINT。写错成整型比较会让四个数全为 0 且不报错。
+//
+// 旧后台只统计 pending/approved/rejected/offline 四态，`draft` 不计入
+// （草稿还没进入审核流）。
+const smsSignatureStatsSQL = `
+SELECT
+  COALESCE(SUM(CASE WHEN status = 'pending'  THEN 1 ELSE 0 END), 0) AS pending,
+  COALESCE(SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END), 0) AS approved,
+  COALESCE(SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END), 0) AS rejected,
+  COALESCE(SUM(CASE WHEN status = 'offline'  THEN 1 ELSE 0 END), 0) AS offline
+FROM sms_signatures`
+
+// smsTemplateStatsSQL 同上，但**排除平台模板**（`is_platform = 1`）。
+//
+// 平台模板免审核、由运营直接维护，混进「待审/通过」统计会让审核队列
+// 看起来永远清不掉。
+const smsTemplateStatsSQL = `
+SELECT
+  COALESCE(SUM(CASE WHEN status = 'pending'  THEN 1 ELSE 0 END), 0) AS pending,
+  COALESCE(SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END), 0) AS approved,
+  COALESCE(SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END), 0) AS rejected,
+  COALESCE(SUM(CASE WHEN status = 'offline'  THEN 1 ELSE 0 END), 0) AS offline
+FROM sms_templates
+WHERE is_platform = 0`
+
+// SignatureStats 实现 sms.SmsAuditStatsReader。
+func (r *SmsAdminReadRepo) SignatureStats(ctx context.Context) (sms.SmsAuditStats, error) {
+	return r.scanAuditStats(ctx, smsSignatureStatsSQL, "签名")
+}
+
+// TemplateStats 实现 sms.SmsAuditStatsReader。
+func (r *SmsAdminReadRepo) TemplateStats(ctx context.Context) (sms.SmsAuditStats, error) {
+	return r.scanAuditStats(ctx, smsTemplateStatsSQL, "模板")
+}
+
+// scanAuditStats 是两条查询的共用扫描（列序相同）。
+func (r *SmsAdminReadRepo) scanAuditStats(
+	ctx context.Context, query, kind string,
+) (sms.SmsAuditStats, error) {
+	if r == nil || r.db == nil {
+		return sms.SmsAuditStats{}, errors.New("adapter: SmsAdminReadRepo 未初始化")
+	}
+	var out sms.SmsAuditStats
+	if err := r.db.QueryRowContext(ctx, query).Scan(
+		&out.Pending, &out.Approved, &out.Rejected, &out.Offline,
+	); err != nil {
+		return sms.SmsAuditStats{}, fmt.Errorf("adapter: 统计短信%s概览失败: %w", kind, err)
+	}
+	return out, nil
+}
+
+// ── 监控趋势与消息列表 ────────────────────────────────────────────────
+
+// monitorTrendsSQL 按天聚合发送量与成败数。
+//
+// 日期键用 `DATE_FORMAT(..., '%Y-%m-%d')`：DSN 是 loc=UTC 且会话时区为 UTC，
+// 取出的就是 UTC 日期。调用方传入的窗口已是时区正确的 UTC 边界，
+// 因此这里只负责同粒度的分组。
+//
+// 只统计**已结束**的批次（`finished_at IS NOT NULL`）：未完成的批次
+// 成功/失败数还在增长，算进趋势会让曲线尾部反复跳动。
+const monitorTrendsSQL = `
+SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS bucket,
+       COALESCE(SUM(total_count), 0)    AS sent,
+       COALESCE(SUM(success_count), 0)  AS success,
+       COALESCE(SUM(failed_count), 0)   AS failed,
+       COALESCE(SUM(blocked_count), 0)  AS blocked
+FROM sms_messages
+WHERE created_at >= ? AND created_at < ?
+GROUP BY bucket
+ORDER BY bucket ASC`
+
+// Trends 实现 sms.MonitorRepository。
+func (r *SmsAdminReadRepo) Trends(ctx context.Context, from, to time.Time) ([]sms.MonitorTrendPoint, error) {
+	if r == nil || r.db == nil {
+		return nil, errors.New("adapter: SmsAdminReadRepo 未初始化")
+	}
+	rows, err := r.db.QueryContext(ctx, monitorTrendsSQL, from.UTC(), to.UTC())
+	if err != nil {
+		return nil, fmt.Errorf("adapter: 查询监控趋势失败: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]sms.MonitorTrendPoint, 0, 31)
+	for rows.Next() {
+		var p sms.MonitorTrendPoint
+		if serr := rows.Scan(&p.Bucket, &p.Sent, &p.Success, &p.Failed, &p.Blocked); serr != nil {
+			return nil, fmt.Errorf("adapter: 扫描监控趋势失败: %w", serr)
+		}
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("adapter: 遍历监控趋势失败: %w", err)
+	}
+	return out, nil
+}
+
+// monitorMessagesCountSQL 与列表查询**逐字同条件**的计数。
+const monitorMessagesCountSQL = `
+SELECT COUNT(*) FROM sms_messages
+WHERE (? = 0 OR user_id = ?)
+  AND (? = '' OR status = ?)`
+
+// monitorMessagesSQL 跨租户列出消息批次（时间倒序）。
+//
+// `content_rendered` 是 MEDIUMTEXT：列表页只需要预览，用 LEFT 截断到 60 字符，
+// 避免一页 20 条把整张表的正文都拉进内存。
+const monitorMessagesSQL = `
+SELECT message_id, user_id, source, signature_name_snapshot, channel_name_snapshot,
+       LEFT(content_rendered, 60), total_count, success_count, failed_count,
+       blocked_count, billable_count, balance_cost_cents, status,
+       error_code, error_message, created_at
+FROM sms_messages
+WHERE (? = 0 OR user_id = ?)
+  AND (? = '' OR status = ?)
+ORDER BY id DESC
+LIMIT ? OFFSET ?`
+
+// Messages 实现 sms.MonitorRepository。
+func (r *SmsAdminReadRepo) Messages(
+	ctx context.Context, f sms.MonitorMessageFilter, limit, offset int,
+) ([]sms.MonitorMessage, int64, error) {
+	if r == nil || r.db == nil {
+		return nil, 0, errors.New("adapter: SmsAdminReadRepo 未初始化")
+	}
+	var total int64
+	if cerr := r.db.QueryRowContext(ctx, monitorMessagesCountSQL,
+		f.UserID, f.UserID, f.Status, f.Status).Scan(&total); cerr != nil {
+		return nil, 0, fmt.Errorf("adapter: 统计消息批次失败: %w", cerr)
+	}
+	if total == 0 {
+		return []sms.MonitorMessage{}, 0, nil
+	}
+
+	rows, err := r.db.QueryContext(ctx, monitorMessagesSQL,
+		f.UserID, f.UserID, f.Status, f.Status, limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("adapter: 查询消息批次失败: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]sms.MonitorMessage, 0)
+	for rows.Next() {
+		var m sms.MonitorMessage
+		if serr := rows.Scan(&m.MessageID, &m.UserID, &m.Source,
+			&m.SignatureName, &m.ChannelName, &m.ContentPreview,
+			&m.TotalCount, &m.SuccessCount, &m.FailedCount,
+			&m.BlockedCount, &m.BillableCount, &m.CostCents, &m.Status,
+			&m.ErrorCode, &m.ErrorMessage, &m.CreatedAt); serr != nil {
+			return nil, 0, fmt.Errorf("adapter: 扫描消息批次失败: %w", serr)
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("adapter: 遍历消息批次失败: %w", err)
+	}
+	return out, total, nil
+}
+
+// ── 管理端模板单条详情（adminGetSmsTemplate）────────────────────────────
+
+// adminTemplateDetailSQL 按 ID 读任意租户的模板。
+//
+// 列集复用 `adminTemplateReadColumns`、扫描复用 `scanAdminTemplateRow`：
+// 详情与列表必须是**同一套形状**，否则前端要维护两个 DTO。
+// 详情不过滤 is_platform——管理端两类模板都要能打开。
+const adminTemplateDetailSQL = `SELECT ` + adminTemplateReadColumns + `
+FROM sms_templates AS t
+LEFT JOIN sms_signatures AS s ON s.id = t.signature_id
+WHERE t.id = ?`
+
+// GetForAdminTemplate 实现 sms.AdminTemplateRepository 的单条读取。
+func (r *SmsAdminReadRepo) GetForAdminTemplate(
+	ctx context.Context, id uint64,
+) (*sms.AdminTemplateRecord, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	if id == 0 {
+		return nil, errors.New("adapter: 模板 ID 不能为 0")
+	}
+	row := r.db.QueryRowContext(ctx, adminTemplateDetailSQL, id)
+	rec, err := scanAdminTemplateRow(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, sms.ErrTemplateNotFound
+		}
+		return nil, err
+	}
+	return rec, nil
+}
+
+// ── 账户详情扩展（accountDetail 的四块）──────────────────────────────
+
+// accountAntiAbuseSQL 读租户级防刷与智能检查配置。
+//
+// 两组配置同在 `sms_accounts` 上，一次查出；`smart_check_overrides_json`
+// 原样返回（nil 表示全用平台默认，**不要**在这里塞一份默认值）。
+const accountAntiAbuseSQL = `
+SELECT anti_abuse_enabled, anti_abuse_interval_seconds,
+       anti_abuse_phone_hour_limit, anti_abuse_phone_day_limit,
+       anti_abuse_account_day_limit, smart_check_enabled, smart_check_overrides_json
+FROM sms_accounts
+WHERE user_id = ?`
+
+// accountPackagesSQL 读租户名下资源包（未过期在前，按到期升序）。
+//
+// `remaining_count` 在过期后由后台任务归零，但状态仍可能是 active；
+// 因此可用判据必须**同时**看状态与到期时间，不能只认 status。
+const accountPackagesSQL = `
+SELECT package_no, name_snapshot, remaining_count, expires_at, status
+FROM sms_resource_packs
+WHERE user_id = ?
+ORDER BY expires_at ASC, id DESC
+LIMIT 20`
+
+// accountRecentChargesSQL 读最近按量扣费（时间倒序）。
+const accountRecentChargesSQL = `
+SELECT message_id, quantity, amount_cents, status, created_at
+FROM sms_payg_charges
+WHERE user_id = ?
+ORDER BY id DESC
+LIMIT 20`
+
+// AccountDetailExtra 实现 sms.SmsAccountDetailReader。
+func (r *SmsAdminReadRepo) AccountDetailExtra(
+	ctx context.Context, userID uint64,
+) (*sms.SmsAccountDetailExtra, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	if userID == 0 {
+		return nil, errors.New("adapter: 账户详情 userID 不能为 0")
+	}
+	out := &sms.SmsAccountDetailExtra{}
+
+	// 1) 防刷 + 智能检查（账户不存在时这两块保持零值，不报错——
+	//    账户行可能尚未开通，但详情页仍应能打开）。
+	var overrides []byte
+	serr := r.db.QueryRowContext(ctx, accountAntiAbuseSQL, userID).Scan(
+		&out.AntiAbuse.Enabled, &out.AntiAbuse.IntervalSec,
+		&out.AntiAbuse.PhoneHourLimit, &out.AntiAbuse.PhoneDayLimit,
+		&out.AntiAbuse.AccountDayLimit,
+		&out.SmartCheck.Enabled, &overrides,
+	)
+	if serr != nil && !errors.Is(serr, sql.ErrNoRows) {
+		return nil, fmt.Errorf("adapter: 查询账户防刷配置失败: %w", serr)
+	}
+	if len(overrides) > 0 {
+		out.SmartCheck.Overrides = json.RawMessage(overrides)
+	}
+
+	// 2) 资源包
+	packRows, err := r.db.QueryContext(ctx, accountPackagesSQL, userID)
+	if err != nil {
+		return nil, fmt.Errorf("adapter: 查询资源包失败: %w", err)
+	}
+	out.Packages = make([]sms.SmsAccountPackage, 0, 8)
+	now := time.Now().UTC()
+	for packRows.Next() {
+		var (
+			p       sms.SmsAccountPackage
+			expires sql.NullTime
+		)
+		if serr := packRows.Scan(&p.PackageNo, &p.Name, &p.RemainingCount, &expires, &p.Status); serr != nil {
+			_ = packRows.Close()
+			return nil, fmt.Errorf("adapter: 扫描资源包失败: %w", serr)
+		}
+		if expires.Valid {
+			t := expires.Time
+			p.ExpiresAt = &t
+		}
+		// 可用 = 状态 active 且未过期且有剩余。三者缺一不可：
+		// 过期包的 status 可能还没被后台任务翻成 expired。
+		p.Usable = p.Status == "active" && p.RemainingCount > 0 &&
+			(expires.Valid && expires.Time.After(now))
+		out.Packages = append(out.Packages, p)
+	}
+	if rerr := packRows.Err(); rerr != nil {
+		_ = packRows.Close()
+		return nil, fmt.Errorf("adapter: 遍历资源包失败: %w", rerr)
+	}
+	if cerr := packRows.Close(); cerr != nil {
+		return nil, fmt.Errorf("adapter: 关闭资源包游标失败: %w", cerr)
+	}
+
+	// 3) 最近扣费
+	chargeRows, err := r.db.QueryContext(ctx, accountRecentChargesSQL, userID)
+	if err != nil {
+		return nil, fmt.Errorf("adapter: 查询按量扣费失败: %w", err)
+	}
+	defer func() { _ = chargeRows.Close() }()
+	out.RecentCharges = make([]sms.SmsAccountCharge, 0, 8)
+	for chargeRows.Next() {
+		var c sms.SmsAccountCharge
+		if serr := chargeRows.Scan(&c.MessageID, &c.Quantity, &c.AmountCents, &c.Status, &c.CreatedAt); serr != nil {
+			return nil, fmt.Errorf("adapter: 扫描按量扣费失败: %w", serr)
+		}
+		out.RecentCharges = append(out.RecentCharges, c)
+	}
+	if rerr := chargeRows.Err(); rerr != nil {
+		return nil, fmt.Errorf("adapter: 遍历按量扣费失败: %w", rerr)
+	}
+	return out, nil
+}

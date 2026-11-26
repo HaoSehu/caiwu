@@ -210,6 +210,10 @@ var pluginSettingKeys = map[string]map[string]struct{}{
 		"email_from_name": {}, "email_encryption": {}, "email_timeout_seconds": {},
 		"sms_driver": {}, "sms_provider": {}, "sms_access_key": {}, "sms_secret_key": {},
 		"sms_sign_name": {}, "sms_template_code": {},
+		// 全局「允许租户提交短信模板」开关（0/1）。
+		// 与 `sms_accounts.allow_template_submit`（逐租户，null=跟随平台）配合：
+		// 平台关掉后所有租户都提交不了，租户级值只能进一步收紧、不能放宽。
+		"sms_allow_template_submit": {},
 	},
 	"verification": {
 		"verification_driver": {}, "verification_api": {}, "verification_key": {},

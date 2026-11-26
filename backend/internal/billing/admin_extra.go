@@ -147,6 +147,39 @@ type AdminRefundRecord struct {
 	CreatedAt   time.Time
 }
 
+// AdminInvoiceItemRecord 是账单明细行（`billing_invoice_items`）。
+//
+// 金额一律 int64 分。明细是账单的**构成项**（商品本体、配置项、附加项、
+// 优惠行），与账单头部的 amount/discount 汇总口径对应。
+type AdminInvoiceItemRecord struct {
+	ID                  uint64
+	ItemName            string
+	ItemType            string
+	Quantity            uint32
+	UnitPriceCents      int64
+	DiscountAmountCents int64
+	LineAmountCents     int64
+}
+
+// AdminInvoicePaymentRecord 是账单关联的支付记录（`billing_payments`）。
+//
+// 只投影展示需要的列：网关快照、金额、状态、流水号与时间。
+// `plugin_*` 为空表示该笔支付没有走第三方插件（余额支付等）。
+type AdminInvoicePaymentRecord struct {
+	ID             uint64
+	PaymentNo      string
+	GatewayKey     string
+	PluginKey      string
+	PluginName     string
+	PaymentType    string
+	OptionName     string
+	AmountCents    int64
+	Status         string
+	GatewayTradeNo string
+	PaidAt         *time.Time
+	CreatedAt      time.Time
+}
+
 // 排序键。**只允许这两列**：`sort` 参数直接进 ORDER BY 的话就是注入面。
 const (
 	// AdminSortByCreatedAt 按创建时间排序
@@ -224,6 +257,12 @@ type AdminInvoiceRepository interface {
 	GetAdmin(ctx context.Context, id uint64) (*AdminInvoiceRecord, error)
 	// ListRefunds 返回账单下的退款单（主键倒序）。
 	ListRefunds(ctx context.Context, invoiceID uint64) ([]AdminRefundRecord, error)
+	// ListItems 返回账单明细行（按 ID 升序，即录入顺序）。
+	//
+	// 空结果返回空切片而不是 nil：详情页直接 `v-for`，null 会让模板分支抛错。
+	ListItems(ctx context.Context, invoiceID uint64) ([]AdminInvoiceItemRecord, error)
+	// ListPayments 返回账单关联的支付记录（主键升序，即支付先后）。
+	ListPayments(ctx context.Context, invoiceID uint64) ([]AdminInvoicePaymentRecord, error)
 	// ProvisionStatuses 批量返回服务实例的最近一次开通尝试结果。
 	// 没有尝试记录的服务不出现在结果里。
 	ProvisionStatuses(ctx context.Context, serviceIDs []uint64) (map[uint64]AdminProvisionStatus, error)
@@ -440,9 +479,11 @@ func NewAdminInvoiceQueryService(repo AdminInvoiceRepository, users UserBriefRea
 
 // AdminInvoiceView 是账单 + 会员摘要（+ 详情才有的退款列表）的组合视图。
 type AdminInvoiceView struct {
-	Record  AdminInvoiceRecord
-	User    *UserBrief
-	Refunds []AdminRefundRecord
+	Record   AdminInvoiceRecord
+	User     *UserBrief
+	Refunds  []AdminRefundRecord
+	Items    []AdminInvoiceItemRecord
+	Payments []AdminInvoicePaymentRecord
 }
 
 // List 分页列账单。
@@ -507,6 +548,26 @@ func (s *AdminInvoiceQueryService) Get(ctx context.Context, id uint64) (*AdminIn
 		refunds = []AdminRefundRecord{}
 	}
 	views[0].Refunds = refunds
+
+	// 明细与支付记录只在**详情**读取：列表页逐条查会让 N 条账单变成 2N 次查询。
+	items, err := s.repo.ListItems(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("billing: 查询账单明细失败: %w", err)
+	}
+	if items == nil {
+		items = []AdminInvoiceItemRecord{}
+	}
+	views[0].Items = items
+
+	payments, err := s.repo.ListPayments(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("billing: 查询账单支付记录失败: %w", err)
+	}
+	if payments == nil {
+		payments = []AdminInvoicePaymentRecord{}
+	}
+	views[0].Payments = payments
+
 	return &views[0], nil
 }
 
@@ -1710,6 +1771,71 @@ type adminInvoiceDTO struct {
 	RequiresRefundReason *string              `json:"requires_refund_reason"`
 	ProvisionStatus      AdminProvisionStatus `json:"provision_status"`
 	Refunds              []adminRefundDTO     `json:"refunds"`
+	// Items / Payments 只在详情端点有内容；列表端点输出空数组。
+	Items    []adminInvoiceItemDTO    `json:"items"`
+	Payments []adminInvoicePaymentDTO `json:"payments"`
+}
+
+// adminInvoiceItemDTO 是账单明细行。
+//
+// 金额字段沿用仓内 `*_cents` 命名（整数分），前端负责换算成元展示。
+type adminInvoiceItemDTO struct {
+	ID                  string `json:"id"`
+	ItemName            string `json:"item_name"`
+	ItemType            string `json:"item_type"`
+	Quantity            uint32 `json:"quantity"`
+	UnitPriceCents      int64  `json:"unit_price_cents"`
+	DiscountAmountCents int64  `json:"discount_amount_cents"`
+	LineAmountCents     int64  `json:"line_amount_cents"`
+}
+
+// adminInvoicePaymentDTO 是账单关联的支付记录。
+//
+// 网关与插件字段允许为空：余额支付没有第三方网关，手工调账也没有。
+type adminInvoicePaymentDTO struct {
+	ID             string  `json:"id"`
+	PaymentNo      string  `json:"payment_no"`
+	GatewayKey     *string `json:"gateway_key"`
+	PluginKey      *string `json:"plugin_key"`
+	PluginName     *string `json:"plugin_name"`
+	PaymentType    string  `json:"payment_type"`
+	OptionName     *string `json:"option_name"`
+	AmountCents    int64   `json:"amount_cents"`
+	Status         string  `json:"status"`
+	GatewayTradeNo *string `json:"gateway_trade_no"`
+	PaidAt         *string `json:"paid_at"`
+	CreatedAt      string  `json:"created_at"`
+}
+
+// newAdminInvoiceItemDTO 组装明细行。
+func newAdminInvoiceItemDTO(it *AdminInvoiceItemRecord) adminInvoiceItemDTO {
+	return adminInvoiceItemDTO{
+		ID:                  formatID(it.ID),
+		ItemName:            it.ItemName,
+		ItemType:            it.ItemType,
+		Quantity:            it.Quantity,
+		UnitPriceCents:      it.UnitPriceCents,
+		DiscountAmountCents: it.DiscountAmountCents,
+		LineAmountCents:     it.LineAmountCents,
+	}
+}
+
+// newAdminInvoicePaymentDTO 组装支付记录。
+func newAdminInvoicePaymentDTO(p *AdminInvoicePaymentRecord) adminInvoicePaymentDTO {
+	return adminInvoicePaymentDTO{
+		ID:             formatID(p.ID),
+		PaymentNo:      p.PaymentNo,
+		GatewayKey:     optionalStringPtr(p.GatewayKey),
+		PluginKey:      optionalStringPtr(p.PluginKey),
+		PluginName:     optionalStringPtr(p.PluginName),
+		PaymentType:    p.PaymentType,
+		OptionName:     optionalStringPtr(p.OptionName),
+		AmountCents:    p.AmountCents,
+		Status:         p.Status,
+		GatewayTradeNo: optionalStringPtr(p.GatewayTradeNo),
+		PaidAt:         formatOptTime(p.PaidAt),
+		CreatedAt:      formatTime(p.CreatedAt),
+	}
 }
 
 // adminUserBriefDTO 是会员摘要（PII 已脱敏：只回 phone_masked）。
@@ -1773,11 +1899,23 @@ func newAdminInvoiceDTO(v *AdminInvoiceView) adminInvoiceDTO {
 	for i := range v.Refunds {
 		refunds[i] = newAdminRefundDTO(&v.Refunds[i])
 	}
+	// 明细与支付只在详情视图里有值（列表不查这两张表），因此这里
+	// 对空集合也输出 `[]`，前端无需区分「列表返回」与「详情无数据」。
+	items := make([]adminInvoiceItemDTO, len(v.Items))
+	for i := range v.Items {
+		items[i] = newAdminInvoiceItemDTO(&v.Items[i])
+	}
+	payments := make([]adminInvoicePaymentDTO, len(v.Payments))
+	for i := range v.Payments {
+		payments[i] = newAdminInvoicePaymentDTO(&v.Payments[i])
+	}
 	out := adminInvoiceDTO{
 		invoiceDTO:           newInvoiceDTO(&v.Record.Invoice),
 		RequiresRefundReason: optionalStringPtr(v.Record.RequiresRefundReason),
 		ProvisionStatus:      prov,
 		Refunds:              refunds,
+		Items:                items,
+		Payments:             payments,
 	}
 	if v.User != nil {
 		out.User = newUserBriefDTO(v.User)

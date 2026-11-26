@@ -73,6 +73,21 @@ type SignatureRepository interface {
 	// GetOwned 读取属于该租户的签名；无行或不属于该租户时返回
 	// `ErrSignatureNotFound`（**不要**返回 (nil, nil)）。
 	GetOwned(ctx context.Context, userID, signatureID uint64) (*Signature, error)
+	// GetForAdmin 按 ID 读任意租户的签名（管理端详情）。
+	//
+	// 与 `GetOwned` 分开而不是加个 nil-able 的 userID：管理端跨租户读取是
+	// 一条**独立的权限边界**，混用一个方法会让「忘记传 userID」变成越权读取。
+	// 不存在返回 `ErrSignatureNotFound`。
+	GetForAdmin(ctx context.Context, signatureID uint64) (*SignatureWithUser, error)
+}
+
+// SignatureWithUser 是管理端详情：签名本体 + 所属租户摘要。
+//
+// `User` 可为 nil（租户已删或摘要读取失败）——详情主体仍然可用，
+// 不因为少一个展示字段就让整页 500。
+type SignatureWithUser struct {
+	Signature Signature
+	User      *UserBrief
 }
 
 // UserBriefReader 批量读取会员摘要（管理端列表展示用，PII 已脱敏）。
@@ -139,6 +154,29 @@ func NewSignatureService(repo SignatureRepository, users UserBriefReader) (*Sign
 		return nil, errors.New("sms: SignatureRepository 不能为 nil（服务装配缺失）")
 	}
 	return &SignatureService{repo: repo, users: users}, nil
+}
+
+// GetForAdmin 读任意租户的签名详情（管理端）。
+//
+// 会员摘要补在这里而不是仓储：仓储只管持久化，展示用的关联数据属于用例层。
+// `users` 为 nil 时摘要留空，详情主体照常返回。
+func (s *SignatureService) GetForAdmin(ctx context.Context, signatureID uint64) (*SignatureWithUser, error) {
+	if signatureID == 0 {
+		return nil, errs.New(errs.CodePLTValidationFailed, "签名 ID 不能为 0")
+	}
+	got, err := s.repo.GetForAdmin(ctx, signatureID)
+	if err != nil {
+		return nil, err
+	}
+	if s.users != nil && got.Signature.UserID != 0 {
+		// 摘要读取失败不阻断详情：少一个展示字段不该让整页 500。
+		if briefs, berr := s.users.GetBriefs(ctx, []uint64{got.Signature.UserID}); berr == nil {
+			if b, ok := briefs[got.Signature.UserID]; ok {
+				got.User = &b
+			}
+		}
+	}
+	return got, nil
 }
 
 // ListOwn 分页列出当前租户的签名。

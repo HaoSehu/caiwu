@@ -112,12 +112,15 @@ type Deps struct {
 	Bindings *BindingService
 	// ClaimsFrom 从 context 读取已校验的 claims（装配层注入 authz.ClaimsFrom）。
 	ClaimsFrom func(ctx context.Context) (*authz.Claims, bool)
+	// Stats 读供应商概览计数；**可为 nil**（未注入时 summary 端点 500）。
+	Stats SupplierStatsReader
 }
 
 // Handler 是 upstream 域的 HTTP 处理器。
 //
 // 无内部可变状态，可并发共享；零值不可用，必须以 NewHandler 构造。
 type Handler struct {
+	stats SupplierStatsReader
 	suppliers      *SupplierService
 	supplierWriter SupplierWriter
 	bindings       *BindingService
@@ -137,6 +140,7 @@ func NewHandler(deps Deps) (*Handler, error) {
 		return nil, errors.New("upstream: Deps.ClaimsFrom 不能为 nil（否则无法取当前操作人）")
 	}
 	return &Handler{
+		stats:          deps.Stats,
 		suppliers:      deps.Suppliers,
 		supplierWriter: deps.SupplierWriter,
 		bindings:       deps.Bindings,
@@ -150,6 +154,8 @@ func NewHandler(deps Deps) (*Handler, error) {
 func (h *Handler) MountAdmin(r chi.Router) {
 	r.Route("/admin/upstream", func(r chi.Router) {
 		r.Get("/suppliers", h.handleListSuppliers)
+		// `/summary` 静态段优先，写在 `{id}` 前更清楚。
+		r.Get("/suppliers/summary", h.handleSupplierStats)
 		r.Post("/suppliers", h.handleCreateSupplier)
 		r.Get("/suppliers/{id}", h.handleGetSupplier)
 		r.Post("/suppliers/{id}/status", h.handleSetSupplierStatus)
@@ -852,4 +858,43 @@ func safeRawJSON(raw json.RawMessage) json.RawMessage {
 		return nil
 	}
 	return raw
+}
+
+
+// ── 供应商概览（adminGetSupplierSummary）──────────────────────────────
+
+// SupplierStats 是管理端供应商列表的头部计数。
+//
+// 三个计数对应 `upstream_suppliers.status`（000013 建表：0 停用 / 1 启用）。
+// `total` 含已停用，因为管理端要看到全部供应商。
+type SupplierStats struct {
+	Total    int64
+	Active   int64
+	Inactive int64
+}
+
+// SupplierStatsReader 是供应商概览的只读能力。
+type SupplierStatsReader interface {
+	SupplierStats(ctx context.Context) (SupplierStats, error)
+}
+
+
+// handleSupplierStats 处理 GET /admin/upstream/suppliers/summary。
+//
+// 鉴权由装配层中间件承担。统计器未注入时返回 500 而不是全 0。
+func (h *Handler) handleSupplierStats(w http.ResponseWriter, r *http.Request) {
+	if h.stats == nil {
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTInternal, "供应商概览未接线"))
+		return
+	}
+	got, err := h.stats.SupplierStats(r.Context())
+	if err != nil {
+		errs.WriteProblem(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		Total    int64 `json:"total"`
+		Active   int64 `json:"active"`
+		Inactive int64 `json:"inactive"`
+	}{Total: got.Total, Active: got.Active, Inactive: got.Inactive})
 }

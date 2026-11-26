@@ -470,3 +470,30 @@ func adminVerificationLabel(s VerificationStatus) string {
 		return labelUnknown
 	}
 }
+
+
+
+// ── 实名概览（adminGetVerificationSummary）────────────────────────────
+
+// VerificationStats 是管理端实名列表的头部计数。
+//
+// 五个计数对应 `identity_users.verification_status` 的取值（000014 建表）：
+// 0 未认证 / 1 认证中 / 2 已认证 / 3 认证失败。
+//
+// 旧后台的 `unbound` 在本库里等价于 `verification_status = 0`
+// ——**没有**独立的「未绑定」状态（旧 PHP 常量的 5 在库里不存在）。
+//
+// 命名用 Stats 而不是 Summary：`VerificationSummary` 已被「单条实名记录」
+// 占用（见上方定义），同名会让读者以为是同一个东西。
+type VerificationStats struct {
+	Total    int64
+	Verified int64
+	Pending  int64
+	Failed   int64
+	Unbound  int64
+}
+
+// AdminVerificationStatsReader 是实名概览的只读能力。
+type AdminVerificationStatsReader interface {
+	VerificationStats(ctx context.Context) (VerificationStats, error)
+}

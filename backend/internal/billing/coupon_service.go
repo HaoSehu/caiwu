@@ -88,6 +88,41 @@ type CouponRepository interface {
 	UpdateStatus(ctx context.Context, id uint64, status int8, expiresAt *time.Time, operator, traceID string) error
 }
 
+// CouponSummary 是管理端券列表的头部计数（`GET /admin/coupons/summary`）。
+//
+// 字段与旧后台 `AdminCouponSummaryResource` 逐字对应。
+// 「过期」是**派生**状态（`expires_at < now` 且未禁用），不落库。
+type CouponSummary struct {
+	Total        int64
+	Active       int64
+	Expired      int64
+	Disabled     int64
+	PublicTotal  int64
+	PrivateTotal int64
+	TotalUsed    int64
+}
+
+// CouponSummarizer 是券概览的只读能力。
+//
+// 独立于 `CouponRepository`：统计要的是全表分组计数，与模板 CRUD 的
+// 生命周期无关；塞进同一个接口会让所有替身实现都被迫实现统计。
+type CouponSummarizer interface {
+	CouponSummary(ctx context.Context, now time.Time) (CouponSummary, error)
+}
+
+// CouponCampaignSummary 是管理端活动列表的头部计数。
+type CouponCampaignSummary struct {
+	Total          int64
+	Active         int64
+	Disabled       int64
+	GeneratedToday int64
+}
+
+// CouponCampaignSummarizer 是活动概览的只读能力。
+type CouponCampaignSummarizer interface {
+	CouponCampaignSummary(ctx context.Context, dayStart time.Time) (CouponCampaignSummary, error)
+}
+
 // CouponClaimRepository 是领取链路需要的持久化能力（**必须在事务内调用**）。
 type CouponClaimRepository interface {
 	// LockByID 行锁读取券模板（`FOR UPDATE`）。仅在 TxRunner 回调内有效。

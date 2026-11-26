@@ -362,17 +362,23 @@ WHERE id = ? AND user_id = ? AND is_platform = 0 AND status = ?`
 
 // Approve 管理端通过（CAS）。
 func (r *SmsWriteRepo) Approve(
-	ctx context.Context, id uint64, expected sms.SignatureStatus, reviewerID uint64, at time.Time,
+	ctx context.Context, id uint64, expected sms.SignatureStatus,
+	providerSignID string, reviewerID uint64, at time.Time,
 ) error {
 	if err := r.ready(); err != nil {
 		return err
 	}
+	// `provider_sign_id` 只在调用方给了非空值时覆盖：空串表示「本次审核
+	// 不带上游 ID」，此时保留列里已有的值（可能由上游同步先行写入）。
+	// 用 COALESCE(NULLIF(...), provider_sign_id) 而不是直接赋值，
+	// 否则一次不带 ID 的审核会把之前同步到的 ID 抹成空串。
 	const query = `UPDATE sms_signatures
 SET status = 'approved', reviewed_by = ?, reviewed_at = ?,
-    reject_reason = '', provider_status = 'approved'
+    reject_reason = '', provider_status = 'approved',
+    provider_sign_id = COALESCE(NULLIF(?, ''), provider_sign_id)
 WHERE id = ? AND status = ?`
 	res, err := r.db.ExecContext(ctx, query,
-		smsNullUint64(reviewerID), at, id, string(expected))
+		smsNullUint64(reviewerID), at, providerSignID, id, string(expected))
 	if err != nil {
 		return translateWriteErr(err, nil, "通过签名")
 	}
@@ -1369,4 +1375,102 @@ func smsNullStringToPtr(v sql.NullString) *string {
 		return nil
 	}
 	return &s
+}
+
+// ── 平台免审核模板写路径（adminCreate/Update/DeleteSmsPlatformTemplate）──
+
+// InsertPlatformTemplate 新建平台模板。
+//
+// `user_id = 0`、`is_platform = 1`、`status = 'approved'`：
+// 平台模板由运营直接维护，**不进审核流**——创建即可被任意租户引用。
+const insertPlatformTemplateSQL = `INSERT INTO sms_templates (
+  user_id, is_platform, name, scene, content, variables_json,
+  remark, status, reject_reason, signature_id
+) VALUES (0, 1, ?, ?, ?, ?, ?, 'approved', '', NULL)`
+
+func (r *SmsWriteRepo) InsertPlatformTemplate(
+	ctx context.Context, in sms.TemplateInput, variables []string,
+) (uint64, error) {
+	if err := r.ready(); err != nil {
+		return 0, err
+	}
+	variablesJSON, err := marshalStringList(variables)
+	if err != nil {
+		return 0, err
+	}
+	scene := sms.TemplateSceneForWrite(in.Category)
+	res, err := r.db.ExecContext(ctx, insertPlatformTemplateSQL,
+		in.Name, scene, in.Content, variablesJSON, in.Remark)
+	if err != nil {
+		return 0, translateWriteErr(err, nil, "新建平台模板")
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("adapter: 读取新建平台模板 ID 失败: %w", err)
+	}
+	//nolint:gosec // G115: 自增主键非负
+	return uint64(id), nil
+}
+
+// UpdatePlatformTemplate 更新平台模板。
+//
+// WHERE 带 `is_platform = 1`：不带它会让「传错 ID」变成改到某个租户的模板。
+const updatePlatformTemplateSQL = `UPDATE sms_templates
+SET name = ?, scene = ?, content = ?, variables_json = ?, remark = ?
+WHERE id = ? AND is_platform = 1`
+
+func (r *SmsWriteRepo) UpdatePlatformTemplate(
+	ctx context.Context, id uint64, in sms.TemplateInput, variables []string,
+) error {
+	if err := r.ready(); err != nil {
+		return err
+	}
+	variablesJSON, err := marshalStringList(variables)
+	if err != nil {
+		return err
+	}
+	scene := sms.TemplateSceneForWrite(in.Category)
+	res, err := r.db.ExecContext(ctx, updatePlatformTemplateSQL,
+		in.Name, scene, in.Content, variablesJSON, in.Remark, id)
+	if err != nil {
+		return translateWriteErr(err, nil, "更新平台模板")
+	}
+	return requireAffected(res, "更新平台模板")
+}
+
+// DeletePlatformTemplate 物理删除平台模板。
+const deletePlatformTemplateSQL = `DELETE FROM sms_templates WHERE id = ? AND is_platform = 1`
+
+func (r *SmsWriteRepo) DeletePlatformTemplate(ctx context.Context, id uint64) error {
+	if err := r.ready(); err != nil {
+		return err
+	}
+	res, err := r.db.ExecContext(ctx, deletePlatformTemplateSQL, id)
+	if err != nil {
+		return translateWriteErr(err, nil, "删除平台模板")
+	}
+	return requireAffected(res, "删除平台模板")
+}
+
+// AdminOfflineTemplate 管理端强制下线模板（CAS）。
+//
+// 只允许从 approved / pending 出发（状态机在 `templateTransitions`）。
+// 与签名的 `AdminOffline` 同口径：下线是运营侧的撤回动作，需要留痕理由。
+const adminOfflineTemplateSQL = `UPDATE sms_templates
+SET status = 'offline', reject_reason = ?, reviewed_by = ?, reviewed_at = ?
+WHERE id = ? AND status = ?`
+
+func (r *SmsWriteRepo) AdminOfflineTemplate(
+	ctx context.Context, id uint64, expected sms.SignatureStatus,
+	reason string, reviewerID uint64, at time.Time,
+) error {
+	if err := r.ready(); err != nil {
+		return err
+	}
+	res, err := r.db.ExecContext(ctx, adminOfflineTemplateSQL,
+		reason, smsNullUint64(reviewerID), at, id, string(expected))
+	if err != nil {
+		return translateWriteErr(err, nil, "下线模板")
+	}
+	return requireAffected(res, "下线模板")
 }

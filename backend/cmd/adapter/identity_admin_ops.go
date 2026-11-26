@@ -330,3 +330,38 @@ func (r *IdentityAdminOpsRepo) ListVerifications(ctx context.Context,
 	}
 	return out, total, nil
 }
+
+// ── 实名概览（adminGetVerificationSummary）──────────────────────────────
+
+// verificationStatsSQL 一次查出五个计数。
+//
+// 列与取值真源：000014_identity.up.sql 的 `verification_status`
+// —— TINYINT，0 未认证 / 1 认证中 / 2 已认证 / 3 认证失败。
+// 旧后台的 `unbound` 在本库里就是 0（**没有**独立的「未绑定」状态，
+// 旧 PHP 常量的 5 在库里不存在，按 5 查会恒为 0）。
+//
+// 软删用户不计入：`deleted_at IS NULL`（旧后台 Eloquent 默认作用域同此）。
+const verificationStatsSQL = `
+SELECT
+  COUNT(*) AS total,
+  COALESCE(SUM(CASE WHEN verification_status = 2 THEN 1 ELSE 0 END), 0) AS verified,
+  COALESCE(SUM(CASE WHEN verification_status = 1 THEN 1 ELSE 0 END), 0) AS pending,
+  COALESCE(SUM(CASE WHEN verification_status = 3 THEN 1 ELSE 0 END), 0) AS failed,
+  COALESCE(SUM(CASE WHEN verification_status = 0 THEN 1 ELSE 0 END), 0) AS unbound
+FROM identity_users
+WHERE deleted_at IS NULL`
+
+// VerificationStats 实现 identity.AdminVerificationStatsReader。
+func (r *IdentityAdminOpsRepo) VerificationStats(ctx context.Context) (identity.VerificationStats, error) {
+	if r == nil || r.db == nil {
+		return identity.VerificationStats{}, errors.New("adapter: IdentityAdminOpsRepo 未初始化")
+	}
+	var out identity.VerificationStats
+	err := r.db.QueryRowContext(ctx, verificationStatsSQL).Scan(
+		&out.Total, &out.Verified, &out.Pending, &out.Failed, &out.Unbound,
+	)
+	if err != nil {
+		return identity.VerificationStats{}, fmt.Errorf("adapter: 统计实名概览失败: %w", err)
+	}
+	return out, nil
+}

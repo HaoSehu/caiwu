@@ -45,6 +45,7 @@ package adapter
 
 import (
 	"context"
+	"fmt"
 	"database/sql"
 	"errors"
 	"strings"
@@ -334,4 +335,87 @@ func boolArg(v bool) int {
 		return 1
 	}
 	return 0
+}
+
+// ── 批量同步：列出待同步项（管理端）─────────────────────────────────────
+
+// listPendingSignaturesSQL 跨租户列出「还在等上游审核结果」的签名。
+//
+// 只取 `status = 'pending'`：approved/rejected 是终态，再同步不会改变任何东西，
+// 把它们也扫一遍只是浪费上游调用配额。
+//
+// 列集复用 `signatureProviderColumns`，扫描复用 `scanSignatureProvider`——
+// 详情/批量必须是同一套形状，否则两处字段会各自漂移。
+const listPendingSignaturesSQL = `SELECT ` + signatureProviderColumns + `
+FROM sms_signatures
+WHERE status = 'pending' AND is_platform = 0
+ORDER BY id ASC
+LIMIT ?`
+
+// ListPendingSignatureStates 实现 sms.ProviderStateRepository。
+func (r *SmsProviderRepo) ListPendingSignatureStates(
+	ctx context.Context, limit int,
+) ([]sms.SignatureProviderState, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 200 {
+		// 上限 200：批量同步要逐个回写，无上限会让一次请求跑几分钟。
+		limit = 50
+	}
+	rows, err := r.db.QueryContext(ctx, listPendingSignaturesSQL, limit)
+	if err != nil {
+		return nil, fmt.Errorf("adapter: 查询待同步签名失败: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]sms.SignatureProviderState, 0, limit)
+	for rows.Next() {
+		rec, serr := scanSignatureProvider(rows.Scan)
+		if serr != nil {
+			return nil, fmt.Errorf("adapter: 扫描待同步签名失败: %w", serr)
+		}
+		out = append(out, *rec)
+	}
+	if rerr := rows.Err(); rerr != nil {
+		return nil, fmt.Errorf("adapter: 遍历待同步签名失败: %w", rerr)
+	}
+	return out, nil
+}
+
+// listPendingTemplatesSQL 同上，针对模板（排除平台模板）。
+const listPendingTemplatesSQL = `SELECT ` + templateProviderColumns + `
+FROM sms_templates
+WHERE status = 'pending' AND is_platform = 0
+ORDER BY id ASC
+LIMIT ?`
+
+// ListPendingTemplateStates 实现 sms.ProviderStateRepository。
+func (r *SmsProviderRepo) ListPendingTemplateStates(
+	ctx context.Context, limit int,
+) ([]sms.TemplateProviderState, error) {
+	if err := r.ready(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := r.db.QueryContext(ctx, listPendingTemplatesSQL, limit)
+	if err != nil {
+		return nil, fmt.Errorf("adapter: 查询待同步模板失败: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]sms.TemplateProviderState, 0, limit)
+	for rows.Next() {
+		rec, serr := scanTemplateProvider(rows.Scan)
+		if serr != nil {
+			return nil, fmt.Errorf("adapter: 扫描待同步模板失败: %w", serr)
+		}
+		out = append(out, *rec)
+	}
+	if rerr := rows.Err(); rerr != nil {
+		return nil, fmt.Errorf("adapter: 遍历待同步模板失败: %w", rerr)
+	}
+	return out, nil
 }

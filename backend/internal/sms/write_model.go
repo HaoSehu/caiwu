@@ -193,6 +193,13 @@ var templateTransitions = map[string]signatureTransition{
 	"reject":         {Name: "reject", From: []SignatureStatus{SignaturePending}, To: SignatureRejected},
 	"update_content": {Name: "update_content", From: []SignatureStatus{SignatureDraft, SignaturePending, SignatureApproved, SignatureRejected}, To: SignaturePending},
 	"delete":         {Name: "delete", From: []SignatureStatus{SignatureDraft, SignatureRejected}, To: ""},
+	// 管理端强制下线：approved / pending → offline。
+	//
+	// 与签名同口径（见 signatureTransitions 的同名动作）：pending 也可强制下线，
+	// 因为「上游要求撤回」时不该逼运营先通过再下线。
+	// 2026-11-26 补：此前模板状态机**没有**这个动作，前端「下线」按钮无处可去。
+	"admin_offline": {Name: "admin_offline",
+		From: []SignatureStatus{SignatureApproved, SignaturePending}, To: SignatureOffline},
 }
 
 // allowSignatureTransition 报告某条迁移是否允许从当前状态出发。
@@ -866,8 +873,16 @@ type SignatureWriteRepository interface {
 	ClientOffline(ctx context.Context, userID, id uint64, expected SignatureStatus) error
 	// Delete 物理删除（CAS）。
 	Delete(ctx context.Context, userID, id uint64, expected SignatureStatus) error
-	// Approve 管理端通过（CAS），返回审核后的行。
-	Approve(ctx context.Context, id uint64, expected SignatureStatus, reviewerID uint64, at time.Time) error
+	// Approve 管理端通过（CAS）。
+	//
+	// `providerSignID` 是**上游签名 ID**（运营商审核通过后下发的标识），
+	// 只有它存在时该签名才能真正用于发送。传空串表示「本次审核不涉及上游 ID」
+	// （平台预留签名、或上游同步稍后回填）。
+	//
+	// 这个参数是 2026-11-26 补的：列注释写着「审核通过后回填」，但原实现
+	// 只改 status 不动该列，导致**审核通过后仍然发不出短信**。
+	Approve(ctx context.Context, id uint64, expected SignatureStatus,
+		providerSignID string, reviewerID uint64, at time.Time) error
 	// Reject 管理端驳回（CAS）。
 	Reject(ctx context.Context, id uint64, expected SignatureStatus, reason string, reviewerID uint64, at time.Time) error
 	// AdminOffline 管理端强制下线（CAS）。
@@ -905,6 +920,26 @@ type TemplateWriteRepository interface {
 	DeleteTemplate(ctx context.Context, userID, id uint64, expected SignatureStatus) error
 	ApproveTemplate(ctx context.Context, id uint64, expected SignatureStatus, reviewerID uint64, at time.Time) error
 	RejectTemplate(ctx context.Context, id uint64, expected SignatureStatus, reason string, reviewerID uint64, at time.Time) error
+	// AdminOfflineTemplate 管理端强制下线（CAS）：approved / pending → offline。
+	AdminOfflineTemplate(ctx context.Context, id uint64, expected SignatureStatus, reason string, reviewerID uint64, at time.Time) error
+}
+
+// PlatformTemplateRepository 是**平台免审核模板**的写路径。
+//
+// 与 `TemplateWriteRepository` 分开的理由：那一套每条 SQL 都带
+// `user_id = ? AND is_platform = 0`——租户模板的边界。平台模板恰恰相反
+// （`user_id = 0, is_platform = 1`），把两者塞进同一组方法只能靠布尔参数
+// 区分，而「忘了传对值」的后果是**跨租户写**。
+//
+// 平台模板不进审核流：创建即 `approved`，删除是物理删除（平台自己没有
+// 租户数据引用的顾虑）。
+type PlatformTemplateRepository interface {
+	// InsertPlatformTemplate 新建平台模板（创建即 approved）。
+	InsertPlatformTemplate(ctx context.Context, in TemplateInput, variables []string) (uint64, error)
+	// UpdatePlatformTemplate 更新平台模板内容。
+	UpdatePlatformTemplate(ctx context.Context, id uint64, in TemplateInput, variables []string) error
+	// DeletePlatformTemplate 物理删除平台模板。
+	DeletePlatformTemplate(ctx context.Context, id uint64) error
 }
 
 // ChannelWriteRecord 是通道写路径读取的原始行。

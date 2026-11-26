@@ -939,3 +939,29 @@ func upSupplierStatusToDB(s upstream.SupplierStatus) (int8, error) {
 	}
 	return int8(s), nil //nolint:gosec // Valid() 已保证取值在 0..1，远小于 MaxInt8
 }
+
+// ── 供应商概览（adminGetSupplierSummary）────────────────────────────────
+
+// supplierStatsSQL 一次查出三个计数。
+//
+// 取值真源：000013_upstream.up.sql 的 `upstream_suppliers.status`
+// —— TINYINT，0 停用 / 1 启用。`total` 含已停用（管理端要看到全部）。
+const supplierStatsSQL = `
+SELECT
+  COUNT(*) AS total,
+  COALESCE(SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END), 0) AS active,
+  COALESCE(SUM(CASE WHEN status = 0 THEN 1 ELSE 0 END), 0) AS inactive
+FROM upstream_suppliers`
+
+// SupplierStats 实现 upstream.SupplierStatsReader。
+func (r *UpstreamSupplierRepo) SupplierStats(ctx context.Context) (upstream.SupplierStats, error) {
+	if r == nil || r.store.db == nil {
+		return upstream.SupplierStats{}, errors.New("adapter: UpstreamSupplierRepo 未初始化")
+	}
+	var out upstream.SupplierStats
+	err := r.store.db.QueryRowContext(ctx, supplierStatsSQL).Scan(&out.Total, &out.Active, &out.Inactive)
+	if err != nil {
+		return upstream.SupplierStats{}, fmt.Errorf("adapter: 统计供应商概览失败: %w", err)
+	}
+	return out, nil
+}

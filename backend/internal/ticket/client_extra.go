@@ -229,6 +229,15 @@ type TicketSummary struct {
 	Closed     int64
 	// Unassigned 是「未关闭且未指派」的工单数（待认领队列的规模）。
 	Unassigned int64
+	// ClientReply 是「等待客服响应」的工单数（status=客户回复）。
+	//
+	// 与 Open 的区别：Open 是「已开启但员工未接手」，ClientReply 是
+	// 「员工已回复过、客户又追问」——两者都属于待客服处理，但运营口径不同。
+	ClientReply int64
+	// ClosedToday 是今日关闭的工单数（按 status=closed 且 updated_at 落在今日）。
+	ClosedToday int64
+	// Total 是工单总数（含已关闭）。
+	Total int64
 }
 
 // TicketSummaryReader 是管理端统计摘要的读取能力。
@@ -662,11 +671,14 @@ func (h *ExtraHandler) handleAdminSummary(w http.ResponseWriter, r *http.Request
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, ticketSummaryDTO{
-		Open:       summary.Open,
-		InProgress: summary.InProgress,
-		Resolved:   summary.Resolved,
-		Closed:     summary.Closed,
-		Unassigned: summary.Unassigned,
+		Open:        summary.Open,
+		InProgress:  summary.InProgress,
+		Resolved:    summary.Resolved,
+		Closed:      summary.Closed,
+		Unassigned:  summary.Unassigned,
+		ClientReply: summary.ClientReply,
+		ClosedToday: summary.ClosedToday,
+		Total:       summary.Total,
 	})
 }
 
@@ -906,6 +918,10 @@ type ticketSummaryDTO struct {
 	Resolved   int64 `json:"resolved"`
 	Closed     int64 `json:"closed"`
 	Unassigned int64 `json:"unassigned"`
+	// 与旧后台 `TicketSummaryResource` 对齐的三个字段。
+	ClientReply int64 `json:"client_reply"`
+	ClosedToday int64 `json:"closed_today"`
+	Total       int64 `json:"total"`
 }
 
 // uploadedAttachmentDTO 是 spec `Attachment`（上传成功的响应体）。

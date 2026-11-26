@@ -1212,3 +1212,36 @@ func TestNormalizeProviderStatusEmptyIsPending(t *testing.T) {
 
 // ptrStatus 返回指向 v 的新指针。
 func ptrStatus(v SignatureStatus) *SignatureStatus { return &v }
+
+
+// ListPendingSignatureStates 是批量同步的测试替身。
+func (m *memProviderStates) ListPendingSignatureStates(
+	_ context.Context, _ int,
+) ([]SignatureProviderState, error) {
+	if m.err != nil {
+		return nil, m.err
+	}
+	out := make([]SignatureProviderState, 0, len(m.sigProviders))
+	for _, st := range m.sigProviders {
+		if st.Status == SignaturePending {
+			out = append(out, *st)
+		}
+	}
+	return out, nil
+}
+
+// ListPendingTemplateStates 是批量同步的测试替身。
+func (m *memProviderStates) ListPendingTemplateStates(
+	_ context.Context, _ int,
+) ([]TemplateProviderState, error) {
+	if m.err != nil {
+		return nil, m.err
+	}
+	out := make([]TemplateProviderState, 0, len(m.tplProviders))
+	for _, st := range m.tplProviders {
+		if st.Status == SignaturePending {
+			out = append(out, *st)
+		}
+	}
+	return out, nil
+}

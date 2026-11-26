@@ -487,3 +487,44 @@ func nullTimeToNull(v *time.Time) sql.NullTime {
 	}
 	return sql.NullTime{Time: *v, Valid: true}
 }
+
+// ── 内容概览（adminGetContentSummary）────────────────────────────────────
+
+// contentSummarySQL 一次查出五个计数。
+//
+// 用条件聚合而不是五次独立 COUNT：五次查询要往返五趟，且各次之间可能跨过
+// 一次发布动作，得到互相矛盾的快照。单条语句在同一个读视图里完成。
+//
+// `deleted_at IS NULL` 只作用于「总数」与「已发布/草稿/置顶」四项：
+// 已软删的文章不应计入任何一项（旧后台的 Eloquent 默认作用域同样过滤软删）。
+//
+// 列名与取值的**真源是表结构**（000018_content.up.sql）：
+//   类型列叫 `content_type`（取值 notice / help），**不是** `kind`；
+//   状态列 `status` 是 TINYINT（0 草稿 / 1 已发布 / 2 已下线），**不是**字符串。
+// 与领域模型 `ArticleStatus` 的字符串枚举不同——那是 Go 侧的表示，
+// 落库仍是整型。写错任何一处，计数都会恒为 0 且不报错。
+const contentSummarySQL = `
+SELECT
+  COALESCE(SUM(CASE WHEN content_type = 'notice' THEN 1 ELSE 0 END), 0) AS notices_total,
+  COALESCE(SUM(CASE WHEN content_type = 'help'   THEN 1 ELSE 0 END), 0) AS helps_total,
+  COALESCE(SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END), 0) AS published_total,
+  COALESCE(SUM(CASE WHEN status = 0 THEN 1 ELSE 0 END), 0) AS draft_total,
+  COALESCE(SUM(CASE WHEN is_pinned = 1 THEN 1 ELSE 0 END), 0) AS pinned_total
+FROM content_articles
+WHERE deleted_at IS NULL`
+
+// ContentSummary 实现 content.AdminContentSummarizer。
+func (r *ContentAdminRepo) ContentSummary(ctx context.Context) (content.AdminContentSummary, error) {
+	if r == nil || r.db == nil || r.q == nil {
+		return content.AdminContentSummary{}, errContentAdminNotReady
+	}
+	var out content.AdminContentSummary
+	err := r.db.QueryRowContext(ctx, contentSummarySQL).Scan(
+		&out.NoticesTotal, &out.HelpsTotal,
+		&out.PublishedTotal, &out.DraftTotal, &out.PinnedTotal,
+	)
+	if err != nil {
+		return content.AdminContentSummary{}, fmt.Errorf("adapter: 统计内容概览失败: %w", err)
+	}
+	return out, nil
+}

@@ -62,6 +62,7 @@ import (
 
 	"caiwu/reconstruction/internal/platform/authz"
 	"caiwu/reconstruction/internal/platform/errs"
+	"caiwu/reconstruction/internal/platform/httpx"
 )
 
 // 本批对外导出的符号：
@@ -97,6 +98,8 @@ type Deps struct {
 	Signatures *SignatureService
 	// AccessInfo 接入信息服务。
 	AccessInfo *AccessInfoService
+	// Stats 读签名/模板四态计数；可为 nil（未注入时 summary 端点 500）。
+	Stats SmsAuditStatsReader
 	// ClaimsFrom 从 context 读取已校验的 claims（装配层注入
 	// `authz.ClaimsFrom` / `cmd/api` 的 `claimsFromContext`）。
 	ClaimsFrom func(ctx context.Context) (*authz.Claims, bool)
@@ -110,6 +113,8 @@ type Handler struct {
 	signatures *SignatureService
 	accessInfo *AccessInfoService
 	claimsFrom func(ctx context.Context) (*authz.Claims, bool)
+	// stats 为 nil 时签名/模板 summary 端点返回 500（不编造 0）。
+	stats SmsAuditStatsReader
 }
 
 // NewHandler 构造 Handler；任一依赖为 nil 即拒绝（fail-closed）。
@@ -128,6 +133,7 @@ func NewHandler(deps Deps) (*Handler, error) {
 		accounts:   deps.Accounts,
 		signatures: deps.Signatures,
 		accessInfo: deps.AccessInfo,
+		stats:      deps.Stats,
 		claimsFrom: deps.ClaimsFrom,
 	}, nil
 }
@@ -145,6 +151,11 @@ func (h *Handler) MountClient(r chi.Router) {
 // MountAdmin 注册管理端路由（装配层负责套 `requireAuth(manager, authz.TypAdmin)`）。
 func (h *Handler) MountAdmin(r chi.Router) {
 	r.Get("/admin/sms/signatures", h.handleAdminListSignatures)
+	// `/summary` 静态段优先于 `{id}`。
+	r.Get("/admin/sms/signatures/summary", h.adminSignatureStats)
+	// `{id}` 详情：管理端跨租户阅读，审核页从这里取数据。
+	r.Get("/admin/sms/signatures/{id}", h.handleAdminGetSignature)
+	r.Get("/admin/sms/templates/summary", h.adminTemplateStats)
 }
 
 // Routes 返回包含本批全部路由的子路由器。
@@ -258,4 +269,71 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		}
 		errs.WriteProblem(w, r, errs.From(err))
 	}
+}
+
+
+// ── 短信签名/模板概览（adminGetSmsSignatureSummary / TemplateSummary）──
+
+// adminSignatureStats 处理 GET /admin/sms/signatures/summary。
+func (h *Handler) adminSignatureStats(w http.ResponseWriter, r *http.Request) {
+	if h.stats == nil {
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTInternal, "短信签名概览未接线"))
+		return
+	}
+	got, err := h.stats.SignatureStats(r.Context())
+	if err != nil {
+		errs.WriteProblem(w, r, err)
+		return
+	}
+	writeSmsAuditStats(w, got)
+}
+
+// adminTemplateStats 处理 GET /admin/sms/templates/summary。
+func (h *Handler) adminTemplateStats(w http.ResponseWriter, r *http.Request) {
+	if h.stats == nil {
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTInternal, "短信模板概览未接线"))
+		return
+	}
+	got, err := h.stats.TemplateStats(r.Context())
+	if err != nil {
+		errs.WriteProblem(w, r, err)
+		return
+	}
+	writeSmsAuditStats(w, got)
+}
+
+// writeSmsAuditStats 输出四态计数（签名与模板共用同一形状）。
+func writeSmsAuditStats(w http.ResponseWriter, got SmsAuditStats) {
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		Pending  int64 `json:"pending"`
+		Approved int64 `json:"approved"`
+		Rejected int64 `json:"rejected"`
+		Offline  int64 `json:"offline"`
+	}{Pending: got.Pending, Approved: got.Approved, Rejected: got.Rejected, Offline: got.Offline})
+}
+
+
+// handleAdminGetSignature 处理 GET /admin/sms/signatures/{id}。
+//
+// 跨租户读取（管理端审核页需要看任意租户的签名）。与会员端
+// `handleClientGetSignature` 的关键差别：**不校验归属**——用 `GetOwned`
+// 会因为归属不符返回 404，审核页点进去直接空白。
+func (h *Handler) handleAdminGetSignature(w http.ResponseWriter, r *http.Request) {
+	if !h.requireAdmin(w, r) {
+		return
+	}
+	id, err := smsPathID(r)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	got, err := h.signatures.GetForAdmin(r.Context(), id)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, newAdminSignatureDTO(&AdminSignatureRow{
+		Signature: got.Signature,
+		User:      got.User,
+	}))
 }

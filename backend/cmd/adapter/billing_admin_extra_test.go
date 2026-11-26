@@ -31,6 +31,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 
@@ -467,6 +468,113 @@ func TestSQLAdminListRefundsEmpty(t *testing.T) {
 		t.Fatalf("条数 = %d，期望 0", len(list))
 	}
 	mustMet(t, mock)
+}
+
+// TestSQLAdminListItems 断言明细查询的 SQL 文本、参数与扫描目标。
+//
+// 排序必须是 `id ASC`（录入顺序）：按金额排会把下单构成的展示结构打乱。
+func TestSQLAdminListItems(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo := newAdminExtraInvoiceRepo(t, db)
+
+	rows := sqlmock.NewRows([]string{
+		"id", "item_name", "item_type", "quantity",
+		"unit_price_cents", "discount_amount_cents", "line_amount_cents",
+	}).
+		AddRow(uint64(1), "云服务器 2核4G", "normal", uint64(1), int64(12000), int64(0), int64(12000)).
+		AddRow(uint64(2), "带宽升级", "config", uint64(2), int64(1500), int64(500), int64(2500))
+	mock.ExpectQuery("FROM billing_invoice_items WHERE invoice_id = ? ORDER BY id ASC").
+		WithArgs(uint64(11)).WillReturnRows(rows)
+
+	list, err := repo.ListItems(context.Background(), 11)
+	if err != nil {
+		t.Fatalf("ListItems: %v", err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("条数 = %d，期望 2", len(list))
+	}
+	if list[0].ItemName != "云服务器 2核4G" || list[0].UnitPriceCents != 12000 {
+		t.Errorf("首行 = %+v，字段未正确扫描", list[0])
+	}
+	if list[1].Quantity != 2 || list[1].LineAmountCents != 2500 {
+		t.Errorf("次行 = %+v，quantity/金额未正确扫描", list[1])
+	}
+	mustMet(t, mock)
+}
+
+// TestSQLAdminListItemsEmpty 无明细时必须返回空切片（不是 nil）。
+//
+// 详情页直接 v-for 渲染，null 会让模板分支抛错。
+func TestSQLAdminListItemsEmpty(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo := newAdminExtraInvoiceRepo(t, db)
+
+	mock.ExpectQuery("FROM billing_invoice_items WHERE invoice_id = ?").
+		WithArgs(uint64(11)).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"id", "item_name", "item_type", "quantity",
+			"unit_price_cents", "discount_amount_cents", "line_amount_cents",
+		}))
+
+	list, err := repo.ListItems(context.Background(), 11)
+	if err != nil {
+		t.Fatalf("ListItems: %v", err)
+	}
+	if list == nil {
+		t.Fatal("无明细时应返回空切片而不是 nil")
+	}
+	mustMet(t, mock)
+}
+
+// TestSQLAdminListPayments 断言支付记录查询的 SQL、参数与可空列扫描。
+//
+// paid_at 可空：未支付的账单没有支付时间，扫描必须落成 nil 而不是零值时间
+// （零值时间会序列化成 0001-01-01，前端会当成一个真实时刻展示）。
+func TestSQLAdminListPayments(t *testing.T) {
+	db, mock := newMockDB(t)
+	repo := newAdminExtraInvoiceRepo(t, db)
+
+	rows := sqlmock.NewRows([]string{
+		"id", "payment_no", "gateway_key", "plugin_key", "plugin_name",
+		"payment_type", "option_name", "amount_cents", "status",
+		"gateway_trade_no", "paid_at", "created_at",
+	}).AddRow(uint64(7), "P20261125001", "alipay", "alipay_plugin", "支付宝",
+		"balance", "余额支付", int64(12000), "succeeded",
+		"2026112522001", nil, time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC))
+	mock.ExpectQuery("FROM billing_payments WHERE invoice_id = ? ORDER BY id ASC").
+		WithArgs(uint64(11)).WillReturnRows(rows)
+
+	list, err := repo.ListPayments(context.Background(), 11)
+	if err != nil {
+		t.Fatalf("ListPayments: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("条数 = %d，期望 1", len(list))
+	}
+	got := list[0]
+	if got.PaymentNo != "P20261125001" || got.AmountCents != 12000 || got.Status != "succeeded" {
+		t.Errorf("字段未正确扫描: %+v", got)
+	}
+	if got.PaidAt != nil {
+		t.Errorf("paid_at 为 NULL 时应是 nil，实际 %v", *got.PaidAt)
+	}
+	if got.PluginKey != "alipay_plugin" {
+		t.Errorf("plugin_key = %q", got.PluginKey)
+	}
+	mustMet(t, mock)
+}
+
+// TestSQLAdminListPaymentsRejectsZeroID 零 ID 直接拒绝，不打库。
+func TestSQLAdminListPaymentsRejectsZeroID(t *testing.T) {
+	db, _ := newMockDB(t)
+	repo := newAdminExtraInvoiceRepo(t, db)
+
+	if _, err := repo.ListPayments(context.Background(), 0); err == nil {
+		t.Fatal("零 ID 必须报错")
+	}
+	if _, err := repo.ListItems(context.Background(), 0); err == nil {
+		t.Fatal("零 ID 必须报错")
+	}
 }
 
 // TestSQLAdminProvisionStatuses 每个服务只取最近一条尝试，且未知状态不猜成功。

@@ -153,6 +153,143 @@ func (r *CatalogServiceRepo) CountByUser(ctx context.Context, userID uint64) (in
 	return n, nil
 }
 
+// serviceFilterWhere 是筛选列表与计数的**唯一** WHERE 来源。
+//
+// 两条语句（LIST / COUNT）必须逐字同条件，否则分页总数与实际行数对不上。
+// 用一个函数产出片段 + 参数，杜绝「改了一条忘了另一条」。
+//
+// SQL 片段是固定常量，**不含任何用户输入**：所有值都走 `?` 占位符。
+func serviceFilterWhere(f catalog.ServiceListFilter) (string, []any) {
+	// 顺序必须与 SQL 里 `?` 出现的顺序完全一致，否则参数会串位
+	// （金额写进状态列这类错乱不会报错，只会返回错数据）。
+	args := []any{f.UserID, f.Keyword, f.Keyword, f.Keyword}
+	where := ` WHERE user_id = ?
+  AND (? = '' OR name LIKE CONCAT('%', ?, '%') OR domain LIKE CONCAT('%', ?, '%'))`
+
+	if f.Status != nil {
+		where += " AND status = ?"
+		args = append(args, statusToDB(*f.Status))
+	}
+
+	if f.StatusScope != "" {
+		switch f.StatusScope {
+		case catalog.ServiceScopeActive:
+			where += " AND status = 1"
+		case catalog.ServiceScopeExpiring:
+			where += " AND status = 1 AND expires_at IS NOT NULL AND expires_at >= ? AND expires_at < ?"
+			args = append(args, f.Now, f.ExpiringBefore)
+		case catalog.ServiceScopeExpired:
+			where += " AND status = 1 AND expires_at IS NOT NULL AND expires_at < ?"
+			args = append(args, f.Now)
+		}
+	}
+
+	if f.AutoRenew != nil {
+		where += " AND auto_renew = ?"
+		args = append(args, boolToTinyInt(*f.AutoRenew))
+	}
+	return where, args
+}
+
+const serviceFilterColumns = `
+SELECT id, user_id, product_id, name, domain, billing_cycle, amount_cents,
+       status, expires_at, auto_renew, suspended_reason, created_at
+FROM catalog_services`
+
+// ListByUserFiltered 按条件列服务实例。
+func (r *CatalogServiceRepo) ListByUserFiltered(ctx context.Context, f catalog.ServiceListFilter) ([]catalog.Service, error) {
+	where, args := serviceFilterWhere(f)
+	q := serviceFilterColumns + where + " ORDER BY id DESC LIMIT ? OFFSET ?"
+	args = append(args, f.Limit, f.Offset)
+
+	rows, err := r.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("adapter: 查询筛选后服务实例失败: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]catalog.Service, 0)
+	for rows.Next() {
+		var (
+			svc      catalog.Service
+			id       uint64
+			userID   uint64
+			product  uint64
+			name     string
+			domain   string
+			cycle    string
+			cents    int64
+			status   int8
+			expires  sql.NullTime
+			renew    int8
+			suspended sql.NullString
+			created  sql.NullTime
+		)
+		if serr := rows.Scan(&id, &userID, &product, &name, &domain, &cycle, &cents,
+			&status, &expires, &renew, &suspended, &created); serr != nil {
+			return nil, fmt.Errorf("adapter: 扫描服务实例失败: %w", serr)
+		}
+		svc.ID, svc.UserID, svc.ProductID = id, userID, product
+		svc.Name, svc.Domain = name, domain
+		svc.BillingCycle = catalog.BillingCycle(cycle)
+		svc.AmountCents = cents
+		svc.Status = serviceStatusOrUnknown(status)
+		svc.AutoRenew = renew == 1
+		if expires.Valid {
+			t := expires.Time
+			svc.ExpiresAt = &t
+		}
+		if suspended.Valid {
+			svc.SuspendedReason = &suspended.String
+		}
+		if created.Valid {
+			t := created.Time
+			svc.CreatedAt = &t
+		}
+		out = append(out, svc)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("adapter: 遍历服务实例失败: %w", err)
+	}
+	return out, nil
+}
+
+// CountByUserFiltered 统计满足条件的服务数。
+func (r *CatalogServiceRepo) CountByUserFiltered(ctx context.Context, f catalog.ServiceListFilter) (int64, error) {
+	where, args := serviceFilterWhere(f)
+	q := "SELECT COUNT(*) FROM catalog_services" + where
+
+	var n int64
+	if err := r.db.QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("adapter: 统计筛选后服务数失败: %w", err)
+	}
+	return n, nil
+}
+
+// statusToDB 把领域状态转成库里的 tinyint 编码（0 开通中 1 运行中 2 暂停 3 删除 4 异常）。
+func statusToDB(s catalog.ServiceStatus) int8 {
+	switch s {
+	case catalog.ServiceProvisioning:
+		return 0
+	case catalog.ServiceActive:
+		return 1
+	case catalog.ServiceSuspended:
+		return 2
+	case catalog.ServiceTerminated:
+		return 3
+	default:
+		return 4
+	}
+}
+
+// boolToTinyInt 把开关转成 0/1。
+func boolToTinyInt(v bool) int8 {
+	if v {
+		return 1
+	}
+	return 0
+}
+
 // CountByProductType 按商品类型分组统计活跃服务数。
 func (r *CatalogServiceRepo) CountByProductType(ctx context.Context, userID uint64, expiringBefore time.Time) ([]catalog.ProductTypeCount, error) {
 	rows, err := r.q.CountServicesByProductType(ctx, dbgen.CountServicesByProductTypeParams{

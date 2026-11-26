@@ -219,6 +219,8 @@ type HandlerDeps struct {
 	UserServices UserServiceLister
 	// VerificationDirectory 提供管理端实名审核列表（只读）。
 	VerificationDirectory VerificationDirectory
+	// VerificationStats 读实名概览计数；可为 nil（未注入时 summary 端点 500）。
+	VerificationStats AdminVerificationStatsReader
 	// UserDetails 提供详情页的额外运营字段（admin_note / 推广大使档位）。
 	UserDetails AdminUserDetailReader
 	// Verifications 是实名状态机（approve/reject 的 CAS 推进）。
@@ -265,6 +267,8 @@ type Handler struct {
 	// 跨域服务列表（见 admin_ops.go）。三者都必须非 nil。
 	userServices          UserServiceLister
 	verificationDirectory VerificationDirectory
+	// verificationStats 为 nil 时 summary 端点返回 500（不编造 0）。
+	verificationStats AdminVerificationStatsReader
 	userDetails           AdminUserDetailReader
 	verifications         *VerificationService
 	claimsFrom            func(ctx context.Context) (*authz.Claims, bool)
@@ -325,6 +329,7 @@ func NewHandler(deps HandlerDeps) (*Handler, error) {
 		profiles:              deps.Profiles,
 		userServices:          deps.UserServices,
 		verificationDirectory: deps.VerificationDirectory,
+		verificationStats:     deps.VerificationStats,
 		userDetails:           deps.UserDetails,
 		verifications:         deps.Verifications,
 		claimsFrom:            deps.ClaimsFrom,
@@ -372,6 +377,8 @@ func (h *Handler) MountAdmin(r chi.Router) {
 	r.Get("/admin/identity/verifications", h.handleAdminListVerifications)
 	r.Post("/admin/identity/verifications/{id}/approve", h.handleAdminApproveVerification)
 	r.Post("/admin/identity/verifications/{id}/reject", h.handleAdminRejectVerification)
+	// `/summary` 静态段优先于 `{id}`，顺序不影响匹配，但写在前面更清楚。
+	r.Get("/admin/identity/verifications/summary", h.handleAdminVerificationStats)
 	// 角色写路径（见 role_http.go）；未接线时不挂载（404 而非 500）。
 	h.mountRoleRoutes(r)
 }
@@ -1423,3 +1430,33 @@ var (
 	_ TokenIssuer  = (*authz.Manager)(nil)
 	_ TokenRevoker = (*authz.Manager)(nil)
 )
+
+
+// handleAdminVerificationStats 处理 GET /admin/identity/verifications/summary。
+//
+// 鉴权由装配层的 admin 中间件承担（与本域其它 admin 端点同约定）。
+// 统计器未注入时返回 500 而不是全 0：全 0 会让运营以为「没有待审实名」。
+func (h *Handler) handleAdminVerificationStats(w http.ResponseWriter, r *http.Request) {
+	if h.verificationStats == nil {
+		h.writeError(w, r, errs.New(errs.CodePLTInternal, "实名概览未接线"))
+		return
+	}
+	got, err := h.verificationStats.VerificationStats(r.Context())
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		Total    int64 `json:"total"`
+		Verified int64 `json:"verified"`
+		Pending  int64 `json:"pending"`
+		Failed   int64 `json:"failed"`
+		Unbound  int64 `json:"unbound"`
+	}{
+		Total:    got.Total,
+		Verified: got.Verified,
+		Pending:  got.Pending,
+		Failed:   got.Failed,
+		Unbound:  got.Unbound,
+	})
+}

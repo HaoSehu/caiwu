@@ -172,6 +172,62 @@ SELECT COUNT(*)
 FROM catalog_services
 WHERE user_id = ?;
 
+-- 控制台服务列表（带筛选）。
+--
+-- 与 ListServicesByUser 的关系：那条是「无筛选」的最简路径，被开放 API 复用；
+-- 本条件更全，只服务控制台。**两条的 WHERE 不要互相引用**，各改各的。
+--
+-- 筛选语义：
+--   - keyword：服务名或域名包含匹配（大小写不敏感靠 collation，见下）
+--   - status：精确状态（0..4）
+--   - status_scope=active   → status=1
+--   - status_scope=expiring → status=1 且 expires_at 落在 [now, before)
+--   - status_scope=expired  → status=1 且 expires_at < now
+--   - auto_renew：精确匹配 0/1
+--
+-- keyword 用 `LIKE CONCAT('%', ?, '%')`：空串时退化成 `LIKE '%%'`（匹配全部），
+-- 调用方无需为「无关键词」另写一条 SQL。collation 是 utf8mb4_unicode_ci，
+-- 天然大小写不敏感（见 000011 的建表）。
+-- name: ListServicesByUserFiltered :many
+SELECT id, user_id, product_id, name, domain, billing_cycle, amount_cents,
+       status, expires_at, auto_renew, suspended_reason, created_at
+FROM catalog_services
+WHERE user_id = sqlc.arg('user_id')
+  AND (sqlc.arg('keyword') = '' OR name LIKE CONCAT('%', sqlc.arg('keyword'), '%')
+       OR domain LIKE CONCAT('%', sqlc.arg('keyword'), '%'))
+  AND (sqlc.narg('status') IS NULL OR status = sqlc.narg('status'))
+  AND (sqlc.arg('has_scope') = 0
+       OR (sqlc.arg('scope') = 'active' AND status = 1)
+       OR (sqlc.arg('scope') = 'expiring' AND status = 1
+           AND expires_at IS NOT NULL
+           AND expires_at >= sqlc.arg('now')
+           AND expires_at < sqlc.arg('before'))
+       OR (sqlc.arg('scope') = 'expired' AND status = 1
+           AND expires_at IS NOT NULL
+           AND expires_at < sqlc.arg('now')))
+  AND (sqlc.narg('auto_renew') IS NULL OR auto_renew = sqlc.narg('auto_renew'))
+ORDER BY id DESC
+LIMIT ? OFFSET ?;
+
+-- 与上面**逐字同条件**的计数（只是没有 LIMIT/OFFSET）。
+-- name: CountServicesByUserFiltered :one
+SELECT COUNT(*)
+FROM catalog_services
+WHERE user_id = sqlc.arg('user_id')
+  AND (sqlc.arg('keyword') = '' OR name LIKE CONCAT('%', sqlc.arg('keyword'), '%')
+       OR domain LIKE CONCAT('%', sqlc.arg('keyword'), '%'))
+  AND (sqlc.narg('status') IS NULL OR status = sqlc.narg('status'))
+  AND (sqlc.arg('has_scope') = 0
+       OR (sqlc.arg('scope') = 'active' AND status = 1)
+       OR (sqlc.arg('scope') = 'expiring' AND status = 1
+           AND expires_at IS NOT NULL
+           AND expires_at >= sqlc.arg('now')
+           AND expires_at < sqlc.arg('before'))
+       OR (sqlc.arg('scope') = 'expired' AND status = 1
+           AND expires_at IS NOT NULL
+           AND expires_at < sqlc.arg('now')))
+  AND (sqlc.narg('auto_renew') IS NULL OR auto_renew = sqlc.narg('auto_renew'));
+
 -- 到期提醒扫描：半开区间 [window_from, window_to)，按到期时间升序。
 -- 排除已终止（status=3 已删除）；同时排除 0 开通中与 4 异常：
 -- 前者到期时间尚未生效，后者走运维告警而不是续费通知。

@@ -52,6 +52,8 @@ type memSignatureWriteRepo struct {
 	gotUserID       uint64
 	gotNormalized   string
 	gotExcludeID    uint64
+	// lastApprovedProviderSignID 记录最近一次 Approve 传入的上游签名 ID。
+	lastApprovedProviderSignID string
 	gotUpdateExpect SignatureStatus
 }
 
@@ -194,7 +196,8 @@ func (m *memSignatureWriteRepo) Delete(
 }
 
 func (m *memSignatureWriteRepo) Approve(
-	_ context.Context, id uint64, expected SignatureStatus, reviewerID uint64, at time.Time,
+	_ context.Context, id uint64, expected SignatureStatus,
+	providerSignID string, reviewerID uint64, at time.Time,
 ) error {
 	if m.err != nil {
 		return m.err
@@ -208,6 +211,11 @@ func (m *memSignatureWriteRepo) Approve(
 	t := at
 	row.ReviewedAt = &t
 	row.ProviderStatus = "approved"
+	// 与生产 SQL 同口径：非空才覆盖（空串保留原值）。
+	m.lastApprovedProviderSignID = providerSignID
+	if providerSignID != "" {
+		row.ProviderSignID = providerSignID
+	}
 	return nil
 }
 
@@ -370,6 +378,22 @@ func (m *memTemplateWriteRepo) ApproveTemplate(
 	}
 	row.Status = templateStatusApproved
 	row.RejectReason = ""
+	return nil
+}
+
+// AdminOfflineTemplate 是管理端强制下线的测试替身。
+func (m *memTemplateWriteRepo) AdminOfflineTemplate(
+	_ context.Context, id uint64, expected SignatureStatus, reason string, reviewerID uint64, at time.Time,
+) error {
+	if m.err != nil {
+		return m.err
+	}
+	row, ok := m.rows[id]
+	if !ok || SignatureStatus(row.Status) != expected {
+		return ErrWriteConflict
+	}
+	row.Status = string(SignatureOffline)
+	row.RejectReason = reason
 	return nil
 }
 
@@ -1954,4 +1978,89 @@ func TestWriteHandlerRejectsNilDeps(t *testing.T) {
 	if _, err := NewWriteHandler(WriteHandlerDeps{}); err == nil {
 		t.Fatal("nil 依赖必须拒绝构造")
 	}
+}
+
+// ── 审核写入上游签名 ID（2026-11-26 缺陷修复）────────────────────────────
+
+// TestAdminApproveSignaturePersistsProviderSignID 审核通过必须落库上游 ID。
+//
+// 背景：`sms_signatures.provider_sign_id` 的列注释写着「审核通过后回填」，
+// 但原实现只改 status 不动该列。结果是签名显示「已通过」，发送时却因
+// 上游信息为空被拒——**审核通过仍发不出短信**。
+func TestAdminApproveSignaturePersistsProviderSignID(t *testing.T) {
+	const upID = "SIG_UPSTREAM_9001"
+	row := &SignatureWriteRecord{
+		ID: 1, UserID: 7, Status: SignaturePending,
+		Name: "【示例】", NormalizedName: "示例",
+	}
+	repo := newMemSignatureWriteRepo(row)
+	svc := newAuditTestService(t, repo)
+
+	if _, err := svc.AdminDecideSignature(context.Background(), 1, "approve", "", upID, 99); err != nil {
+		t.Fatalf("AdminDecideSignature: %v", err)
+	}
+	if repo.lastApprovedProviderSignID != upID {
+		t.Errorf("传给仓储的上游 ID = %q，期望 %q", repo.lastApprovedProviderSignID, upID)
+	}
+	if repo.rows[1].ProviderSignID != upID {
+		t.Errorf("上游 ID 未落库，实际 %q", repo.rows[1].ProviderSignID)
+	}
+}
+
+// TestAdminApproveSignatureKeepsExistingProviderSignID 不带 ID 的审核不得抹掉已有值。
+//
+// 上游同步可能先于人工审核写了 provider_sign_id；此时若审核请求不带 ID，
+// 直接赋值会把已同步的 ID 清空，签名立刻变成「不可发送」。
+func TestAdminApproveSignatureKeepsExistingProviderSignID(t *testing.T) {
+	const upID = "SIG_SYNCED_FIRST"
+	row := &SignatureWriteRecord{
+		ID: 2, UserID: 7, Status: SignaturePending,
+		Name: "【示例】", NormalizedName: "示例", ProviderSignID: upID,
+	}
+	repo := newMemSignatureWriteRepo(row)
+	svc := newAuditTestService(t, repo)
+
+	if _, err := svc.AdminDecideSignature(context.Background(), 2, "approve", "", "", 99); err != nil {
+		t.Fatalf("AdminDecideSignature: %v", err)
+	}
+	if repo.rows[2].ProviderSignID != upID {
+		t.Errorf("已有的上游 ID 被抹掉：%q", repo.rows[2].ProviderSignID)
+	}
+}
+
+// TestAdminRejectSignatureIgnoresProviderSignID 驳回不写入上游 ID。
+func TestAdminRejectSignatureIgnoresProviderSignID(t *testing.T) {
+	row := &SignatureWriteRecord{
+		ID: 3, UserID: 7, Status: SignaturePending,
+		Name: "【示例】", NormalizedName: "示例",
+	}
+	repo := newMemSignatureWriteRepo(row)
+	svc := newAuditTestService(t, repo)
+
+	if _, err := svc.AdminDecideSignature(context.Background(), 3, "reject", "资质材料不完整", "SHOULD_NOT_WRITE", 99); err != nil {
+		t.Fatalf("AdminDecideSignature: %v", err)
+	}
+	if repo.rows[3].ProviderSignID == "SHOULD_NOT_WRITE" {
+		t.Error("驳回不应写入上游签名 ID")
+	}
+}
+
+
+// newAuditTestService 构造一个只关心签名审核的写服务（其余依赖用内存替身）。
+func newAuditTestService(t *testing.T, sigs SignatureWriteRepository) *WriteService {
+	t.Helper()
+	svc, err := NewWriteService(WriteDeps{
+		Signatures: sigs,
+		Templates:  newMemTemplateWriteRepo(),
+		Channels:   newMemChannelWriteRepo(),
+		Grants:     &memGrantRepo{},
+		Accounts:   newMemAccountWriteRepo(7),
+		Pricing:    &memPricingWriteRepo{},
+		Guards:     nilRecordGuards{},
+		Clock:      func() time.Time { return timeZero },
+	})
+	if err != nil {
+		t.Fatalf("构造写服务失败: %v", err)
+	}
+	return svc
 }

@@ -909,3 +909,98 @@ func nullTimeValue(v *time.Time) sql.NullTime {
 	}
 	return sql.NullTime{Time: *v, Valid: true}
 }
+
+// ── 券与活动概览（adminGetCouponSummary / adminGetCouponCampaignSummary）──
+
+// couponSummarySQL 一次查出七项计数。
+//
+// # 口径（与旧后台 `AdminCouponSummaryResource` 对齐）
+//
+//   - total          全部券模板（含禁用、含已过期）
+//   - disabled       status = 0
+//   - expired        status = 1 **且** expires_at 已过（派生状态，不落库）
+//   - active         status = 1 **且**（无有效期 或 未过期）
+//   - public_total   distribution_type = 'public'
+//   - private_total  distribution_type = 'private'
+//   - total_used     持券表里已使用的券数（used_at IS NOT NULL）
+//
+// 注意 `active` 与 `expired` 必须**互斥**：把「禁用且过期」算进 expired 会让
+// 两个数加起来超过总数，运营对账时会被当成 bug。这里用 status = 1 卡住。
+//
+// 时间参数由 Go 传入（数据库会话时区是 UTC，不能用 NOW()）。
+const couponSummarySQL = `
+SELECT
+  COUNT(*) AS total,
+  COALESCE(SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END), 0) AS total_enabled,
+  COALESCE(SUM(CASE WHEN status = 1 AND expires_at IS NOT NULL AND expires_at <= ?
+                   THEN 1 ELSE 0 END), 0) AS expired,
+  COALESCE(SUM(CASE WHEN status = 0 THEN 1 ELSE 0 END), 0) AS disabled,
+  COALESCE(SUM(CASE WHEN distribution_type = 'public'  THEN 1 ELSE 0 END), 0) AS public_total,
+  COALESCE(SUM(CASE WHEN distribution_type = 'private' THEN 1 ELSE 0 END), 0) AS private_total
+FROM billing_coupons`
+
+// couponUsedCountSQL 统计已使用的持券数。
+//
+// 单独一条：`billing_user_coupons` 的规模与券模板不在一个量级，
+// 与模板表 JOIN 会把汇总放大（每张券乘上它的持有数）。
+const couponUsedCountSQL = `
+SELECT COUNT(*) FROM billing_user_coupons WHERE used_at IS NOT NULL`
+
+// CouponSummary 实现 billing.CouponSummarizer。
+func (r *BillingCouponRepo) CouponSummary(ctx context.Context, now time.Time) (billing.CouponSummary, error) {
+	if r == nil || r.db == nil {
+		return billing.CouponSummary{}, errCouponRepoNotReady
+	}
+	var (
+		out        billing.CouponSummary
+		totalOn int64
+	)
+	err := r.db.QueryRowContext(ctx, couponSummarySQL, now).Scan(
+		&out.Total, &totalOn, &out.Expired, &out.Disabled,
+		&out.PublicTotal, &out.PrivateTotal,
+	)
+	if err != nil {
+		return billing.CouponSummary{}, fmt.Errorf("adapter: 统计券概览失败: %w", err)
+	}
+	// active = 启用 − 已过期（互斥口径，见 SQL 注释）。
+	out.Active = totalOn - out.Expired
+	if out.Active < 0 {
+		out.Active = 0
+	}
+	if uerr := r.db.QueryRowContext(ctx, couponUsedCountSQL).Scan(&out.TotalUsed); uerr != nil {
+		return billing.CouponSummary{}, fmt.Errorf("adapter: 统计券使用数失败: %w", uerr)
+	}
+	return out, nil
+}
+
+// couponCampaignSummarySQL 一次查出四项计数。
+//
+// `generated_today` 用「今天发出去的券」而非活动本身的创建时间：
+// 活动是**长期**的，用它创建时间判断「今日」没有意义。
+// 发放记录落在 `billing_coupons.coupon_campaign_id` 上（同一活动每天可发多次）。
+// 列名**不是** `campaign_id`——见 000010 建表语句。
+const couponCampaignSummarySQL = `
+SELECT
+  COUNT(*) AS total,
+  COALESCE(SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END), 0) AS active,
+  COALESCE(SUM(CASE WHEN status = 0 THEN 1 ELSE 0 END), 0) AS disabled,
+  (SELECT COUNT(*) FROM billing_coupons
+   WHERE coupon_campaign_id IS NOT NULL AND created_at >= ?) AS generated_today
+FROM billing_coupon_campaigns`
+
+// CouponCampaignSummary 实现 billing.CouponCampaignSummarizer。
+func (r *BillingCouponRepo) CouponCampaignSummary(
+	ctx context.Context, dayStart time.Time,
+) (billing.CouponCampaignSummary, error) {
+	if r == nil || r.db == nil {
+		return billing.CouponCampaignSummary{}, errCouponRepoNotReady
+	}
+	var out billing.CouponCampaignSummary
+	err := r.db.QueryRowContext(ctx, couponCampaignSummarySQL, dayStart).Scan(
+		&out.Total, &out.Active, &out.Disabled, &out.GeneratedToday,
+	)
+	if err != nil {
+		return billing.CouponCampaignSummary{}, fmt.Errorf("adapter: 统计活动概览失败: %w", err)
+	}
+	return out, nil
+}

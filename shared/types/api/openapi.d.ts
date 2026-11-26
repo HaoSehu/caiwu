@@ -813,15 +813,20 @@ export interface paths {
         };
         /**
          * 服务列表
-         * @description 返回当前用户的服务实例（平铺，按仓储顺序）。
+         * @description 返回当前用户的服务实例（平铺，按 id 倒序）。
          *
-         *     **当前实现只支持分页**：`group_by` / `status` / `q` / `sort` 都尚未实现，
-         *     因此不在契约里声明（声明了却不读，会让「筛选没生效」变成静默错误）。
+         *     支持四个筛选条件（与旧 `/v2` 对齐，2026-11-25 补齐）：
          *
-         *     分组口径（一级菜单 code，而非 `product_type`；最多 5 组 + 「其他服务」）
-         *     来自旧系统 `ServiceOverviewService.php:231-250`，是
-         *     `GET /client/services/overview`（尚未实现）的设计依据，
-         *     见 `docs/DOMAIN-MODEL.md` R-16 与 `CAPABILITY-MATRIX.md` C-SVC-001。
+         *     - `keyword`：服务名或域名包含匹配（库 collation 大小写不敏感）
+         *     - `status`：精确状态
+         *     - `status_scope`：控制台快捷筛选，`active` / `expiring` / `expired`
+         *       （`expiring` 窗口固定 30 天）
+         *     - `quick_filter`：`auto_renew_enabled` / `auto_renew_disabled`
+         *
+         *     枚举取值非法时返回 422，不静默忽略——静默忽略会让「筛选生效」与
+         *     「筛选被丢弃」看起来一样。
+         *
+         *     `group_by` / `sort` 仍未实现，因此不在契约里声明。
          */
         get: operations["clientListServices"];
         put?: never;
@@ -3326,6 +3331,384 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/identity/verifications/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 实名概览计数
+         * @description 五个计数对应 identity_users.verification_status（0 未认证 / 1 认证中 / 2 已认证 / 3 认证失败）。旧后台的 unbound 在本库里即 0（没有独立的「未绑定」状态）。
+         */
+        get: operations["adminGetVerificationSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/coupons/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 券概览计数
+         * @description expired 是派生状态（已过期且未禁用），与列表的 DeriveCouponStatus 同口径；active 与 expired 互斥，不会重复计数。
+         */
+        get: operations["adminGetCouponSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/upstream/suppliers/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 供应商概览计数
+         * @description total 含已停用。取值对应 upstream_suppliers.status（0 停用 / 1 启用）。
+         */
+        get: operations["adminGetSupplierSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sms/monitor/trends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 短信监控趋势
+         * @description 按天聚合发送量与成败数。**只返回有数据的日期**，前端按数组自行补齐。
+         *
+         *     只统计已结束的批次（`finished_at IS NOT NULL`）：未完成批次的成功/失败数
+         *     仍在增长，算进趋势会让曲线尾部反复跳动。
+         */
+        get: operations["adminGetSmsMonitorTrends"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sms/monitor/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 短信消息批次（跨租户）
+         * @description 管理端监控用，跨租户按时间倒序。正文只返回前 60 字符的预览
+         *     （`content_rendered` 是 MEDIUMTEXT，整列拉取会让列表页很重）。
+         */
+        get: operations["adminListSmsMonitorMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sms/signatures/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 短信签名单条详情
+         * @description **跨租户读取**：管理端审核页需要打开任意租户的签名。
+         *
+         *     与 `/client/sms/signatures/{id}` 的关键差别是不校验归属——会员端那条
+         *     因归属不符返回 404，管理端点进去会是空白。
+         */
+        get: operations["adminGetSmsSignature"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sms/signatures/upstream_syncs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 批量同步签名上游状态
+         * @description 一次拉取上游全量签名列表，在本地批量匹配回写。单条同步每次都要
+         *     `FetchSignatures()`，批量把上游调用从 N 次降到 1 次——这是「批量」的全部意义。
+         *
+         *     只处理 `status = pending` 的签名：approved/rejected 是终态，再同步不会改变任何东西。
+         *
+         *     `configured=false` 表示未配置短信插件，是**正常响应**而非错误——
+         *     「没接上游」与「同步失败」是两回事。单条回写失败（如并发 CAS 冲突）
+         *     跳过该条、继续其余，不整体回滚。
+         */
+        post: operations["adminBatchSyncSmsSignatures"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sms/templates/upstream_syncs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 批量同步模板上游状态
+         * @description 与签名批量同步同构；只处理 `status = pending` 且非平台模板的条目。
+         */
+        post: operations["adminBatchSyncSmsTemplates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sms/settings/template_submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 全局「允许租户提交模板」开关
+         * @description 开关存在 `platform_settings`（分组 `notification`，键
+         *     `sms_allow_template_submit`）。**未设置时默认允许**——改成默认禁止
+         *     会让所有租户在升级后突然无法提交模板，属于破坏性变更。
+         */
+        get: operations["adminGetSmsTemplateSubmitSetting"];
+        /**
+         * 更新全局「允许租户提交模板」开关
+         * @description 关闭后所有租户都无法提交短信模板。租户级 `allow_template_submit`
+         *     只能进一步收紧、不能放宽本开关。
+         */
+        put: operations["adminUpdateSmsTemplateSubmitSetting"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sms/templates/{id}/offline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 管理端强制下线短信模板
+         * @description 强制下线是运营侧撤回动作，**必须写明理由**（5..500 字符）。
+         *
+         *     允许从 `approved` 或 `pending` 出发：上游要求撤回时，不该逼运营先通过再下线。
+         *     与签名的 `/admin/sms/signatures/{id}/offline` 同口径。
+         */
+        post: operations["adminOfflineSmsTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sms/templates/platform": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 新建平台免审核模板
+         * @description 平台模板由运营直接维护，**不进审核流**：创建即 `approved`，可被任意租户引用。
+         *
+         *     与租户模板的写路径分开实现：那一套每条 SQL 都带
+         *     `user_id = ? AND is_platform = 0`，是租户边界；平台模板恰好相反
+         *     （`user_id = 0, is_platform = 1`），混用只能靠布尔参数区分，
+         *     「忘了传对值」的后果是跨租户写。
+         */
+        post: operations["adminCreateSmsPlatformTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sms/templates/platform/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 更新平台免审核模板
+         * @description `WHERE id = ? AND is_platform = 1`：不带这个条件会让传错 ID 变成改到租户模板。
+         */
+        put: operations["adminUpdateSmsPlatformTemplate"];
+        post?: never;
+        /**
+         * 删除平台免审核模板
+         * @description 物理删除（平台模板没有租户数据引用顾虑）。
+         */
+        delete: operations["adminDeleteSmsPlatformTemplate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sms/templates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 短信模板单条详情
+         * @description **跨租户读取**，且不过滤 `is_platform`——管理端两类模板都要能打开。
+         *
+         *     返回形状与列表项**完全一致**（复用同一套列与扫描），前端无需维护两个 DTO。
+         */
+        get: operations["adminGetSmsTemplate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sms/signatures/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 短信签名概览计数
+         * @description 四态对应 sms_signatures.status 的 VARCHAR 枚举（不是整型）。草稿不计入。
+         */
+        get: operations["adminGetSmsSignatureSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sms/templates/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 短信模板概览计数
+         * @description 同签名四态；排除平台模板（is_platform = 1），否则审核队列永远清不掉。
+         */
+        get: operations["adminGetSmsTemplateSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/content/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 内容概览计数
+         * @description 全量口径的五个计数（不受列表筛选影响）。已软删的文章不计入任何一项。
+         *
+         *     与旧后台 `AdminContentSummaryResource` 字段逐字一致。
+         */
+        get: operations["adminGetContentSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/catalog/products/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 商品目录概览计数
+         * @description 七个计数。商品数**含已删**（管理端需要看到待恢复数量）；
+         *     低库存口径为「上架、未删、库存 0..5」，`stock = -1`（不限量）不算低库存。
+         */
+        get: operations["adminGetProductSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/catalog/products": {
         parameters: {
             query?: never;
@@ -3336,6 +3719,14 @@ export interface paths {
         /**
          * 商品列表
          * @description 默认含已下架商品；`status` / `group_id` 为实现已支持的过滤。
+         *
+         *     响应在基础商品字段之上附带**展示投影**（JOIN 而来，仅本端点返回）：
+         *     `category_full_name`（一级/二级/三级拼接）、各级分组 id 与名称、
+         *     `monthly_price_cents`（月价，分）、`services_count` /
+         *     `active_services_count`（该商品下服务数）、`is_deleted`。
+         *
+         *     子查询计数而非 JOIN 聚合：一个商品可对应上千服务行，JOIN 后再
+         *     GROUP BY 会让代价随服务数线性上升。
          */
         get: operations["adminListProducts"];
         put?: never;
@@ -4072,7 +4463,20 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** 短信账户详情 */
+        /**
+         * 短信账户详情
+         * @description 账户详情抽屉读五个键：
+         *
+         *     - `account`：账户概览（与列表同形状）
+         *     - `anti_abuse` / `smart_check`：租户级配置（`sms_accounts` 上的列）
+         *     - `packages`：资源包（最近 20 条，未能用先）
+         *     - `recent_charges`：按量扣费（最近 20 条）
+         *
+         *     扩展块读取失败只留空，**不阻断**详情主体——少一块展示不该让整页 500。
+         *
+         *     `packages[].usable` 的判据是「状态 active **且** 未过期 **且** 有剩余」：
+         *     过期包的 status 可能还没被后台任务翻成 expired，只认 status 会误判为可用。
+         */
         get: operations["adminGetSmsAccount"];
         put?: never;
         post?: never;
@@ -4137,7 +4541,16 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 通过签名 */
+        /**
+         * 通过签名
+         * @description 审核通过时**可以**同时写入上游签名 ID（`provider_sign_id`）。
+         *
+         *     该字段是运营商审核通过后下发的标识，只有它（或上游签名名称）存在时，
+         *     签名才真正可用于发送。不传则保留列里已有的值（可能与上游同步先后到达）。
+         *
+         *     历史背景（2026-11-26 修复）：列注释原本写着「审核通过后回填」，
+         *     但实现只改 status 不动该列，导致审核通过的签名仍不可发送。
+         */
         post: operations["adminApproveSmsSignature"];
         delete?: never;
         options?: never;
@@ -7637,6 +8050,43 @@ export interface components {
             /** @enum {string} */
             provision_status?: "none" | "pending" | "succeeded" | "failed";
             refunds?: components["schemas"]["Refund"][];
+            /**
+             * @description 账单明细行（商品本体、配置项、优惠行）。
+             *     **只在详情端点有内容**，列表端点恒为空数组。
+             */
+            items?: components["schemas"]["AdminInvoiceItem"][];
+            /**
+             * @description 账单关联的支付记录，按发生顺序（id ASC）。
+             *     **只在详情端点有内容**，列表端点恒为空数组。
+             */
+            payments?: components["schemas"]["AdminInvoicePayment"][];
+        };
+        AdminInvoiceItem: {
+            id: string;
+            item_name: string;
+            /** @description normal / config / addon / discount / refund 等 */
+            item_type: string;
+            quantity: number;
+            unit_price_cents: components["schemas"]["Money"];
+            discount_amount_cents: components["schemas"]["Money"];
+            line_amount_cents: components["schemas"]["Money"];
+        };
+        AdminInvoicePayment: {
+            id: string;
+            payment_no: string;
+            /** @description 第三方网关标识；余额支付等无网关时为空。 */
+            gateway_key?: string | null;
+            plugin_key?: string | null;
+            plugin_name?: string | null;
+            payment_type: string;
+            option_name?: string | null;
+            amount_cents: components["schemas"]["Money"];
+            /** @description pending / succeeded / cancelled / refunded */
+            status: string;
+            gateway_trade_no?: string | null;
+            /** Format: date-time */
+            paid_at?: string | null;
+            created_at: components["schemas"]["Timestamp"];
         };
         /** @enum {string} */
         ServiceStatus: "pending" | "active" | "suspended" | "expired" | "terminated";
@@ -9085,6 +9535,18 @@ export interface components {
             created_at: components["schemas"]["Timestamp"];
             /** Format: date-time */
             resolved_at?: string | null;
+        };
+        SmsBatchSyncResult: {
+            /** @description 未配置短信插件时为 false（正常响应，不是错误） */
+            configured: boolean;
+            /** @description 本次扫描的待同步条目数 */
+            checked: number;
+            /** @description 实际回写成功的条目数 */
+            updated: number;
+        };
+        SmsTemplateSubmitSetting: {
+            enabled: boolean;
+            description: string;
         };
         DashboardSummary: {
             generated_at: components["schemas"]["Timestamp"];
@@ -10731,6 +11193,11 @@ export interface operations {
             query?: {
                 page?: components["parameters"]["Page"];
                 page_size?: components["parameters"]["PageSize"];
+                /** @description 服务名或域名包含匹配 */
+                keyword?: string;
+                status?: "provisioning" | "active" | "suspended" | "failed" | "terminated";
+                status_scope?: "active" | "expiring" | "expired";
+                quick_filter?: "auto_renew_enabled" | "auto_renew_disabled";
             };
             header?: never;
             path?: never;
@@ -15383,6 +15850,593 @@ export interface operations {
             };
         };
     };
+    adminGetVerificationSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 概览 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            total: number;
+                            verified: number;
+                            pending: number;
+                            failed: number;
+                            unbound: number;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    adminGetCouponSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 概览 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            total: number;
+                            expired: number;
+                            disabled: number;
+                            public_total: number;
+                            private_total: number;
+                            total_used: number;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    adminGetSupplierSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 概览 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            total: number;
+                            active: number;
+                            inactive: number;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    adminGetSmsMonitorTrends: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 趋势 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            /** @enum {string} */
+                            granularity: "day";
+                            list: {
+                                /** Format: date */
+                                bucket: string;
+                                sent: number;
+                                success: number;
+                                failed: number;
+                                blocked: number;
+                                success_rate?: number;
+                                block_rate?: number;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+    };
+    adminListSmsMonitorMessages: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                page_size?: components["parameters"]["PageSize"];
+                /** @description 按租户过滤；不传表示全部 */
+                user_id?: string;
+                /** @description 按批次状态过滤；不传表示全部 */
+                status?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 批次列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            total: number;
+                            list: {
+                                message_id: string;
+                                user_id: string;
+                                source?: string;
+                                signature_name?: string;
+                                channel_name?: string;
+                                content_preview?: string;
+                                total_count?: number;
+                                success_count?: number;
+                                failed_count?: number;
+                                blocked_count?: number;
+                                billable_count?: number;
+                                cost_cents?: components["schemas"]["Money"];
+                                status: string;
+                                error_code?: number;
+                                error_message?: string;
+                                created_at: components["schemas"]["Timestamp"];
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+    };
+    adminGetSmsSignature: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 签名详情 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsSignature"];
+                    };
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminBatchSyncSmsSignatures: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 同步结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmsBatchSyncResult"];
+                };
+            };
+        };
+    };
+    adminBatchSyncSmsTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 同步结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmsBatchSyncResult"];
+                };
+            };
+        };
+    };
+    adminGetSmsTemplateSubmitSetting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 开关状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsTemplateSubmitSetting"];
+                    };
+                };
+            };
+        };
+    };
+    adminUpdateSmsTemplateSubmitSetting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description 更新后的开关 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsTemplateSubmitSetting"];
+                    };
+                };
+            };
+        };
+    };
+    adminOfflineSmsTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 更新后的模板 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsTemplate"];
+                    };
+                };
+            };
+            409: components["responses"]["Conflict"];
+        };
+    };
+    adminCreateSmsPlatformTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    scene?: string;
+                    content: string;
+                    remark?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 新建的模板 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsTemplate"];
+                    };
+                };
+            };
+        };
+    };
+    adminUpdateSmsPlatformTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    scene?: string;
+                    content: string;
+                    remark?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 更新后的模板 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsTemplate"];
+                    };
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminDeleteSmsPlatformTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminGetSmsTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 模板详情 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: components["schemas"]["SmsTemplate"];
+                    };
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    adminGetSmsSignatureSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 概览 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            pending: number;
+                            approved: number;
+                            rejected: number;
+                            offline: number;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    adminGetSmsTemplateSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 概览 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            pending: number;
+                            approved: number;
+                            rejected: number;
+                            offline: number;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    adminGetContentSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 概览 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            notices_total: number;
+                            helps_total: number;
+                            published_total: number;
+                            draft_total: number;
+                            pinned_total: number;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    adminGetProductSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 概览 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {integer} */
+                        code: 0;
+                        message: string;
+                        data: {
+                            first_product_groups_total: number;
+                            second_product_groups_total: number;
+                            third_product_groups_total: number;
+                            products_total: number;
+                            products_deleted: number;
+                            products_active: number;
+                            products_low_stock: number;
+                        };
+                    };
+                };
+            };
+        };
+    };
     adminListProducts: {
         parameters: {
             query?: {
@@ -17140,7 +18194,39 @@ export interface operations {
                         /** @enum {integer} */
                         code: 0;
                         message: string;
-                        data: components["schemas"]["AdminSmsAccount"];
+                        data: {
+                            account: components["schemas"]["AdminSmsAccount"];
+                            anti_abuse: {
+                                enabled: boolean;
+                                interval_seconds: number;
+                                phone_hour_limit: number;
+                                phone_day_limit: number;
+                                account_day_limit: number;
+                            };
+                            smart_check: {
+                                enabled: boolean;
+                                /** @description 租户覆盖的阈值；null 表示全用平台默认 */
+                                overrides?: Record<string, never> | null;
+                            };
+                            packages: {
+                                package_no: string;
+                                name: string;
+                                remaining_count: number;
+                                /** Format: date-time */
+                                expires_at?: string | null;
+                                /** @enum {string} */
+                                status: "active" | "expired" | "depleted";
+                                usable: boolean;
+                            }[];
+                            recent_charges: {
+                                message_id: string;
+                                quantity: number;
+                                amount_cents: components["schemas"]["Money"];
+                                /** @enum {string} */
+                                status: "charged" | "refunded" | "waived" | "failed";
+                                created_at: components["schemas"]["Timestamp"];
+                            }[];
+                        };
                     };
                 };
             };
@@ -17273,6 +18359,8 @@ export interface operations {
             content: {
                 "application/json": {
                     note?: string;
+                    /** @description 上游签名 ID；空串表示不修改既有值 */
+                    provider_sign_id?: string;
                 };
             };
         };

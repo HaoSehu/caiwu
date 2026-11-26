@@ -104,14 +104,20 @@ func (m *memAdminOrders) GetAdmin(_ context.Context, id uint64) (*AdminOrderReco
 type memAdminInvoices struct {
 	items        []AdminInvoiceRecord
 	refunds      []AdminRefundRecord
-	provision    map[uint64]AdminProvisionStatus
-	listErr      error
-	countErr     error
-	getErr       error
-	refundsErr   error
-	provisionErr error
-	lastF        *AdminInvoiceFilter
-	lastProvIDs  []uint64
+	// invoiceLines / invoicePayments 是账单详情的明细与支付记录，
+	// 与列表中用的 items（账单行）区分开。
+	invoiceLines    []AdminInvoiceItemRecord
+	invoicePayments []AdminInvoicePaymentRecord
+	linesErr        error
+	paymentsErr     error
+	provision       map[uint64]AdminProvisionStatus
+	listErr         error
+	countErr        error
+	getErr          error
+	refundsErr      error
+	provisionErr    error
+	lastF           *AdminInvoiceFilter
+	lastProvIDs     []uint64
 }
 
 func (m *memAdminInvoices) ListAdmin(_ context.Context, f *AdminInvoiceFilter, _, _ int32) ([]AdminInvoiceRecord, error) {
@@ -148,6 +154,14 @@ func (m *memAdminInvoices) ListRefunds(_ context.Context, _ uint64) ([]AdminRefu
 		return nil, m.refundsErr
 	}
 	return m.refunds, nil
+}
+
+func (m *memAdminInvoices) ListItems(_ context.Context, _ uint64) ([]AdminInvoiceItemRecord, error) {
+	return m.invoiceLines, m.linesErr
+}
+
+func (m *memAdminInvoices) ListPayments(_ context.Context, _ uint64) ([]AdminInvoicePaymentRecord, error) {
+	return m.invoicePayments, m.paymentsErr
 }
 
 func (m *memAdminInvoices) ProvisionStatuses(_ context.Context, serviceIDs []uint64) (map[uint64]AdminProvisionStatus, error) {
