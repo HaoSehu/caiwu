@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-11-22
+updated: 2026-11-29
 owner: docs-governance
 ---
 
@@ -28,19 +28,27 @@ owner: docs-governance
 
 | type | 用途 |
 | --- | --- |
-| `feat` | 新功能 |
-| `fix` | 修复 |
-| `refactor` | 重构（不改行为） |
-| `docs` | 文档 |
-| `test` | 测试 |
-| `chore` | 构建、依赖、配置 |
-| `perf` | 性能 |
+| `Feat` | 新功能 |
+| `Fix` | 修复 |
+| `Refactor` | 重构（不改行为） |
+| `Docs` | 文档 |
+| `Test` | 测试 |
+| `Chore` | 构建、依赖、配置 |
+| `Perf` | 性能 |
+| `Style` | 格式（gofmt/prettier 等） |
+| `CI` | 流水线配置 |
+| `Build` | 构建产物/依赖锁 |
+| `Revert` | 回滚提交 |
+
+**type 必须首字母大写**：门禁真源是根 `.commitlintrc.json` 的 `type-enum`，
+husky 的 `commit-msg` 钩子按它校验；小写 `feat` 会被拒（`type must be one of
+[Feat, Fix, ...]`）。本表此前写小写，与实际门禁不符，2026-11-29 修正。
 
 **示例**
 ```
-fix(finance): 校准与审计统一现金口径，消除账实误报
-feat(console): 服务流水接入 Go API
-refactor(adapter): 抽出统一的响应信封
+Fix(finance): 校准与审计统一现金口径，消除账实误报
+Feat(console): 服务流水接入 Go API
+Refactor(adapter): 抽出统一的响应信封
 ```
 
 - subject 用小写开头，不加句号
