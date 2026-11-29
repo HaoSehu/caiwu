@@ -17,7 +17,7 @@ function collectConsoleErrors(page: import("@playwright/test").Page) {
   return errors;
 }
 
-// @needs-backend：首页数据来自真实 /api/v2/site/home，无 mock 时本地未启动后端会 ECONNREFUSED。
+// @needs-backend：首页数据来自真实 /api/v1/site/home，无 mock 时本地未启动后端会 ECONNREFUSED。
 test("首页渲染且无 console error @needs-backend", async ({ page }) => {
   const errors = collectConsoleErrors(page);
   await page.goto("/", { waitUntil: "domcontentloaded" });
@@ -74,35 +74,40 @@ test("360 视口内容列表分页换行无横向溢出", async ({ page }) => {
     title: `分页冒烟测试公告 ${i + 1}（超长英文串 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 验证换行兜底）`,
     publish_at: "2026-08-01 10:00:00",
   }));
-  await page.route("**/api/v2/site/content/overview", (route) =>
-    route
-      .fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          code: 0,
-          message: "操作成功",
-          data: { notices: [], notice_categories: [] },
-        }),
-      })
-      .then(() => undefined),
+  await page.route("**/api/v1/site/content/overview", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        code: 0,
+        message: "操作成功",
+        data: { notices: [], notice_categories: [] },
+      }),
+    }),
   );
+
   await page.route(
-    (url) => url.pathname.includes("/api/v2/site/notices"),
+    (url) => url.pathname.includes("/api/v1/site/articles"),
     async (route) => {
       const url = new URL(route.request().url());
       const pageNum = Number(url.searchParams.get("page") || "1");
       const size = Number(url.searchParams.get("page_size") || "10");
       const start = (pageNum - 1) * size;
+      const pageItems = mockArticles.slice(start, start + size);
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
           code: 0,
           message: "操作成功",
+          list: pageItems,
+          total: mockArticles.length,
           data: {
-            list: mockArticles.slice(start, start + size),
+            list: pageItems,
             total: mockArticles.length,
+            page: pageNum,
+            page_size: size,
+            total_pages: Math.ceil(mockArticles.length / size),
             categories: [],
           },
         }),

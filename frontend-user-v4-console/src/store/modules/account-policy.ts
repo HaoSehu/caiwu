@@ -4,7 +4,7 @@ import { computed, ref } from 'vue';
 /**
  * 账户策略（管理端开关）的前端副本。
  *
- * 数据源是 `GET /v2/client/auth/info` 的 `account_policy` 字段：由用户 store 在
+ * 数据源是 `GET /client/auth/me` 的 `account_policy` 字段：由用户 store 在
  * `normalizeUserInfo` 时 hydrate 进来。不要写进 site-branding（那个 store 只放品牌与外观），
  * 也不要在页面里各自读 userInfo 再判一遍，开关口径只在这里归一。
  */

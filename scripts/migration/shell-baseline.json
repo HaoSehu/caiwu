@@ -1,0 +1,116 @@
+{
+  "_comment": "空壳基线（报告 2026-11-28 §4.1/§4.2）。按组登记：真空壳 7 组；半空壳 11 组（其中 upstream 组含 2 个端点，故端点总数为 19）。证据必须是当前代码里可匹配的正则；W3 修复后 evidence 会消失，--enforce-zero 要求 matched=0。",
+  "vacuum": 7,
+  "halfShell": 11,
+  "assemblyGaps": 5,
+  "items": [
+    {
+      "id": "V1",
+      "kind": "vacuum",
+      "endpoint": "POST /client/recharges",
+      "evidence": [{ "file": "backend/cmd/api/routes.go", "pattern": "Placer:\\s*nil" }]
+    },
+    {
+      "id": "V2",
+      "kind": "vacuum",
+      "endpoint": "POST /client/webhooks/payments/{gateway}",
+      "evidence": [{ "file": "backend/cmd/api/routes.go", "pattern": "UnconfiguredCallbackVerifier" }]
+    },
+    {
+      "id": "V3",
+      "kind": "vacuum",
+      "endpoint": "POST /client/webhooks/verification",
+      "evidence": [{ "file": "backend/internal/webhooks/verifier.go", "pattern": "fail-closed" }]
+    },
+    {
+      "id": "V4",
+      "kind": "vacuum",
+      "endpoint": "POST /open/sms/receipts",
+      "evidence": [{ "file": "backend/cmd/api/routes.go", "pattern": "NewReceiptHandler\\([^\\n]*nil" }]
+    },
+    {
+      "id": "V5",
+      "kind": "vacuum",
+      "endpoint": "POST /admin/log_archives/{batch}/restore_requests",
+      "evidence": [{ "file": "backend/internal/platform/archive/restore_request.go", "pattern": "PLT_NOT_IMPLEMENTED" }]
+    },
+    {
+      "id": "V6",
+      "kind": "vacuum",
+      "endpoint": "GET /admin/logs/{channel}",
+      "evidence": [{ "file": "backend/internal/platform/logquery/http.go", "pattern": "PLT_NOT_IMPLEMENTED" }]
+    },
+    {
+      "id": "V7",
+      "kind": "vacuum",
+      "endpoint": "GET /admin/log_summaries/{channel}",
+      "evidence": [{ "file": "backend/internal/platform/logquery/http.go", "pattern": "PLT_NOT_IMPLEMENTED" }]
+    },
+    {
+      "id": "H1",
+      "kind": "halfShell",
+      "endpoint": "POST /admin/database/backups + GET /admin/database/backups/{id}/download",
+      "evidence": [{ "file": "backend/cmd/worker/main.go", "pattern": "NewNotWiredHandler" }]
+    },
+    {
+      "id": "H3",
+      "kind": "halfShell",
+      "endpoint": "POST /admin/database/backups/{id}/restore_drill",
+      "evidence": [{ "file": "backend/cmd/worker/main.go", "pattern": "NewNotWiredHandler" }]
+    },
+    {
+      "id": "H4",
+      "kind": "halfShell",
+      "endpoint": "POST /admin/database/optimizations",
+      "evidence": [{ "file": "backend/cmd/worker/main.go", "pattern": "NewNotWiredHandler" }]
+    },
+    {
+      "id": "H5",
+      "kind": "halfShell",
+      "endpoint": "POST /admin/log_cleanups",
+      "evidence": [{ "file": "backend/internal/platform/logcleanup", "pattern": "dryRun|dry_run|Execute" }]
+    },
+    {
+      "id": "H6",
+      "kind": "halfShell",
+      "endpoint": "POST /admin/media/migrations",
+      "evidence": [{ "file": "backend/internal/platform/mediafiles", "pattern": "NotWired|未接入|not implemented" }]
+    },
+    {
+      "id": "H7",
+      "kind": "halfShell",
+      "endpoint": "POST /admin/schedules/{id}/trigger",
+      "evidence": [{ "file": "backend/internal/platform/schedule/service.go", "pattern": "ExecutorWired" }]
+    },
+    {
+      "id": "H8",
+      "kind": "halfShell",
+      "endpoint": "PUT /admin/sms/pricing",
+      "evidence": [{ "file": "backend/internal/sms/admin_read.go", "pattern": "rules\\[\\]|rules 恒" }]
+    },
+    {
+      "id": "H9",
+      "kind": "halfShell",
+      "endpoint": "GET /client/auth/captcha/config",
+      "evidence": [{ "file": "backend/cmd/api/routes.go", "pattern": "captcha|Captcha" }]
+    },
+    {
+      "id": "H10",
+      "kind": "halfShell",
+      "endpoint": "GET /admin/upstream/suppliers/{id}/balance",
+      "evidence": [{ "file": "backend/cmd/api/routes.go", "pattern": "UnavailableRemoteReader" }]
+    },
+    {
+      "id": "H11",
+      "kind": "halfShell",
+      "endpoint": "GET /admin/upstream/suppliers/{id}/products",
+      "evidence": [{ "file": "backend/cmd/api/routes.go", "pattern": "UnavailableRemoteReader" }]
+    },
+    {
+      "id": "H12",
+      "kind": "halfShell",
+      "endpoint": "GET /client/services/{id}/metrics",
+      "evidence": [{ "file": "backend/cmd/api/routes.go", "pattern": "NewServicesRuntimeRepo" }]
+    }
+  ]
+}

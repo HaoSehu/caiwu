@@ -32,7 +32,7 @@ test('订单详情首次加载失败展示失败态，点击重新加载后恢�
   await mockAuthenticatedSession(page);
 
   let attempt = 0;
-  await page.route('**/v2/admin/orders/1*', (route) => {
+  await page.route('**/api/v1/admin/orders/1*', (route) => {
     attempt += 1;
     // 首次返回业务失败信封，重试返回正常详情
     if (attempt === 1) return route.fulfill(jsonResponse(envelope(null, 50000, '订单数据加载异常')));
@@ -81,7 +81,7 @@ test('待支付订单详情可取消订单，二次确认后调用取消接口',
   let cancelCalls = 0;
   // 一条通配同时覆盖详情的 GET（/orders/9?_t=）与取消的 POST（/orders/9/cancellations）。
   // 注意 Playwright 的 glob 里 `*` 不跨 `/`，写成 `9*` 匹配不到 `/9/cancellations`，必须用 `9**`。
-  await page.route('**/v2/admin/orders/9**', (route) => {
+  await page.route('**/api/v1/admin/orders/9**', (route) => {
     const request = route.request();
     if (request.method() === 'POST' && request.url().includes('/cancellations')) {
       cancelCalls += 1;
@@ -121,7 +121,7 @@ test('取消失败时保留对话框并提示服务端原因', async ({ page }) 
   await mockAuthenticatedSession(page);
 
   let cancelCalls = 0;
-  await page.route('**/v2/admin/orders/9**', (route) => {
+  await page.route('**/api/v1/admin/orders/9**', (route) => {
     const request = route.request();
     if (request.method() === 'POST' && request.url().includes('/cancellations')) {
       cancelCalls += 1;
@@ -147,7 +147,9 @@ test('取消失败时保留对话框并提示服务端原因', async ({ page }) 
 
 test('已支付订单不展示取消订单入口', async ({ page }) => {
   await mockAuthenticatedSession(page);
-  await page.route('**/v2/admin/orders/1*', (route) => route.fulfill(jsonResponse(envelope(ORDER_DETAIL_RESPONSE))));
+  await page.route('**/api/v1/admin/orders/1*', (route) =>
+    route.fulfill(jsonResponse(envelope(ORDER_DETAIL_RESPONSE))),
+  );
   await page.goto('/admin/finance/orders/1', { waitUntil: 'domcontentloaded' });
 
   await expect(page.locator('.identity-title').first()).toHaveText('E2E202610230002');
@@ -157,7 +159,7 @@ test('已支付订单不展示取消订单入口', async ({ page }) => {
 test('≤991px 时页面边距由 PageContainer 统一为 12px', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 800 });
   await mockAuthenticatedSession(page);
-  await page.route('**/v2/admin/orders*', (route) => route.fulfill(jsonResponse(ORDERS_EMPTY)));
+  await page.route('**/api/v1/admin/orders*', (route) => route.fulfill(jsonResponse(ORDERS_EMPTY)));
   await page.goto('/admin/finance/orders', { waitUntil: 'domcontentloaded' });
 
   const padding = await page

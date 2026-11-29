@@ -164,7 +164,7 @@ const VPS_CATALOG = {
 };
 
 async function mockSiteApi(page: import("@playwright/test").Page) {
-  await page.route("**/api/v2/site/product-purchase-context*", (route) => {
+  await page.route("**/api/v1/site/purchase_context*", (route) => {
     const groupCode = new URL(route.request().url()).searchParams.get(
       "first_product_group_code",
     );
@@ -174,21 +174,21 @@ async function mockSiteApi(page: import("@playwright/test").Page) {
         : { types: TYPES, root_groups: VPS_GROUPS, catalog: null };
     return route.fulfill({ json: { code: 0, message: "ok", data: payload } });
   });
-  await page.route("**/api/v2/site/product-types*", (route) =>
+  await page.route("**/api/v1/site/product_types*", (route) =>
     route.fulfill({ json: { code: 0, message: "ok", data: { list: TYPES } } }),
   );
-  await page.route("**/api/v2/site/product-groups/5/catalog*", (route) =>
+  await page.route("**/api/v1/site/product_groups/5/catalog*", (route) =>
     route.fulfill({ json: { code: 0, message: "ok", data: DOMAIN_CATALOG } }),
   );
-  await page.route("**/api/v2/site/product-groups/31/catalog*", (route) =>
+  await page.route("**/api/v1/site/product_groups/31/catalog*", (route) =>
     route.fulfill({ json: { code: 0, message: "ok", data: VPS_CATALOG } }),
   );
-  await page.route("**/api/v2/site/product-groups/5/children*", (route) =>
+  await page.route("**/api/v1/site/product_groups/5/children*", (route) =>
     route.fulfill({
       json: { code: 0, message: "ok", data: { list: [CHILD_XIAN] } },
     }),
   );
-  await page.route("**/api/v2/site/product-groups?*", (route) => {
+  await page.route("**/api/v1/site/product_groups?*", (route) => {
     const code = new URL(route.request().url()).searchParams.get(
       "first_product_group_code",
     );
@@ -196,7 +196,7 @@ async function mockSiteApi(page: import("@playwright/test").Page) {
       code === "domain" ? DOMAIN_GROUPS : code === "vps" ? VPS_GROUPS : [];
     return route.fulfill({ json: { code: 0, message: "ok", data: { list } } });
   });
-  await page.route("**/api/v2/site/products/*", (route) =>
+  await page.route("**/api/v1/site/products/*", (route) =>
     route.fulfill({ json: { code: 0, message: "ok", data: {} } }),
   );
 }
@@ -254,7 +254,7 @@ test("地区下无商品时地址保持目录级路径，不回退到 /products"
     children: [],
     items_by_group: [],
   };
-  await page.route("**/api/v2/site/product-purchase-context*", (route) =>
+  await page.route("**/api/v1/site/purchase_context*", (route) =>
     route.fulfill({
       json: {
         code: 0,
@@ -263,10 +263,10 @@ test("地区下无商品时地址保持目录级路径，不回退到 /products"
       },
     }),
   );
-  await page.route("**/api/v2/site/product-types*", (route) =>
+  await page.route("**/api/v1/site/product_types*", (route) =>
     route.fulfill({ json: { code: 0, message: "ok", data: { list: TYPES } } }),
   );
-  await page.route("**/api/v2/site/product-groups?*", (route) =>
+  await page.route("**/api/v1/site/product_groups?*", (route) =>
     route.fulfill({ json: { code: 0, message: "ok", data: { list: DOMAIN_GROUPS } } }),
   );
 

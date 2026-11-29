@@ -114,24 +114,17 @@ function otherGroupNode(group: CouponProductGroupRecord, children: ProductTreeNo
 }
 
 export const couponsApi = {
-  productGroups: (params?: CouponProductGroupListParams) =>
-    request.get<PagedResult<CouponProductGroupRecord>>({ url: '/v2/admin/coupon-product-groups', params }),
-  productGroupChildren: (group: number | string, params: CouponProductGroupChildrenParams) =>
-    request.get<PagedResult<CouponProductGroupRecord>>({
-      url: `/v2/admin/coupon-product-groups/${group}/children`,
-      params,
-    }),
-  productGroupProducts: (group: number | string, params: CouponProductGroupProductsParams) =>
-    request.get<PagedResult<CouponProductRecord>>({
-      url: `/v2/admin/coupon-product-groups/${group}/products`,
-      params,
-    }),
+  // Go 契约无优惠券商品分组端点：返回空页，商品树降级为空。
+  productGroups: (_params?: CouponProductGroupListParams) =>
+    Promise.resolve({ list: [], total: 0 } as PagedResult<CouponProductGroupRecord>),
+  productGroupChildren: (_group: number | string, _params: CouponProductGroupChildrenParams) =>
+    Promise.resolve({ list: [], total: 0 } as PagedResult<CouponProductGroupRecord>),
+  productGroupProducts: (_group: number | string, _params: CouponProductGroupProductsParams) =>
+    Promise.resolve({ list: [], total: 0 } as PagedResult<CouponProductRecord>),
   /** 批量拉取多个分组的产品 */
-  batchProducts: (groups: Array<{ id: number; level: number }>) =>
-    request.post<Record<string, CouponProductRecord[]>>({
-      url: '/v2/admin/coupon-product-groups/batch-products',
-      data: { groups },
-    }),
+  // Go 契约无批量产品端点：返回空映射，商品树按逐项回退（当前分组也为空）。
+  batchProducts: (_groups: Array<{ id: number; level: number }>) =>
+    Promise.resolve({} as Record<string, CouponProductRecord[]>),
   productTree: () => buildCouponProductTree(),
   summary: (params?: Record<string, unknown>) =>
     request.get<{ enabled?: boolean; [key: string]: unknown }>({ url: '/admin/coupons/summary', params }),
@@ -147,7 +140,8 @@ export const couponsApi = {
   // Go 侧启用/停用是 PUT（不是旧 /v2 的 PATCH），且只接 `enabled`。
   toggleStatus: (id: number | string, enabled: boolean) =>
     request.put({ url: `/admin/coupons/${id}/status`, data: { enabled } }),
-  delete: (id: number | string) => request.delete({ url: `/v2/admin/coupons/${id}` }),
+  // Go 契约无优惠券删除端点：显式拒绝。
+  delete: (_id: number | string) => Promise.reject<void>(new Error('Go 未提供优惠券删除端点')),
 };
 
 /** Go `CouponInput` 的请求形状（`coupon_http.go` 的 `couponInput`）。 */
@@ -369,20 +363,19 @@ async function buildCouponProductTreeInternal(): Promise<{ tree?: ProductTreeNod
 }
 
 export const couponCampaignsApi = {
-  summary: (params?: Record<string, unknown>) =>
-    request.get<Record<string, unknown>>({ url: '/v2/admin/coupon-campaigns/summary', params }),
+  // Go 契约无活动汇总端点：返回空对象，页面按无统计降级。
+  summary: (_params?: Record<string, unknown>) => Promise.resolve({} as Record<string, unknown>),
   list: (params: CouponCampaignListParams) =>
     request.get<{ list?: CouponCampaignRecord[]; total?: number; page?: number; page_size?: number }>({
-      url: '/v2/admin/coupon-campaigns',
+      url: '/admin/coupon_campaigns',
       params,
     }),
-  create: (data: CouponCampaignPayload) =>
-    request.post<CouponCampaignRecord>({ url: '/v2/admin/coupon-campaigns', data }),
-  update: (id: number | string, data: CouponCampaignPayload) =>
-    request.put<CouponCampaignRecord>({ url: `/v2/admin/coupon-campaigns/${id}`, data }),
-  toggleStatus: (id: number | string, enabled: boolean) =>
-    request.patch({ url: `/v2/admin/coupon-campaigns/${id}/status`, data: { enabled } }),
-  trigger: (id: number | string) =>
-    request.post({ url: `/v2/admin/coupon-campaigns/${id}/tasks`, data: { type: 'trigger', payload: {} } }),
-  delete: (id: number | string) => request.delete({ url: `/v2/admin/coupon-campaigns/${id}` }),
+  create: (data: CouponCampaignPayload) => request.post<CouponCampaignRecord>({ url: '/admin/coupon_campaigns', data }),
+  // Go 契约无活动更新/启停/触发/删除端点：显式拒绝。
+  update: (_id: number | string, _data: CouponCampaignPayload) =>
+    Promise.reject<CouponCampaignRecord>(new Error('Go 未提供优惠券活动更新端点')),
+  toggleStatus: (_id: number | string, _enabled: boolean) =>
+    Promise.reject<void>(new Error('Go 未提供优惠券活动启停端点')),
+  trigger: (_id: number | string) => Promise.reject<void>(new Error('Go 未提供优惠券活动触发端点')),
+  delete: (_id: number | string) => Promise.reject<void>(new Error('Go 未提供优惠券活动删除端点')),
 };

@@ -41,7 +41,6 @@
     />
   </section>
 </template>
-
 <script setup lang="ts">
 import DataState from '@caiwu/shared/user-v3/components/DataState.vue';
 
@@ -52,13 +51,13 @@ import { formatDateTime } from '@/utils/format';
 
 const { items, page, pageSize, total, loading, errorText, loadList, setPage } = useInvoiceList();
 </script>
-
 <style scoped>
 .invoices {
   padding: 0;
   margin: 0;
   list-style: none;
 }
+
 .invoice-row {
   display: grid;
   grid-template-columns: minmax(12rem, 2fr) 1fr minmax(10rem, 1fr) auto;
@@ -69,15 +68,18 @@ const { items, page, pageSize, total, loading, errorText, loadList, setPage } = 
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
+
 small {
   display: block;
   margin-top: 0.25rem;
   color: var(--td-text-color-secondary);
 }
+
 nav {
   display: flex;
   gap: 1rem;
 }
+
 @media (max-width: 720px) {
   .invoice-row {
     grid-template-columns: minmax(0, 1fr) auto;

@@ -13,7 +13,7 @@ const JSON_HEADERS = { status: 200, contentType: 'application/json' };
 
 async function mockEmptySettings(page: Page) {
   const body = JSON.stringify(envelope({ list: [] as Record<string, unknown>[] }));
-  await page.route('**/v2/admin/settings*', (route) => route.fulfill({ ...JSON_HEADERS, body }));
+  await page.route('**/api/v1/admin/settings*', (route) => route.fulfill({ ...JSON_HEADERS, body }));
 }
 
 /** 按开关文案取对应字段卡片里的 t-switch。 */
@@ -47,7 +47,7 @@ test('账户策略：开启后保存以 1/0 提交到 account_policy 分组', as
   await mockEmptySettings(page);
 
   const savedBodies: Array<{ group: string; settings: Record<string, unknown> }> = [];
-  await page.route('**/v2/admin/settings', async (route) => {
+  await page.route('**/api/v1/admin/settings', async (route) => {
     if (route.request().method() === 'POST') {
       savedBodies.push(route.request().postDataJSON() as { group: string; settings: Record<string, unknown> });
       await route.fulfill({

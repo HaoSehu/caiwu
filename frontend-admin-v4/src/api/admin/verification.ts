@@ -5,7 +5,7 @@ import type { VerificationListParams, VerificationRecord } from './types';
 export const verificationsApi = {
   list: (params: VerificationListParams) =>
     request.get<{ list?: VerificationRecord[]; total?: number; page?: number; page_size?: number }>({
-      url: '/v2/admin/verifications',
+      url: '/admin/identity/verifications',
       params,
     }),
   summary: () =>
@@ -13,11 +13,12 @@ export const verificationsApi = {
       stats?: Record<string, number>;
       config?: Record<string, unknown>;
     }>({ url: '/admin/identity/verifications/summary' }),
-  detail: (id: number | string) => request.get<VerificationRecord>({ url: `/v2/admin/verifications/${id}` }),
-  history: (id: number | string) =>
-    request.get<{ user_name?: string; list?: VerificationRecord[] }>({
-      url: `/v2/admin/verifications/${id}/history`,
-    }),
-  unbind: (id: number | string, data: { reject_reason: string }) =>
-    request.post({ url: `/v2/admin/verifications/${id}/unbindings`, data }),
+  // Go 契约无实名详情端点：显式拒绝，不静默打旧后端。
+  detail: (_id: number | string) => Promise.reject<VerificationRecord>(new Error('Go 未提供实名详情端点')),
+  // Go 契约无实名历史端点：显式拒绝。
+  history: (_id: number | string) =>
+    Promise.reject<{ user_name?: string; list?: VerificationRecord[] }>(new Error('Go 未提供实名历史端点')),
+  // Go 契约无解绑端点：显式拒绝。
+  unbind: (_id: number | string, _data: { reject_reason: string }) =>
+    Promise.reject<void>(new Error('Go 未提供实名解绑端点')),
 };

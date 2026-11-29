@@ -398,15 +398,18 @@ func TestSQLRechargeChannelsQuery(t *testing.T) {
 		t.Fatalf("NewPluginRechargeChannelRepo: %v", err)
 	}
 
+	// 列集含 `config_json`（LEFT JOIN 配置表）：渠道的支付方式来自插件配置，
+	// 没有它就无法展开「同一插件下的 alipay / wxpay」。
 	mock.ExpectQuery(
-		"SELECT p.id, p.plugin_key, p.name FROM plugin_integration_plugins p " +
+		"SELECT p.id, p.plugin_key, p.name, c.config_json FROM plugin_integration_plugins p " +
+			"LEFT JOIN plugin_integration_plugin_configs c ON c.plugin_id = p.id " +
 			"WHERE p.domain = 'payment' AND p.status = 1 AND EXISTS (" +
 			"SELECT 1 FROM plugin_integration_plugin_bindings b " +
 			"WHERE b.plugin_id = p.id AND b.status = 1 AND b.binding_type = 'payment') " +
 			"ORDER BY p.id ASC").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "plugin_key", "name"}).
-			AddRow(uint64(3), "alipay", "支付宝插件").
-			AddRow(uint64(4), "yipay", nil))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "plugin_key", "name", "config_json"}).
+			AddRow(uint64(3), "alipay", "支付宝插件", []byte(`{}`)).
+			AddRow(uint64(4), "yipay", nil, []byte(`{"payment_types":["alipay","wxpay"]}`)))
 
 	channels, err := repo.ListRechargeChannels(context.Background())
 	if err != nil {
@@ -421,6 +424,13 @@ func TestSQLRechargeChannelsQuery(t *testing.T) {
 	// NULL 名称必须映射成空串（由域层兜底），不能是 "null"。
 	if channels[1].Code != "yipay" || channels[1].Name != "" || !channels[1].Enabled {
 		t.Fatalf("第二个渠道映射错误: %+v", channels[1])
+	}
+	// 支付方式必须从 config_json 解析出来（否则领域层只能展开成单渠道）。
+	if got := channels[1].PaymentTypes; len(got) != 2 || got[0] != "alipay" || got[1] != "wxpay" {
+		t.Fatalf("payment_types 未解析: %v", got)
+	}
+	if got := channels[0].PaymentTypes; got != nil {
+		t.Fatalf("无 payment_types 时应为 nil，实际 %v", got)
 	}
 	mustMet(t, mock)
 }

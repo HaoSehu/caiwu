@@ -1,0 +1,2773 @@
+{
+  "generatedAt": "2026-11-28T07:49:49.442Z",
+  "baseline": {
+    "oldEndpoints": 523,
+    "goRoutes": 423,
+    "trulyMissing": 176
+  },
+  "current": {
+    "oldEndpoints": 523,
+    "goRoutes": 423,
+    "reportedMigrated": 267,
+    "derivedMigrated": 267,
+    "trulyMissing": 256,
+    "coverage": 0.5105162523900574,
+    "usable": 0.47609942638623326,
+    "closedLoop": 0.4665391969407266
+  },
+  "buckets": {
+    "v1_hit": 198,
+    "equivalent_mapped": 51,
+    "method_mismatch": 18,
+    "placeholder_mismatch": 0,
+    "missing": 256
+  },
+  "shellCounts": {
+    "vacuum": 7,
+    "halfShell": 11,
+    "assemblyGaps": 5
+  },
+  "failures": [],
+  "details": {
+    "v1_hit": [
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/v2/site/product-groups"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/v2/site/product-groups/{group}/children"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/v2/site/product-groups/{group}/products"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/v2/site/product-types"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/v2/site/products"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/v2/site/products/{product}/stock"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/v2/site/products/{product}"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/v2/site/sms-packages"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/v2/site/config"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/v2/site/home"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/v2/site/content/overview"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/v2/site/notices"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/v2/site/notices/{article}"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/v2/site/help-articles"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/v2/site/help-articles/{article}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/auth/logout"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/sms/test-sends"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/signatures"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/sms/signatures"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/signatures/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "PATCH",
+        "path": "/api/v2/client/sms/signatures/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "DELETE",
+        "path": "/api/v2/client/sms/signatures/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/templates"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/templates/platform"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/sms/templates"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/templates/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "PATCH",
+        "path": "/api/v2/client/sms/templates/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "DELETE",
+        "path": "/api/v2/client/sms/templates/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/messages"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/messages/aggregates"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/messages/{message_id}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/messages/{message_id}/recipients"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/packages/catalog"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/packages"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/sms/packages/orders"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/packages/{id}/transactions"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/settings/smart-check"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/settings/anti-abuse"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/access-info"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/api-keys"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/api-keys"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "PATCH",
+        "path": "/api/v2/client/api-keys/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "DELETE",
+        "path": "/api/v2/client/api-keys/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/api-keys/{id}/call-logs"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/verification/fee-config"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/coupons"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/coupons/public"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/coupons/{couponId}/claim"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/payments"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/payments/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/notices"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/notices/{article}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "PUT",
+        "path": "/api/v2/client/notices/{article}/read-state"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/help-articles"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/help-articles/{article}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/notifications/unread-count"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/notifications/feed"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/notifications"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "PUT",
+        "path": "/api/v2/client/notifications/{notification}/read-state"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/referral/overview"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/referral/rewards"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/referral/withdrawals"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/referral/withdrawals"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/{id}/traffic-packages"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/{id}/upgrades"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/{id}/renewals"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/services/{id}/renewals"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/{id}/module-status"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/{id}/operation-logs"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/{id}/security-groups"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/services/{id}/security-groups"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/{id}/security-groups/{groupId}/rules"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/services/{id}/security-groups/{groupId}/apply"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/services/{id}/security-groups/{groupId}/rules"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/{id}/connection"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/services/{id}/power-actions"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/services/{id}/password-resets"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/services/{id}/reinstallations"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/tickets"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/tickets"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/tickets/{id}/replies"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/tickets/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/tickets/{id}/replies"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/tickets/{id}/reopen"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/auth/logout"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/auth/mfa/setup"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/auth/mfa/enable"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/auth/mfa/disable"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/dashboard/stats"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/dashboard/monthly-revenue"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/services/custom-hostnames/batch"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/verifications"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/verifications/{user}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/verifications/{user}/unbindings"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/tickets/summary"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/tickets"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/tickets/{ticket}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/tickets/{ticket}/reopen"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/tickets/{ticket}/replies"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/product-groups"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/product-types"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/coupons/summary"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/coupons"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/coupon-campaigns"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/coupons"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/coupon-campaigns"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/product-types"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/product-groups"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/product-groups/{group}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/product-releases"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/logs/{channel}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/log-summaries/{channel}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/log-cleanups"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/schedule-queue-jobs"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/content/categories"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/content/articles"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/content/articles/{article}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/media-files"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/content/summary"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/content/categories"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/content/articles"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/content/articles/{article}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/media-files"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/member-levels"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/member-levels"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/promotion-ambassadors"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/promotion-ambassadors"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/integration-plugins"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/integration-plugins/{plugin}/config"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/message-scenes"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/settings"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/database/status"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/database/optimizations"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/database/backups"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/database/backups/{taskId}/download"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/staff"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/staff"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/staff/{staff}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/staff/{staff}/password-resets"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/permissions"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/roles"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/roles"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/roles/{role}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/roles/{role}/copies"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/referral/overview"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/referral-withdrawals"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/referral-withdrawals/{withdrawal}/payment-confirmations"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/referral-withdrawals/{withdrawal}/payment-failures"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/accounts"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/accounts/{user}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PATCH",
+        "path": "/api/v2/admin/sms/accounts/{user}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/sms/accounts/{user}/package-grants"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/signatures"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/signatures/summary"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/sms/signatures/upstream-syncs"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/signatures/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/templates"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/templates/summary"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/sms/templates/upstream-syncs"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/templates/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/sms/templates/platform"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/sms/templates/platform/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/sms/templates/platform/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/monitor/overview"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/monitor/trends"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/monitor/messages"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/settings/template-submit"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/sms/settings/template-submit"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/pricing"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/sms/pricing"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "GET",
+        "path": "/api/open/v1/services"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "GET",
+        "path": "/api/open/v1/services/{id}"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "GET",
+        "path": "/api/open/v1/services/{id}/power-status"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "GET",
+        "path": "/api/open/v1/services/{id}/reinstallations/options"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "POST",
+        "path": "/api/open/v1/services/{id}/power-actions"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "POST",
+        "path": "/api/open/v1/services/{id}/password-resets"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "POST",
+        "path": "/api/open/v1/services/{id}/reinstallations"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "GET",
+        "path": "/api/open/v1/services/{id}/security-groups"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "GET",
+        "path": "/api/open/v1/services/{id}/security-groups/{groupId}/rules"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "GET",
+        "path": "/api/open/v1/services/{id}/nat-forwardings"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "POST",
+        "path": "/api/open/v1/services/{id}/security-groups"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "POST",
+        "path": "/api/open/v1/services/{id}/security-groups/{groupId}/apply"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "POST",
+        "path": "/api/open/v1/services/{id}/security-groups/{groupId}/rules"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "DELETE",
+        "path": "/api/open/v1/services/{id}/security-groups/{groupId}/rules/{ruleId}"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "POST",
+        "path": "/api/open/v1/services/{id}/nat-forwardings"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "DELETE",
+        "path": "/api/open/v1/services/{id}/nat-forwardings/{forwardingId}"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "GET",
+        "path": "/api/open/v1/invoices"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "GET",
+        "path": "/api/open/v1/invoices/{id}"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "GET",
+        "path": "/api/open/v1/orders"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "GET",
+        "path": "/api/open/v1/orders/{id}"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "GET",
+        "path": "/api/open/v1/call-logs"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "POST",
+        "path": "/api/open/v1/sms/messages"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "GET",
+        "path": "/api/open/v1/sms/messages"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "GET",
+        "path": "/api/open/v1/sms/messages/{message_id}"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "GET",
+        "path": "/api/open/v1/sms/signatures"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "GET",
+        "path": "/api/open/v1/sms/packages"
+      }
+    ],
+    "equivalent_mapped": [
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/login",
+        "mappedTo": "POST /client/auth/login"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/register",
+        "mappedTo": "POST /client/auth/register"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/auth/captcha-config",
+        "mappedTo": "GET /client/auth/captcha/config"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/auth/login-as/exchange",
+        "mappedTo": "POST /admin/auth/login-as/exchange"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/auth/info",
+        "mappedTo": "GET /client/auth/me"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/menu",
+        "mappedTo": "GET /client/console/menu"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "PUT",
+        "path": "/api/v2/client/password",
+        "mappedTo": "PUT /client/auth/me/password"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/auth/alipay-account",
+        "mappedTo": "GET /client/auth/me/alipay-account"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/auth/notification-preferences",
+        "mappedTo": "GET /client/auth/me/notification-preferences"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/invoices",
+        "mappedTo": "GET /client/billing/invoices"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/invoices",
+        "mappedTo": "POST /client/billing/invoices"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/invoices/{id}",
+        "mappedTo": "GET /client/billing/invoices/{}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/invoices/{id}/pay/balance",
+        "mappedTo": "POST /client/billing/invoices/{}/pay/balance"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/ledger",
+        "mappedTo": "GET /client/finance/ledger"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/orders",
+        "mappedTo": "GET /client/billing/orders"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/orders/{id}",
+        "mappedTo": "GET /client/billing/orders/{}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/content/overview",
+        "mappedTo": "GET /site/content/overview"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/login",
+        "mappedTo": "POST /admin/auth/login"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/login/mfa",
+        "mappedTo": "POST /admin/auth/login/mfa"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/orders",
+        "mappedTo": "GET /admin/billing/orders"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/orders/{order}",
+        "mappedTo": "GET /admin/billing/orders/{}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/invoices",
+        "mappedTo": "GET /admin/billing/invoices"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/finance/recharges",
+        "mappedTo": "GET /admin/recharges"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/invoices/{invoice}",
+        "mappedTo": "GET /admin/billing/invoices/{}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/users/{user}/manual-invoices",
+        "mappedTo": "POST /admin/identity/users/{}/manual-invoices"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/users/{user}/manual-orders",
+        "mappedTo": "POST /admin/identity/users/{}/manual-orders"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/invoices/{invoice}/refunds",
+        "mappedTo": "POST /admin/billing/invoices/{}/refunds"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/orders/{order}/refunds",
+        "mappedTo": "POST /admin/billing/orders/{}/refunds"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/users",
+        "mappedTo": "GET /admin/identity/users"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/users/{user}",
+        "mappedTo": "GET /admin/identity/users/{}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/users/{user}/services",
+        "mappedTo": "GET /admin/identity/users/{}/services"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/users/{user}/services/{service}/operation-logs",
+        "mappedTo": "GET /admin/identity/users/{}/services/{}/operation-logs"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/users/{user}/services/{service}/tracking-records",
+        "mappedTo": "GET /admin/identity/users/{}/services/{}/tracking-records"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PATCH",
+        "path": "/api/v2/admin/users/{user}/status",
+        "mappedTo": "PATCH /admin/identity/users/{}/status"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/users/{user}/services/refresh-statuses",
+        "mappedTo": "POST /admin/identity/users/{}/services/refresh-statuses"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/users/{user}/services/{service}/transfers",
+        "mappedTo": "POST /admin/identity/users/{}/services/{}/transfers"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/users/{user}/services/{service}/tracking-records",
+        "mappedTo": "POST /admin/identity/users/{}/services/{}/tracking-records"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/users/{user}/login-as",
+        "mappedTo": "POST /admin/identity/users/{}/login-as"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/verifications/summary",
+        "mappedTo": "GET /admin/identity/verifications/summary"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/products/summary",
+        "mappedTo": "GET /admin/catalog/products/summary"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/products",
+        "mappedTo": "GET /admin/catalog/products"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/products/{product}",
+        "mappedTo": "GET /admin/catalog/products/{}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/products",
+        "mappedTo": "POST /admin/catalog/products"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/products/{product}",
+        "mappedTo": "DELETE /admin/catalog/products/{}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/suppliers/summary",
+        "mappedTo": "GET /admin/upstream/suppliers/summary"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/suppliers",
+        "mappedTo": "GET /admin/upstream/suppliers"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/suppliers/{supplier}",
+        "mappedTo": "GET /admin/upstream/suppliers/{}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/suppliers",
+        "mappedTo": "POST /admin/upstream/suppliers"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/suppliers/{supplier}/balance",
+        "mappedTo": "GET /admin/upstream/suppliers/{}/balance"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/suppliers/{supplier}/products",
+        "mappedTo": "GET /admin/upstream/suppliers/{}/products"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/notification-templates",
+        "mappedTo": "GET /admin/notification/templates"
+      }
+    ],
+    "method_mismatch": [
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "PUT",
+        "path": "/api/v2/client/sms/settings/smart-check",
+        "goMethods": [
+          "GET",
+          "PATCH"
+        ]
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "PUT",
+        "path": "/api/v2/client/sms/settings/anti-abuse",
+        "goMethods": [
+          "GET",
+          "PATCH"
+        ]
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/tickets/{ticket}/replies",
+        "goMethods": [
+          "POST"
+        ]
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/product-groups/{group}",
+        "goMethods": [
+          "PATCH",
+          "DELETE"
+        ]
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/coupons/{coupon}",
+        "goMethods": [
+          "PATCH"
+        ]
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/coupons/{coupon}",
+        "goMethods": [
+          "PATCH"
+        ]
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PATCH",
+        "path": "/api/v2/admin/coupons/{coupon}/status",
+        "goMethods": [
+          "PUT"
+        ]
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/product-groups/{group}",
+        "goMethods": [
+          "PATCH",
+          "DELETE"
+        ]
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/content/articles/{article}",
+        "goMethods": [
+          "GET",
+          "PATCH",
+          "DELETE"
+        ]
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/integration-plugins",
+        "goMethods": [
+          "GET"
+        ]
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PATCH",
+        "path": "/api/v2/admin/integration-plugins/{plugin}/status",
+        "goMethods": [
+          "PUT"
+        ]
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/settings",
+        "goMethods": [
+          "GET",
+          "PUT"
+        ]
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/settings/{group}/secrets/{key}",
+        "goMethods": [
+          "PUT"
+        ]
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/staff/{staff}",
+        "goMethods": [
+          "PATCH",
+          "DELETE"
+        ]
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/staff/{staff}",
+        "goMethods": [
+          "PATCH",
+          "DELETE"
+        ]
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PATCH",
+        "path": "/api/v2/admin/staff/{staff}/status",
+        "goMethods": [
+          "PUT"
+        ]
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/roles/{role}",
+        "goMethods": [
+          "PATCH",
+          "DELETE"
+        ]
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/roles/{role}",
+        "goMethods": [
+          "PATCH",
+          "DELETE"
+        ]
+      }
+    ],
+    "placeholder_mismatch": [],
+    "missing": [
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/v2/site/product-groups/{group}/catalog"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "POST",
+        "path": "/api/v2/site/products/{product}/quote"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/v2/site/product-purchase-context"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/health"
+      },
+      {
+        "file": "old_backend/routes/api.php",
+        "method": "GET",
+        "path": "/api/ready"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/auth/captcha-script"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/auth/phone-code"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/auth/email-code"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/auth/reset-password"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/auth/login-by-code"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/verification/callback"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/verification/callback"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/verification/scan"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/payment/alipay/notify"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/payment/notify/{gateway}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/payment/notify/{gateway}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/vnc-tokens/{token}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "PUT",
+        "path": "/api/v2/client/auth/profile"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "PUT",
+        "path": "/api/v2/client/auth/alipay-account"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "PUT",
+        "path": "/api/v2/client/auth/notification-preferences"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "PUT",
+        "path": "/api/v2/client/auth/phone"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "PUT",
+        "path": "/api/v2/client/auth/email"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/auth/phone/verify-bound-code"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/auth/email/verify-bound-code"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/overview"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/send-options"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/sms/signatures/{id}/submissions"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/sms/signatures/{id}/upstream-syncs"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/sms/signatures/{id}/offlinings"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/sms/templates/{id}/submissions"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/sms/templates/{id}/upstream-syncs"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/smart-check/events"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/sms/anti-abuse/events"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/api-keys/{id}/disablings"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/api-keys/{id}/enablings"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/verification/init"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/verification/qrcode"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/verification/close"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/verification/status"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/verification/restart"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/invoices/summary"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/invoices/{id}/cancellations"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/invoices/{id}/pay/mix"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/invoices/{id}/pay/alipay"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/invoices/{id}/pay/alipay/status"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/coupons/summary"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/coupons/public/summary"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/recharge/gateways"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/recharge"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/recharge/{paymentNo}/status"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/orders/{id}/cancellations"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/notices/unread-count"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/notices/mark-all-read"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/notifications/mark-all-read"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/referral/account-logs"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/referral/direct-referrals"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/grouped-overview"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/{id}/config"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "PUT",
+        "path": "/api/v2/client/services/{id}/name"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "PUT",
+        "path": "/api/v2/client/services/{id}/remark"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/services/{id}/traffic-packages/quote"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/services/{id}/traffic-packages/orders"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/services/{id}/upgrades/quotes"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/services/{id}/upgrades/orders"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "PUT",
+        "path": "/api/v2/client/services/{id}/renewals/auto"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/{id}/power-status"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/{id}/reinstallations/options"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/{id}/monitor"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/{id}/monitor/batch"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/{id}/nat-forwardings"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/services/{id}/nat-forwardings"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "DELETE",
+        "path": "/api/v2/client/services/{id}/nat-forwardings/{forwardingId}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "DELETE",
+        "path": "/api/v2/client/services/{id}/security-groups/{groupId}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "DELETE",
+        "path": "/api/v2/client/services/{id}/security-groups/{groupId}/rules/{ruleId}"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/{id}/vnc"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/services/{id}/runtime"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "GET",
+        "path": "/api/v2/client/tickets/service-options"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/tickets/upload-images"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/tickets/{id}/replies/{reply}/recalls"
+      },
+      {
+        "file": "old_backend/routes/v2-client.php",
+        "method": "POST",
+        "path": "/api/v2/client/tickets/{id}/closures"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/auth/info"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/auth/profile"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/auth/password"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/orders/{order}/cancellations"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/invoices/{invoice}/cancellations"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/users/{user}/invoices/{invoice}/manual-reversal"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/finance/new-customer-daily-summary"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/users/{user}/orders"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/users/{user}/recharge-records"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/users/{user}/tickets"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/users/{user}/operation-logs"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/users/{user}/api-keys"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/users/{user}/sms-logs"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/users/{user}/email-logs"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/users/{user}/services/{service}/connection"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/users/{user}/services/{service}/remote-status"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/users/{user}/services/{service}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/os-options"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/users"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/users/{user}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/users/{user}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PATCH",
+        "path": "/api/v2/admin/users/{user}/member-level"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PATCH",
+        "path": "/api/v2/admin/users/{user}/promotion-ambassador"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/users/{user}/services"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/users/{user}/services/{service}/meta"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/users/{user}/services/{service}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/users/{user}/services/{service}/power-actions"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/users/{user}/services/{service}/password-resets"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/users/{user}/services/{service}/tracking-records/{tracking}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/users/{user}/services/{service}/tracking-images"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/users/{user}/api-keys/{apiKey}/disablings"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/users/{user}/api-keys/{apiKey}/enablings"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/users/{user}/api-keys/{apiKey}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/users/{user}/recharges"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/verifications/{user}/history"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/tickets/admin-users"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/tickets/{ticket}/closures"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/tickets/{ticket}/assignment"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/tickets/upload-images"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/tickets/{ticket}/replies/{replyId}/recalls"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/instance-spec-catalog"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/cpu-model-catalog"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/coupon-product-groups"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/coupon-product-groups/{group}/children"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/coupon-product-groups/{group}/products"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/coupon-product-groups/batch-products"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/product-groups/tree"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/product-groups/{group}/children"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/products/{product}/owners"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/services"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/coupon-campaigns/summary"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/coupon-campaigns/{couponCampaign}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/coupon-campaigns/{couponCampaign}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PATCH",
+        "path": "/api/v2/admin/coupon-campaigns/{couponCampaign}/status"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/coupon-campaigns/{couponCampaign}/tasks"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/instance-spec-catalog"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/cpu-model-catalog"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/product-types/reorders"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/product-types/{productType}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/product-types/{productType}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/product-groups/reorders"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/marketing-product-groups"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/marketing-product-groups/{marketingProductGroup}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/marketing-product-groups"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/marketing-product-groups/{marketingProductGroup}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/marketing-product-groups/{marketingProductGroup}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/marketing-product-groups/{marketingProductGroup}/products"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/products/{product}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/products/{product}/restorations"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/products/{product}/force"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/products/reorders"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/products/split-previews"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/products/splits"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/products/category-batches"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/products/provision-hostname-batches"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PATCH",
+        "path": "/api/v2/admin/products/{product}/status"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/products/traffic-package-pulls"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/products/{product}/releases"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/products/{product}/release-events"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/product-releases/{release}/submissions"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/product-releases/{release}/publications"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/product-releases/{release}/rollouts"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/product-approvals/{approval}/approvals"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/product-approvals/{approval}/rejections"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/products/{product}/release-rollbacks"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/product-registry/types"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/product-registry/templates"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/product-registry/attribute-schemas/{code}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/product-registry/menu-profiles"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/product-registry/types/{code}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/product-registry/templates"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/product-registry/templates/{template}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/product-registry/attribute-schemas/{code}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/product-registry/menu-profiles/{customerType}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/logs/{channel}/{log}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/log-cleanups/overview"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/schedules/overview"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/schedule-triggers"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/schedule-queue-jobs/{queue}/{jobId}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/schedule-queue-jobs/{queue}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/site/home-hero"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/site/home-hero"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/content/categories/{category}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/content/categories/{category}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/media-files/{mediaFile}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/media-file-reindexes"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/media-migrations"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/media-migrations/{batchId}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/media-files/{mediaFile}/references"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/media-storage-drivers"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/member-levels/{memberLevel}/group-discounts"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/member-levels/{memberLevel}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/member-levels/{memberLevel}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/member-levels/{memberLevel}/group-discounts"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/promotion-ambassadors/{promotionAmbassador}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/promotion-ambassadors/{promotionAmbassador}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/integration-plugins/{plugin}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/integration-plugins/{plugin}/schema"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/integration-plugin-scans"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/integration-plugins/{plugin}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/integration-plugins/{plugin}/upgrades"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/integration-plugins/{plugin}/tasks"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/integration-plugins/{plugin}/secrets/{key}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/suppliers/provider-types"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/suppliers/{supplier}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/suppliers/{supplier}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PATCH",
+        "path": "/api/v2/admin/suppliers/{supplier}/status"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/suppliers/{supplier}/products/{productId}/config-template"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/suppliers/{supplier}/tasks"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/suppliers/{supplier}/secrets/{key}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/notification-templates/sms/provider-template/list"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/message-scenes/{code}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/message-scenes/{code}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/message-scenes/batch"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/notification-templates/test-send"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/notification-templates/sms/provider-sync"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/notification-templates/sms/verify-code-sync"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/notification-templates/sms/provider-template/import-defaults"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/notification-templates/sms/provider-template/submit-all"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/notification-templates/sms/provider-template"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/notification-templates/sms/provider-template/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/notification-templates/sms/provider-template/{id}/submit"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/notification-templates/sms/provider-template/{id}/refresh"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/notification-templates/sms/provider-template/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/notification-templates/sms/{code}/provider-link"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/database/backups/{taskId}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/staff/roles"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/referral/rewards"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/referral-withdrawals/{withdrawal}/approvals"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/referral-withdrawals/{withdrawal}/rejections"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/sms/signatures/{id}/upstream-syncs"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/sms/signatures/{id}/approvals"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/sms/signatures/{id}/rejections"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/sms/signatures/{id}/offlinings"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/sms/templates/{id}/upstream-syncs"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/sms/templates/{id}/approvals"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/sms/templates/{id}/rejections"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/sms/templates/{id}/offlinings"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/monitor/messages/{message_id}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/monitor/anomalies"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/settings/smart-check"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/sms/settings/smart-check"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/settings/smart-check/events"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/package-skus"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/sms/package-skus"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/sms/package-skus/{sku}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/sms/package-skus/{sku}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "GET",
+        "path": "/api/v2/admin/sms/signature-blacklists"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "POST",
+        "path": "/api/v2/admin/sms/signature-blacklists"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "PUT",
+        "path": "/api/v2/admin/sms/signature-blacklists/{id}"
+      },
+      {
+        "file": "old_backend/routes/v2-admin.php",
+        "method": "DELETE",
+        "path": "/api/v2/admin/sms/signature-blacklists/{id}"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "DELETE",
+        "path": "/api/open/v1/services/{id}/security-groups/{groupId}"
+      },
+      {
+        "file": "old_backend/routes/open-v1.php",
+        "method": "GET",
+        "path": "/api/open/v1/ledger"
+      },
+      {
+        "file": "old_backend/routes/web.php",
+        "method": "GET",
+        "path": "/"
+      },
+      {
+        "file": "old_backend/routes/web.php",
+        "method": "GET",
+        "path": "/api/secure-assets/view"
+      },
+      {
+        "file": "old_backend/routes/web.php",
+        "method": "GET",
+        "path": "/client/register"
+      }
+    ]
+  }
+}

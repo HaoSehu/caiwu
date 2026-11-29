@@ -259,12 +259,7 @@
                     placement="top"
                     show-arrow
                   >
-                    <div
-                      class="bar-chart__slot"
-                      tabindex="0"
-                      role="img"
-                      :aria-label="bar.tooltip"
-                    >
+                    <div class="bar-chart__slot" tabindex="0" role="img" :aria-label="bar.tooltip">
                       <span class="bar-chart__bar" :style="{ height: bar.height }"></span>
                       <!-- D-04：窄屏每柱标签只有约 2.6rem 可用宽度，「10/29」需要 2rem，7 个并排必然互相压字；
                            桌面上 7 个都显示，窄屏只保留隔一个的标签，被隐藏的日期仍可从 tooltip 与 aria-label 读到。 -->
@@ -374,7 +369,11 @@
                   <span>{{ item.label }}</span>
                 </span>
                 <span class="todo-row__count" :class="{ 'is-alert': item.count !== null && item.count > 0 }">
-                  <error-circle-icon v-if="item.count !== null && item.count > 0" class="todo-row__alert-icon" aria-hidden="true" />
+                  <error-circle-icon
+                    v-if="item.count !== null && item.count > 0"
+                    class="todo-row__alert-icon"
+                    aria-hidden="true"
+                  />
                   {{ item.count ?? '--' }}
                 </span>
               </router-link>
@@ -461,10 +460,13 @@ import { useRouter } from 'vue-router';
 
 import contentApi from '@/api/domains/content';
 import financeApi from '@/api/domains/finance';
+import { listCashLedger } from '@/api/domains/ledger';
 import servicesApi from '@/api/domains/services';
 import supportApi from '@/api/domains/support';
 import { useDeviceLayout } from '@/composables/useDeviceLayout';
 import { useNoticeReadStatus } from '@/domains/content/useNoticeReadStatus';
+import { formatBalanceText } from '@/domains/finance/balance';
+import { loadCashActivity } from '@/domains/finance/ledger';
 import { useSiteBrandingStore, useUserStore } from '@/store';
 import type {
   ClientUserInfo,
@@ -476,9 +478,6 @@ import type {
 import { getErrorMessage } from '@/utils/error';
 import { formatDateTime } from '@/utils/format';
 
-import { formatBalanceText } from '@/domains/finance/balance';
-import { listCashLedger } from '@/api/domains/ledger';
-import { loadCashActivity } from '@/domains/finance/ledger';
 import { resolvePagedList, useDashboardSecondary } from './composables/useDashboardSecondary';
 
 interface ProductCard {

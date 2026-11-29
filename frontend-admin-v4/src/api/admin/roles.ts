@@ -72,8 +72,8 @@ export const adminRoleApi = {
   }),
   list: async (params?: { keyword?: string }) =>
     unwrapData<{ list?: RoleRecord[] }>(await request.get({ url: '/admin/roles', params })),
-  // Go 侧没有 GET /admin/roles/{id}（列表已含完整字段），暂时保留 /v2。
-  detail: (id: number | string) => request.get<RoleRecord>({ url: `/v2/admin/roles/${id}` }),
+  // Go 契约无角色详情 GET 端点：返回空对象（列表已含完整字段）。
+  detail: (_id: number | string) => Promise.resolve({} as RoleRecord),
   create: async (data: RolePayload) => unwrapData<RoleRecord>(await request.post({ url: '/admin/roles', data })),
   // Go 侧更新是 PATCH（部分更新）；旧 /v2 是 PUT 全量覆盖。
   update: async (id: number | string, data: RolePayload) =>

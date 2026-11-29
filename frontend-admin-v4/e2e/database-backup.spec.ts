@@ -51,7 +51,7 @@ async function mockDatabaseApis(
   taskStatus: string,
   pollFailure: PollFailure = 'none',
 ) {
-  await page.route('**/v2/admin/database/**', (route) => {
+  await page.route('**/api/v1/admin/database/**', (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
 

@@ -33,6 +33,66 @@ type Config struct {
 	OTel     OTelConfig
 	Site     SiteConfig
 	Media    MediaConfig
+	Payment  PaymentConfig
+}
+
+// PaymentConfig 是第三方支付网关配置（支付宝 / 微信）。
+//
+// # 为什么缺失时不 require
+//
+// 未配置时装配层构造 `UnconfiguredCallbackVerifier`：回调一律 5xx（fail-closed），
+// 但余额支付、账单查询等其余能力照常工作。把支付密钥变成 API 进程的必填项，
+// 会让不接第三方支付的部署也无法启动。
+//
+// # 生产环境拒绝「误配」
+//
+// 只配了 app_id、没配公钥这类**半配置**比完全不配更危险：启动能过，回调却
+// 永远验签失败，现场表现为「网关一直重试」。因此 prod 下任一渠道出现任何字段
+// 就必须配齐验签所需字段，否则启动失败（见 paymentConfigProblems）。
+type PaymentConfig struct {
+	// AlipayAppID 是支付宝开放平台应用 ID。
+	AlipayAppID string `env:"PAYMENT_ALIPAY_APP_ID"`
+	// AlipayPrivateKey 是应用私钥（PEM 或裸 base64），用于下单签名（W1-5）。
+	AlipayPrivateKey string `env:"PAYMENT_ALIPAY_PRIVATE_KEY"`
+	// AlipayPublicKey 是支付宝公钥（PEM 或裸 base64），用于回调验签。
+	AlipayPublicKey string `env:"PAYMENT_ALIPAY_PUBLIC_KEY"`
+
+	// WechatMchID 是微信支付商户号。
+	WechatMchID string `env:"PAYMENT_WECHAT_MCH_ID"`
+	// WechatAPIv3Key 是 APIv3 密钥（32 字节），用于 AES-256-GCM 解密回调 resource。
+	WechatAPIv3Key string `env:"PAYMENT_WECHAT_API_V3_KEY"`
+	// WechatSerialNo 是商户 API 证书序列号（下单签名用）。
+	WechatSerialNo string `env:"PAYMENT_WECHAT_SERIAL_NO"`
+	// WechatPrivateKey 是商户 API 私钥（PEM 或裸 base64），用于下单签名（W1-5）。
+	WechatPrivateKey string `env:"PAYMENT_WECHAT_PRIVATE_KEY"`
+	// WechatPlatformCert 是微信支付平台证书（PEM），用于回调验签。
+	WechatPlatformCert string `env:"PAYMENT_WECHAT_PLATFORM_CERT"`
+
+	// CallbackBaseURL 是对外可访问的回调根地址（如 `https://api.example.com`），
+	// 拼接为 `<base>/api/v1/client/webhooks/payments/{gateway}` 后交给网关。
+	CallbackBaseURL string `env:"PAYMENT_CALLBACK_BASE_URL"`
+}
+
+// AlipayVerifierConfigured 报告支付宝验签所需的最小配置是否齐备。
+func (p PaymentConfig) AlipayVerifierConfigured() bool {
+	return strings.TrimSpace(p.AlipayPublicKey) != ""
+}
+
+// WechatVerifierConfigured 报告微信验签与解密所需的最小配置是否齐备。
+func (p PaymentConfig) WechatVerifierConfigured() bool {
+	return strings.TrimSpace(p.WechatAPIv3Key) != "" &&
+		strings.TrimSpace(p.WechatPlatformCert) != ""
+}
+
+// AlipayAny 报告是否出现了任何支付宝配置（用于识别半配置）。
+func (p PaymentConfig) AlipayAny() bool {
+	return p.AlipayAppID != "" || p.AlipayPrivateKey != "" || p.AlipayPublicKey != ""
+}
+
+// WechatAny 报告是否出现了任何微信配置（用于识别半配置）。
+func (p PaymentConfig) WechatAny() bool {
+	return p.WechatMchID != "" || p.WechatAPIv3Key != "" || p.WechatSerialNo != "" ||
+		p.WechatPrivateKey != "" || p.WechatPlatformCert != ""
 }
 
 // SiteConfig 是「对外的站点地址」配置。
@@ -462,6 +522,17 @@ func LoadFor(role Role) (*Config, error) {
 			// 不 require：未配置时推荐概览的 invite_url 输出空串（见 SiteConfig）。
 			FrontendURL: get("FRONTEND_URL", ""),
 		},
+		Payment: PaymentConfig{
+			AlipayAppID:        get("PAYMENT_ALIPAY_APP_ID", ""),
+			AlipayPrivateKey:   get("PAYMENT_ALIPAY_PRIVATE_KEY", ""),
+			AlipayPublicKey:    get("PAYMENT_ALIPAY_PUBLIC_KEY", ""),
+			WechatMchID:        get("PAYMENT_WECHAT_MCH_ID", ""),
+			WechatAPIv3Key:     get("PAYMENT_WECHAT_API_V3_KEY", ""),
+			WechatSerialNo:     get("PAYMENT_WECHAT_SERIAL_NO", ""),
+			WechatPrivateKey:   get("PAYMENT_WECHAT_PRIVATE_KEY", ""),
+			WechatPlatformCert: get("PAYMENT_WECHAT_PLATFORM_CERT", ""),
+			CallbackBaseURL:    get("PAYMENT_CALLBACK_BASE_URL", ""),
+		},
 	}
 
 	// 语义校验（不只是「非空」）
@@ -533,6 +604,9 @@ func LoadFor(role Role) (*Config, error) {
 	if p := validateFrontendURL(cfg.Site.FrontendURL); p != "" {
 		problems = append(problems, p)
 	}
+
+	// 支付网关配置：prod 拒绝半配置；APIv3 密钥长度与回调地址在所有环境校验。
+	problems = append(problems, paymentConfigProblems(cfg.Env, cfg.Payment)...)
 
 	if len(problems) > 0 {
 		return nil, fmt.Errorf("配置校验失败（%d 项）：\n  - %s",
@@ -613,4 +687,70 @@ func splitCSV(s string) []string {
 		}
 	}
 	return out
+}
+
+// paymentConfigProblems 校验支付网关配置。
+//
+// 规则：
+//   - APIv3 密钥一旦出现就必须是 32 字节（AES-256-GCM 的硬约束）；
+//   - 回调根地址一旦出现就必须是 http(s) 根地址；
+//   - prod 下不允许「半配置」：任一渠道出现任何字段，就必须配齐该渠道的
+//     验签必需字段。半配置的现场表现是「网关一直重试、日志里全是验签失败」，
+//     比起完全不配（回调 5xx 且有明确 reason）更难排查。
+func paymentConfigProblems(env string, p PaymentConfig) []string {
+	const envProd = "prod"
+	var problems []string
+
+	if k := strings.TrimSpace(p.WechatAPIv3Key); k != "" && len(k) != 32 {
+		problems = append(problems, fmt.Sprintf(
+			"PAYMENT_WECHAT_API_V3_KEY 必须是 32 字节（AES-256-GCM 密钥），当前 %d 字节", len(k)))
+	}
+	if raw := strings.TrimSpace(p.CallbackBaseURL); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			problems = append(problems, fmt.Sprintf(
+				"PAYMENT_CALLBACK_BASE_URL 必须是 http(s) 根地址，当前 %q", raw))
+		} else if u.Path != "" && u.Path != "/" {
+			problems = append(problems, fmt.Sprintf(
+				"PAYMENT_CALLBACK_BASE_URL 不得带路径（回调路径由服务端拼接），当前 %q", u.Path))
+		}
+	}
+	if env != envProd {
+		return problems
+	}
+
+	if p.AlipayAny() {
+		var missing []string
+		if strings.TrimSpace(p.AlipayAppID) == "" {
+			missing = append(missing, "PAYMENT_ALIPAY_APP_ID")
+		}
+		if strings.TrimSpace(p.AlipayPublicKey) == "" {
+			missing = append(missing, "PAYMENT_ALIPAY_PUBLIC_KEY")
+		}
+		// 私钥是**下单签名**的必要材料。缺它时进程能启动、回调也能验签，
+		// 但每一笔下单都会在签名处失败——上线后才发现的典型形态。
+		// 因此「出现了支付宝配置」就把私钥一并纳入必填，与验签口径合并。
+		if strings.TrimSpace(p.AlipayPrivateKey) == "" {
+			missing = append(missing, "PAYMENT_ALIPAY_PRIVATE_KEY")
+		}
+		if len(missing) > 0 {
+			problems = append(problems, "prod 环境支付宝支付半配置，缺 "+strings.Join(missing, ", "))
+		}
+	}
+	if p.WechatAny() {
+		var missing []string
+		if strings.TrimSpace(p.WechatMchID) == "" {
+			missing = append(missing, "PAYMENT_WECHAT_MCH_ID")
+		}
+		if strings.TrimSpace(p.WechatAPIv3Key) == "" {
+			missing = append(missing, "PAYMENT_WECHAT_API_V3_KEY")
+		}
+		if strings.TrimSpace(p.WechatPlatformCert) == "" {
+			missing = append(missing, "PAYMENT_WECHAT_PLATFORM_CERT")
+		}
+		if len(missing) > 0 {
+			problems = append(problems, "prod 环境微信支付半配置，缺 "+strings.Join(missing, ", "))
+		}
+	}
+	return problems
 }

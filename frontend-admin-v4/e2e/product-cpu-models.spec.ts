@@ -35,9 +35,9 @@ const EMPTY_GROUP_LIST = { list: [] as Record<string, unknown>[], total: 0, page
 const JSON_HEADERS = { status: 200, contentType: 'application/json' };
 
 /** CPU 型号目录请求路径 */
-const CPU_PATH = '**/v2/admin/cpu-model-catalog*';
+const CPU_PATH = '**/api/v1/admin/cpu-model-catalog*';
 /** 商品分组请求路径（商品树第一层，空列表即终止递归） */
-const PRODUCT_GROUPS_PATH = '**/v2/admin/coupon-product-groups*';
+const PRODUCT_GROUPS_PATH = '**/api/v1/admin/coupon-product-groups*';
 
 async function mockCpuModelsPage(page: Page) {
   const cpuBody = JSON.stringify(envelope(CPU_RESPONSE));

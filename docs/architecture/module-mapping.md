@@ -1,37 +1,41 @@
 ---
 status: current
-updated: 2026-11-22
+updated: 2026-11-29
 owner: backend-platform
 ---
 
 # PHP 模块 → Go 模块映射
 
+> **2026-11-28 复核**：本表下方多处「未开始」已过时（sms / referral /
+> provisioning 均已有实现）。端点级实测见
+> [migration-audit-2026-11-28.md](../planning/migration-audit-2026-11-28.md)。
+
 ## 总览
 
 | Laravel (`old_backend/app/Services/`) | Go (`backend/internal/`) | 状态 |
 | --- | --- | --- |
-| `Auth/` | `identity` | 🔄 部分（登录/资料/改密已迁） |
-| `User/` | `identity` | 🔄 部分 |
-| `Verification/` | `identity`（未实现） | ⬜ 未开始 |
-| `Finance/` | `finance` | 🔄 部分（余额/流水已迁；调账/对账未迁） |
-| `Order/` | `billing` | 🔄 部分（查询已迁；下单未迁） |
-| `Pricing/` | `catalog`（部分） | ⬜ 未开始 |
-| `ProductCatalog/` | `catalog` | 🔄 部分（站点产品已迁） |
-| `ClientServiceConsole/` | `serviceconsole` | 🔄 部分（菜单已迁） |
-| `Provisioning/` | `provisioning` | ⬜ **有域代码，无 HTTP 层** |
-| `Sms/` | （无） | ⬜ **未开始** |
-| `Ticket/` | `ticket` | 🔄 部分（核心已迁） |
+| `Auth/` | `identity` | 🔄 部分（登录/资料/改密/验证码/API Key 已迁） |
+| `User/` | `identity` | 🔄 部分（管理端聚合详情未迁） |
+| `Verification/` | `identity` + `verification` | 🔄 部分（Go 是会话模型，前端待重做） |
+| `Finance/` | `finance` | 🔄 部分（余额/流水/调账/对账/退款已迁） |
+| `Order/` | `billing` | 🔄 部分（查询/下单/余额付/第三方网关已迁；退款权益回收未接线） |
+| `Pricing/` | `catalog`（部分） | 🔄 部分 |
+| `ProductCatalog/` | `catalog` | 🔄 部分（读已迁；运营写操作缺 11 条） |
+| `ClientServiceConsole/` | `serviceconsole` + `services` | 🔄 部分（菜单与写操作已迁；监控时序缺） |
+| `Provisioning/` | `provisioning` | 🔄 已有域代码与测试，HTTP 未挂 |
+| `Sms/` | `sms` | ✅ 48 端点全通（2026-11-23） |
+| `Ticket/` | `ticket` | 🔄 部分（核心已迁；service-options/撤回缺） |
 | `Notification/` | `notification` | 🔄 部分 |
-| `Messaging/` | `notification`（部分） | ⬜ 未开始 |
-| `Mail/` | `notification`（部分） | ⬜ 未开始 |
+| `Messaging/` | `notification`（部分） | 🔄 部分 |
+| `Mail/` | `notification`（部分） | 🔄 部分 |
 | `Content/` | `content` | 🔄 部分 |
 | `Site/` | `content` + `catalog` | 🔄 部分 |
 | `Upstream/` | `upstream` | 🔄 部分 |
-| `Referral/` | （无） | ⬜ 未开始 |
+| `Referral/` | `referral` + `finance`（提现） | 🔄 部分（`referral_accounts` 已由 000045 建表） |
 | `Admin/` | 分散到各域的 `MountAdmin` | 🔄 部分 |
 | `Client/` | 分散到各域的 `MountClient` | 🔄 部分 |
 | `Integrations/` | `upstream` + `plugin`（插件管理 7/7 端点；升级/扫描为异步受理 + 显式桩执行体，待清单真源裁决） | 🔄 部分 |
-| `Automation/` | （无） | ⬜ 未开始 |
+| `Automation/` | `platform/schedule` + `schedulequeue`（推测承担，待确认） | ❓ 待核 |
 | `System/` | `platform` | 🔄 部分 |
 
 ## 关键对照点
@@ -49,35 +53,35 @@ owner: backend-platform
 
 | PHP | Go | 状态 |
 | --- | --- | --- |
-| `Services/ClientServiceConsole/`（15 个文件） | `internal/serviceconsole/`（6 个文件） | 菜单已迁，控制台数据源未迁 |
+| `Services/ClientServiceConsole/`（15 个文件） | `internal/serviceconsole/`（菜单）+ `internal/services/`（控制台数据源） | 菜单与写操作已迁；**监控时序**（`monitor`）与删安全组缺 |
 
-**当前阻塞**：控制台的详情/监控/安全组/操作日志在 Go 侧**无实现**。
+**当前阻塞**：监控需要时间序列（`provisioning_service_runtime_snapshots` 有
+`uk_service` 唯一键，只存当前快照），需新表或接上游 metrics API。
 
 ### 短信
 
 | PHP | Go |
 | --- | --- |
-| `Services/Sms/`（23 个文件） | **无** |
+| `Services/Sms/`（23 个文件） | `internal/sms/`（73 条路由，48 spec 端点全通） |
 
-47 个 OpenAPI 端点、13 张表已就绪，Go 侧零代码。
+已实现，不再是缺口。剩余 18 条见审计快照（package-skus、signature-blacklists、
+smart-check、notification-templates/sms 子域）。
 
 ## 未映射（PHP 有、Go 完全没有）
 
 | PHP 模块 | 说明 |
 | --- | --- |
-| `Services/Sms/` | 短信全域 |
-| `Services/Referral/` | 返利 |
-| `Services/Automation/` | 自动化任务 |
-| `Services/Integrations/` | 部分（插件注册表/配置/启停/运行日志/升级受理/扫描受理已迁；升级与扫描的执行体待「清单真源」架构裁决，当前固定失败并写明原因；凭据写入未迁） |
-| `Services/Mail/` | 邮件 |
-| `Services/Messaging/` | 消息 |
+| `Services/Automation/` | 待核（可能由 `platform/schedule` + `schedulequeue` 承担） |
+| `Services/Integrations/Payments/` | ~~Go 无实现~~ → **2026-11-29 已接入**：易支付（`yipay`，生产唯一实际网关，含微信 `wxpay` 通道）的下单/查询/回调验签/充值/混付，见 `cmd/adapter/yipay_client.go` |
+| `Services/Mail/` | 邮件投递通道 |
+| `Services/Messaging/` | 消息通道（部分由 notification 承担） |
 
 ## 已废弃（Go 有、PHP 无）
 
 | Go | 说明 |
 | --- | --- |
 | `internal/platform/*`（16 个包） | Go 特有的平台层：authz/errs/httpx/outbox/obs/ratelimit 等 |
-| `internal/provisioning/` | 与 PHP 的 `Provisioning` 对应，但尚无 HTTP |
+| `internal/provisioning/` | 与 PHP 的 `Provisioning` 对应，已有代码与测试，HTTP 未挂 |
 
 ## 使用方法
 

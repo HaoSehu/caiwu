@@ -387,8 +387,6 @@ func TestFinanceRoutesAreMounted(t *testing.T) {
 		"GET /client/finance/ledger",
 		"GET /client/finance/services/{serviceId}/ledger",
 		"GET /admin/finance/ledger",
-		// 日报始终注册（未接线时返回明确的「尚未接线」而非 404）。
-		"GET /admin/finance/reports/new_customer_daily",
 	}
 	for _, w := range want {
 		found := false

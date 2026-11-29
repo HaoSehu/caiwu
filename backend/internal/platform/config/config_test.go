@@ -18,7 +18,7 @@ func setEnv(t *testing.T, kv map[string]string) {
 func minimalEnv() map[string]string {
 	return map[string]string{
 		// API 角色现在要求显式 APP_ENV（缺省会静默跳过 prod 相关的安全校验）。
-		"APP_ENV":      "local",
+		"APP_ENV":     "local",
 		"DB_HOST":     "127.0.0.1",
 		"DB_USER":     "caiwu",
 		"DB_PASSWORD": "secret",
@@ -342,4 +342,43 @@ func TestNonAuthRoleToleratesMissingAppEnv(t *testing.T) {
 	if _, err := LoadFor(RoleVNCRelay); err != nil {
 		t.Fatalf("vnc-relay 缺 APP_ENV 应可启动: %v", err)
 	}
+}
+
+// TestProdAlipayRequiresSigningPrivateKey 钉死「要下单就必须配齐私钥」。
+//
+// 反例是这次的既定风险：只配 APP_ID + 公钥时进程能启动、回调也能验签，
+// 但每一笔下单都会在签名处失败——上线后才暴露，且错误点离配置很远。
+// 因此 prod 下只要出现了支付宝配置，私钥就必须在。
+func TestProdAlipayRequiresSigningPrivateKey(t *testing.T) {
+	base := map[string]string{
+		"APP_ENV":                   "prod",
+		"DB_HOST":                   "127.0.0.1",
+		"DB_USER":                   "caiwu",
+		"DB_PASSWORD":               "secret",
+		"DB_NAME":                   "caiwu",
+		"REDIS_ADDR":                "127.0.0.1:6379",
+		"JWT_SECRET":                "0123456789012345678901234567890123",
+		"PAYMENT_ALIPAY_APP_ID":     "2021000000000000",
+		"PAYMENT_ALIPAY_PUBLIC_KEY": "-----BEGIN PUBLIC KEY-----\nMIIB\n-----END PUBLIC KEY-----",
+	}
+
+	t.Run("缺私钥拒启", func(t *testing.T) {
+		setEnv(t, base)
+		t.Setenv("PAYMENT_ALIPAY_PRIVATE_KEY", "")
+		_, err := Load()
+		if err == nil {
+			t.Fatal("prod 下只配公钥不配私钥必须拒绝启动（否则下单全失败）")
+		}
+		if !strings.Contains(err.Error(), "PAYMENT_ALIPAY_PRIVATE_KEY") {
+			t.Fatalf("错误信息应指明 PAYMENT_ALIPAY_PRIVATE_KEY: %v", err)
+		}
+	})
+
+	t.Run("配齐私钥可启动", func(t *testing.T) {
+		setEnv(t, base)
+		t.Setenv("PAYMENT_ALIPAY_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----")
+		if _, err := Load(); err != nil {
+			t.Fatalf("私钥已配置应可启动: %v", err)
+		}
+	})
 }

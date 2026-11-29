@@ -71,16 +71,16 @@ const API_KEYS_RESPONSE = {
 };
 
 // 末尾通配：请求层会给 GET 追加 `?_t=` 防缓存参数
-const USER_DETAIL_PATH = '**/v2/admin/users/1*';
-const API_KEYS_PATH = '**/v2/admin/users/1/api-keys*';
+const USER_DETAIL_PATH = '**/api/v1/admin/users/1*';
+const API_KEYS_PATH = '**/api/v1/admin/users/1/api-keys*';
 const EMPTY_OPTIONS = envelope({ list: [] as Record<string, unknown>[] });
 
 async function mockUserDetailPage(page: Page, apiKeys: unknown = API_KEYS_RESPONSE) {
   await mockAuthenticatedSession(page);
   await page.route(USER_DETAIL_PATH, (route) => route.fulfill(jsonResponse(envelope(USER_DETAIL_RESPONSE))));
-  await page.route('**/v2/admin/member-levels*', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
-  await page.route('**/v2/admin/promotion-ambassadors*', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
-  await page.route('**/v2/admin/coupon-product-groups**', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
+  await page.route('**/api/v1/admin/member-levels*', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
+  await page.route('**/api/v1/admin/promotion-ambassadors*', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
+  await page.route('**/api/v1/admin/coupon-product-groups**', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
   await page.route(API_KEYS_PATH, (route) => route.fulfill(jsonResponse(envelope(apiKeys))));
 }
 
@@ -118,7 +118,7 @@ test('API 密钥标签：禁用需二次确认，取消不发请求', async ({ p
   await mockUserDetailPage(page);
 
   let disableCalls = 0;
-  await page.route('**/v2/admin/users/1/api-keys/11/disablings', (route) => {
+  await page.route('**/api/v1/admin/users/1/api-keys/11/disablings', (route) => {
     disableCalls += 1;
     return route.fulfill(jsonResponse(envelope({ ...API_KEYS_RESPONSE.list[0], disabled_at: '2026-11-11 12:00:00' })));
   });

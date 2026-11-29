@@ -237,8 +237,8 @@ export const invoiceApi = {
       logs: [],
     } as InvoiceDetailResponse;
   },
-  // Go 侧没有独立的「取消账单」端点（取消走账单状态机内部），暂时保留 /v2。
-  cancel: (id: number | string) => request.post({ url: `/v2/admin/invoices/${id}/cancellations` }),
+  // Go 契约无管理员账单取消端点：显式拒绝，不静默打旧后端。
+  cancel: (_id: number | string) => Promise.reject(new Error('Go 未提供管理员账单取消端点')),
   // 退款到余额（唯一退款通道，动资金：加余额 + 台账 + 批次 + 红字账单）。
   // manual_mark 纯标记通道已于 2026-10-20 裁决移除。
   // 幂等键必须由调用方（退款弹窗）在「打开弹窗时」生成并在重试中复用：
@@ -293,19 +293,19 @@ export const orderApi = {
       },
       headers: { 'X-Request-Id': payload.request_id || payload.idempotency_key },
     }),
-  // 取消订单：Go 侧没有管理端取消端点（订单随关联账单取消而收敛），暂时保留 /v2。
-  cancel: (id: number | string) => request.post({ url: `/v2/admin/orders/${id}/cancellations` }),
+  // Go 契约无管理员订单取消端点：显式拒绝。
+  cancel: (_id: number | string) => Promise.reject(new Error('Go 未提供管理员订单取消端点')),
 };
 
 export const financeMenuApi = {
-  recharges: (params: RechargeListParams) =>
-    request.get<{ list?: RechargeRecord[]; total?: number; page?: number; page_size?: number }>({
-      url: '/v2/admin/finance/recharges',
-      params,
-    }),
+  // Go 契约无管理员充值列表端点：显式拒绝，页面按空列表降级。
+  recharges: (_params: RechargeListParams) =>
+    Promise.reject<{ list?: RechargeRecord[]; total?: number; page?: number; page_size?: number }>(
+      new Error('Go 未提供管理员充值列表端点'),
+    ),
   newCustomerDailySummary: (params: NewCustomerSummaryParams) =>
     request.get<NewCustomerDailySummary>({
-      url: '/v2/admin/finance/new-customer-daily-summary',
+      url: '/admin/finance/reports/new_customer_daily',
       params,
     }),
 };

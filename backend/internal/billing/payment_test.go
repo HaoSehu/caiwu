@@ -97,6 +97,30 @@ func (m *payMemRepo) CancelPending(_ context.Context, id uint64) (int64, error) 
 	return 0, nil
 }
 
+func (m *payMemRepo) GetByOutTradeNoForUpdate(_ context.Context, outTradeNo string) (*Payment, error) {
+	for _, p := range m.items {
+		if p.PaymentNo == outTradeNo {
+			c := *p
+			return &c, nil
+		}
+	}
+	return nil, nil
+}
+
+func (m *payMemRepo) MarkSucceeded(_ context.Context, id uint64, tradeNo string, paidAt time.Time) error {
+	p, ok := m.items[id]
+	if !ok {
+		return errors.New("payMemRepo: 支付单不存在")
+	}
+	if p.Status != PaymentPending {
+		return errors.New("payMemRepo: 支付单不是 pending")
+	}
+	p.Status = PaymentSucceeded
+	p.GatewayTradeNo = tradeNo
+	p.PaidAt = &paidAt
+	return nil
+}
+
 // payMemLocks 是 LockManager 的串行化实现，并记录调用次数。
 type payMemLocks struct {
 	mu      sync.Mutex

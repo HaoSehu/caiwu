@@ -170,6 +170,26 @@ func decodeAdapterLaravelKey(raw string) ([]byte, error) {
 	return k, nil
 }
 
+// AuthKey 返回 `APP_KEY` 解码后的 32 字节原始密钥。
+//
+// 供**其它同样以 APP_KEY 为根密钥**的用途派生密钥（如充值轮询票据的 HMAC）。
+// 为什么必须走这里而不是直接用 `config.CryptoConfig.AppKey` 字符串：
+//
+//   - 字符串形态是 `base64:<44 字符>`，直接当 HMAC 密钥会把前缀也吃掉，
+//     且与 `LaravelCryptCipher` 实际使用的字节不一致——同一份根密钥在
+//     两个用途上派生出两套密钥，轮换时容易只改一处；
+//   - 解码后的 32 字节是真正的密钥材料，长度固定、与加密用途同源。
+//
+// 返回的是**拷贝**：调用方拿不到内部切片，改不了后续加密行为。
+func (c *LaravelCryptCipher) AuthKey() ([]byte, error) {
+	if c == nil || len(c.key) == 0 {
+		return nil, errors.New("adapter: 加密器未初始化，无法派生密钥")
+	}
+	out := make([]byte, len(c.key))
+	copy(out, c.key)
+	return out, nil
+}
+
 // Encrypt 加密明文，输出与 Laravel `Crypt::encryptString` 完全一致的密文。
 func (c *LaravelCryptCipher) Encrypt(plaintext string) (string, error) {
 	if c == nil || len(c.key) == 0 {

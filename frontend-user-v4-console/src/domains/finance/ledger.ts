@@ -103,12 +103,7 @@ const CREDIT_EVENTS: ReadonlySet<LedgerEventType> = new Set([
   'manual_credit',
 ]);
 
-const DEBIT_EVENTS: ReadonlySet<LedgerEventType> = new Set([
-  'consumption',
-  'refund_debit',
-  'manual_debit',
-  'sms_payg',
-]);
+const DEBIT_EVENTS: ReadonlySet<LedgerEventType> = new Set(['consumption', 'refund_debit', 'manual_debit', 'sms_payg']);
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -146,8 +141,7 @@ function isEventType(value: unknown): value is LedgerEventType {
  * 只依赖 `Date` 会把不存在的日期当成合法时间混进统计。
  */
 export function readRfc3339(value: unknown, field: string): Date {
-  if (typeof value !== 'string' || !RFC3339.test(value))
-    throw new Error(`流水字段 ${field} 不是 RFC 3339 时间`);
+  if (typeof value !== 'string' || !RFC3339.test(value)) throw new Error(`流水字段 ${field} 不是 RFC 3339 时间`);
   const [year, month, day, hour, minute, second] = value
     .slice(0, 19)
     .split(/[-T:]/)
@@ -344,13 +338,13 @@ export async function loadCashActivity(
       !Number.isSafeInteger(gotTotal) ||
       gotTotal < 0 ||
       gotTotal > MAX_LEDGER_ENTRIES
-    )
+    ) {
       throw new Error('未能取得完整现金流水');
+    }
     if (total === -1) total = gotTotal;
     if (total !== gotTotal) throw new Error('流水总数在翻页过程中发生变化');
     // 每页必须恰好是本页应有的条数：短页代表被截断，长页代表分页越界。
-    if (items.length !== Math.min(LEDGER_PAGE_SIZE, total - seen.size))
-      throw new Error('未能取得完整现金流水');
+    if (items.length !== Math.min(LEDGER_PAGE_SIZE, total - seen.size)) throw new Error('未能取得完整现金流水');
 
     for (const raw of items) {
       if (!record(raw)) throw new Error('流水格式无效');
@@ -364,8 +358,7 @@ export async function loadCashActivity(
       // Go 按 `time.RFC3339` 输出，**没有小数秒**：调用方若传 .500 之类的起点，
       // 同一秒内的行会以整秒回显而看起来「早于区间」。所以边界比较统一按秒取整，
       // 既不误杀同秒的合法行，也仍能拦住真正越界的日期。
-      if (secondOf(at) < secondOf(from) || secondOf(at) > secondOf(to))
-        throw new Error('流水超出统计区间');
+      if (secondOf(at) < secondOf(from) || secondOf(at) > secondOf(to)) throw new Error('流水超出统计区间');
 
       recharge = safeSum(recharge, rechargeCents(entry));
       if (isInvoicePayment(entry)) invoicePayments = safeSum(invoicePayments, magnitude(entry.changeCents));

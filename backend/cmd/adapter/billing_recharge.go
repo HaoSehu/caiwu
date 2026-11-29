@@ -31,6 +31,7 @@ package adapter
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -468,8 +469,9 @@ var _ billing.RechargeChannelReader = (*PluginRechargeChannelRepo)(nil)
 //
 // 不选 `config_schema_json` / `secret_json`：渠道列表只需要标识与名称。
 const listEnabledPaymentChannelsSQL = `
-SELECT p.id, p.plugin_key, p.name
+SELECT p.id, p.plugin_key, p.name, c.config_json
 FROM plugin_integration_plugins p
+LEFT JOIN plugin_integration_plugin_configs c ON c.plugin_id = p.id
 WHERE p.domain = 'payment'
   AND p.status = 1
   AND EXISTS (
@@ -497,21 +499,71 @@ func (r *PluginRechargeChannelRepo) ListRechargeChannels(ctx context.Context) ([
 	out := make([]billing.RechargeChannel, 0, 8)
 	for rows.Next() {
 		var (
-			id   uint64
-			key  string
-			name sql.NullString
+			id        uint64
+			key       string
+			name      sql.NullString
+			rawConfig []byte
 		)
-		if serr := rows.Scan(&id, &key, &name); serr != nil {
+		if serr := rows.Scan(&id, &key, &name, &rawConfig); serr != nil {
 			return nil, fmt.Errorf("adapter: 扫描支付插件行失败: %w", serr)
 		}
+		pluginName := billingStringOrEmpty(name)
 		out = append(out, billing.RechargeChannel{
-			Code:    key,
-			Name:    billingStringOrEmpty(name),
-			Enabled: true, // WHERE status = 1 已保证
+			Code:       key,
+			Name:       pluginName,
+			Enabled:    true, // WHERE status = 1 已保证
+			PluginName: pluginName,
+			// payment_types 来自插件 config_json（易支付可同时开 alipay/wxpay）。
+			// 解析失败时留空：领域层会回落到「单渠道」，不会让整个列表失败。
+			PaymentTypes: paymentTypesFromConfig(rawConfig),
 		})
 	}
 	if rerr := rows.Err(); rerr != nil {
 		return nil, fmt.Errorf("adapter: 遍历支付插件结果集失败: %w", rerr)
 	}
 	return out, nil
+}
+
+// paymentTypesFromConfig 从插件 `config_json` 里提取 `payment_types`。
+//
+// 三种存法都要接受（旧库是 checkbox，可能存成数组、JSON 串或逗号串）；
+// 解析失败返回 nil，由领域层回落到单渠道——一个插件的配置格式问题
+// 不该让整张渠道列表 500。
+func paymentTypesFromConfig(raw []byte) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return nil
+	}
+	value, ok := cfg["payment_types"]
+	if !ok {
+		return nil
+	}
+	switch t := value.(type) {
+	case []any:
+		out := make([]string, 0, len(t))
+		for _, item := range t {
+			if s, ok := item.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case string:
+		trimmed := strings.TrimSpace(t)
+		if trimmed == "" {
+			return nil
+		}
+		parts := strings.Split(trimmed, ",")
+		out := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if v := strings.TrimSpace(p); v != "" {
+				out = append(out, v)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }

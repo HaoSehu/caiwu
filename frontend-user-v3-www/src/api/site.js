@@ -110,7 +110,7 @@ async function fetchAllV2SiteProducts(groupId, level, config = {}) {
 
   do {
     const response = await request
-      .get(`/v2/site/product-groups/${groupId}/products`, {
+      .get(`/site/product_groups/${groupId}/products`, {
         ...configWithoutParams(config),
         params: mergeParams(config, {
           level,
@@ -136,15 +136,7 @@ async function fetchAllV2SiteProducts(groupId, level, config = {}) {
   return products;
 }
 
-function isUsableCatalogPayload(data) {
-  return (
-    data &&
-    typeof data === "object" &&
-    Number(data.effective_product_group_id || 0) > 0 &&
-    Array.isArray(data.children) &&
-    Array.isArray(data.items_by_group)
-  );
-}
+
 
 async function fetchV2SiteProductGroupCatalog(groupId, config = {}) {
   const cached = getCachedCatalog(groupId);
@@ -152,30 +144,13 @@ async function fetchV2SiteProductGroupCatalog(groupId, config = {}) {
     return { code: 0, message: "操作成功", data: cached };
   }
 
-  try {
-    // 优先单次聚合目录接口（后端 redis 缓存），切换分组仅 1 个 RTT；
-    // 失败时回退到下方逐级拼装，避免后端目录聚合异常导致目录不可用。
-    const aggregated = await request
-      .get(`/v2/site/product-groups/${groupId}/catalog`, {
-        ...configWithoutParams(config),
-        params: mergeParams(config, {}),
-      })
-      .then((payload) =>
-        normalizeProductResponse(payload, normalizeProductGroupCatalogPayload),
-      );
-
-    if (isUsableCatalogPayload(aggregated.data)) {
-      setCachedCatalog(groupId, aggregated.data);
-      return aggregated;
-    }
-  } catch {
-    // 聚合失败走原分页拼装
-  }
+  // Go 契约没有 `/site/product_groups/{id}/catalog` 聚合端点：
+  // 直接走 children + products 逐级拼装，避免一次必然 404 的请求。
 
   // children 列表与根产品无数据依赖，并行拉取省一个 RTT
   const [childrenResult, rootProducts] = await Promise.all([
     fetchAllV2SiteProductGroups(
-      `/v2/site/product-groups/${groupId}/children`,
+      `/site/product_groups/${groupId}/children`,
       {},
       config,
     ),
@@ -232,7 +207,7 @@ async function fetchV2SiteProductGroupCatalog(groupId, config = {}) {
 
 async function fetchV2SiteProductPurchaseContext(params, config = {}) {
   const response = await request
-    .get("/v2/site/product-purchase-context", {
+    .get("/site/purchase_context", {
       ...configWithoutParams(config),
       params: mergeParams(config, params || {}),
     })
@@ -271,17 +246,17 @@ async function fetchV2SiteProductPurchaseContext(params, config = {}) {
 }
 
 export default {
-  config: (config) => request.get("/v2/site/config", config),
+  config: (config) => request.get("/site/config", config),
   home: (config) =>
     request
-      .get("/v2/site/home", config)
+      .get("/site/home", config)
       .then((response) =>
         withNormalizedData(response, normalizeSiteHomePayloadWithAsset),
       )
       .then((response) =>
         normalizeProductResponse(response, normalizeSiteHomeProductPayload),
       ),
-  // 复用 index.html 预热期 fetch 到的原始 /v2/site/home 响应，
+  // 复用 index.html 预热期 fetch 到的原始 /site/home 响应，
   // 走与 home() 完全一致的 normalizer 管线，避免字段结构差异。
   homeFromRaw: (rawResponse) => {
     const response =
@@ -300,13 +275,13 @@ export default {
     fetchV2SiteProductPurchaseContext(params, config),
   productTypes: (config) =>
     request
-      .get("/v2/site/product-types", config)
+      .get("/site/product_types", config)
       .then((response) =>
         normalizeProductResponse(response, normalizeProductTypeListPayload),
       ),
   productGroups: (params, config = {}) =>
     request
-      .get("/v2/site/product-groups", {
+      .get("/site/product_groups", {
         ...config,
         params: {
           page: 1,
@@ -319,13 +294,13 @@ export default {
       ),
   productGroupChildren: (groupId, config) =>
     request
-      .get(`/v2/site/product-groups/${groupId}/children`, config)
+      .get(`/site/product_groups/${groupId}/children`, config)
       .then((response) =>
         normalizeProductResponse(response, normalizeProductGroupListPayload),
       ),
   productGroupProducts: (groupId, params, config = {}) =>
     request
-      .get(`/v2/site/product-groups/${groupId}/products`, { ...config, params })
+      .get(`/site/product_groups/${groupId}/products`, { ...config, params })
       .then((response) =>
         normalizeProductResponse(response, normalizeProductListPayload),
       ),
@@ -333,47 +308,47 @@ export default {
     fetchV2SiteProductGroupCatalog(groupId, config),
   products: (params, config = {}) =>
     request
-      .get("/v2/site/products", { ...config, params })
+      .get("/site/products", { ...config, params })
       .then((response) =>
         normalizeProductResponse(response, normalizeProductListPayload),
       ),
   productStock: (id, config) =>
-    request.get(`/v2/site/products/${id}/stock`, config),
+    request.get(`/site/products/${id}/stock`, config),
   product: (id, config) =>
     request
-      .get(`/v2/site/products/${id}`, config)
+      .get(`/site/products/${id}`, config)
       .then((response) =>
         normalizeProductResponse(response, normalizeProductDetailPayload),
       ),
   productQuote: (id, data, config) =>
-    request.post(`/v2/site/products/${id}/quote`, data, config),
+    request.post(`/site/products/${id}/quotes`, data, config),
   contentOverview: (config) =>
     request
-      .get("/v2/site/content/overview", config)
+      .get("/site/content/overview", config)
       .then((response) =>
         withNormalizedData(response, normalizeContentOverviewPayloadWithAsset),
       ),
   notices: (params, config = {}) =>
     request
-      .get("/v2/site/notices", { ...config, params })
+      .get("/site/articles", { ...config, params: { ...params, kind: "notice" } })
       .then((response) =>
         withNormalizedData(response, normalizeContentListPayloadWithAsset),
       ),
   noticeDetail: (id, config) =>
     request
-      .get(`/v2/site/notices/${id}`, config)
+      .get(`/site/articles/${id}`, config)
       .then((response) =>
         withNormalizedData(response, normalizeContentDetailPayloadWithAsset),
       ),
   helpArticles: (params, config = {}) =>
     request
-      .get("/v2/site/help-articles", { ...config, params })
+      .get("/site/articles", { ...config, params: { ...params, kind: "help" } })
       .then((response) =>
         withNormalizedData(response, normalizeContentListPayloadWithAsset),
       ),
   helpDetail: (id, config) =>
     request
-      .get(`/v2/site/help-articles/${id}`, config)
+      .get(`/site/articles/${id}`, config)
       .then((response) =>
         withNormalizedData(response, normalizeContentDetailPayloadWithAsset),
       ),

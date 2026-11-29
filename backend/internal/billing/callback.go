@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,8 +36,21 @@ import (
 //   - 返回值 err 会原样进入审计 reason（不对外暴露），因此可携带网关返回的错误文本；
 //     但不得含密钥或用户敏感信息。
 //   - 必须能处理重复投递：验签是无状态计算，不能被调用次数影响。
+//   - 能力未配置时必须包装 `ErrCallbackUnavailable`，而不是普通错误：
+//     HTTP 层据此回 5xx（让网关重试），与「签名不通过」的 401 区分。
 type CallbackVerifier interface {
 	Verify(ctx context.Context, channel PaymentChannel, headers http.Header, body []byte) error
+}
+
+// CallbackBodyNormalizer 是可选的报文归一化能力。
+//
+// 微信 APIv3 的 resource 是 AES-256-GCM 密文，幂等键（transaction_id）
+// 藏在解密后的明文里。验签仍基于**原始 body**（审计也存原文），
+// 本接口只把「用于提取业务字段的明文」交给服务层。
+//
+// 未实现该接口的验签器等价于「body 即明文」。
+type CallbackBodyNormalizer interface {
+	Normalize(ctx context.Context, channel PaymentChannel, headers http.Header, body []byte) ([]byte, error)
 }
 
 // CallbackRecord 是一次回调的审计凭证。
@@ -74,6 +89,13 @@ var ErrCallbackDuplicate = errors.New("billing: 回调已处理过（网关流�
 // 错误链里可能还带着写入审计记录失败的内部错误，但**不得**把细节回给网关。
 var ErrCallbackUnauthorized = errors.New("billing: 回调验签失败")
 
+// ErrCallbackUnavailable 表示验签能力本身未配置（不是签名不通过）。
+//
+// handler 据此映射 5xx 而不是 401：网关会按退避策略重试，等运维补齐密钥后
+// 回调即可恢复；把它当成 401 会让网关把「我方未配置」误判成「报文被篡改」，
+// 既误导排查方向，也可能触发网关侧的告警/封禁策略。
+var ErrCallbackUnavailable = errors.New("billing: 回调验签能力未配置")
+
 // CallbackRepository 是回调审计凭证的持久化契约。
 //
 // **实现必须对 (channel, gateway_trade_no) 建唯一约束**，且只对
@@ -100,7 +122,11 @@ type CallbackOutcome struct {
 	RecordID       uint64
 	Channel        PaymentChannel
 	GatewayTradeNo string
-	Duplicate      bool
+	// OutTradeNo 是本地支付单号（网关原样带回），入账据此反查支付单。
+	OutTradeNo string
+	// AmountCents 是网关声明的实收金额（支付宝已由元换算为分，微信为 amount.total）。
+	AmountCents int64
+	Duplicate   bool
 }
 
 // CallbackService 是支付回调入口。
@@ -174,19 +200,48 @@ func (s *CallbackService) HandleCallback(
 			// 刻意不写 GatewayTradeNo：失败报文不参与幂等占位，
 			// 否则攻击者可用坏签名抢先占用真实流水号，让真回调被丢弃。
 		}
+		// 「未配置」与「验签失败」的主错误必须分开：前者 5xx、后者 401。
+		primary := ErrCallbackUnauthorized
+		if errors.Is(verr, ErrCallbackUnavailable) {
+			primary = ErrCallbackUnavailable
+		}
 		if _, ierr := s.repo.Insert(ctx, rec); ierr != nil {
-			// 验签失败 + 审计失败：两个事实都要保留。仍以 ErrCallbackUnauthorized
-			// 为主错误，handler 才不会把内部存储故障误报成 500 而诱发无限重试；
+			// 验签失败 + 审计失败：两个事实都要保留。仍以主错误为准，
+			// handler 才不会把内部存储故障误报成 500 而诱发无限重试；
 			// 审计补记交给告警/对账。
 			return nil, fmt.Errorf("%w: 审计记录写入失败，需人工补记: %w",
-				ErrCallbackUnauthorized, errors.Join(verr, ierr))
+				primary, errors.Join(verr, ierr))
 		}
-		return nil, fmt.Errorf("%w: %w", ErrCallbackUnauthorized, verr)
+		return nil, fmt.Errorf("%w: %w", primary, verr)
 	}
 
-	// 3. 幂等键。只从**原始报文**提取：这是网关签过名的内容；从 header 或
-	//    调用方解析结果取都可能是未签名数据，可被伪造。
-	tradeNo := extractGatewayTradeNo(body)
+	// 2b. 归一化。验签通过后，把加密报文解成明文再提取幂等键。
+	// 失败同样 fail-closed：验签通过但解不开，说明密钥与网关不一致，
+	// 此时放行会让同一笔支付被后续回调重复处理。
+	normalized := body
+	if normalizer, ok := s.verifier.(CallbackBodyNormalizer); ok {
+		nb, nerr := normalizer.Normalize(ctx, channel, headers, body)
+		if nerr != nil {
+			rec := &CallbackRecord{
+				Channel:    channel,
+				RawBody:    raw,
+				Verified:   true,
+				Reason:     "验签通过但报文归一化失败: " + nerr.Error(),
+				ReceivedAt: receivedAt,
+			}
+			if _, ierr := s.repo.Insert(ctx, rec); ierr != nil {
+				return nil, fmt.Errorf("billing: 回调归一化失败且审计写入失败，需人工补记: %w", errors.Join(nerr, ierr))
+			}
+			return nil, fmt.Errorf("billing: 回调报文归一化失败: %w", nerr)
+		}
+		if nb != nil {
+			normalized = nb
+		}
+	}
+
+	// 3. 幂等键。只从**原始报文**（或验签器归一化后的明文）提取：这是网关
+	//    签过名的内容；从 header 或调用方解析结果取都可能是未签名数据，可被伪造。
+	tradeNo := extractGatewayTradeNo(normalized)
 	if tradeNo == "" {
 		// 验签已通过，审计仍要留痕（C-BIL-014），但业务必须拒绝。
 		// 用 PLT_VALIDATION_FAILED 而非硬套一个 BIL 码：现有的 BIL_* 语义
@@ -206,6 +261,39 @@ func (s *CallbackService) HandleCallback(
 			"通道 %q 的回调已通过验签但缺少网关流水号，无法保证幂等", channel)
 	}
 
+	// 3b. 入账键。`out_trade_no` 是下单时交给网关的本地支付单号；没有它
+	//    验签通过也无法定位支付单，只能拒绝（让网关重试并暴露集成缺陷）。
+	outTradeNo := extractOutTradeNo(normalized)
+	if outTradeNo == "" {
+		rec := &CallbackRecord{
+			Channel:    channel,
+			RawBody:    raw,
+			Verified:   true,
+			Reason:     "验签通过但缺少 out_trade_no，无法定位本地支付单，已拒绝处理",
+			ReceivedAt: receivedAt,
+		}
+		if _, ierr := s.repo.Insert(ctx, rec); ierr != nil {
+			return nil, fmt.Errorf("billing: 回调缺 out_trade_no 且审计写入失败，需人工补记: %w", ierr)
+		}
+		return nil, errs.Newf(errs.CodePLTValidationFailed,
+			"通道 %q 的回调已通过验签但缺少 out_trade_no", channel)
+	}
+	amountCents, aerr := extractAmountCents(channel, normalized)
+	if aerr != nil {
+		rec := &CallbackRecord{
+			Channel:    channel,
+			RawBody:    raw,
+			Verified:   true,
+			Reason:     "验签通过但实收金额解析失败: " + aerr.Error(),
+			ReceivedAt: receivedAt,
+		}
+		if _, ierr := s.repo.Insert(ctx, rec); ierr != nil {
+			return nil, fmt.Errorf("billing: 回调金额解析失败且审计写入失败，需人工补记: %w", errors.Join(aerr, ierr))
+		}
+		return nil, errs.Newf(errs.CodePLTValidationFailed,
+			"通道 %q 的回调已通过验签但实收金额不合法: %v", channel, aerr)
+	}
+
 	// 4. 审计 + 原子占位。Insert 成功即表示「本流水号由本次调用独占」。
 	rec := &CallbackRecord{
 		Channel:        channel,
@@ -222,6 +310,8 @@ func (s *CallbackService) HandleCallback(
 			return &CallbackOutcome{
 				Channel:        channel,
 				GatewayTradeNo: tradeNo,
+				OutTradeNo:     outTradeNo,
+				AmountCents:    amountCents,
 				Duplicate:      true,
 			}, nil
 		}
@@ -234,6 +324,8 @@ func (s *CallbackService) HandleCallback(
 		RecordID:       id,
 		Channel:        channel,
 		GatewayTradeNo: tradeNo,
+		OutTradeNo:     outTradeNo,
+		AmountCents:    amountCents,
 	}, nil
 }
 
@@ -309,4 +401,160 @@ func cloneBytes(b []byte) []byte {
 	out := make([]byte, len(b))
 	copy(out, b)
 	return out
+}
+
+// extractOutTradeNo 从已验签/已归一化的报文提取本地支付单号。
+//
+// 支付宝是 form（`out_trade_no=...`）；微信是 JSON，验签器解密 resource 后
+// 已把业务字段平铺到顶层。两种都只认 `out_trade_no`，不做别名猜测。
+func extractOutTradeNo(body []byte) string {
+	trimmed := strings.TrimSpace(string(body))
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+			return ""
+		}
+		if v, ok := payload["out_trade_no"].(string); ok {
+			return strings.TrimSpace(v)
+		}
+		return ""
+	}
+	values, err := url.ParseQuery(trimmed)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(values.Get("out_trade_no"))
+}
+
+// extractAmountCents 提取网关声明的实收金额（分）。
+//
+// 支付宝 `total_amount` 是「元」字符串（两位小数）；微信 `amount.total` 已是分。
+// 解析失败一律拒绝：金额口径错了比缺字段更危险（会按错误金额入账）。
+func extractAmountCents(channel PaymentChannel, body []byte) (int64, error) {
+	switch channel {
+	case ChannelAlipay:
+		// 线上支付宝是 form；JSON 分支兼容验签适配器归一化后的内部形态
+		// （测试与未来的统一报文转换层），金额口径与表单一致。
+		trimmed := strings.TrimSpace(string(body))
+		if strings.HasPrefix(trimmed, "{") {
+			// 分开解析：微信归一化报文里 `amount` 是对象，
+			// 与支付宝的字符串 total_amount 不能塞进同一个结构体
+			// （类型不匹配会让整个 Unmarshal 失败，连 total_amount 一起丢）。
+			var stringAmount struct {
+				TotalAmount string `json:"total_amount"`
+			}
+			if err := json.Unmarshal(body, &stringAmount); err == nil {
+				if strings.TrimSpace(stringAmount.TotalAmount) != "" {
+					return yuanToCents(stringAmount.TotalAmount)
+				}
+			}
+			var numericAmount struct {
+				Amount int64 `json:"amount"`
+			}
+			if err := json.Unmarshal(body, &numericAmount); err == nil && numericAmount.Amount > 0 {
+				return numericAmount.Amount, nil
+			}
+		}
+		values, err := url.ParseQuery(trimmed)
+		if err != nil {
+			return 0, fmt.Errorf("支付宝回调不是合法表单: %w", err)
+		}
+		raw := strings.TrimSpace(values.Get("total_amount"))
+		if raw == "" {
+			return 0, errors.New("支付宝回调缺少 total_amount")
+		}
+		return yuanToCents(raw)
+	case ChannelWechat:
+		var payload struct {
+			Amount struct {
+				Total int64 `json:"total"`
+			} `json:"amount"`
+			Total int64 `json:"total"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil {
+			return 0, fmt.Errorf("微信回调不是合法 JSON: %w", err)
+		}
+		total := payload.Amount.Total
+		if total <= 0 {
+			total = payload.Total
+		}
+		if total <= 0 {
+			return 0, errors.New("微信回调缺少 amount.total")
+		}
+		return total, nil
+	case ChannelYipay:
+		// 易支付异步通知是表单，金额字段是 `money`（**元**，两位小数）。
+		// 与支付宝同口径（都是元），但字段名不同，不能复用上面的分支。
+		//
+		// 部分实现会用 JSON 发送通知，这里同样接受：只认 `money`。
+		trimmed := strings.TrimSpace(string(body))
+		if strings.HasPrefix(trimmed, "{") {
+			var payload struct {
+				Money string `json:"money"`
+			}
+			if err := json.Unmarshal(body, &payload); err != nil {
+				return 0, fmt.Errorf("易支付回调不是合法 JSON: %w", err)
+			}
+			raw := strings.TrimSpace(payload.Money)
+			if raw == "" {
+				return 0, errors.New("易支付回调缺少 money")
+			}
+			return yuanToCents(raw)
+		}
+		values, err := url.ParseQuery(trimmed)
+		if err != nil {
+			return 0, fmt.Errorf("易支付回调不是合法表单: %w", err)
+		}
+		raw := strings.TrimSpace(values.Get("money"))
+		if raw == "" {
+			return 0, errors.New("易支付回调缺少 money")
+		}
+		return yuanToCents(raw)
+	default:
+		return 0, fmt.Errorf("不支持的支付通道 %q", channel)
+	}
+}
+
+// yuanToCents 把「元」字符串转成整数分；超过 2 位小数直接拒绝（不静默截断）。
+//
+// 用整数解析而不是 float：`99.99 * 100` 在二进制浮点下可能得到 9998.999…
+// 被截成 9998，资金路径不允许这种误差。
+func yuanToCents(raw string) (int64, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, errors.New("金额为空")
+	}
+	if strings.HasPrefix(raw, "-") {
+		return 0, fmt.Errorf("金额不能为负: %q", raw)
+	}
+	parts := strings.SplitN(raw, ".", 2)
+	intPart := parts[0]
+	fracPart := ""
+	if len(parts) == 2 {
+		fracPart = parts[1]
+	}
+	if len(fracPart) > 2 {
+		return 0, fmt.Errorf("金额超过 2 位小数: %q", raw)
+	}
+	for len(fracPart) < 2 {
+		fracPart += "0"
+	}
+	if intPart == "" {
+		intPart = "0"
+	}
+	iv, err := strconv.ParseInt(intPart, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("金额整数部分非法: %q", raw)
+	}
+	fv, err := strconv.ParseInt(fracPart, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("金额小数部分非法: %q", raw)
+	}
+	if iv > (math.MaxInt64-fv)/100 {
+		return 0, fmt.Errorf("金额超出 int64 范围: %q", raw)
+	}
+	return iv*100 + fv, nil
 }

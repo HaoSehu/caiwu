@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import { envelope, expect, mockAuthenticatedSession, test } from './fixtures';
 
 // 支付记录列表：用户端只能看到「支付渠道」，插件名（如「易支付」）不得出现在任何位置。
-// 后端 /api/v2/client/payments 的 list 项已拆成 plugin_name / channel_name 两个字段，
+// 后端 /api/v1/client/payments 的 list 项已拆成 plugin_name / channel_name 两个字段，
 // page 只渲染 channel_name，筛选项也只有渠道、不含插件名。
 
 const PAYMENT_ROWS = [
@@ -30,7 +30,7 @@ function jsonOk(data: unknown) {
 }
 
 async function mockPayments(page: Page) {
-  await page.route('**/api/v2/client/payments?*', (route) => {
+  await page.route('**/api/v1/client/payments?*', (route) => {
     const body = { list: PAYMENT_ROWS, total: PAYMENT_ROWS.length, page: 1, page_size: 20 };
     return route.fulfill(jsonOk(body));
   });

@@ -21,10 +21,10 @@ test("产品目录接口失败时呈现错误态与重试入口，而非假空�
 }) => {
   const errors = collectConsoleErrors(page);
   // 目录初始化链路全部拒绝：聚合接口与兜底类型接口都失败
-  await page.route("**/api/v2/site/product-purchase-context*", (route) =>
+  await page.route("**/api/v1/site/purchase_context*", (route) =>
     route.fulfill({ status: 500, body: "server error" }),
   );
-  await page.route("**/api/v2/site/product-types*", (route) =>
+  await page.route("**/api/v1/site/product_types*", (route) =>
     route.fulfill({ status: 500, body: "server error" }),
   );
 
@@ -38,8 +38,8 @@ test("产品目录接口失败时呈现错误态与重试入口，而非假空�
   await expect(page.getByText("当前分类暂无商品")).toHaveCount(0);
 
   // 放行接口后重试可恢复
-  await page.unroute("**/api/v2/site/product-purchase-context*");
-  await page.unroute("**/api/v2/site/product-types*");
+  await page.unroute("**/api/v1/site/purchase_context*");
+  await page.unroute("**/api/v1/site/product_types*");
   await page.locator(".catalog-error__retry").click();
   await expect(page.locator(".catalog-error")).toHaveCount(0, {
     timeout: 15_000,
@@ -137,7 +137,7 @@ test("矮视口下合计条的购买按钮完整可见且未被遮挡 @needs-bac
 
 test("官网产品层级文案统一为产品目录/地区/可用区", async ({ page }) => {
   // 一级菜单 / 二级分组接口按用例 mock，保证导航文案与真实数据无关。
-  await page.route("**/api/v2/site/product-types*", (route) =>
+  await page.route("**/api/v1/site/product_types*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -160,7 +160,7 @@ test("官网产品层级文案统一为产品目录/地区/可用区", async ({ 
       }),
     }),
   );
-  await page.route("**/api/v2/site/product-groups*", (route) =>
+  await page.route("**/api/v1/site/product_groups*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -209,7 +209,7 @@ test("内容侧栏热门与最新均截断为 5 条", async ({ page }) => {
     view_count: 100 - i,
   }));
 
-  await page.route("**/api/v2/site/content/overview", (route) =>
+  await page.route("**/api/v1/site/content/overview", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -221,7 +221,7 @@ test("内容侧栏热门与最新均截断为 5 条", async ({ page }) => {
     }),
   );
   await page.route(
-    (url) => url.pathname.includes("/api/v2/site/help-articles"),
+    (url) => url.pathname.includes("/api/v1/site/articles"),
     async (route) => {
       const url = new URL(route.request().url());
       const pageNum = Number(url.searchParams.get("page") || "1");
@@ -253,10 +253,10 @@ test("内容侧栏热门与最新均截断为 5 条", async ({ page }) => {
 // 遮罩去掉后慢网下用户看到的是一片空白。
 test("商品页目录加载期间显示加载态而非空白", async ({ page }) => {
   // 让目录接口挂住不返回，稳定停在加载态
-  await page.route("**/api/v2/site/product-purchase-context*", async () => {
+  await page.route("**/api/v1/site/purchase_context*", async () => {
     await new Promise(() => undefined);
   });
-  await page.route("**/api/v2/site/product-types*", async () => {
+  await page.route("**/api/v1/site/product_types*", async () => {
     await new Promise(() => undefined);
   });
 
@@ -330,7 +330,7 @@ test("内容详情正文标题按级别递减字号并包裹宽表", async ({ pa
     "结尾段落。",
   ].join("\n");
 
-  await page.route("**/api/v2/site/content/overview", (route) =>
+  await page.route("**/api/v1/site/content/overview", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -391,7 +391,7 @@ test("内容详情正文标题按级别递减字号并包裹宽表", async ({ pa
 // 只有一页时「每页条数下拉」和「跳页输入框」改变不了任何结果，
 // 却会占掉小屏分页条的整行，因此单页降级为 without sizes/jumper。
 async function mockArticleList(page: import("@playwright/test").Page, total: number) {
-  await page.route("**/api/v2/site/content/overview", (route) =>
+  await page.route("**/api/v1/site/content/overview", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -403,7 +403,7 @@ async function mockArticleList(page: import("@playwright/test").Page, total: num
     }),
   );
   await page.route(
-    (url) => url.pathname.includes("/api/v2/site/help-articles"),
+    (url) => url.pathname.includes("/api/v1/site/articles"),
     async (route) => {
       const requestUrl = new URL(route.request().url());
       const pageNum = Number(requestUrl.searchParams.get("page") || "1");
@@ -455,7 +455,7 @@ test("侧栏重试的文字按钮可键盘聚焦且有可见焦点环", async ({
   // 丢掉焦点可见性（WCAG 2.4.7）。这里让侧栏接口失败以渲染「重试」，再键盘聚焦它。
   await mockArticleList(page, 6);
   // 侧栏分类与热门/最新都来自同一个 overview 接口，失败一次即可覆盖两栏重试入口
-  await page.route("**/api/v2/site/content/overview*", (route) =>
+  await page.route("**/api/v1/site/content/overview*", (route) =>
     route.fulfill({ status: 500, body: "" }),
   );
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -509,7 +509,7 @@ test("优惠券下拉的清空图标能重置为未选并触发原价询价", as
       },
     ],
   };
-  await page.route("**/api/v2/site/product-purchase-context*", (route) =>
+  await page.route("**/api/v1/site/purchase_context*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -528,14 +528,14 @@ test("优惠券下拉的清空图标能重置为未选并触发原价询价", as
       }),
     }),
   );
-  await page.route("**/api/v2/site/products/123/stock*", (route) =>
+  await page.route("**/api/v1/site/products/123/stock*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ code: 0, message: "操作成功", data: { stock: 10 } }),
     }),
   );
-  await page.route("**/api/v2/site/products/123", (route) =>
+  await page.route("**/api/v1/site/products/123", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -559,7 +559,7 @@ test("优惠券下拉的清空图标能重置为未选并触发原价询价", as
   );
 
   const quoteCouponIds: number[] = [];
-  await page.route("**/api/v2/site/products/123/quote*", async (route) => {
+  await page.route("**/api/v1/site/products/123/quote*", async (route) => {
     const body = route.request().postDataJSON() as { user_coupon_id?: number };
     const appliedCouponId = Number(body?.user_coupon_id || 0);
     quoteCouponIds.push(appliedCouponId);
@@ -816,7 +816,7 @@ test("选购页地区与可用区以选项块渲染并可切换分组", async ({
     items_by_group: [],
   });
 
-  await page.route("**/api/v2/site/product-purchase-context*", (route) =>
+  await page.route("**/api/v1/site/purchase_context*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -842,7 +842,7 @@ test("选购页地区与可用区以选项块渲染并可切换分组", async ({
 
   // 切换分组时前端会先并行拉 children（只为尽快画出可用区标签），再由 catalog 补齐商品。
   // 这里一并 mock，否则会打到真实后端（CI 无后端时变成未处理请求）。
-  await page.route("**/api/v2/site/product-groups/*/children*", (route) => {
+  await page.route("**/api/v1/site/product_groups/*/children*", (route) => {
     const matched = route.request().url().match(/product-groups\/(\d+)\/children/);
     const groupId = Number(matched?.[1] || 31);
     const catalog = catalogOf(groupId, groupId === 32 ? "深圳" : "高宽");
@@ -860,7 +860,7 @@ test("选购页地区与可用区以选项块渲染并可切换分组", async ({
 
   // 切到第二个地区时前端会按新分组重新拉目录：这条请求同时是「change 事件确实接上了」的证据
   let groupCatalogRequests = 0;
-  await page.route("**/api/v2/site/product-groups/32/catalog*", (route) => {
+  await page.route("**/api/v1/site/product_groups/32/catalog*", (route) => {
     groupCatalogRequests += 1;
     return route.fulfill({
       status: 200,
@@ -924,7 +924,7 @@ test("选购页优惠券用 TDesign Select 渲染并回传所选券", async ({ p
     ],
   };
 
-  await page.route("**/api/v2/site/product-purchase-context*", (route) =>
+  await page.route("**/api/v1/site/purchase_context*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -941,14 +941,14 @@ test("选购页优惠券用 TDesign Select 渲染并回传所选券", async ({ p
       }),
     }),
   );
-  await page.route("**/api/v2/site/products/123/stock*", (route) =>
+  await page.route("**/api/v1/site/products/123/stock*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ code: 0, message: "操作成功", data: { stock: 10 } }),
     }),
   );
-  await page.route("**/api/v2/site/products/123*", (route) =>
+  await page.route("**/api/v1/site/products/123*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -977,7 +977,7 @@ test("选购页优惠券用 TDesign Select 渲染并回传所选券", async ({ p
 
   // 报价接口：可用优惠券两张，选中后要带上 user_coupon_id 再询价一次
   const quoteCouponIds: number[] = [];
-  await page.route("**/api/v2/site/products/123/quote*", async (route) => {
+  await page.route("**/api/v1/site/products/123/quote*", async (route) => {
     const body = route.request().postDataJSON() as { user_coupon_id?: number };
     quoteCouponIds.push(Number(body?.user_coupon_id || 0));
     const appliedCouponId = Number(body?.user_coupon_id || 0);
@@ -1062,7 +1062,7 @@ test("移除优惠券的二次确认走 TDesign Dialog 且确认与取消语义�
     ],
   };
 
-  await page.route("**/api/v2/site/product-purchase-context*", (route) =>
+  await page.route("**/api/v1/site/purchase_context*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -1079,14 +1079,14 @@ test("移除优惠券的二次确认走 TDesign Dialog 且确认与取消语义�
       }),
     }),
   );
-  await page.route("**/api/v2/site/products/123/stock*", (route) =>
+  await page.route("**/api/v1/site/products/123/stock*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ code: 0, message: "操作成功", data: { stock: 10 } }),
     }),
   );
-  await page.route("**/api/v2/site/products/123*", (route) =>
+  await page.route("**/api/v1/site/products/123*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -1113,7 +1113,7 @@ test("移除优惠券的二次确认走 TDesign Dialog 且确认与取消语义�
 
   // 报价接口：带券时 38 元，不带券时 48 元，移除后必须回到原价
   const quoteCouponIds: number[] = [];
-  await page.route("**/api/v2/site/products/123/quote*", async (route) => {
+  await page.route("**/api/v1/site/products/123/quote*", async (route) => {
     const body = route.request().postDataJSON() as { user_coupon_id?: number };
     const appliedCouponId = Number(body?.user_coupon_id || 0);
     quoteCouponIds.push(appliedCouponId);
@@ -1296,7 +1296,7 @@ test("购买要求提示条统一走 Alert 标题槽位并带 alert 语义", asy
     ],
   };
 
-  await page.route("**/api/v2/site/product-purchase-context*", (route) =>
+  await page.route("**/api/v1/site/purchase_context*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -1313,14 +1313,14 @@ test("购买要求提示条统一走 Alert 标题槽位并带 alert 语义", asy
       }),
     }),
   );
-  await page.route("**/api/v2/site/products/123/stock*", (route) =>
+  await page.route("**/api/v1/site/products/123/stock*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ code: 0, message: "操作成功", data: { stock: 10 } }),
     }),
   );
-  await page.route("**/api/v2/site/products/123*", (route) =>
+  await page.route("**/api/v1/site/products/123*", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",

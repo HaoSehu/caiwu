@@ -231,6 +231,11 @@ type HandlerDeps struct {
 	Issuer TokenIssuer
 	// Revoker 吊销当前令牌（登出）。
 	Revoker TokenRevoker
+	// RefreshTokens 签发刷新令牌，口令登录与验证码登录共用同一写出路径。
+	//
+	// **可为 nil**：未注入时不返回 refresh_token（契约中该字段可选），
+	// 不得伪造字段；装配层应注入与 AuthExtra 相同的 codec。
+	RefreshTokens RefreshTokenCodec
 	// APIKeys 读/切换会员 API 密钥。
 	//
 	// **可为 nil**：密钥能力是新增的，未接线时相关路由不挂载（404 而非 500）。
@@ -274,6 +279,8 @@ type Handler struct {
 	claimsFrom        func(ctx context.Context) (*authz.Claims, bool)
 	issuer            TokenIssuer
 	revoker           TokenRevoker
+	// refreshTokens 为 nil 时登录只返回 access_token（契约可选字段）。
+	refreshTokens RefreshTokenCodec
 	// apiKeys 读/切换 API 密钥；nil 表示未接线，此时不挂载密钥路由（见 apikey.go）。
 	apiKeys APIKeyRepository
 	// apiKeyAdmin 是密钥写路径（创建/更新/删除/调用记录）。
@@ -335,6 +342,7 @@ func NewHandler(deps HandlerDeps) (*Handler, error) {
 		claimsFrom:            deps.ClaimsFrom,
 		issuer:                deps.Issuer,
 		revoker:               deps.Revoker,
+		refreshTokens:         deps.RefreshTokens,
 	}, nil
 }
 
@@ -453,12 +461,8 @@ func (h *Handler) handleClientLogin(w http.ResponseWriter, r *http.Request) {
 		h.writeLoginFailure(w, r, err)
 		return
 	}
-	token, err := h.issueToken(res.User.ID, authz.TypClient, nil)
-	if err != nil {
-		h.writeError(w, r, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, newTokenResponse(token))
+
+	h.writeLoginTokens(w, r, res.User.ID, http.StatusOK, "")
 }
 
 // handleAdminLogin 处理 POST /admin/auth/login（公开）。
@@ -1146,10 +1150,10 @@ type clientChangePasswordRequest struct {
 //   - ID 对外是字符串（API-DESIGN §1.1）
 //   - 金额是 int64 分，JSON 里仍是整数
 
-// tokenResponse 是登录成功的令牌载荷（客户端）。
+// tokenResponse 是仅含 access token 的旧载荷形状。
 //
-// 不含 refresh_token：刷新流程（/client/auth/token/refresh）不在本批次，
-// 给出一个无法使用的 refresh_token 只会让客户端以为可以自动续期。
+// 客户端登录已统一走 tokenPairDTO（含可选 refresh_token）；本类型保留
+// 供兼容测试与不需要刷新令牌的内部路径使用。
 type tokenResponse struct {
 	AccessToken string `json:"access_token"`
 	TokenType   string `json:"token_type"`
@@ -1163,6 +1167,54 @@ func newTokenResponse(t *authz.IssuedToken) tokenResponse {
 		TokenType:   labelTokenBearer,
 		ExpiresIn:   tokenExpiresIn(t.Claims),
 	}
+}
+
+// writeTokenPair 是口令登录与验证码登录共用的令牌写出路径。
+//
+// refreshTokens 为 nil 时只写 access_token（契约字段可选）；
+// 注入后签发失败**不得降级**为仅 access——静默缺字段只会让客户端
+// 在凭据过期后收到一次莫名其妙的 401。
+func writeTokenPair(w http.ResponseWriter, r *http.Request,
+	issue func() (*authz.IssuedToken, error),
+	refreshTokens RefreshTokenCodec,
+	clock func() time.Time,
+	userID uint64,
+	status int,
+	location string,
+	writeError func(http.ResponseWriter, *http.Request, error),
+) {
+	token, err := issue()
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	var refresh *RefreshToken
+	if refreshTokens != nil {
+		at := time.Now()
+		if clock != nil {
+			at = clock()
+		}
+		rt, rerr := refreshTokens.IssueRefreshToken(r.Context(), idString(userID), at)
+		if rerr != nil {
+			writeError(w, r, errs.New(errs.CodePLTInternal, "签发刷新令牌失败").WithCause(rerr))
+			return
+		}
+		refresh = rt
+	}
+	dto := newTokenPairDTO(token, refresh)
+	if location != "" {
+		httpx.Created(w, location, dto)
+		return
+	}
+	httpx.WriteJSON(w, status, dto)
+}
+
+// writeLoginTokens 是 base Handler 的登录令牌写出入口（口令登录使用）。
+func (h *Handler) writeLoginTokens(w http.ResponseWriter, r *http.Request,
+	userID uint64, status int, location string) {
+	writeTokenPair(w, r,
+		func() (*authz.IssuedToken, error) { return h.issueToken(userID, authz.TypClient, nil) },
+		h.refreshTokens, h.clock, userID, status, location, h.writeError)
 }
 
 // adminLoginResponse 是管理员登录成功的载荷。

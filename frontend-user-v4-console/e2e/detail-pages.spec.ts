@@ -27,7 +27,7 @@ const E2E_ORDER = {
  * 再由用例显式翻转开关，才能稳定观察到错误态与重试行为。
  */
 async function mockOrderDetail(page: Page, shouldFail: () => boolean) {
-  await page.route('**/api/v2/client/orders/*', async (route) => {
+  await page.route('**/api/v1/client/billing/orders/*', async (route) => {
     if (shouldFail()) {
       await route.fulfill({
         status: 500,
@@ -82,7 +82,7 @@ test('订单详情：配置单缺系统盘参数时补默认系统盘行（Linux
     },
   };
   const payload = JSON.stringify(envelope(orderWithPricing));
-  await page.route('**/api/v2/client/orders/*', async (route) => {
+  await page.route('**/api/v1/client/billing/orders/*', async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/json', body: payload });
   });
 
@@ -114,7 +114,7 @@ test('订单详情：快照已携带系统盘时不重复追加默认行', async
     },
   };
   const payload = JSON.stringify(envelope(orderWithSystemDisk));
-  await page.route('**/api/v2/client/orders/*', async (route) => {
+  await page.route('**/api/v1/client/billing/orders/*', async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/json', body: payload });
   });
 

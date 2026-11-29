@@ -21,7 +21,7 @@ package adapter
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"net/http"
 
 	"caiwu/reconstruction/internal/billing"
@@ -37,10 +37,11 @@ var _ billing.CallbackVerifier = UnconfiguredCallbackVerifier{}
 
 // Verify 恒返回错误。
 //
-// 错误信息会进审计记录（`CallbackRecord.Reason`），因此要说清是「未配置」
-// 而不是「验签失败」——否则运维会去查签名算法，而实际是没接线。
+// 错误包装 `billing.ErrCallbackUnavailable`：HTTP 层据此回 5xx（网关重试），
+// 与「签名不通过」的 401 区分。错误信息会进审计记录（`CallbackRecord.Reason`），
+// 因此要说清是「未配置」而不是「验签失败」——否则运维会去查签名算法，
+// 而实际是没接线。
 func (UnconfiguredCallbackVerifier) Verify(_ context.Context, channel billing.PaymentChannel, _ http.Header, _ []byte) error {
-	return errors.New(
-		"adapter: 支付回调验签器未配置（" + string(channel) + "）：" +
-			"缺网关公钥与签名算法实现，拒绝所有回调（fail-closed）")
+	return fmt.Errorf("%w: 通道 %s 缺网关公钥与签名算法实现，拒绝所有回调（fail-closed）",
+		billing.ErrCallbackUnavailable, channel)
 }

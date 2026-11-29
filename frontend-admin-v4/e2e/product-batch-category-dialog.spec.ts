@@ -64,11 +64,11 @@ const CATEGORY_TREE = {
 
 async function mockCatalogPage(page: Page) {
   const fulfill = (body: unknown) => ({ ...JSON_HEADERS, body: JSON.stringify(envelope(body)) });
-  await page.route('**/v2/admin/product-types*', (route) => route.fulfill(fulfill(PRODUCT_TYPES)));
-  await page.route('**/v2/admin/product-groups/tree*', (route) => route.fulfill(fulfill(CATEGORY_TREE)));
+  await page.route('**/api/v1/admin/product-types*', (route) => route.fulfill(fulfill(PRODUCT_TYPES)));
+  await page.route('**/api/v1/admin/product-groups/tree*', (route) => route.fulfill(fulfill(CATEGORY_TREE)));
   const batchBody = fulfill({ updated_count: 1, target_effective_product_group_name: '计算型' });
-  await page.route('**/v2/admin/products/category-batches*', (route) => route.fulfill(batchBody));
-  await page.route('**/v2/admin/products*', (route) => route.fulfill(fulfill(PRODUCT_LIST)));
+  await page.route('**/api/v1/admin/products/category-batches*', (route) => route.fulfill(batchBody));
+  await page.route('**/api/v1/admin/products*', (route) => route.fulfill(fulfill(PRODUCT_LIST)));
 }
 
 test('批量归类：弹层打开、未选分类被拦、选分类后提交成功', async ({ page }) => {

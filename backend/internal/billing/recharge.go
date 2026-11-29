@@ -510,6 +510,28 @@ type RechargeChannel struct {
 	Name string
 	// Enabled 恒为 true：仓储只返回已启用插件（见适配器）
 	Enabled bool
+	// PluginName 是插件名（仅管理端展示，用户端不得渲染）。
+	PluginName string
+	// ChannelName 是支付方式展示名（用户端唯一可读的展示名）。
+	ChannelName string
+	// PaymentType 是网关内部的渠道参数（易支付的 `alipay` / `wxpay`）。
+	PaymentType string
+	// PaymentTypes 是插件配置里启用的支付方式列表（仓储投影用）。
+	//
+	// 与 `PaymentType` 分工：后者是**展开后**的单行字段，前者是展开**前**
+	// 插件自报的集合（一个插件可开多个）。
+	PaymentTypes []string
+}
+
+// OptionKey 返回用户选择的稳定键（`<网关>:<支付方式>`）。
+//
+// 无 `payment_type` 时退化为网关本身——契约里 `alipay` / `wechat` 这类
+// 单通道网关没有更细的区分。
+func (c RechargeChannel) OptionKey() string {
+	if c.PaymentType == "" {
+		return c.Code
+	}
+	return c.Code + ":" + c.PaymentType
 }
 
 // RechargeChannelReader 是充值渠道的只读投影。
@@ -563,17 +585,53 @@ func (s *RechargeChannelService) List(ctx context.Context) ([]RechargeChannel, e
 				slog.String("reason", "plugin_key 不在 PaymentGatewayCode 枚举内"))
 			continue
 		}
-		if _, dup := seen[code]; dup {
-			continue
+		pluginName := strings.TrimSpace(ch.PluginName)
+		if pluginName == "" {
+			pluginName = strings.TrimSpace(ch.Name)
 		}
-		seen[code] = struct{}{}
-		name := strings.TrimSpace(ch.Name)
-		if name == "" {
-			name = RechargeChannelLabel(code)
+		if pluginName == "" {
+			pluginName = RechargeChannelLabel(code)
 		}
-		out = append(out, RechargeChannel{Code: code, Name: name, Enabled: ch.Enabled})
+
+		// 同一网关可承载多个支付方式（易支付的 alipay + wxpay）。
+		// 去重键必须带 payment_type，否则「同一插件两个渠道」会被误并成一行，
+		// 用户就永远选不到第二个。
+		paymentTypes := ch.PaymentTypes
+		if len(paymentTypes) == 0 {
+			paymentTypes = []string{""}
+		}
+		for _, pt := range paymentTypes {
+			dedup := code + "|" + pt
+			if _, dup := seen[dedup]; dup {
+				continue
+			}
+			seen[dedup] = struct{}{}
+			out = append(out, RechargeChannel{
+				Code:        code,
+				Name:        pluginName,
+				Enabled:     ch.Enabled,
+				PluginName:  pluginName,
+				ChannelName: rechargeChannelDisplayName(code, pt),
+				PaymentType: pt,
+			})
+		}
 	}
 	return out, nil
+}
+
+// rechargeChannelDisplayName 返回用户端展示名（支付方式维度）。
+//
+// 有 `payment_type` 时按支付方式命名（`wxpay` → 微信支付）；
+// 否则回落到网关级名称（如 `alipay` → 支付宝）。
+// 与旧库 `PaymentGatewayCode::channelLabel(gateway, paymentType)` 等价。
+func rechargeChannelDisplayName(code, paymentType string) string {
+	switch strings.ToLower(strings.TrimSpace(paymentType)) {
+	case "wxpay":
+		return "微信支付"
+	case "alipay":
+		return "支付宝"
+	}
+	return RechargeChannelLabel(code)
 }
 
 // normalizeRechargeChannelCode 归一插件标识。
@@ -582,6 +640,16 @@ func (s *RechargeChannelService) List(ctx context.Context) ([]RechargeChannel, e
 // （`ali_pay` → `alipay`、`yi_pay` → `yipay`）与小写化；
 // **不臆造新映射**。`alipay_f2f` 在契约里有独立取值，保持原样。
 func normalizeRechargeChannelCode(code string) string {
+	return NormalizeGatewayKey(code)
+}
+
+// NormalizeGatewayKey 把插件目录名/历史别名归一成契约里的网关编码。
+//
+// 导出给网关适配器复用：同一个别名（`yi_pay`）若在渠道列表与下单客户端
+// 两处被归一成不同结果，会出现「列表里能选、下单说通道不存在」。
+// 规则与旧库 `PaymentGatewayCode::normalize` 等价，且**不做模糊匹配**——
+// 未知值原样返回（小写去空格），让上层按白名单拒绝，而不是猜成某个网关。
+func NormalizeGatewayKey(code string) string {
 	c := strings.ToLower(strings.TrimSpace(code))
 	switch c {
 	case "ali_pay":
@@ -695,6 +763,11 @@ type RechargeCreateRequest struct {
 	ReturnURL string
 	// IdempotencyKey 必填（传输层已校验格式）
 	IdempotencyKey string
+	// PaymentType 是网关内部的渠道参数（易支付的 `alipay` / `wxpay`）。
+	//
+	// 为空表示该网关没有更细的渠道维度。易支付用 `yipay:wxpay` 表达
+	// 「经易支付走微信」，因此必须有这一维，否则无法区分同插件的两个渠道。
+	PaymentType string
 }
 
 // RechargeCreateResult 是发起充值的结果。
@@ -713,6 +786,12 @@ type RechargeCreateResult struct {
 	PayURL string
 	// CreatedAt 是支付单创建时间（响应 `created_at`）
 	CreatedAt time.Time
+	// UserID 是发起充值的用户（签发轮询凭证时绑定归属）。
+	UserID uint64
+	// PaymentType 是网关内部的渠道参数（易支付的 `alipay` / `wxpay`）。
+	//
+	// 为空表示该网关没有更细的渠道维度（直连支付宝/微信）。
+	PaymentType string
 }
 
 // RechargeCreateService 是客户端发起充值的用例。
@@ -887,6 +966,9 @@ func (s *RechargeCreateService) createOnce(
 		AmountCents: req.AmountCents,
 		Currency:    CurrencyCNY,
 		GatewayKey:  channel,
+		// 支付方式（易支付的 alipay/wxpay）必须随支付单下传：
+		// 只用 Channel 无法区分「经易支付走微信」，客户端选微信会拿到支付宝单。
+		PaymentType: strings.TrimSpace(req.PaymentType),
 	}
 	paymentID, payURL, gerr := s.placer.CreatePendingPayment(ctx, payment, key)
 	if gerr != nil {
@@ -926,6 +1008,8 @@ func (s *RechargeCreateService) createOnce(
 		Channel:     channel,
 		PayURL:      payURL,
 		CreatedAt:   now,
+		UserID:      req.UserID,
+		PaymentType: req.PaymentType,
 	}, nil
 }
 

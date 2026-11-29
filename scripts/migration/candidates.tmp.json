@@ -1,0 +1,1844 @@
+[
+  {
+    "old": "GET /site/product-groups/{}/catalog",
+    "go": "GET /site/product-groups/{}/children",
+    "score": 0.75,
+    "file": "old_backend/routes/api.php"
+  },
+  {
+    "old": "POST /site/products/{}/quote",
+    "go": "POST /site/products/{}/quotes",
+    "score": 0.75,
+    "file": "old_backend/routes/api.php"
+  },
+  {
+    "old": "GET /site/product-purchase-context",
+    "go": "GET /site/products",
+    "score": 0.5,
+    "file": "old_backend/routes/api.php"
+  },
+  {
+    "old": "GET /health",
+    "go": "GET /media/*",
+    "score": 0,
+    "file": "old_backend/routes/api.php"
+  },
+  {
+    "old": "GET /ready",
+    "go": "GET /media/*",
+    "score": 0,
+    "file": "old_backend/routes/api.php"
+  },
+  {
+    "old": "POST /client/login",
+    "go": "POST /client/auth/login",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/register",
+    "go": "POST /client/auth/register",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/auth/captcha-config",
+    "go": "GET /client/auth/me",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/auth/captcha-script",
+    "go": "GET /client/auth/me",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/auth/login-as/exchange",
+    "go": "POST /admin/auth/login-as/exchange",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/auth/phone-code",
+    "go": "POST /client/auth/login",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/auth/email-code",
+    "go": "POST /client/auth/login",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/auth/reset-password",
+    "go": "POST /client/auth/login",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/auth/login-by-code",
+    "go": "POST /client/auth/login",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/verification/callback",
+    "go": "GET /client/verification",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/verification/callback",
+    "go": "POST /client/webhooks/verification",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/verification/scan",
+    "go": "GET /client/verification",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/payment/alipay/notify",
+    "go": "POST /client/referral/withdrawals",
+    "score": 0.25,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/payment/notify/{}",
+    "go": "GET /client/services/{}",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/payment/notify/{}",
+    "go": "POST /client/webhooks/payments/{}",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/vnc-tokens/{}",
+    "go": "GET /client/services/{}",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/auth/info",
+    "go": "GET /client/auth/me",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/menu",
+    "go": "GET /client/console/menu",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "PUT /client/password",
+    "go": "PUT /client/auth/me/password",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "PUT /client/auth/profile",
+    "go": "PUT /client/auth/me/password",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/auth/alipay-account",
+    "go": "GET /client/auth/me/alipay-account",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "PUT /client/auth/alipay-account",
+    "go": "PUT /client/auth/me/password",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/auth/notification-preferences",
+    "go": "GET /client/auth/me/notification-preferences",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "PUT /client/auth/notification-preferences",
+    "go": "PUT /client/auth/me/password",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "PUT /client/auth/phone",
+    "go": "PUT /client/auth/me/password",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "PUT /client/auth/email",
+    "go": "PUT /client/auth/me/password",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/auth/phone/verify-bound-code",
+    "go": "POST /client/auth/login",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/auth/email/verify-bound-code",
+    "go": "POST /client/auth/codes/email",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/sms/overview",
+    "go": "GET /client/services/overview",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/sms/send-options",
+    "go": "GET /client/sms/packages",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/sms/signatures/{}/submissions",
+    "go": "POST /client/sms/signatures/{}/sync",
+    "score": 0.8,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/sms/signatures/{}/upstream-syncs",
+    "go": "POST /client/sms/signatures/{}/sync",
+    "score": 0.8,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/sms/signatures/{}/offlinings",
+    "go": "POST /client/sms/signatures/{}/sync",
+    "score": 0.8,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/sms/templates/{}/submissions",
+    "go": "POST /client/sms/templates/{}/sync",
+    "score": 0.8,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/sms/templates/{}/upstream-syncs",
+    "go": "POST /client/sms/templates/{}/sync",
+    "score": 0.8,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/sms/smart-check/events",
+    "go": "GET /client/sms/settings/smart-check/events",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/sms/anti-abuse/events",
+    "go": "GET /client/sms/settings/anti-abuse/events",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/api-keys/{}/disablings",
+    "go": "POST /client/api-keys/{}/disable",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/api-keys/{}/enablings",
+    "go": "POST /client/api-keys/{}/disable",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/verification/init",
+    "go": "POST /client/webhooks/verification",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/verification/qrcode",
+    "go": "POST /client/webhooks/verification",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/verification/close",
+    "go": "POST /client/verification/sessions/{}/close",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/verification/status",
+    "go": "GET /client/verification",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/verification/restart",
+    "go": "POST /client/verification/sessions/{}/restart",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/invoices",
+    "go": "GET /client/billing/invoices",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/invoices/summary",
+    "go": "GET /client/billing/invoices",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/invoices",
+    "go": "POST /client/billing/invoices",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/invoices/{}",
+    "go": "GET /client/billing/invoices/{}",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/invoices/{}/cancellations",
+    "go": "POST /client/billing/invoices/{}/payments",
+    "score": 0.6,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/invoices/{}/pay/balance",
+    "go": "POST /client/billing/invoices/{}/pay/balance",
+    "score": 0.9833333333333334,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/invoices/{}/pay/mix",
+    "go": "POST /client/billing/invoices/{}/pay/balance",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/invoices/{}/pay/alipay",
+    "go": "POST /client/billing/invoices/{}/pay/balance",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/invoices/{}/pay/alipay/status",
+    "go": "GET /client/billing/invoices/{}",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/ledger",
+    "go": "GET /client/finance/ledger",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/coupons/summary",
+    "go": "GET /admin/coupons/summary",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/coupons/public/summary",
+    "go": "GET /client/coupons/public",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/recharge/gateways",
+    "go": "GET /client/services",
+    "score": 0.3333333333333333,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/recharge",
+    "go": "POST /client/api-keys",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/recharge/{}/status",
+    "go": "GET /client/services/{}",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/orders",
+    "go": "GET /client/billing/orders",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/orders/{}",
+    "go": "GET /client/billing/orders/{}",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/orders/{}/cancellations",
+    "go": "POST /client/billing/orders/{}/cancel",
+    "score": 0.6,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/content/overview",
+    "go": "GET /site/content/overview",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/notices/unread-count",
+    "go": "GET /client/notifications/unread-count",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/notices/mark-all-read",
+    "go": "POST /client/notices/read-all",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/notifications/mark-all-read",
+    "go": "POST /client/referral/withdrawals",
+    "score": 0.3333333333333333,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/referral/account-logs",
+    "go": "GET /client/referral/rewards",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/referral/direct-referrals",
+    "go": "GET /client/referral/rewards",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/services/grouped-overview",
+    "go": "GET /client/services",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/services/{}/config",
+    "go": "GET /client/services/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "PUT /client/services/{}/name",
+    "go": "PUT /client/notices/{}/read-state",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "PUT /client/services/{}/remark",
+    "go": "PUT /client/notices/{}/read-state",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/services/{}/traffic-packages/quote",
+    "go": "POST /client/services/{}/traffic-packages",
+    "score": 0.8,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/services/{}/traffic-packages/orders",
+    "go": "POST /client/services/{}/traffic-packages",
+    "score": 0.8,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/services/{}/upgrades/quotes",
+    "go": "POST /client/services/{}/traffic-packages/quotes",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/services/{}/upgrades/orders",
+    "go": "POST /client/services/{}/upgrades",
+    "score": 0.8,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "PUT /client/services/{}/renewals/auto",
+    "go": "PUT /client/notices/{}/read-state",
+    "score": 0.4,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/services/{}/power-status",
+    "go": "GET /open/services/{}/power-status",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/services/{}/reinstallations/options",
+    "go": "GET /open/services/{}/reinstallations/options",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/services/{}/monitor",
+    "go": "GET /client/services/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/services/{}/monitor/batch",
+    "go": "GET /client/services/{}",
+    "score": 0.6,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/services/{}/nat-forwardings",
+    "go": "GET /open/services/{}/nat-forwardings",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/services/{}/nat-forwardings",
+    "go": "POST /open/services/{}/nat-forwardings",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "DELETE /client/services/{}/nat-forwardings/{}",
+    "go": "DELETE /client/services/{}/nat-rules/{}",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "DELETE /client/services/{}/security-groups/{}",
+    "go": "DELETE /client/services/{}/nat-rules/{}",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "DELETE /client/services/{}/security-groups/{}/rules/{}",
+    "go": "DELETE /open/services/{}/security-groups/{}/rules/{}",
+    "score": 1,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/services/{}/vnc",
+    "go": "GET /client/services/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/services/{}/runtime",
+    "go": "GET /client/services/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "GET /client/tickets/service-options",
+    "go": "GET /client/tickets",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/tickets/upload-images",
+    "go": "POST /client/tickets",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/tickets/{}/replies/{}/recalls",
+    "go": "POST /client/tickets/{}/replies",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /client/tickets/{}/closures",
+    "go": "POST /client/tickets/{}/replies",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-client.php"
+  },
+  {
+    "old": "POST /admin/login",
+    "go": "POST /admin/auth/login",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/login/mfa",
+    "go": "POST /admin/auth/login/mfa",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/auth/info",
+    "go": "GET /admin/auth/me",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/auth/profile",
+    "go": "PUT /admin/serviceconsole/menu-profiles",
+    "score": 0.3333333333333333,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/auth/password",
+    "go": "PUT /client/auth/me/password",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/orders",
+    "go": "GET /admin/billing/orders",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/orders/{}",
+    "go": "GET /admin/billing/orders/{}",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/orders/{}/cancellations",
+    "go": "POST /admin/billing/orders/{}/refunds",
+    "score": 0.6,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/invoices",
+    "go": "GET /admin/billing/invoices",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/finance/recharges",
+    "go": "GET /admin/recharges",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/invoices/{}",
+    "go": "GET /admin/billing/invoices/{}",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/invoices/{}/cancellations",
+    "go": "POST /admin/billing/invoices/{}/refunds",
+    "score": 0.6,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/users/{}/manual-invoices",
+    "go": "POST /admin/identity/users/{}/manual-invoices",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/users/{}/manual-orders",
+    "go": "POST /admin/identity/users/{}/manual-orders",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/users/{}/invoices/{}/manual-reversal",
+    "go": "POST /admin/billing/invoices/{}/manual-reversal",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/invoices/{}/refunds",
+    "go": "POST /admin/billing/invoices/{}/refunds",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/orders/{}/refunds",
+    "go": "POST /admin/billing/orders/{}/refunds",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/finance/new-customer-daily-summary",
+    "go": "GET /admin/finance/ledger",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/users",
+    "go": "GET /admin/identity/users",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/users/{}",
+    "go": "GET /admin/identity/users/{}",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/users/{}/services",
+    "go": "GET /admin/identity/users/{}/services",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/users/{}/orders",
+    "go": "GET /admin/billing/orders/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/users/{}/recharge-records",
+    "go": "GET /admin/identity/users/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/users/{}/tickets",
+    "go": "GET /admin/identity/users/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/users/{}/operation-logs",
+    "go": "GET /admin/identity/users/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/users/{}/api-keys",
+    "go": "GET /admin/identity/users/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/users/{}/sms-logs",
+    "go": "GET /admin/identity/users/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/users/{}/email-logs",
+    "go": "GET /admin/identity/users/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/users/{}/services/{}/connection",
+    "go": "GET /admin/identity/users/{}/services/{}/tracking-records",
+    "score": 0.7142857142857143,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/users/{}/services/{}/remote-status",
+    "go": "GET /admin/identity/users/{}/services/{}/tracking-records",
+    "score": 0.7142857142857143,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/users/{}/services/{}/operation-logs",
+    "go": "GET /admin/identity/users/{}/services/{}/operation-logs",
+    "score": 1,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/users/{}/services/{}/tracking-records",
+    "go": "GET /admin/identity/users/{}/services/{}/tracking-records",
+    "score": 1,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/users/{}/services/{}",
+    "go": "GET /admin/identity/users/{}/services",
+    "score": 0.8,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/os-options",
+    "go": "GET /admin/product-groups",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/users",
+    "go": "POST /admin/marketing-groups",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/users/{}",
+    "go": "PUT /admin/serviceconsole/menu-profiles/{}",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/users/{}",
+    "go": "DELETE /admin/staff/{}",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PATCH /admin/users/{}/status",
+    "go": "PATCH /admin/identity/users/{}/status",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PATCH /admin/users/{}/member-level",
+    "go": "PATCH /admin/identity/users/{}/status",
+    "score": 0.6,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PATCH /admin/users/{}/promotion-ambassador",
+    "go": "PATCH /admin/identity/users/{}/status",
+    "score": 0.6,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/users/{}/services",
+    "go": "POST /admin/identity/users/{}/services/refresh-statuses",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/users/{}/services/refresh-statuses",
+    "go": "POST /admin/identity/users/{}/services/refresh-statuses",
+    "score": 0.9833333333333334,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/users/{}/services/{}/meta",
+    "go": "PUT /admin/settings/{}/secrets/{}",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/users/{}/services/{}/transfers",
+    "go": "POST /admin/identity/users/{}/services/{}/transfers",
+    "score": 1,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/users/{}/services/{}",
+    "go": "DELETE /client/services/{}/nat-rules/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/users/{}/services/{}/power-actions",
+    "go": "POST /admin/identity/users/{}/services/{}/transfers",
+    "score": 0.7142857142857143,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/users/{}/services/{}/password-resets",
+    "go": "POST /admin/identity/users/{}/services/{}/transfers",
+    "score": 0.7142857142857143,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/users/{}/services/{}/tracking-records",
+    "go": "POST /admin/identity/users/{}/services/{}/tracking-records",
+    "score": 1,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/users/{}/services/{}/tracking-records/{}",
+    "go": "DELETE /open/services/{}/security-groups/{}/rules/{}",
+    "score": 0.7214285714285714,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/users/{}/services/{}/tracking-images",
+    "go": "POST /admin/identity/users/{}/services/{}/transfers",
+    "score": 0.7142857142857143,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/users/{}/api-keys/{}/disablings",
+    "go": "POST /admin/identity/users/{}/services/{}/transfers",
+    "score": 0.5714285714285714,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/users/{}/api-keys/{}/enablings",
+    "go": "POST /admin/identity/users/{}/services/{}/transfers",
+    "score": 0.5714285714285714,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/users/{}/api-keys/{}",
+    "go": "DELETE /admin/catalog/products/{}",
+    "score": 0.55,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/users/{}/login-as",
+    "go": "POST /admin/identity/users/{}/login-as",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/users/{}/recharges",
+    "go": "POST /admin/identity/users/{}/disable",
+    "score": 0.6,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/verifications/summary",
+    "go": "GET /admin/identity/verifications/summary",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/verifications/{}/history",
+    "go": "GET /admin/verifications/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/tickets/admin-users",
+    "go": "GET /admin/tickets",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/tickets/{}/closures",
+    "go": "POST /admin/tickets/{}/assign",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/tickets/{}/assignment",
+    "go": "PUT /admin/staff/{}/status",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/tickets/upload-images",
+    "go": "POST /admin/tickets/{}/assign",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/tickets/{}/replies/{}/recalls",
+    "go": "POST /admin/tickets/{}/replies",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/instance-spec-catalog",
+    "go": "GET /admin/product-groups",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/cpu-model-catalog",
+    "go": "GET /admin/product-groups",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/coupon-product-groups",
+    "go": "GET /admin/product-groups",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/coupon-product-groups/{}/children",
+    "go": "GET /site/product-groups/{}/children",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/coupon-product-groups/{}/products",
+    "go": "GET /admin/catalog/products/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/coupon-product-groups/batch-products",
+    "go": "POST /admin/marketing-groups",
+    "score": 0.3333333333333333,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/product-groups/tree",
+    "go": "GET /admin/product-groups",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/product-groups/{}/children",
+    "go": "GET /site/product-groups/{}/children",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/products/summary",
+    "go": "GET /admin/catalog/products/summary",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/products",
+    "go": "GET /admin/catalog/products",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/products/{}/owners",
+    "go": "GET /admin/catalog/products/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/products/{}",
+    "go": "GET /admin/catalog/products/{}",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/services",
+    "go": "GET /client/services",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/coupon-campaigns/summary",
+    "go": "GET /admin/content/summary",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/coupon-campaigns/{}",
+    "go": "PUT /admin/serviceconsole/menu-profiles/{}",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/coupon-campaigns/{}",
+    "go": "DELETE /admin/staff/{}",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PATCH /admin/coupon-campaigns/{}/status",
+    "go": "PATCH /admin/identity/users/{}/status",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/coupon-campaigns/{}/tasks",
+    "go": "POST /admin/staff/{}/password-resets",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/instance-spec-catalog",
+    "go": "POST /admin/marketing-groups",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/cpu-model-catalog",
+    "go": "POST /admin/marketing-groups",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/product-types/reorders",
+    "go": "POST /admin/product-types",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/product-types/{}",
+    "go": "PUT /admin/serviceconsole/menu-profiles/{}",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/product-types/{}",
+    "go": "DELETE /admin/staff/{}",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/product-groups/reorders",
+    "go": "POST /admin/product-groups",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/marketing-product-groups",
+    "go": "GET /admin/product-groups",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/marketing-product-groups/{}",
+    "go": "GET /admin/logs/{}",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/marketing-product-groups",
+    "go": "POST /admin/marketing-groups",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/marketing-product-groups/{}",
+    "go": "PUT /admin/serviceconsole/menu-profiles/{}",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/marketing-product-groups/{}",
+    "go": "DELETE /admin/staff/{}",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/marketing-product-groups/{}/products",
+    "go": "PUT /admin/staff/{}/status",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/products",
+    "go": "POST /admin/catalog/products",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/products/{}",
+    "go": "PUT /admin/serviceconsole/menu-profiles/{}",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/products/{}",
+    "go": "DELETE /admin/catalog/products/{}",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/products/{}/restorations",
+    "go": "POST /admin/catalog/products/{}/restore",
+    "score": 0.6,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/products/{}/force",
+    "go": "DELETE /admin/catalog/products/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/products/reorders",
+    "go": "POST /admin/catalog/products",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/products/split-previews",
+    "go": "POST /admin/catalog/products",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/products/splits",
+    "go": "POST /admin/catalog/products",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/products/category-batches",
+    "go": "POST /admin/catalog/products",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/products/provision-hostname-batches",
+    "go": "POST /admin/catalog/products",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PATCH /admin/products/{}/status",
+    "go": "PATCH /admin/catalog/products/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/products/traffic-package-pulls",
+    "go": "POST /admin/catalog/products",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/products/{}/releases",
+    "go": "GET /admin/catalog/products/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/products/{}/release-events",
+    "go": "GET /admin/catalog/products/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/product-releases/{}/submissions",
+    "go": "POST /admin/product-releases/{}/publish",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/product-releases/{}/publications",
+    "go": "POST /admin/product-releases/{}/publish",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/product-releases/{}/rollouts",
+    "go": "PUT /admin/staff/{}/status",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/product-approvals/{}/approvals",
+    "go": "POST /admin/product-approvals/{}/approve",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/product-approvals/{}/rejections",
+    "go": "POST /admin/product-approvals/{}/approve",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/products/{}/release-rollbacks",
+    "go": "POST /admin/catalog/products/{}/restore",
+    "score": 0.6,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/product-registry/types",
+    "go": "GET /admin/catalog/products",
+    "score": 0.3333333333333333,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/product-registry/templates",
+    "go": "GET /admin/notification/templates",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/product-registry/attribute-schemas/{}",
+    "go": "GET /admin/catalog/products/{}",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/product-registry/menu-profiles",
+    "go": "GET /admin/serviceconsole/menu-profiles",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/product-registry/types/{}",
+    "go": "PUT /admin/serviceconsole/menu-profiles/{}",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/product-registry/templates",
+    "go": "POST /admin/sms/templates/platform",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/product-registry/templates/{}",
+    "go": "PUT /admin/sms/templates/platform/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/product-registry/attribute-schemas/{}",
+    "go": "POST /admin/catalog/attribute-schemas",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/product-registry/menu-profiles/{}",
+    "go": "PUT /admin/serviceconsole/menu-profiles/{}",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/logs/{}/{}",
+    "go": "GET /admin/logs/{}",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/log-cleanups/overview",
+    "go": "GET /admin/referral/overview",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/schedules/overview",
+    "go": "GET /admin/referral/overview",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/schedule-triggers",
+    "go": "POST /admin/marketing-groups",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/schedule-queue-jobs/{}/{}",
+    "go": "DELETE /admin/catalog/products/{}",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/schedule-queue-jobs/{}",
+    "go": "DELETE /admin/staff/{}",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/site/home-hero",
+    "go": "POST /admin/marketing-groups",
+    "score": 0.3333333333333333,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/site/home-hero",
+    "go": "GET /admin/site/hero",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/content/categories/{}",
+    "go": "PUT /admin/serviceconsole/menu-profiles/{}",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/content/categories/{}",
+    "go": "DELETE /admin/content/articles/{}",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/media-files/{}",
+    "go": "DELETE /admin/staff/{}",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/media-file-reindexes",
+    "go": "POST /admin/marketing-groups",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/media-migrations",
+    "go": "POST /admin/marketing-groups",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/media-migrations/{}",
+    "go": "GET /admin/logs/{}",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/media-files/{}/references",
+    "go": "GET /admin/catalog/products/{}",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/media-storage-drivers",
+    "go": "GET /admin/product-groups",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/member-levels/{}/group-discounts",
+    "go": "GET /admin/catalog/products/{}",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/member-levels/{}",
+    "go": "PUT /admin/serviceconsole/menu-profiles/{}",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/member-levels/{}",
+    "go": "DELETE /admin/staff/{}",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/member-levels/{}/group-discounts",
+    "go": "PUT /admin/staff/{}/status",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/promotion-ambassadors/{}",
+    "go": "PUT /admin/serviceconsole/menu-profiles/{}",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/promotion-ambassadors/{}",
+    "go": "DELETE /admin/staff/{}",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/integration-plugins/{}",
+    "go": "GET /admin/logs/{}",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/integration-plugins/{}/schema",
+    "go": "GET /admin/integration-plugins/{}/config",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/integration-plugin-scans",
+    "go": "POST /admin/marketing-groups",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/integration-plugins/{}",
+    "go": "DELETE /admin/staff/{}",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/integration-plugins/{}/upgrades",
+    "go": "POST /admin/integration-plugins/{}/upgrade",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/integration-plugins/{}/tasks",
+    "go": "POST /admin/integration-plugins/{}/upgrade",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/integration-plugins/{}/secrets/{}",
+    "go": "GET /admin/integration-plugins/{}/config",
+    "score": 0.6,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/suppliers/summary",
+    "go": "GET /admin/upstream/suppliers/summary",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/suppliers/provider-types",
+    "go": "GET /admin/upstream/suppliers",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/suppliers",
+    "go": "GET /admin/upstream/suppliers",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/suppliers/{}",
+    "go": "GET /admin/upstream/suppliers/{}",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/suppliers",
+    "go": "POST /admin/upstream/suppliers",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/suppliers/{}",
+    "go": "PUT /admin/serviceconsole/menu-profiles/{}",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/suppliers/{}",
+    "go": "DELETE /admin/staff/{}",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PATCH /admin/suppliers/{}/status",
+    "go": "PATCH /admin/upstream/suppliers/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/suppliers/{}/balance",
+    "go": "GET /admin/upstream/suppliers/{}/balance",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/suppliers/{}/products",
+    "go": "GET /admin/upstream/suppliers/{}/products",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/suppliers/{}/products/{}/config-template",
+    "go": "GET /admin/upstream/suppliers/{}/products",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/suppliers/{}/tasks",
+    "go": "POST /admin/upstream/suppliers/{}/status",
+    "score": 0.6,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/suppliers/{}/secrets/{}",
+    "go": "GET /admin/upstream/suppliers/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/notification-templates",
+    "go": "GET /admin/product-groups",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/notification-templates/sms/provider-template/list",
+    "go": "GET /admin/sms/signatures",
+    "score": 0.4,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/message-scenes/{}",
+    "go": "GET /admin/logs/{}",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/message-scenes/{}",
+    "go": "PUT /admin/serviceconsole/menu-profiles/{}",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/message-scenes/batch",
+    "go": "POST /admin/message-scenes",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/notification-templates/test-send",
+    "go": "POST /admin/marketing-groups",
+    "score": 0.3333333333333333,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/notification-templates/sms/provider-sync",
+    "go": "POST /admin/sms/templates/platform",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/notification-templates/sms/verify-code-sync",
+    "go": "POST /admin/sms/templates/platform",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/notification-templates/sms/provider-template/import-defaults",
+    "go": "POST /admin/sms/templates/platform",
+    "score": 0.4,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/notification-templates/sms/provider-template/submit-all",
+    "go": "POST /admin/sms/templates/platform",
+    "score": 0.4,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/notification-templates/sms/provider-template",
+    "go": "POST /admin/sms/templates/platform",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/notification-templates/sms/provider-template/{}",
+    "go": "PUT /admin/sms/templates/platform/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/notification-templates/sms/provider-template/{}/submit",
+    "go": "POST /client/sms/signatures/{}/submit",
+    "score": 0.65,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/notification-templates/sms/provider-template/{}/refresh",
+    "go": "POST /admin/sms/signatures/{}/approve",
+    "score": 0.5,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/notification-templates/sms/provider-template/{}",
+    "go": "DELETE /admin/sms/templates/platform/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/notification-templates/sms/{}/provider-link",
+    "go": "POST /admin/sms/signatures/{}/approve",
+    "score": 0.6,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/database/backups/{}",
+    "go": "GET /admin/database/backups/{}/download",
+    "score": 0.8,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/staff/roles",
+    "go": "GET /admin/roles",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/referral/rewards",
+    "go": "GET /client/referral/rewards",
+    "score": 0.8166666666666667,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/referral-withdrawals/{}/approvals",
+    "go": "POST /admin/referral-withdrawals/{}/payment-confirmations",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/referral-withdrawals/{}/rejections",
+    "go": "POST /admin/referral-withdrawals/{}/payment-confirmations",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/sms/signatures/{}/upstream-syncs",
+    "go": "POST /admin/sms/signatures/upstream-syncs",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/sms/signatures/{}/approvals",
+    "go": "POST /admin/sms/signatures/{}/approve",
+    "score": 0.8,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/sms/signatures/{}/rejections",
+    "go": "POST /admin/sms/signatures/{}/approve",
+    "score": 0.8,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/sms/signatures/{}/offlinings",
+    "go": "POST /admin/sms/signatures/{}/approve",
+    "score": 0.8,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/sms/templates/{}/upstream-syncs",
+    "go": "POST /admin/sms/templates/upstream-syncs",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/sms/templates/{}/approvals",
+    "go": "POST /admin/sms/templates/{}/approve",
+    "score": 0.8,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/sms/templates/{}/rejections",
+    "go": "POST /admin/sms/templates/{}/approve",
+    "score": 0.8,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/sms/templates/{}/offlinings",
+    "go": "POST /admin/sms/templates/{}/approve",
+    "score": 0.8,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/sms/monitor/messages/{}",
+    "go": "GET /admin/sms/monitor/messages",
+    "score": 0.8,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/sms/monitor/anomalies",
+    "go": "GET /admin/sms/monitor/overview",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/sms/settings/smart-check",
+    "go": "GET /client/sms/settings/smart-check",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/sms/settings/smart-check",
+    "go": "PUT /admin/sms/settings/template-submit",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/sms/settings/smart-check/events",
+    "go": "GET /client/sms/settings/smart-check/events",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/sms/package-skus",
+    "go": "GET /admin/sms/signatures",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/sms/package-skus",
+    "go": "POST /admin/sms/channels",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/sms/package-skus/{}",
+    "go": "PUT /admin/sms/templates/platform/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/sms/package-skus/{}",
+    "go": "DELETE /admin/sms/channels/{}",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "GET /admin/sms/signature-blacklists",
+    "go": "GET /admin/sms/signatures",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "POST /admin/sms/signature-blacklists",
+    "go": "POST /admin/sms/channels",
+    "score": 0.6666666666666666,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "PUT /admin/sms/signature-blacklists/{}",
+    "go": "PUT /admin/sms/templates/platform/{}",
+    "score": 0.75,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /admin/sms/signature-blacklists/{}",
+    "go": "DELETE /admin/sms/channels/{}",
+    "score": 0.9,
+    "file": "old_backend/routes/v2-admin.php"
+  },
+  {
+    "old": "DELETE /open/services/{}/security-groups/{}",
+    "go": "DELETE /open/services/{}/nat-forwardings/{}",
+    "score": 0.9500000000000001,
+    "file": "old_backend/routes/open-v1.php"
+  },
+  {
+    "old": "GET /open/ledger",
+    "go": "GET /open/services",
+    "score": 0.5,
+    "file": "old_backend/routes/open-v1.php"
+  },
+  {
+    "old": "GET /",
+    "go": "GET /media/*",
+    "score": 0,
+    "file": "old_backend/routes/web.php"
+  },
+  {
+    "old": "GET /secure-assets/view",
+    "go": "GET /media/*",
+    "score": 0,
+    "file": "old_backend/routes/web.php"
+  },
+  {
+    "old": "GET /client/register",
+    "go": "GET /client/services",
+    "score": 0.5,
+    "file": "old_backend/routes/web.php"
+  }
+]

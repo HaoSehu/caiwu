@@ -7,10 +7,10 @@ import { envelope, expect, mockAuthenticatedSession, test } from './fixtures';
 
 const EMPTY_PAGE = { list: [] as Record<string, unknown>[], total: 0, page: 1, page_size: 20 };
 
-/** 记录每个 /api/v2/client/orders 请求的 keyword，供断言。 */
+/** 记录每个 /api/v1/client/billing/orders 请求的 keyword，供断言。 */
 async function recordOrderQueries(page: Page) {
   const keywords: string[] = [];
-  await page.route('**/api/v2/client/orders*', async (route) => {
+  await page.route('**/api/v1/client/billing/orders*', async (route) => {
     const url = new URL(route.request().url());
     keywords.push(url.searchParams.get('keyword') ?? '');
     await route.fulfill({

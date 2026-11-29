@@ -366,10 +366,16 @@ func TestMixPayHTTPBodyValidation(t *testing.T) {
 	}
 }
 
-// TestMixPayHTTPNonRealGatewayIs409 yipay/stripe/alipay_f2f 是 spec 合法枚举，
-// 但不是本域的真实资金通道 → 服务层返回 409（配置问题，改参数没用）。
+// TestMixPayHTTPNonRealGatewayIs409 覆盖两类失败口径。
+//
+//   - spec 枚举内但本域**未实现**的通道（stripe / alipay_f2f）→ 409：
+//     配置/部署问题，改参数没用。
+//   - `yipay` 曾经也在这份清单里，但 2026-11-29 的勘察确认它是生产唯一实际
+//     网关（旧库无微信支付插件，微信走易支付的 wxpay 通道），已移入
+//     `IsRealGateway()` 白名单。它的拒绝路径改由「客户端未装配」覆盖
+//     （`TestMixPayHTTPMixWithoutServiceIs409`），而不是通道合法性。
 func TestMixPayHTTPNonRealGatewayIs409(t *testing.T) {
-	for _, gw := range []string{"yipay", "stripe", "alipay_f2f"} {
+	for _, gw := range []string{"stripe", "alipay_f2f"} {
 		t.Run(gw, func(t *testing.T) {
 			f := newMixHTTPFixture(t, mpInvoice())
 			body := `{"channel":"` + gw + `","mix":{"balance_cents":3000,"gateway":"` + gw + `"}}`
@@ -380,6 +386,20 @@ func TestMixPayHTTPNonRealGatewayIs409(t *testing.T) {
 				t.Fatal("通道被拒时不得碰余额或网关")
 			}
 		})
+	}
+}
+
+// TestMixPayHTTPYipayIsSupported 钉死阶段 0 的裁决：yipay 是真实通道。
+//
+// 这条用例与上面的 409 清单互斥。若有人把 yipay 移出 IsRealGateway，
+// 这里会变红——这正是我们希望的：通道口径的改动必须被显式确认。
+func TestMixPayHTTPYipayIsSupported(t *testing.T) {
+	f := newMixHTTPFixture(t, mpInvoice())
+	body := `{"channel":"yipay","mix":{"balance_cents":3000,"gateway":"yipay"}}`
+	rec := mixHTTPServe(f.h, http.MethodPost,
+		"/client/billing/invoices/1/payments", body, httpClientClaims("508"), mixHeaders())
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("yipay 混付应被受理（201），实际 %d：%s", rec.Code, rec.Body.String())
 	}
 }
 

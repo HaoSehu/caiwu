@@ -16,20 +16,20 @@ import type {
 
 export default {
   contentOverview: () =>
-    getEnvelope<Record<string, unknown>>('/v2/client/content/overview').then((response) =>
+    getEnvelope<Record<string, unknown>>('/site/content/overview').then((response) =>
       withNormalizedData<ContentOverviewPayload>(response, normalizeContentOverviewPayload),
     ),
   notices: (params?: QueryParams) =>
-    getEnvelope<Record<string, unknown>>('/v2/client/notices', { params }).then((response) =>
+    getEnvelope<Record<string, unknown>>('/client/notices', { params }).then((response) =>
       withNormalizedData<ContentListPayload>(response, normalizeContentListPayload),
     ),
   noticeDetail: (id: number | string) =>
-    getEnvelope<Record<string, unknown>>(`/v2/client/notices/${id}`).then((response) =>
+    getEnvelope<Record<string, unknown>>(`/client/notices/${id}`).then((response) =>
       withNormalizedData<ContentDetailPayload>(response, normalizeContentDetailPayload),
     ),
-  noticeUnreadCount: () => getEnvelope<ContentUnreadCountPayload>('/v2/client/notices/unread-count'),
-  markNoticeRead: (id: number | string) => putEnvelope<Record<string, unknown>>(`/v2/client/notices/${id}/read-state`),
-  markAllNoticesRead: () => request.post('/v2/client/notices/mark-all-read'),
+  noticeUnreadCount: () => getEnvelope<ContentUnreadCountPayload>('/client/notifications/unread_count'),
+  markNoticeRead: (id: number | string) => putEnvelope<Record<string, unknown>>(`/client/notices/${id}/read_state`),
+  markAllNoticesRead: () => request.post('/client/notices/read_all'),
 
   // 站内信（铃铛：公告 + 个性化通知聚合）
 };

@@ -530,14 +530,14 @@ export interface MediaFileRecord {
   [key: string]: unknown;
 }
 
-/** 可用媒体存储区（GET /v2/admin/media-storage-drivers 返回的 data.drivers 元素） */
+/** 可用媒体存储区（GET /admin/media/storage_drivers 返回的 data.drivers 元素） */
 export interface MediaStorageDriver {
   slug?: string;
   name?: string;
   [key: string]: unknown;
 }
 
-/** 转存进度快照（GET /v2/admin/media-migrations/{batchId}） */
+/** 转存进度快照（POST /admin/media/migrations 返回） */
 export interface MediaMigrationProgress {
   id?: number | string;
   direction?: string;

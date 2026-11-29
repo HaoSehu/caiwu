@@ -42,12 +42,12 @@ const JSON_BODY = { status: 200, contentType: 'application/json' };
 /** 页面挂载时并行拉概览、四张列表与支付宝账号，全部 mock 掉，避免未匹配请求污染 console。 */
 async function mockReferralPage(page: Page, directReferrals: unknown = DIRECT_REFERRALS) {
   const endpoints: [string, unknown][] = [
-    ['**/api/v2/client/referral/overview*', OVERVIEW_RESPONSE],
-    ['**/api/v2/client/referral/rewards*', EMPTY_LIST],
-    ['**/api/v2/client/referral/account-logs*', EMPTY_LIST],
-    ['**/api/v2/client/referral/withdrawals*', EMPTY_LIST],
-    ['**/api/v2/client/referral/direct-referrals*', directReferrals],
-    ['**/api/v2/client/auth/alipay-account*', { is_bound: false, account: '' }],
+    ['**/api/v1/client/referral/overview*', OVERVIEW_RESPONSE],
+    ['**/api/v1/client/referral/rewards*', EMPTY_LIST],
+    ['**/api/v1/client/referral/ledger_entries*', EMPTY_LIST],
+    ['**/api/v1/client/referral/withdrawals*', EMPTY_LIST],
+    ['**/api/v1/client/referral/direct_referrals*', directReferrals],
+    ['**/api/v1/client/auth/alipay_account*', { is_bound: false, account: '' }],
   ];
   for (const [endpoint, data] of endpoints) {
     await page.route(endpoint, (route) => route.fulfill({ ...JSON_BODY, body: JSON.stringify(envelope(data)) }));

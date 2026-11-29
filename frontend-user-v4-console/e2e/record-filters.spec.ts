@@ -10,7 +10,7 @@ import { envelope, expect, mockAuthenticatedSession, test } from './fixtures';
 const EMPTY_PAGE = { list: [] as Record<string, unknown>[], total: 0, page: 1, page_size: 20 };
 
 async function mockEmptyOrders(page: Page) {
-  await page.route('**/api/v2/client/orders*', async (route) => {
+  await page.route('**/api/v1/client/billing/orders*', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -50,7 +50,7 @@ const fmtYmd = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 async function mockEmptyInvoices(page: Page) {
-  await page.route('**/api/v2/client/invoices*', async (route) => {
+  await page.route('**/api/v1/client/billing/invoices*', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',

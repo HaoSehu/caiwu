@@ -71,7 +71,6 @@
     </t-dialog>
   </section>
 </template>
-
 <script setup lang="ts">
 import { formatBalanceText } from '@/domains/finance/balance';
 import { amountDueCents, invoiceStatusLabels } from '@/domains/finance/invoice';
@@ -94,12 +93,12 @@ const {
   confirmPayment,
 } = useInvoiceDetail();
 </script>
-
 <style scoped>
 .invoice {
   max-width: 44rem;
   color: var(--td-text-color-primary);
 }
+
 header {
   display: flex;
   gap: 1rem;
@@ -107,6 +106,7 @@ header {
   flex-wrap: wrap;
   overflow-wrap: anywhere;
 }
+
 dl {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -114,9 +114,11 @@ dl {
   padding-block: 1rem;
   border-block: 1px solid var(--td-component-border);
 }
+
 dt {
   color: var(--td-text-color-secondary);
 }
+
 dd {
   margin: 0;
   text-align: right;

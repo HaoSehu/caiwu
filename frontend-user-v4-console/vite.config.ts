@@ -10,6 +10,7 @@ import Components from 'unplugin-vue-components/vite';
 import type { ConfigEnv, Plugin, UserConfig } from 'vite';
 import { loadEnv } from 'vite';
 
+import { createApiConnectSrcPlugin } from '../shared/vite/apiConnectSrcPlugin.mjs';
 import { goApi } from '../shared/vite/goApi.mjs';
 
 const CWD = process.cwd();
@@ -476,9 +477,10 @@ export default ({ mode }: ConfigEnv): UserConfig => {
         dts: false,
         resolvers: [createTDesignResolver()],
       }),
-      // 控制台的极验脚本由后端代理（/api/v2/client/auth/captcha-script）下发，
-      // 四端独立域名下它来自 API 源站；script-src 没有 `https:` 兜底，必须精确放行。
+      // 控制台的极验脚本若由 Go 源站代理下发，跨源加载需要精确放行 script-src；
+      // 四端独立域名下该脚本天然跨源，CSP 插件按 VITE_CSP_API_ORIGIN 注入。
       goApi(env),
+      createApiConnectSrcPlugin(env, { scriptDirective: 'script-src' }),
       createIndexNetworkHintsPlugin(assetBase),
       createPrecompressedAssetsPlugin(),
     ],

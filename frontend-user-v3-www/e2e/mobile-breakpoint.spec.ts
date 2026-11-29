@@ -26,7 +26,7 @@ function collectUncaughtErrors(page: import("@playwright/test").Page) {
   return errors;
 }
 
-const PRODUCTS_INIT_PATH = "**/api/v2/site/product-purchase-context*";
+const PRODUCTS_INIT_PATH = "**/api/v1/site/purchase_context*";
 
 async function mockProductsInit(page: import("@playwright/test").Page) {
   const body = JSON.stringify(

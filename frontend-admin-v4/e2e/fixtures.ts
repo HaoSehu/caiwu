@@ -12,7 +12,7 @@ import { test as base } from '@playwright/test';
  *   因此所有接口 mock 必须返回该信封。
  * - 接口基址来自 `VITE_API_BASE_URL`，由 scripts/build-e2e.mjs 在构建期固定为同源 `/api`
  *   （管理端没有 .env.e2e，不能退回 .env 里的线上域名）。管理端 preview 没有 /api 代理，
- *   因此用例内一律用通配路径拦截 /v2/admin 下的所有接口，不依赖本地后端，也不需要测试账号凭据。
+ *   因此用例内一律用通配路径拦截 /api/v1/admin 下的所有接口，不依赖本地后端，也不需要测试账号凭据。
  */
 
 /** 必须与 playwright.config.ts 的 baseURL 保持一致。 */

@@ -52,11 +52,11 @@ const SPLIT_RESULT = { created_count: 1, updated_count: 1, skipped_count: 0 };
 
 async function mockCatalogPage(page: Page) {
   const fulfill = (body: unknown) => ({ ...JSON_HEADERS, body: JSON.stringify(envelope(body)) });
-  await page.route('**/v2/admin/product-types*', (route) => route.fulfill(fulfill(PRODUCT_TYPES)));
-  await page.route('**/v2/admin/product-groups/tree*', (route) => route.fulfill(fulfill({ tree: [] })));
-  await page.route('**/v2/admin/products/split-previews*', (route) => route.fulfill(fulfill(SPLIT_PREVIEW)));
-  await page.route('**/v2/admin/products/splits*', (route) => route.fulfill(fulfill(SPLIT_RESULT)));
-  await page.route('**/v2/admin/products*', (route) => route.fulfill(fulfill(PRODUCT_LIST)));
+  await page.route('**/api/v1/admin/product-types*', (route) => route.fulfill(fulfill(PRODUCT_TYPES)));
+  await page.route('**/api/v1/admin/product-groups/tree*', (route) => route.fulfill(fulfill({ tree: [] })));
+  await page.route('**/api/v1/admin/products/split-previews*', (route) => route.fulfill(fulfill(SPLIT_PREVIEW)));
+  await page.route('**/api/v1/admin/products/splits*', (route) => route.fulfill(fulfill(SPLIT_RESULT)));
+  await page.route('**/api/v1/admin/products*', (route) => route.fulfill(fulfill(PRODUCT_LIST)));
 }
 
 test('拆分商品：选中商品后弹层显示预览，提交后关闭并刷新目录', async ({ page }) => {

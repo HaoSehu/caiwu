@@ -129,16 +129,16 @@ func (q *BackgroundTaskQueue) ClaimNext(ctx context.Context, startedAt time.Time
 // getTask 在事务内读整行（worker 需要 payload）。
 func (q *BackgroundTaskQueue) getTask(ctx context.Context, tx *sql.Tx, id uint64) (*background.Task, error) {
 	var (
-		t           background.Task
-		payload     sql.NullString
-		result      sql.NullString
-		dedupeKey   sql.NullString
-		actorType   string
-		actorID     sql.NullInt64
-		startedAt   sql.NullTime
-		finishedAt  sql.NullTime
-		errText     string
-		percent     int
+		t          background.Task
+		payload    sql.NullString
+		result     sql.NullString
+		dedupeKey  sql.NullString
+		actorType  string
+		actorID    sql.NullInt64
+		startedAt  sql.NullTime
+		finishedAt sql.NullTime
+		errText    string
+		percent    int
 	)
 	row := tx.QueryRowContext(ctx, getTaskForWorkerSQL, id)
 	if err := row.Scan(&t.ID, &t.Kind, &t.Status, &percent, &payload, &result, &errText,

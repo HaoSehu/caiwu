@@ -36,11 +36,11 @@ const PRODUCT_LIST = {
 
 async function mockCatalogPage(page: Page) {
   const fulfill = (body: unknown) => ({ ...JSON_HEADERS, body: JSON.stringify(envelope(body)) });
-  await page.route('**/v2/admin/product-types*', (route) => route.fulfill(fulfill(PRODUCT_TYPES)));
-  await page.route('**/v2/admin/product-groups/tree*', (route) => route.fulfill(fulfill({ tree: [] })));
+  await page.route('**/api/v1/admin/product-types*', (route) => route.fulfill(fulfill(PRODUCT_TYPES)));
+  await page.route('**/api/v1/admin/product-groups/tree*', (route) => route.fulfill(fulfill({ tree: [] })));
   const batchBody = fulfill({ updated_count: 1 });
-  await page.route('**/v2/admin/products/provision-hostname-batches*', (route) => route.fulfill(batchBody));
-  await page.route('**/v2/admin/products*', (route) => route.fulfill(fulfill(PRODUCT_LIST)));
+  await page.route('**/api/v1/admin/products/provision-hostname-batches*', (route) => route.fulfill(batchBody));
+  await page.route('**/api/v1/admin/products*', (route) => route.fulfill(fulfill(PRODUCT_LIST)));
 }
 
 test('批量主机名：弹层打开、切到固定主机名后校验拦截、补值提交成功', async ({ page }) => {

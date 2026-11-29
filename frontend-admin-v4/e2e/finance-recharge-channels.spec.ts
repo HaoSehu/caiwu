@@ -53,7 +53,7 @@ const NESTED_ROW = {
   paid_at: '2026-10-31 10:00:00',
 };
 
-const RECHARGES_ROUTE = '**/v2/admin/finance/recharges*';
+const RECHARGES_ROUTE = '**/api/v1/admin/finance/recharges*';
 
 function listEnvelope(row: Record<string, unknown>) {
   return envelope({ list: [row], total: 1, page: 1, page_size: 20 });

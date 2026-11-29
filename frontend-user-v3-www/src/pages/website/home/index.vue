@@ -103,7 +103,7 @@ const notices = shallowRef<any[]>([]);
 const rootGroups = shallowRef<any[]>([]);
 const groupCatalogMap = shallowRef<Record<string, unknown>>({});
 const productTypes = shallowRef<ProductTypeItem[]>([]);
-// 请求序号：首屏加载与「重新加载」连点会并发打同一个 /v2/site/home，
+// 请求序号：首屏加载与「重新加载」连点会并发打同一个 /site/home，
 // 只允许最后一次请求写回页面状态与全局站点配置，避免旧响应覆盖新数据（docs/FRONTEND.md 竞态要求）
 let homeLoadToken = 0;
 const homeContentReady = computed(() => homeLoaded.value);
@@ -137,7 +137,7 @@ function deriveProductTypesFromGroups(groups: any[]) {
 }
 
 function resolveHome() {
-  // 优先消费 index.html 预热期 fetch 的 /v2/site/home 响应（window.__HOME_FETCH__），
+  // 优先消费 index.html 预热期 fetch 的 /site/home 响应（window.__HOME_FETCH__），
   // 复用正常化管线；预热失败/无预热则回退常规 axios 请求。
   const prefetchPromise = (window as any).__HOME_FETCH__;
   if (!prefetchPromise) {
@@ -185,7 +185,7 @@ async function loadHomePage() {
     homeRequestFailed.value = true;
   }
 
-  // 产品分类由 home 响应的 root_groups 推导，避免额外一次 /v2/site/product-types 请求
+  // 产品分类由 home 响应的 root_groups 推导，避免额外一次 /site/product_types 请求
   productTypes.value = deriveProductTypesFromGroups(rootGroups.value);
 
   homeLoaded.value = true;
@@ -278,7 +278,7 @@ onBeforeUnmount(() => {
       background: $color-danger-soft;
     }
 
-    // 重试期间禁用，避免连点重复打 /v2/site/home
+    // 重试期间禁用，避免连点重复打 /site/home
     &:disabled {
       opacity: 0.7;
       cursor: not-allowed;

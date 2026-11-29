@@ -55,7 +55,7 @@ function renewInvoiceDetailPayload(canPay: boolean, paid: boolean) {
 test('续费账单支付窗口已关闭：展示回服务控制台重新发起续费的引导，支付按钮不可用', async ({ page }) => {
   await mockAuthenticatedSession(page);
 
-  await page.route('**/api/v2/client/invoices/9', (route) => {
+  await page.route('**/api/v1/client/billing/invoices/9', (route) => {
     return route.fulfill(jsonOk(renewInvoiceDetailPayload(false, false)));
   });
 
@@ -96,10 +96,10 @@ function invoiceListRow(overrides: Record<string, unknown>) {
 test('账单列表：支付窗口已关闭的待支付账单不再显示「去支付」', async ({ page }) => {
   await mockAuthenticatedSession(page);
 
-  await page.route('**/api/v2/client/invoices/21', (route) => {
+  await page.route('**/api/v1/client/billing/invoices/21', (route) => {
     return route.fulfill(jsonOk(renewInvoiceDetailPayload(true, false)));
   });
-  await page.route('**/api/v2/client/invoices?*', (route) => {
+  await page.route('**/api/v1/client/billing/invoices?*', (route) => {
     return route.fulfill(
       jsonOk({
         list: [
@@ -138,14 +138,14 @@ test('续费账单余额支付成功：提示账单已支付并跳回账单列�
   await mockAuthenticatedSession(page);
 
   let payCompleted = false;
-  await page.route('**/api/v2/client/invoices/9/pay/balance', (route) => {
+  await page.route('**/api/v1/client/billing/invoices/9/pay/balance', (route) => {
     payCompleted = true;
     return route.fulfill(jsonOk({ invoice: { id: RENEW_INVOICE_ID, status: 1, status_label: '已支付' } }));
   });
-  await page.route('**/api/v2/client/invoices?*', (route) => {
+  await page.route('**/api/v1/client/billing/invoices?*', (route) => {
     return route.fulfill(jsonOk({ list: [], total: 0, page: 1, page_size: 15 }));
   });
-  await page.route('**/api/v2/client/invoices/9', (route) => {
+  await page.route('**/api/v1/client/billing/invoices/9', (route) => {
     return route.fulfill(jsonOk(renewInvoiceDetailPayload(!payCompleted, payCompleted)));
   });
 
@@ -178,18 +178,18 @@ test('服务控制台续费入口：创建续费账单后直接跳转支付页',
     actions: {},
   };
 
-  await page.route('**/api/v2/client/services/1', (route) => {
+  await page.route('**/api/v1/client/services/1', (route) => {
     return route.fulfill(jsonOk({ service: serviceDetail }));
   });
-  await page.route('**/api/v2/client/services/1/runtime', (route) => {
+  await page.route('**/api/v1/client/services/1/runtime', (route) => {
     return route.fulfill(jsonOk({ runtime: { power_state: 'running', power_label: '运行中' } }));
   });
-  await page.route('**/api/v2/client/services/1/connection', (route) => {
+  await page.route('**/api/v1/client/services/1/connection', (route) => {
     return route.fulfill(jsonOk({ connection: { dedicated_ip: '203.0.113.10' } }));
   });
 
   // 同一路径按方法分流：GET 取续费预览，POST 创建续费账单
-  await page.route('**/api/v2/client/services/1/renewals*', (route) => {
+  await page.route('**/api/v1/client/services/1/renewals*', (route) => {
     if (route.request().method() === 'POST') {
       return route.fulfill(jsonOk({ id: RENEW_INVOICE_ID, status: 0, service_id: 1 }));
     }
@@ -204,7 +204,7 @@ test('服务控制台续费入口：创建续费账单后直接跳转支付页',
     );
   });
 
-  await page.route('**/api/v2/client/invoices/9', (route) => {
+  await page.route('**/api/v1/client/billing/invoices/9', (route) => {
     return route.fulfill(jsonOk(renewInvoiceDetailPayload(true, false)));
   });
 
@@ -226,7 +226,7 @@ test('服务控制台续费入口：创建续费账单后直接跳转支付页',
 test('账单详情页：支付窗口已关闭时不提供必然被拦下的「去支付」入口', async ({ page }) => {
   await mockAuthenticatedSession(page);
 
-  await page.route('**/api/v2/client/invoices/9', (route) => {
+  await page.route('**/api/v1/client/billing/invoices/9', (route) => {
     return route.fulfill(jsonOk(renewInvoiceDetailPayload(false, false)));
   });
 
@@ -241,7 +241,7 @@ test('账单详情页：支付窗口已关闭时不提供必然被拦下的「�
 test('账单详情页：支付窗口仍开放时「去支付」跳转支付页', async ({ page }) => {
   await mockAuthenticatedSession(page);
 
-  await page.route('**/api/v2/client/invoices/9', (route) => {
+  await page.route('**/api/v1/client/billing/invoices/9', (route) => {
     return route.fulfill(jsonOk(renewInvoiceDetailPayload(true, false)));
   });
 
@@ -279,13 +279,13 @@ function orderListRow(overrides: Record<string, unknown>) {
 test('订单列表：只有「订单待支付 + 账单待支付 + 窗口未关闭」才给「去支付」', async ({ page }) => {
   await mockAuthenticatedSession(page);
 
-  await page.route('**/api/v2/client/invoices/931', (route) => {
+  await page.route('**/api/v1/client/billing/invoices/931', (route) => {
     const payload = renewInvoiceDetailPayload(true, false);
     payload.invoice.id = 931;
     payload.invoice.basic.invoice_no = 'E2E-INV-OPEN-0931';
     return route.fulfill(jsonOk(payload));
   });
-  await page.route('**/api/v2/client/orders*', (route) => {
+  await page.route('**/api/v1/client/billing/orders*', (route) => {
     return route.fulfill(
       jsonOk({
         list: [
@@ -328,7 +328,7 @@ test('订单列表：只有「订单待支付 + 账单待支付 + 窗口未关�
 test('订单详情：没有关联账单时不提供「去支付」，也不谎报支付窗口已关闭', async ({ page }) => {
   await mockAuthenticatedSession(page);
 
-  await page.route('**/api/v2/client/orders/33', (route) => {
+  await page.route('**/api/v1/client/billing/orders/33', (route) => {
     return route.fulfill(jsonOk(orderListRow({ id: 33, order_no: 'E2E-ORDER-NOINV-0033', invoice: null })));
   });
 

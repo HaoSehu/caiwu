@@ -11,7 +11,7 @@
     "build:e2e": "vite build --mode e2e --outDir dist-e2e",
     "preview": "vite preview",
     "test:e2e": "npm run build:e2e && node ./scripts/e2e-run.mjs",
-    "test:e2e:go": "npm run build:e2e && node ./scripts/e2e-run.mjs e2e/go_session.spec.ts e2e/go_invoices.spec.ts e2e/go_service_ledger_blocked.spec.ts e2e/auth.spec.ts",
+    "test:e2e:go": "npm run build:e2e && node ./scripts/e2e-run.mjs e2e/go_session.spec.ts e2e/go_invoices.spec.ts e2e/auth.spec.ts",
     "lint": "eslint ./ --max-warnings 0",
     "lint:fix": "eslint ./ --max-warnings 0 --fix",
     "stylelint": "stylelint src/**/*.{html,vue,css,sass,less}",

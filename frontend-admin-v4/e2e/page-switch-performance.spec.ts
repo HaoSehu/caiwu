@@ -35,7 +35,7 @@ async function mockCommonApis(page: Page) {
   // Playwright 的 page.route 是「后注册优先匹配」，因此兜底必须先注册，
   // 否则它会盖住下面所有精确 mock，让页面拿到空的列表结构。
   // 登录态与用户信息必须留给 mockAuthenticatedSession 的 handler，否则权限菜单建不起来。
-  await page.route('**/v2/admin/**', (route) => {
+  await page.route('**/api/v1/admin/**', (route) => {
     if (/\/auth\/info/.test(route.request().url())) return route.fallback();
     return route.fulfill({ ...JSON_HEADERS, body: JSON.stringify(envelope({ list: [], total: 0 })) });
   });
@@ -146,15 +146,15 @@ test('keep-alive：参数化路由必须按 path 分实例，从商品 1 切到�
   const errors = collectConsoleErrors(page);
   await mockAuthenticatedSession(page);
   // Playwright 后注册的 route 优先匹配，兜底必须先注册，否则会盖住商品详情 mock。
-  await page.route('**/v2/admin/**', (route) => {
+  await page.route('**/api/v1/admin/**', (route) => {
     // /auth/me 必须落回 mockAuthenticatedSession 的 handler，否则权限菜单为空、页面被判无权限
     if (/\/auth\/info/.test(route.request().url())) return route.fallback();
     const emptyPayload = { list: [] as unknown[], total: 0, tree: [] as unknown[] };
     return route.fulfill({ ...JSON_HEADERS, body: JSON.stringify(envelope(emptyPayload)) });
   });
   // 商品详情按 id 返回不同名称，用来判断页面是否真的换成了另一条记录。
-  // 接口是 /v2/admin/products/{id}；名称需嵌套在 display.display_name（normalizeV2ProductDetail 的约定）。
-  await page.route('**/v2/admin/products/*', (route) => {
+  // 接口是 /api/v1/admin/products/{id}；名称需嵌套在 display.display_name（normalizeV2ProductDetail 的约定）。
+  await page.route('**/api/v1/admin/products/*', (route) => {
     const requestUrl = route.request().url();
     const id = requestUrl.match(/products\/(\d+)/)?.[1] || '0';
     const product = { id: Number(id), display: { display_name: `商品-${id}` } };
@@ -195,7 +195,7 @@ test('tab 组：推广页切到「奖励记录」会重新请求该 tab 数据',
       );
     }
   });
-  await page.route('**/v2/admin/**', (route) => {
+  await page.route('**/api/v1/admin/**', (route) => {
     // /auth/me 必须落回 mockAuthenticatedSession 的 handler，否则权限菜单为空、页面被判无权限
     if (/\/auth\/info/.test(route.request().url())) return route.fallback();
     const emptyPayload = { list: [] as unknown[], total: 0 };

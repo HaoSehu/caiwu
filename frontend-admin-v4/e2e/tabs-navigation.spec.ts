@@ -64,14 +64,14 @@ async function mockTabsApis(page: Page, counter: RequestCounter) {
   const ambassadorsBody = JSON.stringify(envelope(AMBASSADORS_RESPONSE));
   const databaseBody = JSON.stringify(envelope(DATABASE_RESPONSE));
   await mockDashboard(page);
-  await page.route('**/v2/admin/member-levels*', (route) => {
+  await page.route('**/api/v1/admin/member-levels*', (route) => {
     counter.count += 1;
     return route.fulfill({ ...JSON_HEADERS, body: levelsBody });
   });
   const ambassadorsRoute = (route: Route) => route.fulfill({ ...JSON_HEADERS, body: ambassadorsBody });
   const databaseRoute = (route: Route) => route.fulfill({ ...JSON_HEADERS, body: databaseBody });
-  await page.route('**/v2/admin/promotion-ambassadors*', ambassadorsRoute);
-  await page.route('**/v2/admin/database/status*', databaseRoute);
+  await page.route('**/api/v1/admin/promotion-ambassadors*', ambassadorsRoute);
+  await page.route('**/api/v1/admin/database/status*', databaseRoute);
 }
 
 // 壳层已改为 Arco Pro 的 a-tag 形态标签栏（prefix 由 tdesign-starter 改为 admin）。

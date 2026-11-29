@@ -4,30 +4,15 @@
 // 路径清单与 `internal/<domain>/http.go` 的 `Mount*` 逐条对应，
 // `verifyRouteTable` 在装配完成后用 `chi.Walk` 双向核对，漂移即启动失败。
 //
-// # 接线状态（2026-11-19 核实）
+// # 接线状态
 //
-// 九个域的 HTTP handler 全部已挂载，路由表 **60 条全部 `wired=true`**。
-// 因此：
+// 所有挂载路由均为 `wired=true`（`unwiredSet` 恒为空、`unwiredGate` 恒直通），
+// 但 `wired=true` 只描述**依赖链齐备**，不代表 handler 能办成事：真空壳与
+// 半空壳清单见 `docs/planning/migration-check-report-2026-11-28.md` 第四章。
 //
-//   - `unwiredSet` 恒为空、`unwiredGate` 恒直通——「未接线 = 503」现在没有
-//     任何路由会走到。**但机制必须保留**（见 `unwiredGate` 的注释：它是
-//     `wired` 标记唯一的执行点）；
-//   - 装配层已无「因缺依赖而返回错误」的**路由级**桩。`cmd/adapter` 里该有的
-//     仓储（catalog / finance / identity / content / notification / ticket /
-//     serviceconsole / upstream / billing）都已注入（例如
-//     `identity.UserDirectory` 由 `adapter.IdentityProfileRepo.ListUsers` 实现，
-//     `identity.UserServiceLister` / `identity.VerificationDirectory` 由
-//     `adapter.IdentityAdminOpsRepo` 实现——前者跨域读 `catalog_services` 的只读
-//     投影（identity 不直接查 catalog 表），后者是实名审核列表的只读投影，
-//     `content` 的三个读/写能力由 `ContentAdminRepo` 实现）；
-//   - **唯一仍会被调用的桩是权益回收**（`financeUnwiredRevoker` /
-//     `billingUnwiredRevoker`）。它不是死代码，也不由 `unwiredGate` 拦截：
-//     每次退款都会先走它，失败即整笔拒绝。
-//
-// **本表以外仍不可用的能力**（不是 503，是**没有路由**，别在这里找）：
-// 下单 / 混合支付 / 支付回调 / 滞留预扣重放 / `ack_pending` 核销 /
-// 对账差异查询与处理 / 手工调账。它们只有服务层，`openapi` 里的端点尚未
-// 挂到本表。见 `QUEUE.md` 的 `P5-FIN-OPS-HTTP` 与审计 `CONTRACT-1`。
+// 路由条数**不写死在本注释里**（历史上写死「60 条」已多次与实跑漂移）：
+// 离线核对以 `go run ./cmd/spectest` 的实测输出为准，装配期由
+// `verifyRouteTable` 用 `chi.Walk` 与 `apiRoutes` 双向比对，不一致即启动失败。
 //
 // # billing 退款：依赖全接通，但权益回收仍是报错桩
 //
@@ -51,7 +36,7 @@
 // 「服务暂不可用」，而不是经 `errs.From` 归一成 500 `PLT_INTERNAL` 把装配缺口
 // 伪装成服务端 bug。
 //
-// **当前已无路由依赖缺失**（60/60 `wired=true`），所以上面这条路径平时不触发；
+// **机制保留**：当前已无路由依赖缺失，所以上面这条路径平时不触发；
 // 保留它是为了：① 将来某个域新增路由但适配器未跟上时，能立刻以 503 暴露而不是
 // 500；② `TestUnwiredGateReturns503Problem` 与 `TestAllRoutesCurrentlyWired`
 // 两条回归用例依赖它存在。
@@ -422,7 +407,7 @@ var apiRoutes = []apiRoute{
 	// ── serviceconsole ──────────────────────────────────────────────────
 	{http.MethodGet, "/client/console/menu", authClient, "serviceconsole", true, ""},
 	{http.MethodGet, "/admin/serviceconsole/menu_profiles", authAdmin, "serviceconsole", true, ""},
-	{http.MethodPut, "/admin/serviceconsole/menu_profiles", authAdmin, "catalog", true, ""},
+	{http.MethodPut, "/admin/serviceconsole/menu_profiles", authAdmin, "serviceconsole", true, ""},
 	{http.MethodPut, "/admin/serviceconsole/menu_profiles/{customerType}", authAdmin, "serviceconsole", true, ""},
 
 	// ── upstream ────────────────────────────────────────────────────────
@@ -767,6 +752,11 @@ type apiDeps struct {
 	//
 	// 两个上传端点（工单图片、管理端媒体）共用同一个存储实现。
 	Media config.MediaConfig
+	// Payment 是第三方支付网关配置（支付宝 / 微信的密钥与证书）。
+	//
+	// 缺失时回调验签器仍装配为 fail-closed 桩（5xx），不会阻塞启动；
+	// 配置存在但无法解析时 buildHandlers 返回错误，拒绝带病启动。
+	Payment config.PaymentConfig
 }
 
 // apiHandlers 持有九个域的 handler（billing 在退款链路接通后已可构造）。
@@ -937,7 +927,7 @@ func mountAPIRoutes(api chi.Router, authMgr *authz.Manager, deps apiDeps) error 
 		return nil
 	}
 
-	handlers, err := buildHandlers(deps.DB, authMgr, deps.JWT, deps.Revoker, deps.Crypto, deps.Redis, deps.FrontendURL, deps.Media)
+	handlers, err := buildHandlers(deps.DB, authMgr, deps.JWT, deps.Revoker, deps.Crypto, deps.Redis, deps.FrontendURL, deps.Media, deps.Payment)
 	if err != nil {
 		return fmt.Errorf("域 handler 装配失败: %w", err)
 	}
@@ -1526,7 +1516,7 @@ func requireAdminPermission(mountPrefix string) func(http.Handler) http.Handler 
 //
 // 单独作参数而不是整个 *config.Config：本函数只需要这一个站点值，
 // 传整个 Config 会让「哪些配置真正影响 handler 装配」变得不可见。
-func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, revokerStore authz.Revoker, cryptoCfg config.CryptoConfig, redisClient *redis.Client, frontendURL string, mediaCfg config.MediaConfig) (*apiHandlers, error) {
+func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, revokerStore authz.Revoker, cryptoCfg config.CryptoConfig, redisClient *redis.Client, frontendURL string, mediaCfg config.MediaConfig, paymentCfg config.PaymentConfig) (*apiHandlers, error) {
 	h := &apiHandlers{}
 	// cipher 被多处复用：MFA 的 TOTP 密钥、settings 的密钥字段、
 	// 插件凭据解密。APP_KEY 缺失时这三处各自降级（不挂载/503），
@@ -1692,14 +1682,7 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
-	newCustomerRepo, err := adapter.NewFinanceNewCustomerDailyRepo(db)
-	if err != nil {
-		return nil, err
-	}
-	newCustomerSvc, err := finance.NewNewCustomerReportService(newCustomerRepo)
-	if err != nil {
-		return nil, err
-	}
+
 	// 推荐提现写动作（打款确认）：需要仓储 + 幂等外壳 + 审计。
 	// 三件缺一不可（fail-closed），因此任一构造失败都应让 API 起不来，
 	// 而不是挂一条点了就 500 的端点。
@@ -1736,11 +1719,11 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		return nil, err
 	}
 	h.finance, err = finance.NewHandler(finance.HandlerDeps{
-		Accounts:                  accounts,
-		Ledger:                    ledgerQuery,
-		ClaimsFrom:                claimsFromContext,
-		Stuck:                     stuckSvc,
-		NewCustomers:              newCustomerSvc,
+		Accounts:   accounts,
+		Ledger:     ledgerQuery,
+		ClaimsFrom: claimsFromContext,
+		Stuck:      stuckSvc,
+
 		ReferralWithdrawalActions: referralWdActions,
 		ReferralWithdrawals:       referralWdList,
 	})
@@ -1838,6 +1821,11 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 			return nil, err
 		}
 	}
+	refreshCodec, err := identity.NewHMACRefreshTokenCodec(
+		jwtCfg.Secret, jwtCfg.Issuer, jwtCfg.RefreshTTL, time.Now)
+	if err != nil {
+		return nil, err
+	}
 	h.identity, err = identity.NewHandler(identity.HandlerDeps{
 		Users:                 users,
 		Admins:                admins,
@@ -1851,6 +1839,7 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		ClaimsFrom:            claimsFromContext,
 		Issuer:                authMgr,
 		Revoker:               authMgr,
+		RefreshTokens:         refreshCodec,
 		APIKeys:               apiKeyRepo,
 		APIKeyAdmin:           apiKeyAdmin,
 		Roles:                 roleSvc,
@@ -1883,11 +1872,7 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
-	refreshCodec, err := identity.NewHMACRefreshTokenCodec(
-		jwtCfg.Secret, jwtCfg.Issuer, jwtCfg.RefreshTTL, time.Now)
-	if err != nil {
-		return nil, err
-	}
+
 	refreshSvc, err := identity.NewRefreshTokenService(
 		refreshCodec, refreshRevoker, refreshRevoker, userRepo)
 	if err != nil {
@@ -2100,6 +2085,53 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		return nil, err
 	}
 
+	// ── 易支付（yipay）：生产实际网关 ──────────────────────────────────
+	//
+	// 旧库 `plugins/gateways/` 只有 ali_pay / yi_pay / demo_pay，**没有**
+	// 微信支付插件；微信的唯一在线入口是易支付的 `payment_type=wxpay`。
+	// 因此这里的客户端承载支付下单、查询、混付预下单与回调验签四件事。
+	//
+	// **凭据来自插件表，不是环境变量**：商户号与签名方式在
+	// `plugin_integration_plugin_configs.config_json`，密钥/私钥在
+	// `platform_secrets`（整块 JSON 密文，用 APP_KEY 解开）。
+	//
+	// 装配口径：
+	//   - 插件未安装/未启用 → `Load` 返回 (nil,nil)，网关保持未接入，
+	//     端点继续返回 501/409（不是错误，是本部署没接支付）；
+	//   - 配置不完整 → 客户端 `Configured()==false`，同样不接线；
+	//   - 配置完整 → 装配 PaymentService（纯网关）、MixGatewayBridge
+	//     （混付与充值共用）与回调验签器。
+	//
+	// 位置选在这里是因为依赖刚好齐备（账单仓储、锁、审计、余额桥），
+	// 而支付与充值两条装配链都在其下游，可以共用同一个 bridge。
+	//
+	// **惰性加载**：`buildYipayClient` 只登记「如何读配置」，首次真正发单/
+	// 验签时才查库。装配期不触网是本仓的既有约定（`TestBuildHandlersWithLazyDB`
+	// 用不拨号的连接池构造全部 handler），且生产启动期少一次未必必要的往返。
+	yipayClient, yipayErr := buildYipayClient(db, cipher, paymentCfg)
+	if yipayErr != nil {
+		// 结构性装配错误（无法构造加载器）直接拒启。
+		return nil, yipayErr
+	}
+	var yipayGateway billing.GatewayPayer
+	var yipayBridge *adapter.MixGatewayBridge
+	yipayPaymentRepo, yperr := adapter.NewBillingPaymentRepo(db)
+	if yperr != nil {
+		return nil, yperr
+	}
+	if yipayClient != nil {
+		svc, perr := billing.NewPaymentService(
+			yipayPaymentRepo, billingInvoices, billingLocks, billingAuditor, yipayClient)
+		if perr != nil {
+			return nil, perr
+		}
+		br, berr := adapter.NewMixGatewayBridge(svc, adapter.NewYipayPrecreator(yipayClient))
+		if berr != nil {
+			return nil, berr
+		}
+		yipayGateway, yipayBridge = svc, br
+	}
+
 	// ── 滞留回补重放（运维能力）──────────────────────────────────────
 	//
 	// 服务层与适配器早已齐备，此前只是没装配，端点因此恒 503。
@@ -2166,6 +2198,34 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
+	// ── 履约编排（支付 → 开通）────────────────────────────────────────
+	//
+	// 此前 `NewActivateService` 只在测试里被构造（R1）：代码、测试都在，
+	// 但装配层对 Activat/Fulfill/Provisioner 零命中，支付成功后从不发生
+	// 开通/续费/到期延长。这里把四个依赖接齐：
+	//   FulfillmentService（账单履约标记）
+	//   BillingProvisioner（billing → catalog/provisioning 跨域桥）
+	//   BillingInvoiceRepo（事务内行锁重读账单）
+	//   BillingTxRunner（重读与开通同事务）
+	billingFulfillment, ferr := billing.NewFulfillmentService(billingInvoices)
+	if ferr != nil {
+		return nil, ferr
+	}
+	billingProvisioner, perr := adapter.NewBillingProvisioner(db, billingTxRunner)
+	if perr != nil {
+		return nil, perr
+	}
+	billingActivate, aerr := billing.NewActivateService(
+		billingProvisioner, billingFulfillment, billingOrders, billingInvoices, billingTxRunner)
+	if aerr != nil {
+		return nil, aerr
+	}
+	// 入账后分流：购买账单 → 开通；充值账单 → 不做（加余额已在入账事务内完成）。
+	// 两条支付链路（余额 / 回调）共用同一个分派器，避免口径漂移。
+	afterPaid := newAfterPaidDispatcher(billingActivate, billingInvoices)
+	if serr := billingPaySvc.SetAfterPaid(afterPaid); serr != nil {
+		return nil, serr
+	}
 	// 退款路径：账单侧与资金侧在同一事务内完成（方案 A′）。
 	//
 	// `RefundSettlementAdapter` 负责账单行锁、状态复核与 CAS 推进，
@@ -2211,26 +2271,93 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 
 	// ── 支付回调 ──────────────────────────────────────────────────────
 	//
-	// 验签器是**显式拒绝桩**（见 adapter.UnconfiguredCallbackVerifier 的注释）：
-	// 真实网关公钥与签名算法未接入前，接受任何回调等于允许伪造「已付款」。
-	// 接上真实验签器后只换构造参数，handler 与路由不用动。
+	// 验签器是真实网关实现：支付宝 RSA2 / 微信 APIv3。未配置的渠道仍
+	// fail-closed（`billing.ErrCallbackUnavailable` → 5xx），不会因缺密钥
+	// 而接受任何伪造回调。密钥材料解析失败会让本函数返回错误，拒绝启动。
 	billingCallbackRepo, err := adapter.NewBillingCallbackRepo(db)
 	if err != nil {
 		return nil, err
 	}
-	billingCallbackSvc, err := billing.NewCallbackService(
-		billingCallbackRepo, adapter.UnconfiguredCallbackVerifier{})
+	paymentVerifier, err := adapter.NewPaymentCallbackVerifier(paymentCfg)
 	if err != nil {
 		return nil, err
 	}
+	billingCallbackSvc, err := billing.NewCallbackService(billingCallbackRepo, paymentVerifier)
+	if err != nil {
+		return nil, err
+	}
+	// 回调入账：验签只回答「报文可信」，入账还要「支付单 → 账单」两条行锁。
+	// 入账成功后再触发履约（Activate）；开通失败不回滚入账，由兜底重试处理。
+	billingPaymentSettleRepo, err := adapter.NewBillingPaymentRepo(db)
+	if err != nil {
+		return nil, err
+	}
+	billingSettlement, err := billing.NewCallbackSettlementService(
+		billingPaymentSettleRepo, billingInvoices, billingInvoices, billingTxRunner, billingAuditor)
+	if err != nil {
+		return nil, err
+	}
+	if serr := billingSettlement.SetAfterPaid(afterPaid); serr != nil {
+		return nil, serr
+	}
+
+	// ── 充值到账（与购买入账共用回调入口）────────────────────────────
+	//
+	// 回调链路只有**一个**已验签入口；在入账前按 `invoice.type` 分流：
+	// 购买账单去 `billingSettlement`（开通服务），充值账单去
+	// `rechargeSettlement`（加余额 + 台账 + 充值凭证）。
+	//
+	// 充值入账的后半段在**入账服务内**完成，因此它的 afterPaid 为空——
+	// 这也是为什么不能用购买入账代收充值：那会把没有 product_id 的账单
+	// 送进开通流程，失败后打成「待退款」。
+	rechargeRecordRepo, rerr := adapter.NewBillingRechargeRecordRepo(db, billingPaymentSettleRepo)
+	if rerr != nil {
+		return nil, rerr
+	}
+	// 混付入账：账单先被余额预扣一部分、网关收差额，回调只带回差额。
+	// 注入反查能力后，金额恒等式变成「余额预扣 + 网关实收 == 尚欠」，
+	// 纯网关（预扣为 0）退化成原来的严格相等。
+	if perr := billingSettlement.WithPrepaidReader(rechargeRecordRepo); perr != nil {
+		return nil, perr
+	}
+	balanceCredit, cerr := adapter.NewBalanceCreditAdapter(accounts, ledgerSvc, debitLots, finance.CurrencyCNY)
+	if cerr != nil {
+		return nil, cerr
+	}
+	rechargeSettlement, rserr := billing.NewRechargeSettlementService(
+		rechargeRecordRepo, balanceCredit, billingTxRunner, billingAuditor)
+	if rserr != nil {
+		return nil, rserr
+	}
+	rechargeSettler, cserr := billing.NewRechargeSettler(rechargeSettlement)
+	if cserr != nil {
+		return nil, cserr
+	}
+	splitSettlement, sserr := billing.NewSplitSettlement(
+		rechargeRecordRepo, billingSettlement, rechargeSettler)
+	if sserr != nil {
+		return nil, sserr
+	}
+
 	// 限流器与实名回调同源（prod 为 Redis 分布式）：
 	// 支付回调是公开入口，不限流等于让伪造请求免费消耗验签与审计写入。
 	h.callback, err = billing.NewCallbackHandler(billing.CallbackDeps{
-		Callbacks: billingCallbackSvc,
-		Limiter:   rateChecker,
+		Callbacks:  billingCallbackSvc,
+		Settlement: splitSettlement,
+		Limiter:    rateChecker,
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	// 易支付验签器注册：客户端已在「易支付（yipay）」装配块里构造，
+	// 这里只把它挂进回调分派器。惰性客户端在真正求值前无法回答「是否可用」，
+	// 注册后由 `Verify` 在求值时自行 fail-closed（5xx），
+	// 与未配置支付宝/微信同口径。
+	if yipayClient != nil {
+		if registerErr := registerYipayCallbackVerifier(paymentVerifier, yipayClient); registerErr != nil {
+			return nil, registerErr
+		}
 	}
 
 	// ── 实名认证 ──────────────────────────────────────────────────────
@@ -3302,10 +3429,38 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
+	// 充值复用与混付同一个 bridge（`PaymentService` 已实现「账单级锁 +
+	// pending 复用 + 预下单」编排，另写一条预下单路径会出现两个付款单来源）。
+	//
+	// **一个变量喂两处**：`RechargeCreateService` 内持有它与 `RechargeDeps.Placer`
+	// 必须对「网关是否接入」给出一致答案，否则 `NewRechargeHandler` 在构造期
+	// 就拒绝。分成两个变量各自判 nil 会让这条不变量靠人记住，而不是靠代码。
+	var rechargePlacer billing.MixGateway
+	if yipayBridge != nil {
+		rechargePlacer = yipayBridge
+	}
 	rechargeCreateSvc, err := billing.NewRechargeCreateService(
-		rechargeWriteRepo, nil, rechargePaymentBridge, rechargeIdemBridge)
+		rechargeWriteRepo, rechargePlacer, rechargePaymentBridge, rechargeIdemBridge)
 	if err != nil {
 		return nil, err
+	}
+	// 轮询凭证签发器：用 APP_KEY 派生 HMAC 密钥（与其余加密用途同一根密钥）。
+	// 未配 APP_KEY 时为 nil，充值仍可发起但不返回 poll_token——
+	// 前端能靠登录态轮询，只是少一层票据。
+	var rechargeTokens *billing.PollTokenIssuer
+	if cryptoCfg.AppKey != "" {
+		// 用**解码后的 32 字节**根密钥，而不是 `base64:...` 原文：
+		// 原文带前缀且长度不定，与 `LaravelCryptCipher` 实际使用的字节不一致，
+		// 会让「同一份 APP_KEY 派生出两套密钥」。
+		rootKey, keyErr := cipher.AuthKey()
+		if keyErr != nil {
+			return nil, keyErr
+		}
+		tok, tokErr := billing.NewPollTokenIssuer(rootKey)
+		if tokErr != nil {
+			return nil, tokErr
+		}
+		rechargeTokens = tok
 	}
 	h.recharge, err = billing.NewRechargeHandler(billing.RechargeDeps{
 		Base:     h.billing,
@@ -3313,7 +3468,8 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		Client:   clientRechargeSvc,
 		Channels: rechargeChannelSvc,
 		Create:   rechargeCreateSvc,
-		Placer:   nil,
+		Placer:   rechargePlacer,
+		Tokens:   rechargeTokens,
 	})
 	if err != nil {
 		return nil, err
@@ -3723,6 +3879,22 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 	if err != nil {
 		return nil, err
 	}
+	// 主动查询回补（C-BIL-015）：客户端查单时对 pending 支付单向网关问一次，
+	// 已付则直接入账——补上「回调丢失」那笔。
+	//
+	// 只在易支付接入时启用：没有 querier 就无从得知网关侧状态，
+	// 强行注入会让每次查单多一次必然失败的往返。
+	if yipayClient != nil {
+		recoveryErr := paymentQuerySvc.WithRecovery(billing.PaymentQueryRecoveryDeps{
+			Gateway:   yipayClient,
+			Settle:    splitSettlement,
+			Auditor:   billingAuditor,
+			Canceller: billingPaymentSettleRepo,
+		})
+		if recoveryErr != nil {
+			return nil, recoveryErr
+		}
+	}
 	pricerRepo, err := adapter.NewCatalogPricerRepo(db)
 	if err != nil {
 		return nil, err
@@ -3752,10 +3924,32 @@ func buildHandlers(db *sql.DB, authMgr *authz.Manager, jwtCfg config.JWTConfig, 
 		return nil, err
 	}
 
-	// 支付：balance 分支复用 billingPaySvc；mix 分支未接网关时为 nil（返回 409）。
+	// 支付：balance 复用 billingPaySvc；纯网关与混付在易支付接入后齐备。
+	//
+	// `Gateway` 与 `Mix` 只在易支付接入时注入：未接入时保持 nil，
+	// 两条分支各自返回 409（本部署没有该项能力），而不是伪装成功。
+	var payMix billing.MixPayer
+	if yipayBridge != nil {
+		// 混付的滞留回补仓储与支付写仓储共用同一张 `finance_pending_restores`。
+		pendingRestores, rerr := adapter.NewFinancePendingRestoreStore(db)
+		if rerr != nil {
+			return nil, rerr
+		}
+		mixSvc, merr := billing.NewMixPaymentService(
+			billingInvoices, billingBalance, yipayBridge, pendingRestores,
+			billingLocks, billingAuditor, billingTxRunner)
+		if merr != nil {
+			return nil, merr
+		}
+		payMix = mixSvc
+	}
+
 	h.billingPay, err = billing.NewPayHandler(billing.PayDeps{
-		Base:    h.billing,
-		Balance: billingPaySvc,
+		Base:     h.billing,
+		Balance:  billingPaySvc,
+		Gateway:  yipayGateway,
+		Mix:      payMix,
+		Payments: billingPaymentSettleRepo,
 	})
 	if err != nil {
 		return nil, err
@@ -4421,4 +4615,165 @@ func buildCodeDeliverySender(db *sql.DB, secrets *identity.CodeSecrets,
 	slog.Info("验证码投递已接入",
 		slog.Bool("sms", smsSender != nil), slog.Bool("email", emailSender != nil))
 	return sender, nil
+}
+
+// buildYipayClient 构造**惰性**易支付客户端：只登记「如何读配置」，
+// 首次真正发单/验签时才查库。
+//
+// 为什么惰性：
+//   - 装配期不触网是本仓既有约定（`TestBuildHandlersWithLazyDB` 用不拨号的
+//     连接池构造全部 handler，装配期一查库就会失败）；
+//   - 生产启动期少一次未必必要的往返；DB 抖动不该让进程起不来；
+//   - 运营装好插件后无需重启即可发单（进程内求值一次并缓存）。
+//
+// 返回 `(nil, nil)` 表示**结构性不可用**（没有数据库或加密器）：
+// 此时不挂网关，端点保持 501/409，而不是让整机起不来。
+func buildYipayClient(
+	db *sql.DB, cipher *adapter.LaravelCryptCipher, paymentCfg config.PaymentConfig,
+) (*adapter.YipayClient, error) {
+	if db == nil || cipher == nil {
+		// 未配 APP_KEY 时 cipher 为 nil：加密凭据解不开，易支付不可用。
+		// 这不是错误（本地开发常见），但要说清原因。
+		slog.Warn("易支付未接入：APP_KEY 或数据库缺失，插件凭据无法解密")
+		return nil, nil
+	}
+
+	secretRepo, err := adapter.NewPluginSecretRepo(db, cipher)
+	if err != nil {
+		return nil, err
+	}
+	source, err := adapter.NewYipayConfigSource(db, secretRepo)
+	if err != nil {
+		return nil, err
+	}
+	notifyURL := paymentCallbackURL(paymentCfg.CallbackBaseURL, "yipay")
+	if notifyURL == "" {
+		// 没有回调地址时仍可下单，但到账只能靠主动查询——这里明确告警，
+		// 避免「付了钱却没人入账」被当成网关故障排查。
+		slog.Warn("易支付未配置 PAYMENT_CALLBACK_BASE_URL：回调地址为空，" +
+			"到账将只能依赖主动查询")
+	}
+
+	client, err := adapter.NewLazyYipayClient(func(ctx context.Context) (adapter.YipayConfig, bool, error) {
+		raw, lerr := source.Load(ctx)
+		if lerr != nil {
+			// 解密失败或 SQL 故障上抛：降级成「未接入」会把密钥环问题
+			// 伪装成「没装插件」。
+			return adapter.YipayConfig{}, false, lerr
+		}
+		if raw == nil {
+			slog.Info("易支付插件未安装或未启用，第三方网关保持未接入")
+			return adapter.YipayConfig{}, false, nil
+		}
+		if !raw.Enabled() {
+			slog.Warn("易支付插件已安装但配置里 enabled=false，网关保持未接入",
+				slog.Uint64("plugin_id", raw.PluginID))
+			return adapter.YipayConfig{}, false, nil
+		}
+		cfg := raw.ToYipayConfig(notifyURL, "")
+		if rerr := cfg.Ready(); rerr != nil {
+			// 配置不完整不算故障：运营可能刚装插件还没来得及填凭据，
+			// 此时端点应给出明确说明而不是整机起不来。
+			slog.Warn("易支付配置不完整，网关保持未接入",
+				slog.Uint64("plugin_id", raw.PluginID), slog.String("reason", rerr.Error()))
+			return adapter.YipayConfig{}, false, nil
+		}
+		slog.Info("易支付网关已接入",
+			slog.Uint64("plugin_id", raw.PluginID),
+			slog.String("sign_type", cfg.SignType),
+			slog.Bool("callback_url_configured", notifyURL != ""))
+		return adapter.YipayConfig(cfg), true, nil
+	}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
+// registerYipayCallbackVerifier 把易支付验签器注册进分派器。
+//
+// `paymentVerifier` 的静态类型是 `billing.CallbackVerifier`，需要断言回
+// `*adapter.ConfiguredCallbackVerifier` 才能注册。断言失败说明装配层
+// 拿到的是别的实现（如 `UnconfiguredCallbackVerifier`）——那会让易支付
+// 回调永远 5xx 且**不报错**，因此这里直接返回错误。
+func registerYipayCallbackVerifier(
+	verifier billing.CallbackVerifier, client *adapter.YipayClient,
+) error {
+	dispatcher, ok := verifier.(*adapter.ConfiguredCallbackVerifier)
+	if !ok {
+		return fmt.Errorf("装配错误：验签器类型 %T 不支持注册插件通道（易支付回调将不可用）", verifier)
+	}
+	if err := dispatcher.RegisterChannelVerifier(billing.ChannelYipay, client); err != nil {
+		return fmt.Errorf("注册易支付验签器失败: %w", err)
+	}
+	return nil
+}
+
+// paymentCallbackURL 拼接 `<base>/api/v1/client/webhooks/payments/{gateway}`。
+//
+// base 为空时返回空串（不做任何猜测）：回调地址必须是运营显式配置的
+// 公网根地址，从 Host 头推断会成为开放重定向/钓鱼入口。
+func paymentCallbackURL(base, gateway string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(base), "/")
+	if trimmed == "" {
+		return ""
+	}
+	return trimmed + "/api/v1/client/webhooks/payments/" + gateway
+}
+
+// newAfterPaidDispatcher 构造「入账后做什么」的分派器。
+//
+// # 为什么必须分流
+//
+// 购买账单（new/renew/upgrade）入账后要**开通服务**；充值账单入账后要
+// **加余额**（已由 `RechargeSettlementService` 在入账事务里完成）。
+//
+// 若不分流，充值账单会被送进 `ActivateService`：
+//   - `Activate` 要求 `invoice.product_id` 非空（`activate.go` 的「没有关联
+//     商品，无法履约」），而充值账单没有商品；
+//   - 于是开通失败 → 打 `requires_refund_state='flagged'`；
+//   - 运营看到的是「钱到账了，却有一笔待退款」。
+//
+// 这个分派器被**余额支付**与**回调入账**两处共用，避免两条链路的
+// 分流口径漂移（一条改了另一条忘改，表现为「网页付的能开通、回调付的不能」）。
+//
+// 失败只告警不回滚：钱已经落账，开通失败走兜底重试/人工处理。
+func newAfterPaidDispatcher(
+	activate *billing.ActivateService, invoices billing.InvoiceRepository,
+) func(context.Context, uint64) {
+	return func(ctx context.Context, invoiceID uint64) {
+		if activate == nil || invoices == nil || invoiceID == 0 {
+			return
+		}
+		// 先读账单判断类型（普通只读，不参与资金判断，也不加锁）：
+		// 这里只决定「去哪条后置流程」，权威状态判断仍由 `Activate`
+		// 在事务内行锁重读完成。
+		//
+		// 读失败时**不**盲目调用 Activate：那会把一张读不到的账单
+		// 变成「开通失败 + 待退款」，掩盖真正的问题（DB 故障）。
+		inv, err := invoices.Get(ctx, invoiceID)
+		if err != nil || inv == nil {
+			slog.Error("入账后读取账单失败，跳过履约（等待兜底重试/人工处理）",
+				slog.Uint64("invoice_id", invoiceID), slog.String("error", errText(err)))
+			return
+		}
+		if inv.Type == billing.InvoiceTypeRecharge {
+			// 充值到账已在入账事务内完成（加余额 + 台账 + 凭证），
+			// 这里不做任何事。显式分支而不是「if != recharge」，
+			// 是为了让未来新增账单类型时必须显式决定其去向。
+			return
+		}
+		if _, actErr := activate.Activate(ctx, invoiceID); actErr != nil {
+			slog.Error("入账后履约失败（等待兜底重试/人工处理）",
+				slog.Uint64("invoice_id", invoiceID), slog.String("error", actErr.Error()))
+		}
+	}
+}
+
+// errText 把可能为 nil 的错误转成日志用文本。
+func errText(err error) string {
+	if err == nil {
+		return "账单不存在"
+	}
+	return err.Error()
 }

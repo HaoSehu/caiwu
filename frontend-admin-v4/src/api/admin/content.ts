@@ -15,16 +15,6 @@ import type {
   MediaStorageDriver,
 } from './types';
 
-type MediaReindexV2Result = MediaReindexResult & {
-  detail?: {
-    media?: MediaReindexResult;
-  };
-};
-
-function normalizeMediaReindex(response: MediaReindexV2Result): MediaReindexResult {
-  return response.detail?.media || response;
-}
-
 export const contentApi = {
   // 已切 Go：全量口径五计数（软删文章不计入）。
   summary: async () => unwrapData<Record<string, unknown>>(await request.get({ url: '/admin/content/summary' })),
@@ -46,9 +36,10 @@ export const contentApi = {
     },
     create: async (data: ContentCategoryPayload) =>
       unwrapData<ContentCategoryRecord>(await request.post({ url: '/admin/content/categories', data })),
-    update: (id: number | string, data: ContentCategoryPayload) =>
-      request.put<ContentCategoryRecord>({ url: `/v2/admin/content/categories/${id}`, data }),
-    delete: (id: number | string) => request.delete({ url: `/v2/admin/content/categories/${id}` }),
+    // Go 契约无分类修改/删除端点：显式拒绝，不静默打旧后端。
+    update: (_id: number | string, _data: ContentCategoryPayload) =>
+      Promise.reject<ContentCategoryRecord>(new Error('Go 未提供内容分类修改端点')),
+    delete: (_id: number | string) => Promise.reject<void>(new Error('Go 未提供内容分类删除端点')),
   },
   articles: {
     list: async (params: ContentListParams) =>
@@ -73,35 +64,28 @@ export const contentApi = {
 export const mediaApi = {
   list: (params?: { group?: string; keyword?: string; type?: string; page?: number; page_size?: number }) =>
     request.get<{ list?: MediaFileRecord[]; total?: number; page?: number; page_size?: number }>({
-      url: '/v2/admin/media-files',
+      url: '/admin/media_files',
       params,
     }),
   /** 上传媒体文件；onUploadProgress 透传 axios 进度回调（AdminRequestConfig extends AxiosRequestConfig） */
   upload: (data: FormData, onUploadProgress?: (event: { loaded: number; total?: number }) => void) =>
     request.post<MediaFileRecord>({
-      url: '/v2/admin/media-files',
+      url: '/admin/media_files',
       data,
       headers: { 'Content-Type': 'multipart/form-data' },
       onUploadProgress,
     }),
-  reindex: () =>
-    request
-      .post<MediaReindexV2Result>({
-        url: '/v2/admin/media-file-reindexes',
-      })
-      .then(normalizeMediaReindex),
-  remove: (id: number | string) =>
-    request.delete({
-      url: `/v2/admin/media-files/${id}`,
-    }),
-  references: (id: number | string) =>
-    request.get<{ references?: string[] }>({
-      url: `/v2/admin/media-files/${id}/references`,
-    }),
+  // Go 契约无媒体重建索引端点：显式拒绝。
+  reindex: () => Promise.reject<MediaReindexResult>(new Error('Go 未提供媒体重建索引端点')),
+  // Go 契约无媒体删除端点：显式拒绝。
+  remove: (_id: number | string) => Promise.reject<void>(new Error('Go 未提供媒体删除端点')),
+  // Go 契约无媒体引用查询端点：显式拒绝。
+  references: (_id: number | string) =>
+    Promise.reject<{ references?: string[] }>(new Error('Go 未提供媒体引用查询端点')),
   /** 可用存储区列表（只含可用渠道） */
   drivers: () =>
     request.get<{ drivers?: MediaStorageDriver[] }>({
-      url: '/v2/admin/media-storage-drivers',
+      url: '/admin/media/storage_drivers',
     }),
   /** 发起转存，返回进度快照（含 id） */
   migrateCreate: (data: {
@@ -112,18 +96,18 @@ export const mediaApi = {
     delete_source?: boolean;
   }) =>
     request.post<MediaMigrationProgress>({
-      url: '/v2/admin/media-migrations',
+      url: '/admin/media/migrations',
       data,
     }),
   /** 查询转存进度 */
-  migrateProgress: (batchId: number | string) =>
-    request.get<MediaMigrationProgress>({
-      url: `/v2/admin/media-migrations/${batchId}`,
-    }),
+  // Go 契约无转存进度查询端点：显式拒绝。
+  migrateProgress: (_batchId: number | string) =>
+    Promise.reject<MediaMigrationProgress>(new Error('Go 未提供媒体转存进度端点')),
 };
 
 export const siteHeroApi = {
-  get: () => request.get<HomeHeroPayload>({ url: '/v2/admin/site/home-hero' }),
-  save: (data: { slides: HomeHeroSlide[]; features: HomeHeroFeature[] }) =>
-    request.post<HomeHeroPayload>({ url: '/v2/admin/site/home-hero', data }),
+  // Go 契约无首页 hero 配置端点：显式拒绝，不静默打旧后端。
+  get: () => Promise.reject<HomeHeroPayload>(new Error('Go 未提供首页 hero 配置端点')),
+  save: (_data: { slides: HomeHeroSlide[]; features: HomeHeroFeature[] }) =>
+    Promise.reject<HomeHeroPayload>(new Error('Go 未提供首页 hero 配置端点')),
 };

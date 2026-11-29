@@ -12,6 +12,21 @@ import (
 	"testing"
 )
 
+// TestRechargeDescriptionMustDeclareUnavailable 防描述漂移：
+// 充值端点必须同时声明 501 与稳定错误码，删除任一项都必须让门禁变红。
+func TestRechargeDescriptionMustDeclareUnavailable(t *testing.T) {
+	full := "网关预下单能力未接入时返回 **501**，错误码 `PLT_NOT_IMPLEMENTED`"
+	if problems := checkRechargeDescription(full); len(problems) != 0 {
+		t.Fatalf("完整描述不应报错：%v", problems)
+	}
+	if problems := checkRechargeDescription("网关预下单能力未接入时返回 **501**"); len(problems) == 0 {
+		t.Fatal("缺少 PLT_NOT_IMPLEMENTED 必须报错")
+	}
+	if problems := checkRechargeDescription("错误码 `PLT_NOT_IMPLEMENTED`"); len(problems) == 0 {
+		t.Fatal("缺少 501 必须报错")
+	}
+}
+
 // TestSpecMatchesRuntimeRoutes 断言 spec 与运行期路由表双向一致。
 func TestSpecMatchesRuntimeRoutes(t *testing.T) {
 	root, err := repoRoot()

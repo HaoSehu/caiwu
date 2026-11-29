@@ -150,6 +150,7 @@ func run() error {
 		Crypto:         cfg.Crypto,
 		FrontendURL:    cfg.Site.FrontendURL,
 		Media:          cfg.Media,
+		Payment:        cfg.Payment,
 		Revoker:        authRevoker,
 	})
 	if err != nil {
@@ -328,7 +329,6 @@ func newRouterWithDeps(metrics *obs.Metrics, authMgr *authz.Manager, deps apiDep
 	if mountErr != nil {
 		return nil, mountErr
 	}
-
 
 	// 未匹配路由 → 404 problem+json
 	r.NotFound(func(w http.ResponseWriter, req *http.Request) {

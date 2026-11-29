@@ -1,7 +1,8 @@
-import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { readInvoice, readInvoicePage, amountDueCents } from '../src/domains/finance/invoice.ts';
+import { describe, it } from 'vitest';
+
+import { amountDueCents, readInvoice, readInvoicePage } from '../src/domains/finance/invoice.ts';
 
 /**
  * ID above Number.MAX_SAFE_INTEGER (2^53 - 1). Any `Number(id)` /
@@ -61,7 +62,7 @@ function page({ data, meta } = {}) {
 }
 
 describe('readInvoice (flat Go wire)', () => {
-  test('preserves an unsafe large decimal ID exactly as a string', () => {
+  it('preserves an unsafe large decimal ID exactly as a string', () => {
     const invoice = readInvoice(wire());
 
     assert.equal(typeof invoice.id, 'string');
@@ -72,13 +73,13 @@ describe('readInvoice (flat Go wire)', () => {
     assert.notEqual(invoice.id, String(Number(UNSAFE_ID)));
   });
 
-  test('keeps the ID exact across a JSON round trip', () => {
+  it('keeps the ID exact across a JSON round trip', () => {
     const parsed = JSON.parse(JSON.stringify(readInvoice(wire())));
 
     assert.equal(parsed.id, UNSAFE_ID);
   });
 
-  test('reads a valid partially paid unpaid invoice', () => {
+  it('reads a valid partially paid unpaid invoice', () => {
     const invoice = readInvoice(wire());
 
     assert.equal(invoice.invoiceNo, 'INV-20261120-0001');
@@ -93,19 +94,20 @@ describe('readInvoice (flat Go wire)', () => {
     assert.equal(invoice.paidAt, null);
   });
 
-  test('accepts a zero-amount invoice', () => {
+  it('accepts a zero-amount invoice', () => {
     const invoice = readInvoice(wire({ amount_cents: 0, payable_cents: 0, paid_cents: 0 }));
 
     assert.equal(invoice.payableCents, 0);
     assert.equal(amountDueCents(invoice), 0);
   });
 
-  test('rejects a numeric ID (precision would be lost)', () => {
+  it('rejects a numeric ID (precision would be lost)', () => {
+    // eslint-disable-next-line no-loss-of-precision -- 故意用超出安全整数的数字字面量，验证「数字 ID 一律拒绝」。
     assert.throws(() => readInvoice(wire({ id: 9007199254740993 })));
     assert.throws(() => readInvoice(wire({ id: 123 })));
   });
 
-  test('rejects zero and malformed IDs', () => {
+  it('rejects zero and malformed IDs', () => {
     assert.throws(() => readInvoice(wire({ id: '0' })));
     assert.throws(() => readInvoice(wire({ id: '' })));
     assert.throws(() => readInvoice(wire({ id: '-1' })));
@@ -114,59 +116,59 @@ describe('readInvoice (flat Go wire)', () => {
     assert.throws(() => readInvoice(wire({ id: null })));
   });
 
-  test('rejects numeric and malformed order IDs', () => {
+  it('rejects numeric and malformed order IDs', () => {
     assert.throws(() => readInvoice(wire({ order_id: 123 })));
     assert.throws(() => readInvoice(wire({ order_id: '0' })));
     assert.throws(() => readInvoice(wire({ order_id: '' })));
     assert.equal(readInvoice(wire({ order_id: '77' })).orderId, '77');
   });
 
-  test('rejects unsafe numeric amounts', () => {
+  it('rejects unsafe numeric amounts', () => {
     assert.throws(() => readInvoice(wire({ amount_cents: Number.MAX_SAFE_INTEGER + 1 })));
     assert.throws(() => readInvoice(wire({ payable_cents: 9007199254740992 })));
   });
 
-  test('rejects negative amounts', () => {
+  it('rejects negative amounts', () => {
     assert.throws(() => readInvoice(wire({ amount_cents: -1 })));
     assert.throws(() => readInvoice(wire({ payable_cents: -1 })));
     assert.throws(() => readInvoice(wire({ paid_cents: -1 })));
     assert.throws(() => readInvoice(wire({ refund_cents: -1 })));
   });
 
-  test('rejects fractional amounts', () => {
+  it('rejects fractional amounts', () => {
     assert.throws(() => readInvoice(wire({ payable_cents: 100.5 })));
     assert.throws(() => readInvoice(wire({ paid_cents: 0.01 })));
     assert.throws(() => readInvoice(wire({ refund_cents: 1.5 })));
   });
 
-  test('rejects string amounts', () => {
+  it('rejects string amounts', () => {
     assert.throws(() => readInvoice(wire({ amount_cents: '20001' })));
     assert.throws(() => readInvoice(wire({ payable_cents: '10001' })));
     assert.throws(() => readInvoice(wire({ paid_cents: '10000' })));
   });
 
-  test('rejects a non-CNY currency', () => {
+  it('rejects a non-CNY currency', () => {
     assert.throws(() => readInvoice(wire({ currency: 'USD' })));
     assert.throws(() => readInvoice(wire({ currency: 'cny' })));
     assert.throws(() => readInvoice(wire({ currency: '' })));
   });
 
-  test('rejects an unknown status', () => {
+  it('rejects an unknown status', () => {
     assert.throws(() => readInvoice(wire({ status: 'pending' })));
     assert.throws(() => readInvoice(wire({ status: '' })));
   });
 
-  test('rejects paid greater than payable on an unpaid invoice', () => {
+  it('rejects paid greater than payable on an unpaid invoice', () => {
     assert.throws(() => readInvoice(wire({ payable_cents: 10000, paid_cents: 10001 })));
   });
 
-  test('rejects paid greater than payable on any status', () => {
+  it('rejects paid greater than payable on any status', () => {
     for (const status of ['paid', 'cancelled', 'refunded']) {
       assert.throws(() => readInvoice(wire({ status, payable_cents: 10000, paid_cents: 10001 })));
     }
   });
 
-  test('rejects the old PHP nested detail shape', () => {
+  it('rejects the old PHP nested detail shape', () => {
     assert.throws(() => readInvoice({ data: wire() }));
     assert.throws(() => readInvoice({ data: { invoice: wire() } }));
     assert.throws(() => readInvoice({ invoice: wire() }));
@@ -175,20 +177,20 @@ describe('readInvoice (flat Go wire)', () => {
 });
 
 describe('amountDueCents', () => {
-  test('a valid partially paid unpaid invoice owes exactly 1 cent', () => {
+  it('a valid partially paid unpaid invoice owes exactly 1 cent', () => {
     const invoice = readInvoice(wire({ payable_cents: 10001, paid_cents: 10000 }));
 
     assert.equal(invoice.status, 'unpaid');
     assert.equal(amountDueCents(invoice), 1);
   });
 
-  test('owes the full payable amount when nothing is paid', () => {
+  it('owes the full payable amount when nothing is paid', () => {
     const invoice = readInvoice(wire({ payable_cents: 5000, paid_cents: 0 }));
 
     assert.equal(amountDueCents(invoice), 5000);
   });
 
-  test('a fully paid invoice still unpaid status owes nothing', () => {
+  it('a fully paid invoice still unpaid status owes nothing', () => {
     const invoice = readInvoice(wire({ payable_cents: 5000, paid_cents: 5000 }));
 
     assert.equal(invoice.status, 'unpaid');
@@ -196,7 +198,7 @@ describe('amountDueCents', () => {
   });
 
   for (const status of ['paid', 'cancelled', 'refunded']) {
-    test(`${status} invoices have no outstanding payment`, () => {
+    it(`${status} invoices have no outstanding payment`, () => {
       const invoice = readInvoice(
         wire({
           status,
@@ -211,7 +213,7 @@ describe('amountDueCents', () => {
     });
   }
 
-  test('a zero payable invoice owes nothing', () => {
+  it('a zero payable invoice owes nothing', () => {
     const invoice = readInvoice(wire({ amount_cents: 0, payable_cents: 0, paid_cents: 0 }));
 
     assert.equal(amountDueCents(invoice), 0);
@@ -219,7 +221,7 @@ describe('amountDueCents', () => {
 });
 
 describe('readInvoicePage (flat Go wire)', () => {
-  test('reads a valid Go page with data/meta/links', () => {
+  it('reads a valid Go page with data/meta/links', () => {
     const result = readInvoicePage(page());
 
     assert.equal(result.items.length, 2);
@@ -231,14 +233,14 @@ describe('readInvoicePage (flat Go wire)', () => {
     assert.equal(result.total, 2);
   });
 
-  test('preserves unsafe IDs inside page items', () => {
+  it('preserves unsafe IDs inside page items', () => {
     const result = readInvoicePage(page({ data: [wire({ id: UNSAFE_ID })] }));
 
     assert.equal(typeof result.items[0].id, 'string');
     assert.equal(result.items[0].id, UNSAFE_ID);
   });
 
-  test('accepts an empty page', () => {
+  it('accepts an empty page', () => {
     const result = readInvoicePage(page({ data: [], meta: { total: 0, total_pages: 0 } }));
 
     assert.deepEqual(result.items, []);
@@ -246,27 +248,27 @@ describe('readInvoicePage (flat Go wire)', () => {
     assert.equal(result.total, 0);
   });
 
-  test('ignores links contents', () => {
+  it('ignores links contents', () => {
     const result = readInvoicePage({ ...page(), links: { first: null, prev: null, next: 'x', last: null } });
 
     assert.equal(result.items.length, 2);
   });
 
-  test('rejects an invalid page number', () => {
+  it('rejects an invalid page number', () => {
     assert.throws(() => readInvoicePage(page({ meta: { page: 0 } })));
     assert.throws(() => readInvoicePage(page({ meta: { page: -1 } })));
     assert.throws(() => readInvoicePage(page({ meta: { page: 1.5 } })));
     assert.throws(() => readInvoicePage(page({ meta: { page: '1' } })));
   });
 
-  test('rejects an invalid page size', () => {
+  it('rejects an invalid page size', () => {
     assert.throws(() => readInvoicePage(page({ meta: { page_size: 0 } })));
     assert.throws(() => readInvoicePage(page({ meta: { page_size: -20 } })));
     assert.throws(() => readInvoicePage(page({ meta: { page_size: 0.5 } })));
     assert.throws(() => readInvoicePage(page({ meta: { page_size: '20' } })));
   });
 
-  test('rejects malformed pagination containers', () => {
+  it('rejects malformed pagination containers', () => {
     assert.throws(() => readInvoicePage(page({ data: null })));
     assert.throws(() => readInvoicePage(page({ data: {} })));
     assert.throws(() => readInvoicePage(page({ data: 'nope' })));
@@ -280,12 +282,12 @@ describe('readInvoicePage (flat Go wire)', () => {
     assert.throws(() => readInvoicePage(page({ meta: { total: undefined } })));
   });
 
-  test('rejects a malformed item inside a page', () => {
+  it('rejects a malformed item inside a page', () => {
     assert.throws(() => readInvoicePage(page({ data: [wire({ id: 123 })] })));
     assert.throws(() => readInvoicePage(page({ data: [wire({ currency: 'USD' })] })));
   });
 
-  test('rejects the old PHP nested list shape', () => {
+  it('rejects the old PHP nested list shape', () => {
     assert.throws(() => readInvoicePage({ data: { list: [wire()] } }));
     assert.throws(() => readInvoicePage({ data: { items: [wire()], total: 1 } }));
     assert.throws(() => readInvoicePage({ list: [wire()] }));

@@ -13,7 +13,7 @@ const EMPTY_PAGE = { list: [] as Record<string, unknown>[], total: 0, page: 1, p
 const SITE_CONFIG = { site_name: '创欧云', browser_title: '创欧云用户控制台' };
 
 test('404：未登录访问不存在的地址会先跳登录并带上回跳地址', async ({ page }) => {
-  await page.route('**/api/v2/site/config*', async (route) => {
+  await page.route('**/api/v1/site/config*', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -31,7 +31,7 @@ test('404：未登录访问不存在的地址会先跳登录并带上回跳地�
 
 test('404：登录态下返回首页用 replace，浏览器后退不会退回 404', async ({ page }) => {
   await mockAuthenticatedSession(page);
-  await page.route('**/api/v2/client/orders*', async (route) => {
+  await page.route('**/api/v1/client/billing/orders*', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',

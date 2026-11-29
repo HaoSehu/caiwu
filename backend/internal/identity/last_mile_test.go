@@ -10,6 +10,7 @@ import (
 	"crypto/md5" //nolint:gosec // G401: 生成 legacy 测试向量，与生产 L2 校验同源
 	"encoding/hex"
 	"errors"
+	"golang.org/x/crypto/bcrypt"
 	"strings"
 	"testing"
 
@@ -19,7 +20,7 @@ import (
 // failingGenerateVerifier 让 Hash 的底层生成器失败，用于驱动「生成失败」分支。
 func failingGenerateVerifier(t *testing.T) *PasswordVerifier {
 	t.Helper()
-	v, err := NewPasswordVerifier(PasswordCostConfig{TargetCost: 12, MaxCost: defaultMaxCost},
+	v, err := NewPasswordVerifier(PasswordCostConfig{TargetCost: bcrypt.MinCost, MaxCost: defaultMaxCost},
 		WithPasswordDeps(PasswordDeps{
 			Compare:  func(_, _ []byte) error { return nil },
 			Generate: func(_ []byte, _ int) ([]byte, error) { return nil, errors.New("entropy exhausted") },

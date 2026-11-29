@@ -176,19 +176,20 @@ func (s *stubProfiles) UpdateProfile(_ context.Context, userID uint64, patch Pro
 
 // httpFixture 是 HTTP 测试的完整依赖。
 type httpFixture struct {
-	users      *memUsers
-	admins     *memAdmins
-	sessions   *memRevoker
-	directory  *stubDirectory
-	profiles   *stubProfiles
-	services   *stubUserServices
-	verifDir   *stubVerificationDirectory
-	userDetail *stubUserDetails
-	verifSvc   *VerificationService
-	apiKeys    *memAPIKeys
-	issuer     *stubIssuer
-	revoker    *stubRevoker
-	handler    *Handler
+	users         *memUsers
+	admins        *memAdmins
+	sessions      *memRevoker
+	directory     *stubDirectory
+	profiles      *stubProfiles
+	services      *stubUserServices
+	verifDir      *stubVerificationDirectory
+	userDetail    *stubUserDetails
+	verifSvc      *VerificationService
+	apiKeys       *memAPIKeys
+	issuer        *stubIssuer
+	revoker       *stubRevoker
+	refreshTokens RefreshTokenCodec
+	handler       *Handler
 	// claims 是「当前请求已通过鉴权」的替身；nil 表示匿名。
 	claims *authz.Claims
 }
@@ -214,16 +215,23 @@ func (r *httpVerifRepo) TransitionVerification(_ context.Context, userID uint64,
 	return 1, nil
 }
 
-// newHTTPFixture 装配一个带单用户/单管理员的 Handler。
+// newHTTPFixture 装配一个带单用户/单管理员的 Handler（默认注入刷新令牌签发器）。
 func newHTTPFixture(t *testing.T, hash string) *httpFixture {
+	t.Helper()
+	return newHTTPFixtureWithRefresh(t, hash, &stubRefreshCodec{})
+}
+
+// newHTTPFixtureWithRefresh 允许指定刷新令牌签发器；传 nil 模拟未接线部署。
+func newHTTPFixtureWithRefresh(t *testing.T, hash string, refreshTokens RefreshTokenCodec) *httpFixture {
 	t.Helper()
 	user := testUser(508, "user@example.com", hash, UserActive)
 	admin := testAdmin(1, "admin", hash, AdminEnabled)
 
 	f := &httpFixture{
-		users:    newMemUsers(user),
-		admins:   newMemAdmins(admin),
-		sessions: &memRevoker{},
+		users:         newMemUsers(user),
+		admins:        newMemAdmins(admin),
+		sessions:      &memRevoker{},
+		refreshTokens: refreshTokens,
 		directory: &stubDirectory{total: 1, rows: []UserSummary{{
 			ID: 508, Account: "user@example.com", DisplayName: "老王",
 			CustomerType: CustomerPersonal, Status: UserActive,
@@ -261,8 +269,9 @@ func newHTTPFixture(t *testing.T, hash string) *httpFixture {
 			}
 			return f.claims, true
 		},
-		Issuer:  f.issuer,
-		Revoker: f.revoker,
+		Issuer:        f.issuer,
+		Revoker:       f.revoker,
+		RefreshTokens: f.refreshTokens,
 	})
 	if err != nil {
 		t.Fatalf("NewHandler: %v", err)
@@ -593,13 +602,32 @@ func TestClientLoginSuccess(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("期望 200，得到 %d（body=%s）", w.Code, w.Body.String())
 	}
-	var body tokenResponse
+	var body tokenPairDTO
 	decodeData(t, w, &body)
 	if body.AccessToken != "token-for-508" || body.TokenType != "Bearer" || body.ExpiresIn != 900 {
 		t.Fatalf("令牌响应形状错误：%+v", body)
 	}
+	if body.RefreshToken == "" {
+		t.Fatalf("已注入刷新签发器时口令登录必须返回 refresh_token：%+v", body)
+	}
 	if f.issuer.prof != authz.TypClient || f.issuer.sub != "508" {
 		t.Fatalf("必须以 client 端签发 subject=508，得到 %q/%q", f.issuer.prof, f.issuer.sub)
+	}
+}
+
+// TestClientLoginWithoutRefreshCodecOmitsToken：未接线部署不得伪造 refresh_token。
+func TestClientLoginWithoutRefreshCodecOmitsToken(t *testing.T) {
+	f := newHTTPFixtureWithRefresh(t, testHash(t, "passw0rd-x"), nil)
+
+	w := f.do(t, http.MethodPost, "/client/auth/login",
+		`{"account":"user@example.com","password":"passw0rd-x"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("期望 200，得到 %d（body=%s）", w.Code, w.Body.String())
+	}
+	var body tokenPairDTO
+	decodeData(t, w, &body)
+	if body.RefreshToken != "" {
+		t.Fatalf("未注入刷新签发器时不得伪造 refresh_token：%+v", body)
 	}
 }
 

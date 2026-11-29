@@ -63,8 +63,10 @@ test('订单详情打开关联账单时渲染真实的 TDesign 抽屉', async ({
   const errors = collectConsoleErrors(page);
   await mockAuthenticatedSession(page);
 
-  await page.route('**/v2/admin/orders/1*', (route) => route.fulfill(jsonResponse(envelope(ORDER_DETAIL_RESPONSE))));
-  await page.route('**/v2/admin/invoices/501*', (route) => route.fulfill(jsonResponse(INVOICE_ENVELOPE)));
+  await page.route('**/api/v1/admin/orders/1*', (route) =>
+    route.fulfill(jsonResponse(envelope(ORDER_DETAIL_RESPONSE))),
+  );
+  await page.route('**/api/v1/admin/invoices/501*', (route) => route.fulfill(jsonResponse(INVOICE_ENVELOPE)));
 
   await page.goto('/admin/finance/orders/1', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.identity-title').first()).toHaveText('E2E202610230002');

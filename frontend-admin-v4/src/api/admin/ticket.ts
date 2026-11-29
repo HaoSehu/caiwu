@@ -2,14 +2,6 @@ import { request, unwrapData } from '@/utils/request';
 
 import type { TicketAdminUser, TicketAttachment, TicketDetail, TicketListParams, TicketRecord } from './types';
 
-interface TicketV2AdminUsersPayload {
-  list?: TicketAdminUser[];
-}
-
-interface TicketV2UploadPayload {
-  attachment?: TicketAttachment;
-}
-
 /**
  * Go 工单状态（字符串）→ 前端共享状态码（数字）。
  *
@@ -111,8 +103,8 @@ export const ticketsApi = {
   },
   summary: async () => unwrapData<Record<string, unknown>>(await request.get({ url: '/admin/tickets/summary' })),
   detail: (id: number | string) => fetchTicketDetail(id),
-  // Go 侧无 admin-users 端点（旧 /v2 用它列出可指派的管理员），暂时保留。
-  adminUsers: () => request.get<TicketV2AdminUsersPayload>({ url: '/v2/admin/tickets/admin-users' }),
+  // Go 契约无 admin-users 端点：返回空列表，页面按无可指派管理员降级。
+  adminUsers: () => Promise.resolve({ list: [] as TicketAdminUser[] }),
   // 路径改名：/closures → /close。
   close: (id: number | string) => request.post({ url: `/admin/tickets/${id}/close` }),
   // 指派：旧 PUT /assignment → Go POST /assign，且字段是 `assignee_id`。
@@ -133,16 +125,8 @@ export const ticketsApi = {
         quote_reply_id: data.quote_reply_id ?? null,
       },
     }),
-  // Go 侧无回复撤回端点，暂时保留 /v2。
-  recall: (id: number | string, replyId: number | string) =>
-    request.post({ url: `/v2/admin/tickets/${id}/replies/${replyId}/recalls` }),
-  // Go 侧无图片上传端点，暂时保留 /v2。
-  uploadImage: (data: FormData) =>
-    request
-      .post<TicketV2UploadPayload>({
-        url: '/v2/admin/tickets/upload-images',
-        data,
-        headers: { 'Content-Type': 'multipart/form-data' },
-      })
-      .then((response) => response.attachment || {}),
+  // Go 契约无回复撤回端点：显式拒绝，不静默打旧后端。
+  recall: (_id: number | string, _replyId: number | string) => Promise.reject(new Error('Go 未提供工单回复撤回端点')),
+  // Go 契约无独立图片上传端点：显式拒绝。
+  uploadImage: (_data: FormData) => Promise.reject<TicketAttachment>(new Error('Go 未提供工单图片上传端点')),
 };

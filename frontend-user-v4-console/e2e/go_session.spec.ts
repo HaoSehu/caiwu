@@ -8,12 +8,26 @@ const password = 'testOnlyPassword';
 const token = 'member_test_token';
 const id = '9007199254740993';
 const profile: ClientMePayload = {
-  id, account, display_name: 'Go Member', email: account, phone_masked: null,
-  customer_type: 'personal', member_level_id: null, verification_status: 'verified',
-  verified: true, status: 'active', created_at: '2025-01-01T00:00:00Z',
+  id,
+  account,
+  display_name: 'Go Member',
+  email: account,
+
+  phone_masked: null,
+  customer_type: 'personal',
+  member_level_id: null,
+
+  verification_status: 'verified',
+  verified: true,
+  status: 'active',
+
+  created_at: '2025-01-01T00:00:00Z',
 };
 
-async function login(page: Page, options: { rejectLogin?: boolean; balance?: number | null; failProfile?: boolean } = {}) {
+async function login(
+  page: Page,
+  options: { rejectLogin?: boolean; balance?: number | null; failProfile?: boolean } = {},
+) {
   const calls: { path: string; method: string; auth?: string; payload: unknown }[] = [];
   await page.route('**/api/**', async (route) => {
     const req = route.request();
@@ -21,7 +35,10 @@ async function login(page: Page, options: { rejectLogin?: boolean; balance?: num
     calls.push({ path, method: req.method(), auth: req.headers().authorization, payload: req.postDataJSON() });
     if (path === '/api/v1/client/auth/login') {
       return options.rejectLogin
-        ? route.fulfill({ status: 401, json: { status: 401, code: 'AUTH_INVALID_CREDENTIALS', detail: '账号或密码错误' } })
+        ? route.fulfill({
+            status: 401,
+            json: { status: 401, code: 'AUTH_INVALID_CREDENTIALS', detail: '账号或密码错误' },
+          })
         : route.fulfill({ json: { access_token: token, token_type: 'Bearer', expires_in: 3600 } });
     }
     if (path === '/api/v1/client/auth/me') {
@@ -41,7 +58,8 @@ async function login(page: Page, options: { rejectLogin?: boolean; balance?: num
   return calls;
 }
 
-const balanceField = (page: Page) => page.locator('.profile-form .t-form__item').filter({ hasText: '账户余额' }).locator('input');
+const balanceField = (page: Page) =>
+  page.locator('.profile-form .t-form__item').filter({ hasText: '账户余额' }).locator('input');
 
 test('password login loads the Go profile and finance balance with the new bearer', async ({ page }) => {
   const calls = await login(page);
@@ -56,14 +74,14 @@ test('password login loads the Go profile and finance balance with the new beare
     expect(reads.length).toBeGreaterThan(0);
     expect(reads.every((c) => c.method === 'GET' && c.auth === `Bearer ${token}`)).toBe(true);
   }
-  expect(calls.some((c) => c.path.startsWith('/api/v2/'))).toBe(false);
+  expect(calls.some((c) => c.path.startsWith('/api/api/v1/'))).toBe(false);
 });
 
 test('rejected credentials stay on the login form without protected reads', async ({ page }) => {
   const calls = await login(page, { rejectLogin: true });
   await expect(page.getByText('账号或密码错误').first()).toBeVisible();
   await expect(page).toHaveURL(/\/client\/login\?/);
-  expect(calls.some((c) => /\/(auth\/me|finance\/balance)$/.test(c.path))).toBe(false);
+  expect(calls.some((c) => /\/(?:auth\/me|finance\/balance)$/.test(c.path))).toBe(false);
 });
 
 test('a missing finance account is not zero; a real zero is displayed after refresh', async ({ page }) => {

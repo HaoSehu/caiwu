@@ -111,8 +111,11 @@ type MixPayRequest struct {
 	// 等于尚欠金额时属于「纯余额支付」，应走 InvoicePaymentService：
 	// 混在这里会产生金额为 0 的网关单，既浪费一次预下单，也让回调对账多一条噪声。
 	BalanceCents int64
-	// Gateway 是补足余额差额的**真实第三方通道**（alipay/wechat）。
+	// Gateway 是补足余额差额的**真实第三方通道**（alipay/wechat/yipay）。
 	Gateway PaymentChannel
+	// PaymentType 是网关内部的支付方式（易支付的 `alipay` / `wxpay`）。
+	// 为空的语义同 `CreatePaymentInput.PaymentType`。
+	PaymentType string
 	// IdempotencyKey 必填：同一笔支付的重试必须复用同一个 key。
 	//
 	// 幂等键作用于两侧：余额侧派生出带前缀的扣款键，网关侧原样传给 CreatePendingPayment。
@@ -368,9 +371,12 @@ func (s *MixPaymentService) Pay(ctx context.Context, req *MixPayRequest) (*MixPa
 			}
 
 			payment = &Payment{
-				InvoiceID:   inv.ID,
-				UserID:      req.UserID,
-				Channel:     req.Gateway,
+				InvoiceID: inv.ID,
+				UserID:    req.UserID,
+				Channel:   req.Gateway,
+				// 支付方式随单下传（易支付的 alipay/wxpay），否则混付也会
+				// 「选微信下支付宝单」。
+				PaymentType: req.PaymentType,
 				Status:      PaymentPending,
 				AmountCents: gatewayCents,
 				Currency:    mixCurrency(inv),

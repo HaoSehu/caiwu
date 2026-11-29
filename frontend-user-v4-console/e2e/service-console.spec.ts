@@ -6,8 +6,8 @@ import { envelope, expect, mockAuthenticatedSession, test } from './fixtures';
 // 接口全部 mock，不依赖本地后端。CLOUD_TABS 无 nat，懒加载用「操作日志 / 财务日志」验证。
 //
 // ⚠️ 当前状态（2026-11-21）：**本文件全部用例会失败**，原因不是用例写错，而是
-// 控制台外壳仍然只依赖 `/api/v2/*`（详情 / runtime / connection / monitor /
-// operation-logs / security-groups），而共享 HTTP 客户端对 `/v2/...` 有硬拦截：
+// 控制台外壳仍然只依赖 `/api/api/v1/*`（详情 / runtime / connection / monitor /
+// operation-logs / security-groups），而共享 HTTP 客户端对 `/api/v1/...` 有硬拦截：
 //
 //   shared/runtime/http/client.ts: `if (!/^\/(?:client|site|admin)\//.test(path)) throw "该功能尚未接入 Go API"`
 //
@@ -43,11 +43,11 @@ function jsonFail(message: string) {
 
 /** 控制台首屏的三个基础端点（详情 / 运行状态 / 连接信息）。 */
 async function mockConsoleBase(page: Page) {
-  await page.route('**/api/v2/client/services/1', (route) => route.fulfill(jsonOk({ service: SERVICE_DETAIL })));
-  await page.route('**/api/v2/client/services/1/runtime', (route) => {
+  await page.route('**/api/v1/client/services/1', (route) => route.fulfill(jsonOk({ service: SERVICE_DETAIL })));
+  await page.route('**/api/v1/client/services/1/runtime', (route) => {
     return route.fulfill(jsonOk({ runtime: { power_state: 'running', power_label: '运行中' } }));
   });
-  await page.route('**/api/v2/client/services/1/connection', (route) => {
+  await page.route('**/api/v1/client/services/1/connection', (route) => {
     return route.fulfill(jsonOk({ connection: { dedicated_ip: '203.0.113.10' } }));
   });
 }
@@ -91,11 +91,11 @@ test('服务控制台：标签懒加载——首屏不发监控/日志/财务请
 
   // CLOUD_TABS 注册表无 nat 标签，懒加载只验证 monitor / logs / ledger 三类请求
   const counters = { monitor: 0, logs: 0, ledger: 0 };
-  await page.route('**/api/v2/client/services/1/monitor/batch*', (route) => {
+  await page.route('**/api/v1/client/services/1/monitor/batch*', (route) => {
     counters.monitor += 1;
     return route.fulfill(jsonOk({ supported: true, charts: [] }));
   });
-  await page.route('**/api/v2/client/services/1/operation-logs*', (route) => {
+  await page.route('**/api/v1/client/services/1/operation-logs*', (route) => {
     counters.logs += 1;
     return route.fulfill(
       jsonOk({
@@ -159,7 +159,7 @@ test('服务控制台：监控范围切换竞态——慢的旧响应不得覆�
   await mockAuthenticatedSession(page);
   await mockConsoleBase(page);
 
-  await page.route('**/api/v2/client/services/1/monitor/batch*', async (route) => {
+  await page.route('**/api/v1/client/services/1/monitor/batch*', async (route) => {
     const range = new URL(route.request().url()).searchParams.get('range') || '';
     if (range === '3h') {
       // 默认范围的慢响应：延迟返回旧特征数据，requestSeq 竞态防护应将其丢弃
@@ -193,15 +193,15 @@ test('服务控制台：重置密码弹窗的随机生成必须是强密码—�
   await mockAuthenticatedSession(page);
 
   // 「重置密码」菜单项受 actions.password_reset 控制，这里放开该动作
-  await page.route('**/api/v2/client/services/1', (route) => {
+  await page.route('**/api/v1/client/services/1', (route) => {
     return route.fulfill(
       jsonOk({ service: { ...SERVICE_DETAIL, actions: { password_reset: true, reinstall: true, power: true } } }),
     );
   });
-  await page.route('**/api/v2/client/services/1/runtime', (route) => {
+  await page.route('**/api/v1/client/services/1/runtime', (route) => {
     return route.fulfill(jsonOk({ runtime: { power_state: 'running', power_label: '运行中' } }));
   });
-  await page.route('**/api/v2/client/services/1/connection', (route) => {
+  await page.route('**/api/v1/client/services/1/connection', (route) => {
     return route.fulfill(jsonOk({ connection: { dedicated_ip: '203.0.113.10' } }));
   });
 
@@ -243,7 +243,7 @@ test('服务控制台：安全组首次加载失败展示错误态，切回后�
   let groupsFailing = true;
   const counters = { groups: 0 };
   // 注意 glob 的 `*` 不跨 `/`，列表与 rules 子路径必须分开拦截
-  await page.route('**/api/v2/client/services/1/security-groups/*/rules', (route) => {
+  await page.route('**/api/v1/client/services/1/security-groups/*/rules', (route) => {
     return route.fulfill(
       jsonOk({
         list: [
@@ -261,7 +261,7 @@ test('服务控制台：安全组首次加载失败展示错误态，切回后�
       }),
     );
   });
-  await page.route('**/api/v2/client/services/1/security-groups', (route) => {
+  await page.route('**/api/v1/client/services/1/security-groups', (route) => {
     counters.groups += 1;
     if (groupsFailing) {
       return route.fulfill(jsonFail('加载安全组失败'));

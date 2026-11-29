@@ -167,7 +167,7 @@ const USER_SEARCH_RESPONSE = {
 };
 
 /**
- * 用户维度与服务维度的接口共用 /v2/admin/users/1 前缀，统一按 pathname 分发。
+ * 用户维度与服务维度的接口共用 /api/v1/admin/users/1 前缀，统一按 pathname 分发。
  *
  * remoteStatusGate 用于把远程状态补丁拦在 pending 状态，让用例先断言首屏已经渲染、
  * 再放行补丁验证运行状态被补齐，从而锁定「先本地快照、后远程补丁」的两段式时序。
@@ -198,10 +198,10 @@ async function mockServiceConsolePage(
   transferRequestBodies = [];
   uploadImageBody = '';
   await mockAuthenticatedSession(page);
-  // 转移弹窗的用户搜索走用户列表接口（GET /v2/admin/users?keyword=…），与详情接口前缀不冲突。
+  // 转移弹窗的用户搜索走用户列表接口（GET /api/v1/admin/users?keyword=…），与详情接口前缀不冲突。
   // 按后端真实语义分流：带 keyword 走模糊匹配（User::scopeSearch 对纯数字也是 id OR 多字段 LIKE），
   // 只有传 user_id 才命中精确过滤。前端若把纯数字短路成 user_id 精确查，这里只会回 0 条，用例立刻变红。
-  await page.route('**/v2/admin/users?**', (route) => {
+  await page.route('**/api/v1/admin/users?**', (route) => {
     const url = new URL(route.request().url());
     userSearchRequestUrls.push(url.toString());
     const keyword = (url.searchParams.get('keyword') || '').trim();
@@ -215,10 +215,10 @@ async function mockServiceConsolePage(
     return route.fulfill(jsonResponse(envelope({ list, total: list.length, page: 1, page_size: 20 })));
   });
   // 转移成功后页面会跳到接收方（用户 2）的控制台，接收方详情复用同一份实例数据
-  // 账单 tab 走的是「管理端账单列表」GET /v2/admin/invoices?user_id=...，
+  // 账单 tab 走的是「管理端账单列表」GET /api/v1/admin/invoices?user_id=...，
   // 不在 /users/2 前缀下，必须单独 mock；否则请求穿透到 preview 返回 401，
   // 触发全局登出，页面被踢回登录页（表现为表格为空）。
-  await page.route('**/v2/admin/invoices**', (route) =>
+  await page.route('**/api/v1/admin/invoices**', (route) =>
     route.fulfill(
       jsonResponse(
         envelope({
@@ -243,7 +243,7 @@ async function mockServiceConsolePage(
       ),
     ),
   );
-  await page.route('**/v2/admin/users/2**', async (route) => {
+  await page.route('**/api/v1/admin/users/2**', async (route) => {
     const { pathname } = new URL(route.request().url());
     if (pathname.endsWith('/services/9/remote-status')) {
       // 远程补丁会合并进详情，名称必须与接收方详情一致；否则补丁回来后标题被改回原持有者名称，
@@ -260,11 +260,11 @@ async function mockServiceConsolePage(
     return route.fulfill(jsonResponse(envelope(USER_DETAIL_RESPONSE)));
   });
   await page.route('**/media/**', serveTrackingImage);
-  await page.route('**/v2/admin/member-levels*', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
-  await page.route('**/v2/admin/promotion-ambassadors*', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
-  await page.route('**/v2/admin/coupon-product-groups**', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
-  await page.route('**/v2/admin/suppliers*', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
-  await page.route('**/v2/admin/users/1**', async (route) => {
+  await page.route('**/api/v1/admin/member-levels*', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
+  await page.route('**/api/v1/admin/promotion-ambassadors*', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
+  await page.route('**/api/v1/admin/coupon-product-groups**', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
+  await page.route('**/api/v1/admin/suppliers*', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
+  await page.route('**/api/v1/admin/users/1**', async (route) => {
     const { pathname } = new URL(route.request().url());
     const method = route.request().method();
     if (pathname.endsWith('/services/9/connection')) {
@@ -372,7 +372,7 @@ async function mockServiceConsolePage(
     if (pathname.endsWith('/services')) {
       return route.fulfill(jsonResponse(envelope(SERVICE_LIST_RESPONSE)));
     }
-    // 账单 tab 复用管理端账单列表接口：GET /v2/admin/invoices?user_id=...（不是 /services/:id/invoices）
+    // 账单 tab 复用管理端账单列表接口：GET /api/v1/admin/invoices?user_id=...（不是 /services/:id/invoices）
     if (pathname.endsWith('/invoices')) {
       return route.fulfill(
         jsonResponse(
@@ -560,7 +560,7 @@ test('服务控制台独立页：把实例转移给接收方用户并跳转到�
 
   // 跳转后必须按接收方重新拉详情：命中 keep-alive 旧实例时这条记录不会出现
   await expect.poll(() => receiverDetailRequestUrls.length).toBeGreaterThan(0);
-  expect(receiverDetailRequestUrls[0]).toContain('/v2/admin/users/2/services/9');
+  expect(receiverDetailRequestUrls[0]).toContain('/api/v1/admin/users/2/services/9');
   // 标题必须变成接收方详情返回的名称：转移响应与接收方详情刻意返回不同名称，
   // 页面若沿用转移响应或 keep-alive 的旧快照，这里会停在原标题上。
   await expect(page.locator('.identity-title')).toHaveText(RECEIVER_DETAIL_NAME);

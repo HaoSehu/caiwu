@@ -44,7 +44,7 @@ test('账单详情取消账单需二次确认，确认后才调用取消接口',
   let cancelCalls = 0;
   // 一条通配同时覆盖详情的 GET（/invoices/501?_t=）与取消的 POST（/invoices/501/cancellations）。
   // 注意 Playwright 的 glob 里 `*` 不跨 `/`，写成 `501*` 匹配不到 `/501/cancellations`，必须用 `501**`。
-  await page.route('**/v2/admin/invoices/501**', (route) => {
+  await page.route('**/api/v1/admin/invoices/501**', (route) => {
     const request = route.request();
     if (request.method() === 'POST' && request.url().includes('/cancellations')) {
       cancelCalls += 1;
@@ -84,7 +84,7 @@ test('取消账单失败时提示服务端原因且不当作成功', async ({ pa
   await mockAuthenticatedSession(page);
 
   let cancelCalls = 0;
-  await page.route('**/v2/admin/invoices/501**', (route) => {
+  await page.route('**/api/v1/admin/invoices/501**', (route) => {
     const request = route.request();
     if (request.method() === 'POST' && request.url().includes('/cancellations')) {
       cancelCalls += 1;

@@ -41,16 +41,30 @@ type Precreator interface {
 }
 
 // MixGatewayBridge 实现 billing.MixGateway。
+//
+// # 预下单的归属（重要）
+//
+// 预下单由 `payments`（`billing.PaymentService`）在其内部完成：它调
+// `PaymentGatewayQuerier.Precreate` 并把收银台地址填进 `created.PayURL`。
+//
+// 本桥接**只负责「落库」这一步的编排**，不再调用 `precreator`。
+// 早先的实现两者都调，导致同一 `out_trade_no` 向网关下两次单——
+// 生产装配里 `payments.gateway` 与 `precreator` 是同一个 `yipayClient`，
+// 重复单会成为网关侧的真实订单，用户可能付了本地不认的那一张。
 type MixGatewayBridge struct {
-	payments   *billing.PaymentService
+	payments *billing.PaymentService
+	// precreator 只用于**能力判定**（nil = 本部署未接网关 → fail-closed）。
+	//
+	// 它不再参与实际预下单；保留参数是为了让装配层能用同一个值表达
+	// 「接没接网关」，并让 `RechargeDeps.Placer` 与这里的判断口径一致。
 	precreator Precreator
 }
 
 // NewMixGatewayBridge 构造。
 //
-// payments **不得为 nil**：它是付款单的唯一写入口。
-// precreator **可为 nil**：此时所有混付请求会在预下单一步失败（fail-closed），
-// 由调用方回补余额——这正是当前「网关未接入」的正确表现。
+// payments **不得为 nil**：它是付款单的唯一写入口，也是预下单的唯一执行者。
+// precreator **可为 nil**：此时所有混付请求在落库前就失败（fail-closed），
+// 由调用方回补余额——这正是「网关未接入」的正确表现。
 func NewMixGatewayBridge(payments *billing.PaymentService, precreator Precreator) (*MixGatewayBridge, error) {
 	if payments == nil {
 		return nil, errors.New("adapter: *billing.PaymentService 不能为 nil（付款单无写入口）")
@@ -80,12 +94,25 @@ func (b *MixGatewayBridge) CreatePendingPayment(ctx context.Context, p *billing.
 		return 0, "", fmt.Errorf(
 			"adapter: 通道 %s 的预下单能力未接入（拒绝创建付款单）", p.Channel)
 	}
-	created, err := b.payments.CreatePayment(ctx, &billing.CreatePaymentInput{
+	// **PaymentService 已经完成预下单**：它内部调 `gateway.Precreate`
+	// （`payment.go` 的 createLocked），并把收银台地址填进 `created.PayURL`。
+	//
+	// 本桥接**绝不能再调一次 precreator**：那样同一 `out_trade_no` 会向网关
+	// 下两次单。当 `PaymentService.gateway` 与 `bridge.precreator` 是同一实现
+	// （生产装配就是这样，二者都注入 `yipayClient`）时，第二单会成为
+	// 网关侧的重复订单——用户可能被其中一张付款，而本地只认第一张。
+	// **用 CreatePaymentLocked，不用 CreatePayment**：本方法在
+	// `MixPaymentService.Pay` 的账单锁**之内**被调用（`mix_payment.go` 的
+	// `s.locks.WithInvoiceLock` 包住了 `gateway.CreatePendingPayment`）。
+	// 再取一次同一账单的锁会自死锁：内存锁是容量 1 的 channel（永久阻塞），
+	// Redis 锁等租约超时后报错——两种都让混付永远失败。
+	created, err := b.payments.CreatePaymentLocked(ctx, &billing.CreatePaymentInput{
 		InvoiceID:      p.InvoiceID,
 		UserID:         p.UserID,
 		Channel:        p.Channel,
 		AmountCents:    p.AmountCents,
 		Currency:       p.Currency,
+		PaymentType:    p.PaymentType,
 		IdempotencyKey: idempotencyKey,
 	})
 	if err != nil {
@@ -94,18 +121,10 @@ func (b *MixGatewayBridge) CreatePendingPayment(ctx context.Context, p *billing.
 	if created == nil || created.ID == 0 {
 		return 0, "", errors.New("adapter: 创建待支付单未返回主键（实现违约，回调侧无法对账）")
 	}
-
-	payURL, err := b.precreator.Precreate(ctx, p.Channel, created)
-	if err != nil {
-		// 预下单失败：把已落库的 pending 单作废，避免留下可被回调/重试误用的
-		// 孤儿 pending 行（ADP-MIX-ORPHAN-02）。作废失败不掩盖原始错误。
-		if cerr := b.payments.CancelPayment(ctx, created.ID); cerr != nil {
-			return 0, "", fmt.Errorf("adapter: 预下单失败且作废付款单 %d 也失败（需人工核对）: %w",
-				created.ID, errors.Join(err, cerr))
-		}
-		return 0, "", fmt.Errorf("adapter: 预下单失败（付款单 %d 已作废为 cancelled）: %w", created.ID, err)
-	}
-	return created.ID, payURL, nil
+	// `PayURL` 为空不是错误：扫码类通道由前端按 `payment_no` 生成二维码。
+	// 但**预下单失败会在上一步就返回 error**（PaymentService 里 Precreate 失败即报错），
+	// 所以走到这里代表网关单已建好或该通道无需跳转链接。
+	return created.ID, created.PayURL, nil
 }
 
 // ── 滞留回补仓储 ────────────────────────────────────────────────────────

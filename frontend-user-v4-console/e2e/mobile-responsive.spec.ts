@@ -56,7 +56,7 @@ const ROUTES: Array<{ path: string; name: string }> = [
 
 /** 通用接口兜底：返回空集合，避免依赖真实后端。 */
 async function mockFallbackApis(page: Page) {
-  await page.route('**/api/v2/client/**', (route) => {
+  await page.route('**/api/v1/client/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/auth/info')) return route.fallback();
     return route.fulfill({
@@ -160,7 +160,7 @@ test.describe('控制台手机端适配', () => {
         contentType: 'application/json',
         body: JSON.stringify(invoicesBody),
       });
-    await page.route('**/api/v2/client/invoices?*', fulfillInvoices);
+    await page.route('**/api/v1/client/billing/invoices?*', fulfillInvoices);
 
     await page.goto('/client/invoices', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('.record-mobile-list')).toBeVisible();
@@ -196,8 +196,8 @@ test.describe('控制台手机端适配', () => {
         contentType: 'application/json',
         body: JSON.stringify(envelope({ list: [] })),
       });
-    await page.route(/\/api\/v2\/client\/tickets\/1(\?.*)?$/, fulfillTicketDetail);
-    await page.route(/\/api\/v2\/client\/tickets\/1\/replies(\?.*)?$/, fulfillTicketReplies);
+    await page.route(/\/api\/v1\/client\/tickets\/1(\?.*)?$/, fulfillTicketDetail);
+    await page.route(/\/api\/v1\/client\/tickets\/1\/replies(\?.*)?$/, fulfillTicketReplies);
 
     await page.goto('/client/tickets/1', { waitUntil: 'domcontentloaded' });
 

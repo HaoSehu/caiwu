@@ -50,7 +50,7 @@ test.describe("官网手机端适配", () => {
     // 公开内容接口统一给空态，避免本地无后端时 ECONNREFUSED 干扰断言。
     // 各端点都按真实结构返回（首页是 hero/slides 对象而非 list），
     // 结构不符会让页面走兜底分支，真实数据下的布局问题就测不到。
-    await page.route("**/api/v2/site/**", (route) => {
+    await page.route("**/api/v1/site/**", (route) => {
       const path = new URL(route.request().url()).pathname;
       const emptyPage = { list: [], items: [], total: 0, page: 1, page_size: 20 };
       let data: Record<string, unknown> = emptyPage;

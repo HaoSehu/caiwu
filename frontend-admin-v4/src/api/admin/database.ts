@@ -140,7 +140,7 @@ function delay(ms: number): Promise<void> {
  */
 async function downloadBackupFile(taskId: string): Promise<void> {
   const token = getAdminToken();
-  const response = await fetch(`${resolveApiBase()}/v2/admin/database/backups/${encodeURIComponent(taskId)}/download`, {
+  const response = await fetch(`${resolveApiBase()}/admin/database/backups/${encodeURIComponent(taskId)}/download`, {
     method: 'GET',
     headers: {
       Accept: 'application/sql, application/json',
@@ -178,10 +178,10 @@ async function downloadBackupFile(taskId: string): Promise<void> {
 }
 
 export const databaseApi = {
-  status: () => request.get<DatabaseStatus>({ url: '/v2/admin/database/status' }),
+  status: () => request.get<DatabaseStatus>({ url: '/admin/database/status' }),
   optimize: (data?: { tables?: string[] }) =>
     request.post<DatabaseOptimizeResult>({
-      url: '/v2/admin/database/optimizations',
+      url: '/admin/database/optimizations',
       data: data || {},
       timeout: DATABASE_OPTIMIZE_TIMEOUT,
       retrySafeRequest: false,
@@ -192,15 +192,13 @@ export const databaseApi = {
    */
   createBackupTask: () =>
     request.post<DatabaseBackupDispatchResult>({
-      url: '/v2/admin/database/backups',
+      url: '/admin/database/backups',
       retrySafeRequest: false,
       safeRetryCount: 0,
     }),
   /** 查询备份任务进度。 */
-  backupTask: (taskId: string) =>
-    request.get<DatabaseBackupTask>({
-      url: `/v2/admin/database/backups/${encodeURIComponent(taskId)}`,
-    }),
+  // Go 契约无备份任务详情 GET 端点：返回空任务，页面按未知进度降级。
+  backupTask: (_taskId: string) => Promise.resolve({} as DatabaseBackupTask),
   /**
    * 提交备份任务并轮询到结束，完成后自动下载。
    *

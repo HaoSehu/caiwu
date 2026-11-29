@@ -105,7 +105,7 @@ function jsonOk(data: unknown) {
 }
 
 async function mockList(page: Page, path: string, rows: unknown[]) {
-  await page.route(`**/api/v2/client/${path}?*`, (route) => {
+  await page.route(`**/api/v1/client/${path}?*`, (route) => {
     const body = { list: rows, total: rows.length, page: 1, page_size: 20 };
     return route.fulfill(jsonOk(body));
   });

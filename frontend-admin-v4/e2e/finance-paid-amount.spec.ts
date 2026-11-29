@@ -146,7 +146,7 @@ const INVOICE_DETAIL_DISCOUNTED = {
 test('订单列表：唯一金额列为「实付金额」且取 paid_amount', async ({ page }) => {
   const errors = collectConsoleErrors(page);
   await mockAuthenticatedSession(page);
-  await page.route('**/v2/admin/orders*', (route) => route.fulfill(jsonResponse(envelope(ORDERS_LIST_RESPONSE))));
+  await page.route('**/api/v1/admin/orders*', (route) => route.fulfill(jsonResponse(envelope(ORDERS_LIST_RESPONSE))));
 
   await page.goto('/admin/finance/orders', { waitUntil: 'domcontentloaded' });
   await expect(page.getByText('E2E202610230001')).toBeVisible();
@@ -176,7 +176,9 @@ test('订单列表：唯一金额列为「实付金额」且取 paid_amount', as
 test('账单列表：金额与已付合并为唯一「实付金额」列且不展开优惠', async ({ page }) => {
   const errors = collectConsoleErrors(page);
   await mockAuthenticatedSession(page);
-  await page.route('**/v2/admin/invoices*', (route) => route.fulfill(jsonResponse(envelope(INVOICES_LIST_RESPONSE))));
+  await page.route('**/api/v1/admin/invoices*', (route) =>
+    route.fulfill(jsonResponse(envelope(INVOICES_LIST_RESPONSE))),
+  );
 
   await page.goto('/admin/finance/invoices', { waitUntil: 'domcontentloaded' });
   await expect(page.getByText('E2E202610230001')).toBeVisible();
@@ -206,7 +208,9 @@ test('账单列表：金额与已付合并为唯一「实付金额」列且不�
 test('订单详情：唯一金额位是实付金额，优惠拆分只在页面最下方费用明细区块', async ({ page }) => {
   const errors = collectConsoleErrors(page);
   await mockAuthenticatedSession(page);
-  await page.route('**/v2/admin/orders/1*', (route) => route.fulfill(jsonResponse(envelope(ORDER_DETAIL_RESPONSE))));
+  await page.route('**/api/v1/admin/orders/1*', (route) =>
+    route.fulfill(jsonResponse(envelope(ORDER_DETAIL_RESPONSE))),
+  );
 
   await page.goto('/admin/finance/orders/1', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.identity-title').first()).toHaveText('E2E202610230002');
@@ -272,7 +276,7 @@ test('订单详情：唯一金额位是实付金额，优惠拆分只在页面�
 test('订单详情：无优惠时费用明细只剩原价一行，不渲染优惠行与占位', async ({ page }) => {
   const errors = collectConsoleErrors(page);
   await mockAuthenticatedSession(page);
-  await page.route('**/v2/admin/orders/1*', (route) => route.fulfill(jsonResponse(envelope(ORDER_DETAIL_PLAIN))));
+  await page.route('**/api/v1/admin/orders/1*', (route) => route.fulfill(jsonResponse(envelope(ORDER_DETAIL_PLAIN))));
 
   await page.goto('/admin/finance/orders/1', { waitUntil: 'domcontentloaded' });
   const paidValue = page.locator('.summary-metric-card', { hasText: '实付金额' }).locator('.metric-value');
@@ -296,7 +300,7 @@ test('订单详情：无优惠时费用明细只剩原价一行，不渲染优�
 test('账单详情：不出现费用明细与任何金额拆分', async ({ page }) => {
   const errors = collectConsoleErrors(page);
   await mockAuthenticatedSession(page);
-  await page.route('**/v2/admin/invoices/501**', (route) => {
+  await page.route('**/api/v1/admin/invoices/501**', (route) => {
     return route.fulfill(jsonResponse(envelope(INVOICE_DETAIL_DISCOUNTED)));
   });
 

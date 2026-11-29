@@ -12,16 +12,6 @@ interface V2LogPage {
   summary?: Record<string, unknown>;
 }
 
-interface V2LogDetail {
-  id?: string | number;
-  channel?: string;
-  source?: string;
-  fields?: Record<string, unknown>;
-  message?: string;
-  context?: Record<string, unknown>;
-  created_at?: string;
-}
-
 function toV2Params(params: LogListParams = {}) {
   const { include_summary = false, ...rest } = params;
 
@@ -37,7 +27,7 @@ function toV2SummaryParams(params: LogListParams = {}) {
 }
 
 function listChannel(channel: LogChannel, params: LogListParams): Promise<PaginatedList> {
-  return request.get<V2LogPage>({ url: `/v2/admin/logs/${channel}`, params: toV2Params(params) }).then((payload) => ({
+  return request.get<V2LogPage>({ url: `/admin/logs/${channel}`, params: toV2Params(params) }).then((payload) => ({
     list: (payload.list || []).map(toLegacyLogRow),
     total: Number(payload.total || 0),
     page: Number(payload.page || params.page || 1),
@@ -48,15 +38,14 @@ function listChannel(channel: LogChannel, params: LogListParams): Promise<Pagina
 
 function summaryChannel(channel: LogChannel, params: LogListParams): Promise<Record<string, unknown>> {
   return request.get<Record<string, unknown>>({
-    url: `/v2/admin/log-summaries/${channel}`,
+    url: `/admin/log_summaries/${channel}`,
     params: toV2SummaryParams(params),
   });
 }
 
-function detailChannel(channel: LogChannel, id: number | string): Promise<Record<string, unknown>> {
-  return request
-    .get<{ log?: V2LogDetail }>({ url: `/v2/admin/logs/${channel}/${encodeURIComponent(String(id))}` })
-    .then((payload) => toLegacyLogDetail(payload.log || {}));
+// Go 契约无单条日志详情端点：返回空对象。
+function detailChannel(_channel: LogChannel, _id: number | string): Promise<Record<string, unknown>> {
+  return Promise.resolve({});
 }
 
 function toLegacyLogRow(row: Record<string, unknown>): Record<string, unknown> {
@@ -71,31 +60,6 @@ function toLegacyLogRow(row: Record<string, unknown>): Record<string, unknown> {
     error_msg: row.error_excerpt || '',
     detail: context,
     context,
-  };
-}
-
-function toLegacyLogDetail(log: V2LogDetail): Record<string, unknown> {
-  const fields = log.fields || {};
-  const context = log.context || {};
-
-  return {
-    ...fields,
-    id: fields.id || log.id,
-    channel: log.channel,
-    source: log.source || fields.source,
-    message: log.message || '',
-    content: log.message || '',
-    description: log.message || '',
-    detail: context,
-    context,
-    params: context.params,
-    request_data: context.request_data,
-    response_data: context.response_data,
-    request_meta: context.request_meta,
-    response_meta: context.response_meta,
-    summary: context.summary || fields.summary,
-    raw: log.message || '',
-    created_at: log.created_at || fields.created_at,
   };
 }
 
@@ -114,11 +78,12 @@ export const logsApi = {
   adminLogins: (params: LogListParams) => listChannel('admin-logins', params),
   gateway: (params: LogListParams) => listChannel('gateway', params),
   detail: (channel: LogChannel, id: number | string) => detailChannel(channel, id),
-  cleanupOverview: () => request.get<Record<string, unknown>>({ url: '/v2/admin/log-cleanups/overview' }),
+  // Go 契约无清理概览端点：返回空对象。
+  cleanupOverview: () => Promise.resolve({} as Record<string, unknown>),
   cleanup: (data: LogCleanupPayload) =>
     request
       .post<{ detail?: { cleanup?: Record<string, unknown> } } | Record<string, unknown>>({
-        url: '/v2/admin/log-cleanups',
+        url: '/admin/log_cleanups',
         data,
       })
       .then((response) => {

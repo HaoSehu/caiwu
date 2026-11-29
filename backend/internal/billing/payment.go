@@ -26,6 +26,11 @@ type CreatePaymentInput struct {
 	Currency string
 	// GatewayKey 为空时取 Channel（alipay/wechat 与网关标识同名）。
 	GatewayKey string
+	// PaymentType 是网关内部的支付方式（易支付的 alipay / wxpay）。
+	//
+	// 为空表示该网关没有更细的渠道维度。**不落库**，只传给网关客户端；
+	// 易支付用一个插件承载两个渠道，缺它会「选微信却下支付宝单」。
+	PaymentType string
 	// IdempotencyKey 只用于审计留痕。
 	//
 	// 创建路径的幂等不靠它：账单级锁 + pending 复用才是权威手段——
@@ -137,6 +142,44 @@ func (s *PaymentService) CreatePayment(ctx context.Context, in *CreatePaymentInp
 	return created, nil
 }
 
+// CreatePaymentLocked 在**调用方已持账单锁**的前提下创建支付单。
+//
+// # 为什么需要它（避免自死锁）
+//
+// `MixPaymentService.Pay` 先取账单锁、再调 `MixGateway.CreatePendingPayment`。
+// 若那条路径又走 `CreatePayment`，会对**同一账单**再取一次锁：
+// `MemoryBillingLock` 是容量 1 的 channel，第二次取锁直接**永久阻塞**；
+// Redis 实现则等租约超时后报错。两条结局都是「混付永远失败」。
+//
+// 因此桥接层（已处于锁内）必须用本方法。语义与 `CreatePayment` 完全一致，
+// 只是把「取锁」这一步交给调用方——锁的持有者必须唯一且明确。
+//
+// **调用方契约**：必须已经在 `WithInvoiceLock(invoiceID)` 内，
+// 且 invoiceID 与 `in.InvoiceID` 相同。传错会让并发保护失效（不报错、
+// 更难发现），因此这里做一次显式校验而不是信任调用方。
+func (s *PaymentService) CreatePaymentLocked(ctx context.Context, in *CreatePaymentInput) (*Payment, error) {
+	if in == nil {
+		return nil, errs.New(errs.CodeBILInvoiceStatusInvalid, "创建支付单入参不能为空")
+	}
+	// 与 CreatePayment 相同的入参校验（不复用函数是为了让两条入口的
+	// 校验顺序在代码上各自可见，不依赖某次重构的抽取）。
+	if in.InvoiceID == 0 {
+		return nil, errs.New(errs.CodeBILInvoiceStatusInvalid, "支付必须关联账单")
+	}
+	if in.UserID == 0 {
+		return nil, errs.New(errs.CodeBILInvoiceStatusInvalid, "userID 不能为 0")
+	}
+	if !in.Channel.IsRealGateway() {
+		return nil, errs.Newf(errs.CodeBILPaymentGatewayDisabled,
+			"通道 %q 不是真实第三方资金流入，不得创建支付单（C-BIL-003）", in.Channel)
+	}
+	if in.AmountCents < 0 {
+		return nil, errs.Newf(errs.CodeBILPaymentAmountOutOfRange,
+			"支付金额不能为负数（收到 %d 分）", in.AmountCents)
+	}
+	return s.createLocked(ctx, in)
+}
+
 // CancelPayment 把仍为 pending 的付款单作废（预下单失败时用）。
 //
 // 网关单没建成功时必须作废我方那张 pending 行，否则它会成为「用户能付、
@@ -224,6 +267,7 @@ func (s *PaymentService) createLocked(ctx context.Context, in *CreatePaymentInpu
 		AmountCents: amount,
 		Currency:    paymentCurrency(in.Currency, inv.Currency),
 		GatewayKey:  gatewayKeyFor(in.GatewayKey, in.Channel),
+		PaymentType: in.PaymentType,
 	}
 	// 应用层先拦一次 C-BIL-003，避免把「余额进 payments」留到 DB CHECK 报错。
 	if verr := p.ValidateForInsert(); verr != nil {

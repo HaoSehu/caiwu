@@ -148,7 +148,7 @@ func TestBuildHandlersWithLazyDB(t *testing.T) {
 		// 用临时目录而不是空配置：空 Root 会让媒体存储初始化失败，
 		// 上传端点不挂载，本用例会把「配置缺失」误判成「装配缺口」。
 		Root: t.TempDir(),
-	})
+	}, config.PaymentConfig{})
 	if err != nil {
 		t.Fatalf("buildHandlers: %v", err)
 	}

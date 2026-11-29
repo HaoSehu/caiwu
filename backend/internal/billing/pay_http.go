@@ -68,6 +68,8 @@ type PayHandler struct {
 	base    *Handler
 	balance BalancePayer
 	mix     MixPayer
+	// gateway 是纯网关支付能力（缺省时纯网关分支返回 409）。
+	gateway GatewayPayer
 	// payments 用于把受理结果里的 payment_no 读回（可为 nil：此时用占位号）。
 	payments PaymentRepository
 }
@@ -80,6 +82,8 @@ type PayDeps struct {
 	Balance BalancePayer
 	// Mix 为 nil 时 mix 分支返回 409（说明该部署未接入混合支付）。
 	Mix MixPayer
+	// Gateway 为 nil 时纯网关分支返回 409（说明该部署未接入第三方网关）。
+	Gateway GatewayPayer
 	// Payments 可选：用于返回真实的 `payment_no`。
 	Payments PaymentRepository
 }
@@ -89,7 +93,13 @@ func NewPayHandler(deps PayDeps) (*PayHandler, error) {
 	if deps.Base == nil {
 		return nil, errors.New("billing: PayDeps.Base 不能为 nil（复用 claims→操作人解析）")
 	}
-	return &PayHandler{base: deps.Base, balance: deps.Balance, mix: deps.Mix, payments: deps.Payments}, nil
+	return &PayHandler{
+		base:     deps.Base,
+		balance:  deps.Balance,
+		mix:      deps.Mix,
+		gateway:  deps.Gateway,
+		payments: deps.Payments,
+	}, nil
 }
 
 // MountClientPayment 注册统一支付路由（路径相对 /api/v1）。
@@ -141,10 +151,15 @@ func (h *PayHandler) createPayment(w http.ResponseWriter, r *http.Request) {
 		h.payWithBalance(w, r, invoiceID, userID, key, &body)
 	case isSpecGatewayCode(channel):
 		if body.Mix == nil {
-			// 纯网关：请求形状合法，但本部署没有网关预下单能力。
-			errs.WriteProblem(w, r, errs.Newf(errs.CodeBILPaymentGatewayDisabled,
-				"通道 %s 的网关支付尚未接入（本部署只会受理 balance 或 mix）；"+
-					"纯余额支付请使用 /client/billing/invoices/{id}/pay/balance", channel))
+			// 纯网关：整单走第三方网关。`gateway` 为 nil 时由 payWithGateway
+			// 返回 409（本部署未接入该通道）。
+			if !PaymentChannel(channel).IsRealGateway() {
+				errs.WriteProblem(w, r, errs.Newf(errs.CodeBILPaymentGatewayDisabled,
+					"通道 %s 尚未接入（当前仅支持 %s/%s/%s）",
+					channel, ChannelAlipay, ChannelWechat, ChannelYipay))
+				return
+			}
+			h.payWithGateway(w, r, invoiceID, userID, key, &body, PaymentChannel(channel))
 			return
 		}
 		h.payWithMix(w, r, invoiceID, userID, key, &body)
@@ -197,6 +212,88 @@ func (h *PayHandler) payWithBalance(
 	// 响应按 spec `Payment` 的形状给一个**可辨识**的合成单号，
 	// 值为账单号——客户端拿它对账能直接定位到账单。
 	httpx.WriteJSON(w, http.StatusOK, newBalancePaymentDTO(inv))
+}
+
+// GatewayPayer 是「纯网关支付」的最小能力面（`*PaymentService` 满足它）。
+//
+// 收窄到只需要的两个方法，而不是直接依赖 `*PaymentService`：
+// HTTP 层只关心「按请求建一张网关单」，测试注入替身时不必伪造整套仓储。
+type GatewayPayer interface {
+	CreatePayment(ctx context.Context, in *CreatePaymentInput) (*Payment, error)
+	// QueryStatus 用于把受理结果里的网关侧状态合并进响应（可为空实现）。
+	QueryStatus(ctx context.Context, paymentID uint64) (*Payment, error)
+}
+
+// payWithGateway 处理纯网关分支：整单走第三方网关。
+//
+// 与 mix 分支的区别：这里**不扣余额**，全额交给网关。因此不需要
+// `MixPayer`，只需要 `GatewayPayer`（`PaymentService` 已实现
+// 「账单级锁 + pending 复用 + 预下单 + 审计」整套编排）。
+func (h *PayHandler) payWithGateway(
+	w http.ResponseWriter, r *http.Request,
+	invoiceID, userID uint64, key string, body *createPaymentRequest,
+	channel PaymentChannel,
+) {
+	if h.gateway == nil {
+		// 保留原 409 语义：请求形状合法，缺的是本部署的网关能力。
+		errs.WriteProblem(w, r, errs.Newf(errs.CodeBILPaymentGatewayDisabled,
+			"本部署未接入通道 %s 的网关支付（请先配置支付插件）", channel))
+		return
+	}
+	// 纯网关不接受"指定余额部分"：那是 mix 的语义。
+	if body.AmountCents != 0 || body.Mix != nil {
+		errs.WriteProblem(w, r, mixInvalidField("amount_cents",
+			"纯网关支付按整单尚欠金额下单，不得指定余额部分；混合支付请提供 mix"))
+		return
+	}
+
+	p, gerr := h.gateway.CreatePayment(r.Context(), &CreatePaymentInput{
+		InvoiceID:      invoiceID,
+		UserID:         userID,
+		Channel:        channel,
+		PaymentType:    strings.TrimSpace(body.PaymentType),
+		IdempotencyKey: key,
+	})
+	if gerr != nil {
+		errs.WriteProblem(w, r, notFoundIf(gerr, ErrInvoiceNotFound, "账单不存在"))
+		return
+	}
+	if p == nil || p.ID == 0 {
+		errs.WriteProblem(w, r, errs.New(errs.CodePLTInternal,
+			"网关支付未返回支付单号（实现违约，结果不可对账）"))
+		return
+	}
+
+	dto := &payGatewayDTO{
+		ID:          formatID(p.ID),
+		PaymentNo:   p.PaymentNo,
+		InvoiceID:   formatID(p.InvoiceID),
+		Channel:     string(p.Channel),
+		AmountCents: p.AmountCents,
+		Status:      p.Status,
+	}
+	if dto.PaymentNo == "" {
+		// payment_no 由适配器在写库时生成、不回填到域模型——
+		// 契约必填，按 ID 读回（与充值链路同一做法）。
+		dto.PaymentNo = h.lookupPaymentNo(r.Context(), p.ID, p.InvoiceID)
+	}
+	payload := map[string]any{"gateway": string(p.Channel)}
+	if p.PayURL != "" {
+		payload["pay_url"] = p.PayURL
+	}
+	dto.GatewayPayload = payload
+	httpx.Created(w, mixPaymentLocation(p.InvoiceID, p.ID), dto)
+}
+
+// payGatewayDTO 是纯网关支付的受理结果（对齐 spec `Payment` 必填字段）。
+type payGatewayDTO struct {
+	ID             string         `json:"id"`
+	PaymentNo      string         `json:"payment_no"`
+	InvoiceID      string         `json:"invoice_id,omitempty"`
+	Channel        string         `json:"channel"`
+	AmountCents    int64          `json:"amount_cents"`
+	Status         PaymentStatus  `json:"status"`
+	GatewayPayload map[string]any `json:"gateway_payload,omitempty"`
 }
 
 // payWithMix 处理 mix 分支：委托既有 `MixPaymentService`。

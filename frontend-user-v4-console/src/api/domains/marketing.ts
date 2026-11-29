@@ -5,21 +5,21 @@ import type {
   ReferralAccountLogRecord,
   ReferralOverviewPayload,
   ReferralRewardRecord,
-  ReferralUserBrief,
   ReferralWithdrawalApplyResult,
   ReferralWithdrawalRecord,
 } from '@/types/client';
 
 export default {
-  referralOverview: () => getEnvelope<ReferralOverviewPayload>('/v2/client/referral/overview'),
+  referralOverview: () => getEnvelope<ReferralOverviewPayload>('/client/referral/overview'),
   referralRewards: (params?: QueryParams) =>
-    getEnvelope<PagedList<ReferralRewardRecord>>('/v2/client/referral/rewards', { params }),
+    getEnvelope<PagedList<ReferralRewardRecord>>('/client/referral/rewards', { params }),
   referralAccountLogs: (params?: QueryParams) =>
-    getEnvelope<PagedList<ReferralAccountLogRecord>>('/v2/client/referral/account-logs', { params }),
+    getEnvelope<PagedList<ReferralAccountLogRecord>>('/client/referral/ledger_entries', { params }),
   referralWithdrawals: (params?: QueryParams) =>
-    getEnvelope<PagedList<ReferralWithdrawalRecord>>('/v2/client/referral/withdrawals', { params }),
-  referralDirectReferrals: (params?: QueryParams) =>
-    getEnvelope<PagedList<ReferralUserBrief>>('/v2/client/referral/direct-referrals', { params }),
+    getEnvelope<PagedList<ReferralWithdrawalRecord>>('/client/referral/withdrawals', { params }),
+  // Go 契约无「直接推荐人列表」端点：返回空信封，避免静默打旧后端。
+  referralDirectReferrals: (_params?: QueryParams) =>
+    Promise.resolve({ code: 0, message: 'ok', data: { list: [], total: 0 } }),
   applyWithdrawal: (data: Record<string, unknown>) =>
-    postEnvelope<ReferralWithdrawalApplyResult>('/v2/client/referral/withdrawals', data),
+    postEnvelope<ReferralWithdrawalApplyResult>('/client/referral/withdrawals', data),
 };

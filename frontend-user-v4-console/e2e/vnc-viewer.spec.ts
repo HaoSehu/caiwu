@@ -44,7 +44,7 @@ async function openViewer(page: Page, rfbStub: string = RFB_STUB) {
   await page.route('**/vnc/core/rfb.js', (route) => {
     return route.fulfill({ status: 200, contentType: 'application/javascript', body: rfbStub });
   });
-  await page.route('**/api/v2/client/vnc-tokens/**', (route) => {
+  await page.route('**/api/v1/client/vnc-tokens/**', (route) => {
     return route.fulfill({
       status: 200,
       contentType: 'application/json',

@@ -33,7 +33,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 
-	"caiwu/reconstruction/db/gen"
+	dbgen "caiwu/reconstruction/db/gen"
 	"caiwu/reconstruction/internal/referral"
 )
 
@@ -107,8 +107,9 @@ func (r *ReferralWithdrawalWriteRepo) CreateWithdrawal(ctx context.Context, in r
 
 // ReceiverSnapshot 读会员绑定的支付宝收款信息。
 //
-// 未绑定 / 字段为空时返回空串（不是错误）：由上层决定这是不是 422。
-// 只读 `identity_users` 的两列（跨域只读投影）。
+// 姓名优先取支付宝实名；为空时回填实名认证姓名（`real_name`），
+// 仍为空则返回空串由上层 422。未绑定 / 字段为空返回空串（不是错误）。
+// 只读 `identity_users` 的列（跨域只读投影）。
 func (r *ReferralWithdrawalWriteRepo) ReceiverSnapshot(ctx context.Context, userID uint64) (string, string, error) {
 	exec, err := r.executor(ctx)
 	if err != nil {
@@ -116,7 +117,8 @@ func (r *ReferralWithdrawalWriteRepo) ReceiverSnapshot(ctx context.Context, user
 	}
 	var name, no sql.NullString
 	row := exec.QueryRowContext(ctx,
-		`SELECT alipay_real_name, alipay_account FROM identity_users WHERE id = ? AND deleted_at IS NULL`,
+		`SELECT COALESCE(NULLIF(alipay_real_name, ''), real_name), alipay_account
+		 FROM identity_users WHERE id = ? AND deleted_at IS NULL`,
 		userID)
 	if scanErr := row.Scan(&name, &no); scanErr != nil {
 		if errors.Is(scanErr, sql.ErrNoRows) {

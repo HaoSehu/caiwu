@@ -39,12 +39,20 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
           cache-dependency-path: backend/go.sum
+
+      - name: 迁移不可变性检查
+        # 000001–000049 已应用，永不修改/删除/改名；新迁移必须从 000050 起。
+        # 判据是 scripts/migration/frozen-migrations.json 的内容哈希，不依赖 git 基线。
+        working-directory: ..
+        run: node scripts/migration/check_migrations_immutable.mjs
 
       - name: Download deps
         run: go mod download

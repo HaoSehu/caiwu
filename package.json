@@ -35,14 +35,24 @@
     "prepare": "husky",
     "lint:commit": "commitlint --edit",
     "dev:admin-v4": "npm run dev --workspace caiwu-admin-v4",
-    "build:admin-v4": "node old_backend/scripts/build_frontends.mjs --target=admin",
+    "build:admin-v4": "node scripts/cutover/build-admin.mjs",
     "typecheck:admin-v4": "npm run build:type --workspace caiwu-admin-v4",
     "lint:admin-v4": "npm run lint --workspace caiwu-admin-v4",
     "dev:api": "go -C backend run ./cmd/api",
     "build:api": "go -C backend build ./...",
     "test:api": "go -C backend test -count=1 ./...",
     "migrate:api": "go -C backend run ./cmd/etl migrate up --dir db/migrations",
-    "gen:api-types": "openapi-typescript backend/api/openapi.yaml -o shared/types/api/openapi.d.ts"
+    "gen:api-types": "openapi-typescript backend/api/openapi.yaml -o shared/types/api/openapi.d.ts",
+    "check:legacy": "node scripts/cutover/scan-legacy-calls.mjs --roots frontend-user-v4-console/src frontend-admin-v4/src frontend-user-v3-www/src frontend-user-v3-www/index.html --include-html --fail-on-hit",
+    "check:legacy:dist": "node scripts/cutover/scan-legacy-calls.mjs --roots frontend-user-v4-console/dist frontend-admin-v4/dist frontend-user-v3-www/dist --include-html --include-origins --fail-on-hit",
+    "check:contract": "node scripts/cutover/check-frontend-contract.mjs --spec backend/api/openapi.yaml --calls .codeartsdoer/specs/php_to_go_cutover/work/callsites.json --out .codeartsdoer/specs/php_to_go_cutover/work/contract-check.json --fail-on-miss",
+    "probe:api": "node scripts/cutover/probe-endpoints.mjs --mode readonly",
+    "gen:ledger": "node scripts/cutover/cutover-ledger.mjs --baseline .codeartsdoer/specs/php_to_go_cutover/work/baseline/callsites.baseline.json --current .codeartsdoer/specs/php_to_go_cutover/work/callsites.json --contract .codeartsdoer/specs/php_to_go_cutover/work/contract-check.json --probe .codeartsdoer/specs/php_to_go_cutover/work/probe.json --out .codeartsdoer/specs/php_to_go_cutover/work/ledger.json",
+    "test:cutover": "node --test scripts/cutover/tools.test.mjs scripts/cutover/ledger.test.mjs",
+    "migration:coverage": "node scripts/migration/coverage_report.mjs",
+    "migration:stub": "node scripts/migration/stub_scan.mjs",
+    "migration:shell": "node scripts/migration/shell_scan.mjs",
+    "migration:scan": "node scripts/migration/coverage_report.mjs && node scripts/migration/stub_scan.mjs && node scripts/migration/shell_scan.mjs"
   },
   "lint-staged": {
     "frontend-admin-v4/**/*.{js,jsx,ts,tsx,vue}": [

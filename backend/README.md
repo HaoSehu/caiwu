@@ -7,7 +7,11 @@
 ## 从哪里继续开发
 
 - [internal/finance](internal/finance/) 管理账户余额、流水、资金批次、消费分摊、退款和对账。账单结算通过 [cmd/adapter](cmd/adapter/) 在同一数据库事务内调用财务服务，不在账单域另写一套余额逻辑。
-- [cmd/api/routes.go](cmd/api/routes.go) 是实际路由和依赖装配的依据，不能仅凭 OpenAPI 判断功能可用。目前已接入余额、全局流水、**按服务流水**、账单查询和账单余额付款。退款缺少权益回收时返回 `409 BIL_REFUND_REQUIRES_ENTITLEMENT`；下单、混付、支付回调、滞留预扣重放、手工调账**没有路由**（只有服务层）。
+- [cmd/api/routes.go](cmd/api/routes.go) 是实际路由和依赖装配的依据，不能仅凭 OpenAPI 判断功能可用。目前已接入余额、全局流水、**按服务流水**、账单查询、账单余额付款，**下单 / 混付 / 支付回调 / 对账 / 调账均已挂路由**（2026-11-28 复核）。
+  **真正缺的是网关实现**：支付回调验签器是 `UnconfiguredCallbackVerifier`（恒拒），
+  无支付宝/微信客户端，故第三方支付无法走通；退款在权益回收未接线时返回
+  `409 BIL_REFUND_REQUIRES_ENTITLEMENT`（fail-closed，有 `refund_wiring_test.go` 钉住）。
+  完整清单见 [../docs/planning/migration-audit-2026-11-28.md](../docs/planning/migration-audit-2026-11-28.md)。
 - [backend_go](../backend_go/README.md) 是独立的只读核验器，不是本模块的仓储或写账服务。
 
 恢复保留了历史命名。后续修改 API、变量和模型时使用驼峰命名，需要分隔符时用 `_`，不为历史拼写增加别名。
@@ -54,18 +58,21 @@
 | HTTP 错误映射（DB 故障、汇总溢出都不返回假零） | `internal/finance/http_test.go` |
 | 真实 MySQL 归账（付款/退款同号/翻页/混付回补） | `cmd/adapter/integration_service_ledger_test.go` |
 
-## 仍然走旧接口的入口（2026-11-21 核实）
+## 仍然走旧接口的入口（2026-11-28 复核）
 
-`frontend-user-v4-console` 中走 Go 的只有 `/client/finance/*`、`/client/billing/invoices*`、`/client/auth/*`（登录、资料、改密）与 `/client/tickets*`。以下业务链**仍打 `/v2/...`（Laravel）**：
+三个 Vue 端**已零 `/v2` 路径**（逐行扫描 `src/**/*.{ts,vue,js}` 的非注释代码，命中 0）。
 
-- 订单：`/v2/client/orders*`（列表、详情、取消）
-- 后端购物结算：`/v2/client/invoices`（**注意与 Go 的 `/client/billing/invoices` 不是同一路径**）
-- 充值与支付：`/v2/client/recharge*`、`/v2/client/payments*`
-- 优惠券、返利、通知、公告、API Key、短信套餐、服务实例与监控
+- `frontend-user-v4-console`：129 个函数接 Go，12 个降级桩（实名会话、删安全组、撤回工单等）
+- `frontend-admin-v4`：159 个函数接 Go，**136 个降级桩**（用户聚合详情、商品运营、短信子能力为主）
+- `frontend-user-v3-www`：17 个请求全部走 `/site` 与 `/client`，0 桩
 
-`frontend-admin-v4` 的账单与订单全部仍是 `/v2/admin/invoices`、`/v2/admin/orders`。`frontend-user-v3-www` 只有短信套餐下单 `/v2/client/sms/packages/orders`。
+**仍走旧接口的是 Flutter**：`app_flutter/lib/core/net/api_services.dart` 的 60+ 方法
+全部请求 `/v2/client/*`，`grep "api/v1"` 零命中——App 端 100% 未迁移。
 
-Go 侧对应能力：账单查询与余额付款已有路由；**下单、混付、支付回调、退款入口在 Go 只有服务层，没有挂路由**，因此这些链路目前无法切到 Go。
+Go 侧对应能力（2026-11-28 复核）：账单查询、余额付款、**下单、混付、支付回调、退款入口均已挂路由**。
+但**支付网关未实现**（验签器为 fail-closed 桩、无网关客户端），所以「下单 → 第三方支付 → 到账」
+在 Go 侧仍走不通；退款受权益回收桩限制返回 409。详见
+[审计快照](../docs/planning/migration-audit-2026-11-28.md)。
 
 
 ## 验证

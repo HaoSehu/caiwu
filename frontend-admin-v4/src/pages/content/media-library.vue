@@ -363,7 +363,7 @@ const total = ref(0);
 // ─── 存储区（渠道）相关状态 ───
 /** 上传对话框内第一步选定的目标存储区（两步制：未选时文件选择入口不可用） */
 const uploadTarget = ref('');
-/** 可用存储区列表（GET /v2/admin/media-storage-drivers） */
+/** 可用存储区列表（GET /admin/media/storage_drivers） */
 const storageDrivers = ref<MediaStorageDriver[]>([]);
 /** 上传目标选项（始终保证 local 在列） */
 const driverOptions = computed(() => {

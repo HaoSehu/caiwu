@@ -152,16 +152,16 @@ func NewHandler(deps Deps) (*Handler, error) {
 //
 // 路径相对 `/api/v1` 挂载点，即最终为 `/api/v1/admin/upstream/*`。
 func (h *Handler) MountAdmin(r chi.Router) {
-	r.Route("/admin/upstream", func(r chi.Router) {
-		r.Get("/suppliers", h.handleListSuppliers)
-		// `/summary` 静态段优先，写在 `{id}` 前更清楚。
-		r.Get("/suppliers/summary", h.handleSupplierStats)
-		r.Post("/suppliers", h.handleCreateSupplier)
-		r.Get("/suppliers/{id}", h.handleGetSupplier)
-		r.Post("/suppliers/{id}/status", h.handleSetSupplierStatus)
-		r.Get("/suppliers/{id}/bindings", h.handleListBindings)
-		r.Post("/bindings", h.handleCreateBinding)
-	})
+	// 平铺挂载：组级权限中间件依赖 chi 的 RoutePattern；
+	// 嵌套 r.Route 会让 RoutePattern 为空，导致管理端路由被判「未登记权限码」而 500。
+	r.Get("/admin/upstream/suppliers", h.handleListSuppliers)
+	// `/summary` 静态段优先，写在 `{id}` 前更清楚。
+	r.Get("/admin/upstream/suppliers/summary", h.handleSupplierStats)
+	r.Post("/admin/upstream/suppliers", h.handleCreateSupplier)
+	r.Get("/admin/upstream/suppliers/{id}", h.handleGetSupplier)
+	r.Post("/admin/upstream/suppliers/{id}/status", h.handleSetSupplierStatus)
+	r.Get("/admin/upstream/suppliers/{id}/bindings", h.handleListBindings)
+	r.Post("/admin/upstream/bindings", h.handleCreateBinding)
 }
 
 // Routes 返回包含本域全部路由的子路由器。
@@ -666,6 +666,12 @@ func safeInt(total int64) int {
 //  4. 其余一律归一为 PLT_INTERNAL（detail 不对外泄露）。
 func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	if e := errs.As(err); e != nil {
+		if e.Code == errs.CodePLTInternal {
+			slog.Error("upstream: 内部错误",
+				slog.String("path", r.URL.Path),
+				slog.String("detail", e.Detail),
+				slog.Any("cause", e.Cause()))
+		}
 		if e.Code == CodeUPSSupplierCodeTaken {
 			writeProblemWithStatus(w, r, e, http.StatusConflict, "供应商编码已被占用")
 			return
@@ -683,6 +689,11 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		errs.WriteProblem(w, r,
 			errs.New(errs.CodePLTNotFound, "供应商插件绑定不存在").WithCause(err))
 	default:
+		// 未映射错误必须留下原文：否则日志里只有 PLT_INTERNAL，
+		// 无法区分「适配器未接线」「SQL 列漂移」与「领域错误漏映射」。
+		slog.Error("upstream: 未映射错误",
+			slog.String("path", r.URL.Path),
+			slog.String("error", err.Error()))
 		errs.WriteProblem(w, r, errs.From(err))
 	}
 }
@@ -882,11 +893,15 @@ type SupplierStatsReader interface {
 // 鉴权由装配层中间件承担。统计器未注入时返回 500 而不是全 0。
 func (h *Handler) handleSupplierStats(w http.ResponseWriter, r *http.Request) {
 	if h.stats == nil {
+		slog.Error("upstream: 供应商概览统计器未注入", slog.String("path", r.URL.Path))
 		errs.WriteProblem(w, r, errs.New(errs.CodePLTInternal, "供应商概览未接线"))
 		return
 	}
 	got, err := h.stats.SupplierStats(r.Context())
 	if err != nil {
+		slog.Error("upstream: 供应商概览失败",
+			slog.String("path", r.URL.Path),
+			slog.String("error", err.Error()))
 		errs.WriteProblem(w, r, err)
 		return
 	}

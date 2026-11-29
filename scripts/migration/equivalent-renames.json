@@ -1,0 +1,33 @@
+{
+  "_comment": "旧端点 → Go 端点 的等价改名规则（归一化命名空间）。只在替换后完整 method+path 命中时才计入 equivalent_mapped，不做模糊匹配。按前缀长度降序尝试。",
+  "prefixes": [
+    ["/admin/users", "/admin/identity/users"],
+    ["/admin/verifications", "/admin/identity/verifications"],
+    ["/admin/products", "/admin/catalog/products"],
+    ["/admin/invoices", "/admin/billing/invoices"],
+    ["/admin/orders", "/admin/billing/orders"],
+    ["/admin/suppliers", "/admin/upstream/suppliers"],
+    ["/admin/notification-templates", "/admin/notification/templates"],
+    ["/admin/finance/recharges", "/admin/recharges"],
+    ["/admin/login", "/admin/auth/login"],
+    ["/client/login", "/client/auth/login"],
+    ["/client/register", "/client/auth/register"],
+    ["/client/password", "/client/auth/me/password"],
+    ["/client/menu", "/client/console/menu"],
+    ["/client/invoices", "/client/billing/invoices"],
+    ["/client/orders", "/client/billing/orders"],
+    ["/client/ledger", "/client/finance/ledger"],
+    ["/client/content", "/site/content"],
+    ["/client/auth/captcha-config", "/client/auth/captcha/config"],
+    ["/client/auth/login-as/exchange", "/admin/auth/login-as/exchange"],
+    ["/client/auth/info", "/client/auth/me"],
+    ["/client/auth/profile", "/client/auth/me"],
+    ["/client/auth/password", "/client/auth/me/password"],
+    ["/client/auth/alipay-account", "/client/auth/me/alipay-account"],
+    ["/client/auth/notification-preferences", "/client/auth/me/notification-preferences"],
+    ["/client/auth/phone", "/client/auth/me/phone"],
+    ["/client/auth/email", "/client/auth/me/email"],
+    ["/client/auth/phone/verify-bound-code", "/client/auth/me/phone/verify-bound-code"],
+    ["/client/auth/email/verify-bound-code", "/client/auth/me/email/verify-bound-code"]
+  ]
+}

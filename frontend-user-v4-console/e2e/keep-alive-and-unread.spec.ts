@@ -40,12 +40,12 @@ const ORDER_LIST = { list: ORDER_ROWS, total: ORDER_ROWS.length, page: 1, page_s
 
 /**
  * 列表与详情用两条独立的 glob 注册：
- * Playwright 的 `*` 只匹配单段路径（不跨 `/`），`**\/api/v2/client/orders*` 的实际正则是
- * `^.*\/api\/v2\/client\/orders([^/]*)$`，永远拦不到 `/orders/1`。
+ * Playwright 的 `*` 只匹配单段路径（不跨 `/`），`**\/api/v1/client/billing/orders*` 的实际正则是
+ * `^.*\/api\/v1\/client\/orders([^/]*)$`，永远拦不到 `/orders/1`。
  * 写成一条会让「详情」用例看起来有 mock、实际靠兜底或缓存通过，将来 goto 详情页就会漏 mock。
  */
 async function mockOrders(page: Page) {
-  await page.route('**/api/v2/client/orders/*', async (route) => {
+  await page.route('**/api/v1/client/billing/orders/*', async (route) => {
     const id = new URL(route.request().url()).pathname.match(/\/orders\/(\d+)$/)?.[1];
     const detail = ORDER_ROWS.find((row) => String(row.id) === id);
 
@@ -57,7 +57,7 @@ async function mockOrders(page: Page) {
   });
 
   // 列表可能带查询串也可能不带，用 `orders*` 覆盖两种形态：它的 `*` 不跨 `/`，因此不会抢走详情。
-  await page.route('**/api/v2/client/orders*', async (route) => {
+  await page.route('**/api/v1/client/billing/orders*', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -90,7 +90,7 @@ test('订单详情：同一组件在多个 id 之间切换时按新 id 重新拉
 test('未读数：铃铛（公告+通知）与公告菜单角标（仅公告）各自独立显示', async ({ page }) => {
   // 兜底：首屏还有若干与本用例无关的接口，统一返回空信封，避免未匹配请求污染 console。
   // 注册顺序即优先级（Playwright 后注册者优先），因此先兜底，再覆盖登录态与两个未读接口。
-  await page.route('**/api/v2/client/**', async (route) => {
+  await page.route('**/api/v1/client/**', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -98,14 +98,14 @@ test('未读数：铃铛（公告+通知）与公告菜单角标（仅公告）�
     });
   });
   await mockAuthenticatedSession(page);
-  await page.route('**/api/v2/client/notifications/unread-count*', async (route) => {
+  await page.route('**/api/v1/client/notifications/unread_count*', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify(envelope({ count: 7 })),
     });
   });
-  await page.route('**/api/v2/client/notices/unread-count*', async (route) => {
+  await page.route('**/api/v1/client/notifications/unread_count*', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',

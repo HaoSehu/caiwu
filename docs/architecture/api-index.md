@@ -1,26 +1,24 @@
 ---
 status: current
-updated: 2026-11-22
+updated: 2026-11-29
 owner: backend-platform
 ---
 
 # API 契约索引
 
-**契约真源**：[`backend/api/openapi.yaml`](../../backend/api/openapi.yaml)（OpenAPI 3.1，331 个 path）
+**契约真源**：[`backend/api/openapi.yaml`](../../backend/api/openapi.yaml)（OpenAPI 3.1，354 个 path / 427 个 operation，全部 `x-implemented: true`）
 
-**已挂路由**：[`backend/cmd/api/routes.go`](../../backend/cmd/api/routes.go) 的 `apiRoutes` 表，**398 条**。
+**已挂路由**：[`backend/cmd/api/routes.go`](../../backend/cmd/api/routes.go) 的 `apiRoutes` 表，**423 条**。
 
 > ⚠️ OpenAPI 里有但 `apiRoutes` 没有的端点 = **未实现**。不要凭 spec 判断功能可用。
 
 > ⚠️ **本文档的逐条清单滞后于代码**：下方按域列出的表格是早期快照
-> （约 83 行），而 `apiRoutes` 已达 398 条。**以 `apiRoutes` 与
+> （约 83 行），而 `apiRoutes` 已达 423 条。**以 `apiRoutes` 与
 > `go run ./cmd/spectest` 的输出为准**；下文清单只用于了解分组结构，
 > 不要据此判断某端点是否已实现。
 >
-> 2026-11-22 生产模拟时的真实分布：`wired=372`（依赖齐备、由真实 handler
-> 服务）、`gated_503=25`（开放 API 业务投影未实现，鉴权链已通）、
-> `not_registered_503=0`（工单附件缺对象存储；以及诊断态下 MFA 的
-> revoker 未注入，真实启动已挂载）。
+> 2026-11-27 实测（数据来自 `go run ./cmd/spectest`）：`wired=423`（全部由
+> 真实 handler 服务）、`gated_503=0`、`not_registered_503=0`。
 
 ## 路径结构
 
@@ -69,6 +67,25 @@ owner: backend-platform
 | POST | `/api/v1/admin/billing/invoices/{id}/offset` | admin |
 
 **注意**：退款在权益回收未接入前返回 `409 BIL_REFUND_REQUIRES_ENTITLEMENT`。
+
+### 支付网关（2026-11-29 接入）
+
+| 能力 | 路径 | 状态 |
+| --- | --- | --- |
+| 纯网关支付（整单） | `POST /api/v1/client/billing/invoices/{id}/payments`（`channel=alipay/wechat/yipay`，无 `mix`） | ✅ 201 + `pay_url` |
+| 混合支付 | 同上（带 `mix`） | ✅ 201 + `pay_url` |
+| 充值发起 | `POST /api/v1/client/recharges` | ✅ 201 + `qr_code`/`poll_token` |
+| 充值状态 | `GET /api/v1/client/recharges/{payment_no}?poll_token=` | ✅ 支持主动查询回补 |
+| 支付回调 | `POST /api/v1/client/webhooks/payments/{gateway}` | ✅ 验签 → 入账 → 分流（购买开通 / 充值加余额） |
+| 主动查询回补 | `GET /api/v1/client/billing/invoices/{id}/payments/{payment_id}` | ✅ 网关已付则直接入账 |
+
+**生产网关是易支付（`yipay`）**，不是支付宝/微信直连：
+旧库 `plugins/gateways/` 只有 `ali_pay` / `yi_pay` / `demo_pay`，微信支付的唯一
+在线入口是易支付的 `payment_type=wxpay`。凭据存插件表（`config_json` 非敏感项 +
+`platform_secrets` 加密项），**不读** `PAYMENT_*` 环境变量。
+
+未接入时（插件未装/未启用/凭据不全）：纯网关与混付返回 409，
+充值返回 501，回调 fail-closed 5xx——不会静默降级。
 
 ### identity（20 + auth 域 5 条待接线）
 

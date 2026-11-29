@@ -97,8 +97,7 @@ type HandlerDeps struct {
 	// Stuck 滞留支付查询。**可为 nil**：它是运维能力，未接线时
 	// stuck_payments 端点不挂载，不影响余额/流水等核心读路径。
 	Stuck *StuckPaymentService
-	// NewCustomers 新客户日报；**可为 nil**，同上。
-	NewCustomers *NewCustomerReportService
+
 	// ReferralWithdrawals 推荐提现审批队列；**可为 nil**，同上——
 	// 未接线时列表端点返回 404（明确的「还没接」），而不是 200 空列表。
 	ReferralWithdrawals *ReferralWithdrawalService
@@ -128,8 +127,7 @@ type Handler struct {
 	claimsFrom func(ctx context.Context) (*authz.Claims, bool)
 	// stuck 是滞留支付查询；nil 表示未接线，相关路由不挂载（404 而非 500）。
 	stuck *StuckPaymentService
-	// newCustomers 是新客户日报；nil 时端点返回 404。
-	newCustomers *NewCustomerReportService
+
 	// referralWithdrawals 是推荐提现审批队列；nil 时端点返回 404。
 	referralWithdrawals *ReferralWithdrawalService
 	// referralWithdrawalActions 是推荐提现写动作；nil 时端点返回 404。
@@ -153,11 +151,11 @@ func NewHandler(deps HandlerDeps) (*Handler, error) {
 		return nil, errors.New("finance: HandlerDeps.ClaimsFrom 不能为 nil（否则无法取当前用户）")
 	}
 	return &Handler{
-		accounts:                  deps.Accounts,
-		ledger:                    deps.Ledger,
-		claimsFrom:                deps.ClaimsFrom,
-		stuck:                     deps.Stuck,
-		newCustomers:              deps.NewCustomers,
+		accounts:   deps.Accounts,
+		ledger:     deps.Ledger,
+		claimsFrom: deps.ClaimsFrom,
+		stuck:      deps.Stuck,
+
 		referralWithdrawals:       deps.ReferralWithdrawals,
 		referralWithdrawalActions: deps.ReferralWithdrawalActions,
 		stuckReplay:               deps.StuckReplay,
@@ -222,9 +220,9 @@ func (h *Handler) MountAdmin(r chi.Router) {
 	if h.stuck != nil {
 		r.Get("/admin/finance/stuck_payments", h.handleAdminListStuckPayments)
 	}
-	// 日报始终注册：未接线时返回明确的「尚未接线」，而不是 404——
-	// 后者会让调用方以为路径写错。
-	r.Get("/admin/finance/reports/new_customer_daily", h.handleAdminNewCustomerDaily)
+	// 新客户日报由 AdminExtraHandler（admin_extra.go）统一注册：
+	// 同一 method+path 在本 Handler 里再注册一次会被 chi 静默覆盖，
+	// 让这里的 handler 成为永不执行的死代码（R13）。
 }
 
 // MountAdminReferralWithdrawals 注册推荐提现审批队列（`/admin/referral_withdrawals`）。

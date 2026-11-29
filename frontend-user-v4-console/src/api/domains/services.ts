@@ -4,7 +4,6 @@ import {
   getEnvelope,
   LONG_RUNNING_REQUEST_CONFIG,
   postEnvelope,
-  putEnvelope,
   request,
   SILENT_LONG_RUNNING_REQUEST_CONFIG,
 } from '@/api/http';
@@ -18,14 +17,12 @@ import type {
   SecurityGroupPayload,
   SecurityRulePayload,
   ServiceInstance,
-  ServiceNameUpdatePayload,
   ServiceOperationLogPayload,
   ServiceOverviewPayload,
   ServicePasswordResetPayload,
   ServicePowerActionPayload,
   ServiceReinstallOptionsPayload,
   ServiceReinstallPayload,
-  ServiceRemarkUpdatePayload,
   ServiceRenewPreview,
   ServiceTrafficPackageOrderPayload,
   ServiceTrafficPackagePreview,
@@ -33,43 +30,25 @@ import type {
   ServiceVncPayload,
 } from '@/types/client';
 
-interface V2ServiceDetailPayload {
-  service?: ConsoleServiceDetail | null;
-}
-
-interface V2ServiceConnectionPayload {
-  connection?: ConsoleConnectionInfo | null;
-}
-
-interface V2ServiceRuntimePayload {
-  runtime?: Partial<ConsoleServiceDetail> | null;
-  // 运行态刷新同时携带 actions（含 vnc 能力标记），否则实例进入中间态后标签不会隐藏
-  actions?: Record<string, unknown> | null;
-}
-
 function v2ServiceDetail(id: number | string, config?: RequestConfig) {
-  return getEnvelope<V2ServiceDetailPayload>(`/v2/client/services/${id}`, config).then((response) =>
-    dataEnvelope(response, (response.data?.service || {}) as ConsoleServiceDetail),
-  );
+  return getEnvelope<Record<string, unknown>>(`/client/services/${id}`, config).then((response) => {
+    const payload = (response.data || {}) as Record<string, unknown>;
+    return dataEnvelope(response, (payload.service || payload) as ConsoleServiceDetail);
+  });
 }
 
 // 只取连接信息：详情主体由 v2ServiceDetail 负责，避免同一份详情被并发请求重复拉取并相互覆盖
 function v2ServiceConnection(id: number | string) {
-  return getEnvelope<V2ServiceConnectionPayload>(`/v2/client/services/${id}/connection`).then((response) =>
-    dataEnvelope(response, response.data?.connection || null),
-  );
+  return getEnvelope<Record<string, unknown>>(`/client/services/${id}/connection`).then((response) => {
+    const payload = (response.data || {}) as Record<string, unknown>;
+    return dataEnvelope(response, (payload.connection || payload) as ConsoleConnectionInfo);
+  });
 }
 
 function v2ServiceRuntime(id: number | string) {
-  return getEnvelope<V2ServiceRuntimePayload>(
-    `/v2/client/services/${id}/runtime`,
-    SILENT_LONG_RUNNING_REQUEST_CONFIG,
-  ).then((response) =>
-    dataEnvelope(response, {
-      ...((response.data?.runtime || {}) as Partial<ConsoleServiceDetail>),
-      // actions 单独合并：运行态接口的 runtime 负载不含该键，丢掉它会让能力标记停在首屏值
-      ...(response.data?.actions ? { actions: response.data.actions as ConsoleServiceDetail['actions'] } : {}),
-    }),
+  // Go 无独立 runtime 端点：详情已包含运行态与 actions。
+  return getEnvelope<Partial<ConsoleServiceDetail>>(`/client/services/${id}`, SILENT_LONG_RUNNING_REQUEST_CONFIG).then(
+    (response) => dataEnvelope(response, (response.data || {}) as Partial<ConsoleServiceDetail>),
   );
 }
 
@@ -137,25 +116,25 @@ export default {
       list: ((page.data?.list || []) as unknown[]).map(normalizeGoService),
     }) as typeof page;
   },
-  groupedOverview: () => getEnvelope<ServiceOverviewPayload>('/v2/client/services/grouped-overview'),
+  groupedOverview: () => getEnvelope<ServiceOverviewPayload>('/client/services/overview'),
   serviceDetail: (id: number | string) => v2ServiceDetail(id, { silentError: true }),
   serviceConnection: (id: number | string) => v2ServiceConnection(id),
   serviceRemoteStatus: (id: number | string) => v2ServiceRuntime(id),
-  serviceConfig: (id: number | string) => request.get(`/v2/client/services/${id}/config`),
+  serviceConfig: (id: number | string) => request.get(`/client/services/${id}`),
   updateServiceName: (id: number | string, data: Record<string, unknown>) =>
-    putEnvelope<ServiceNameUpdatePayload>(`/v2/client/services/${id}/name`, data),
+    request.patch(`/client/services/${id}`, data),
   updateServiceRemark: (id: number | string, data: Record<string, unknown>) =>
-    putEnvelope<ServiceRemarkUpdatePayload>(`/v2/client/services/${id}/remark`, data),
+    request.patch(`/client/services/${id}`, data),
   serviceTrafficPackages: (id: number | string) =>
-    getEnvelope<ServiceTrafficPackagePreview>(`/v2/client/services/${id}/traffic-packages`),
+    getEnvelope<ServiceTrafficPackagePreview>(`/client/services/${id}/traffic_packages`),
   quoteTrafficPackage: (id: number | string, data: Record<string, unknown>) =>
-    postEnvelope<ServiceTrafficPackageQuote>(`/v2/client/services/${id}/traffic-packages/quote`, data),
+    postEnvelope<ServiceTrafficPackageQuote>(`/client/services/${id}/traffic_packages/quotes`, data),
   createTrafficPackageOrder: (id: number | string, data: Record<string, unknown>) =>
-    postEnvelope<ServiceTrafficPackageOrderPayload>(`/v2/client/services/${id}/traffic-packages/orders`, data),
+    postEnvelope<ServiceTrafficPackageOrderPayload>(`/client/services/${id}/traffic_packages`, data),
   serviceRenewPreview: (id: number | string, params?: QueryParams) =>
-    getEnvelope<ServiceRenewPreview>(`/v2/client/services/${id}/renewals`, { params }),
+    getEnvelope<ServiceRenewPreview>(`/client/services/${id}/renewals`, { params }),
   createRenewOrder: (id: number | string, data: Record<string, unknown>) =>
-    postEnvelope<{ id?: number; status?: number; service_id?: number }>(`/v2/client/services/${id}/renewals`, data),
+    postEnvelope<{ id?: number; status?: number; service_id?: number }>(`/client/services/${id}/renewals`, data),
   // Go 侧是 PATCH /auto_renew（旧 /v2 是 PUT /renewals/auto）。
   // 但 Go 的 renewals 预览/下单是**报价单模型**（quote_id/currency），
   // 与页面的 cycles/available_coupons 结构不兼容，因此续费仍走 /v2，
@@ -163,7 +142,7 @@ export default {
   updateAutoRenew: (id: number | string, data: Record<string, unknown>) =>
     request.patch(`/client/services/${id}/auto_renew`, data),
   servicePower: (id: number | string, data: Record<string, unknown>) =>
-    postEnvelope<ServicePowerActionPayload>(`/v2/client/services/${id}/power-actions`, data),
+    postEnvelope<ServicePowerActionPayload>(`/client/services/${id}/power_actions`, data),
   serviceModuleStatus: (id: number | string, params?: QueryParams) =>
     request.get(`/client/services/${id}/module_status`, { params }),
   // Go 侧是 power_state，返回 `{state, updated_at}`；旧 /v2 返回 `{power_status, power_label}`。
@@ -177,48 +156,44 @@ export default {
       }),
     ),
   serviceReinstallOptions: (id: number | string, params?: QueryParams) =>
-    getEnvelope<ServiceReinstallOptionsPayload>(`/v2/client/services/${id}/reinstallations/options`, { params }),
+    getEnvelope<ServiceReinstallOptionsPayload>(`/client/services/${id}/reinstall_options`, { params }),
   serviceResetPassword: (id: number | string, data: Record<string, unknown>) =>
-    postEnvelope<ServicePasswordResetPayload>(`/v2/client/services/${id}/password-resets`, data),
+    postEnvelope<ServicePasswordResetPayload>(`/client/services/${id}/password_resets`, data),
   serviceReinstall: (id: number | string, data: Record<string, unknown>) =>
-    postEnvelope<ServiceReinstallPayload>(`/v2/client/services/${id}/reinstallations`, data),
+    postEnvelope<ServiceReinstallPayload>(`/client/services/${id}/reinstallations`, data),
   serviceOperationLogs: (id: number | string, params?: QueryParams) =>
     getEnvelope<ServiceOperationLogPayload>(`/client/services/${id}/operation_logs`, { params }),
   serviceMonitor: (id: number | string, params?: QueryParams, config: Record<string, unknown> = {}) =>
-    request.get(`/v2/client/services/${id}/monitor`, { params, ...config }),
-  serviceMonitorBatch: (id: number | string, params?: QueryParams, config: Record<string, unknown> = {}) =>
-    request.get<ApiEnvelope<MonitorBatchPayload>, ApiEnvelope<MonitorBatchPayload>>(
-      `/v2/client/services/${id}/monitor/batch`,
-      { params, ...config },
-    ),
+    request.get(`/client/services/${id}/metrics`, { params, ...config }),
+  // Go 契约无批量监控端点：显式拒绝，不静默打旧后端。
+  serviceMonitorBatch: (_id: number | string, _params?: QueryParams, _config: Record<string, unknown> = {}) =>
+    Promise.reject<ApiEnvelope<MonitorBatchPayload>>(new Error('Go 未提供批量监控端点')),
   serviceNatForwardings: (id: number | string) =>
     request.get<ApiEnvelope<NatForwardingPayload>, ApiEnvelope<NatForwardingPayload>>(
-      `/v2/client/services/${id}/nat-forwardings`,
+      `/client/services/${id}/nat_rules`,
       LONG_RUNNING_REQUEST_CONFIG,
     ),
   createNatForwarding: (id: number | string, data: Record<string, unknown>) =>
-    request.post(`/v2/client/services/${id}/nat-forwardings`, data, LONG_RUNNING_REQUEST_CONFIG),
+    request.post(`/client/services/${id}/nat_rules`, data, LONG_RUNNING_REQUEST_CONFIG),
   deleteNatForwarding: (id: number | string, forwardingId: number | string) =>
-    request.delete(`/v2/client/services/${id}/nat-forwardings/${forwardingId}`, LONG_RUNNING_REQUEST_CONFIG),
+    request.delete(`/client/services/${id}/nat_rules/${forwardingId}`, LONG_RUNNING_REQUEST_CONFIG),
   serviceSecurityGroups: (id: number | string, params?: QueryParams) =>
-    getEnvelope<SecurityGroupPayload>(`/v2/client/services/${id}/security-groups`, { params }),
+    getEnvelope<SecurityGroupPayload>(`/client/services/${id}/security_groups`, { params }),
   serviceSecurityGroupRules: (id: number | string, groupId: number | string) =>
-    getEnvelope<SecurityRulePayload>(`/v2/client/services/${id}/security-groups/${groupId}/rules`),
+    getEnvelope<SecurityRulePayload>(`/client/services/${id}/security_groups/${groupId}/rules`),
   createSecurityGroup: (id: number | string, data: Record<string, unknown>) =>
-    postEnvelope<{ message?: string }>(`/v2/client/services/${id}/security-groups`, data),
+    postEnvelope<{ message?: string }>(`/client/services/${id}/security_groups`, data),
   applySecurityGroup: (id: number | string, groupId: number | string) =>
-    postEnvelope<{ message?: string }>(`/v2/client/services/${id}/security-groups/${groupId}/apply`),
-  deleteSecurityGroup: (id: number | string, groupId: number | string) =>
-    request.delete<ApiEnvelope<{ message?: string }>, ApiEnvelope<{ message?: string }>>(
-      `/v2/client/services/${id}/security-groups/${groupId}`,
-    ),
+    postEnvelope<{ message?: string }>(`/client/services/${id}/security_groups/${groupId}/apply`),
+  // Go 契约无删除安全组端点：显式拒绝，不静默打旧后端。
+  deleteSecurityGroup: (_id: number | string, _groupId: number | string) =>
+    Promise.reject<ApiEnvelope<{ message?: string }>>(new Error('Go 未提供删除安全组端点')),
   createSecurityRule: (id: number | string, groupId: number | string, data: Record<string, unknown>) =>
-    postEnvelope<{ message?: string }>(`/v2/client/services/${id}/security-groups/${groupId}/rules`, data),
-  deleteSecurityRule: (id: number | string, groupId: number | string, ruleId: number | string) =>
-    request.delete<ApiEnvelope<{ message?: string }>, ApiEnvelope<{ message?: string }>>(
-      `/v2/client/services/${id}/security-groups/${groupId}/rules/${ruleId}`,
-    ),
+    postEnvelope<{ message?: string }>(`/client/services/${id}/security_groups/${groupId}/rules`, data),
+  // Go 契约无删除安全组规则端点：显式拒绝，不静默打旧后端。
+  deleteSecurityRule: (_id: number | string, _groupId: number | string, _ruleId: number | string) =>
+    Promise.reject<ApiEnvelope<{ message?: string }>>(new Error('Go 未提供删除安全组规则端点')),
   serviceVnc: (id: number | string, config: Record<string, unknown> = {}) =>
-    getEnvelope<ServiceVncPayload>(`/v2/client/services/${id}/vnc`, config),
-  vncToken: (token: string) => request.get(`/v2/client/vnc-tokens/${token}`),
+    getEnvelope<ServiceVncPayload>(`/client/services/${id}/vnc_ticket`, config),
+  vncToken: (token: string) => request.get(`/client/vnc_tickets/${token}`),
 };

@@ -342,7 +342,7 @@ export function useVerification() {
     canRestartVerification.value = false;
     stopPolling();
     try {
-      const res = await clientAuthApi.restartVerification();
+      const res = await clientAuthApi.restartVerification(certifyId.value);
       applyVerificationPayload(res.data);
       if (!verificationUrl.value) await refreshVerificationLink();
       if (verificationUrl.value) MessagePlugin.success('已重新生成二维码，请重新扫码');

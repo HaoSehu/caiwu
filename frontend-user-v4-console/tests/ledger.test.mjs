@@ -8,13 +8,14 @@
 // The aggregator must never turn a corrupt / partial / overlapping / stale page set
 // into numbers: every such case rejects instead of publishing a partial total.
 
-import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+
+import { describe, it } from 'vitest';
 
 import {
   LEDGER_PAGE_SIZE,
-  MAX_LEDGER_ENTRIES,
   loadCashActivity,
+  MAX_LEDGER_ENTRIES,
   readLedgerEntry,
   readLedgerPage,
 } from '../src/domains/finance/ledger.ts';
@@ -76,7 +77,7 @@ function pager(rows, calls = []) {
 }
 
 describe('readLedgerEntry (flat Go wire)', () => {
-  test('maps snake_case onto a camelCase model and keeps the ID string exact', () => {
+  it('maps snake_case onto a camelCase model and keeps the ID string exact', () => {
     const entry = readLedgerEntry(
       wire({
         id: UNSAFE_ID,
@@ -100,7 +101,7 @@ describe('readLedgerEntry (flat Go wire)', () => {
     assert.equal(JSON.parse(JSON.stringify(entry)).id, UNSAFE_ID);
   });
 
-  test('ignores extra Go fields instead of rejecting the row', () => {
+  it('ignores extra Go fields instead of rejecting the row', () => {
     const entry = readLedgerEntry(
       wire({ entry_no: 'FL20261115040000000ABCDEF', balance_after_cents: 51000, remark: '充值', source_id: '77' }),
     );
@@ -109,7 +110,7 @@ describe('readLedgerEntry (flat Go wire)', () => {
     assert.equal('entryNo' in entry, false);
   });
 
-  test('accepts every registered event type with its legal sign', () => {
+  it('accepts every registered event type with its legal sign', () => {
     for (const event of ['recharge', 'payment_credit', 'refund_credit', 'referral_reward', 'manual_credit']) {
       assert.equal(readLedgerEntry(wire({ event_type: event, change_cents: 1 })).eventType, event);
     }
@@ -122,7 +123,7 @@ describe('readLedgerEntry (flat Go wire)', () => {
     }
   });
 
-  test('keeps null source_type distinct from a blank one', () => {
+  it('keeps null source_type distinct from a blank one', () => {
     assert.equal(readLedgerEntry(wire({ source_type: null })).sourceType, null);
     assert.equal(readLedgerEntry(wire({ source_type: 'sms_package' })).sourceType, 'sms_package');
     assert.throws(() => readLedgerEntry(wire({ source_type: '' })));
@@ -130,38 +131,39 @@ describe('readLedgerEntry (flat Go wire)', () => {
     assert.throws(() => readLedgerEntry(wire({ source_type: undefined })));
   });
 
-  test('rejects numeric, zero and malformed IDs', () => {
+  it('rejects numeric, zero and malformed IDs', () => {
+    // eslint-disable-next-line no-loss-of-precision -- 故意用超出安全整数的数字字面量，验证「数字 ID 一律拒绝」。
     for (const id of [9007199254740993, 123, '0', '', '-1', '12a4', '007', null, undefined]) {
       assert.throws(() => readLedgerEntry(wire({ id })));
     }
   });
 
-  test('rejects a non-CNY currency', () => {
+  it('rejects a non-CNY currency', () => {
     for (const currency of ['USD', 'cny', '', null, undefined]) {
       assert.throws(() => readLedgerEntry(wire({ currency })));
     }
   });
 
-  test('rejects unknown or missing event types', () => {
+  it('rejects unknown or missing event types', () => {
     for (const event_type of ['pending', '', null, undefined, 'Recharge']) {
       assert.throws(() => readLedgerEntry(wire({ event_type })));
     }
   });
 
-  test('rejects an event whose sign contradicts its direction', () => {
+  it('rejects an event whose sign contradicts its direction', () => {
     assert.throws(() => readLedgerEntry(wire({ event_type: 'recharge', change_cents: -1 })));
     assert.throws(() => readLedgerEntry(wire({ event_type: 'manual_credit', change_cents: -1 })));
     assert.throws(() => readLedgerEntry(wire({ event_type: 'consumption', change_cents: 1 })));
     assert.throws(() => readLedgerEntry(wire({ event_type: 'sms_payg', change_cents: 1 })));
   });
 
-  test('accepts a zero-change evidence row without giving it a direction', () => {
+  it('accepts a zero-change evidence row without giving it a direction', () => {
     // Historic zero-amount rows are not corruption; they simply are not money moving.
     assert.equal(readLedgerEntry(wire({ event_type: 'consumption', change_cents: 0 })).changeCents, 0);
     assert.equal(readLedgerEntry(wire({ event_type: 'recharge', change_cents: 0 })).changeCents, 0);
   });
 
-  test('rejects string, fractional, unsafe and missing amounts', () => {
+  it('rejects string, fractional, unsafe and missing amounts', () => {
     for (const change_cents of ['10000', 100.5, Number.MAX_SAFE_INTEGER + 1, null, undefined]) {
       assert.throws(() => readLedgerEntry(wire({ change_cents })));
     }
@@ -170,7 +172,7 @@ describe('readLedgerEntry (flat Go wire)', () => {
     );
   });
 
-  test('accepts the signed safe-integer extremes for a signed boundary event', () => {
+  it('accepts the signed safe-integer extremes for a signed boundary event', () => {
     const high = readLedgerEntry(wire({ event_type: 'calibration', change_cents: Number.MAX_SAFE_INTEGER }));
     const low = readLedgerEntry(wire({ event_type: 'calibration', change_cents: Number.MIN_SAFE_INTEGER }));
 
@@ -178,13 +180,13 @@ describe('readLedgerEntry (flat Go wire)', () => {
     assert.equal(low.changeCents, Number.MIN_SAFE_INTEGER);
   });
 
-  test('rejects non-RFC3339 or impossible creation timestamps', () => {
+  it('rejects non-RFC3339 or impossible creation timestamps', () => {
     for (const created_at of ['2026-11-15', '2026-11-15 04:00:00', '2026-02-30T04:00:00Z', '', null]) {
       assert.throws(() => readLedgerEntry(wire({ created_at })));
     }
   });
 
-  test('rejects the old PHP nested detail shape', () => {
+  it('rejects the old PHP nested detail shape', () => {
     assert.throws(() => readLedgerEntry({ data: wire() }));
     assert.throws(() => readLedgerEntry({ meta: {}, ...wire() }));
   });
@@ -207,7 +209,7 @@ describe('readLedgerPage (flat Go wire)', () => {
     };
   }
 
-  test('reads data plus meta and ignores links', () => {
+  it('reads data plus meta and ignores links', () => {
     const parsed = readLedgerPage({ ...page(), links: { self: 'x', next: null, prev: null } });
 
     assert.equal(parsed.items.length, 2);
@@ -215,31 +217,33 @@ describe('readLedgerPage (flat Go wire)', () => {
     assert.deepEqual([parsed.page, parsed.pageSize, parsed.total], [1, 20, 2]);
   });
 
-  test('accepts a genuinely empty page', () => {
+  it('accepts a genuinely empty page', () => {
     const parsed = readLedgerPage(page({ list: [], page: 1, page_size: 20, total: 0, total_pages: 0 }));
 
     assert.deepEqual(parsed.items, []);
     assert.equal(parsed.total, 0);
   });
 
-  test('rejects inconsistent or missing pagination metadata', () => {
+  it('rejects inconsistent or missing pagination metadata', () => {
     assert.throws(() => readLedgerPage(page({ page: 0, page_size: 20, total: 2, total_pages: 1 })));
     assert.throws(() => readLedgerPage(page({ page: 1, page_size: 0, total: 2, total_pages: 1 })));
     assert.throws(() => readLedgerPage(page({ page: 1, page_size: 20, total: -1, total_pages: -1 })));
     assert.throws(() => readLedgerPage(page({ page: 1, page_size: 20, total: 2, total_pages: 2 })));
     // 缺 total_pages：直接构造 data（不能用 page() 的默认值，否则字段仍在）
-    assert.throws(() => readLedgerPage({ code: 0, message: 'ok', data: { list: [], page: 1, page_size: 20, total: 2 } }));
+    assert.throws(() =>
+      readLedgerPage({ code: 0, message: 'ok', data: { list: [], page: 1, page_size: 20, total: 2 } }),
+    );
     assert.throws(() => readLedgerPage(page({ page: 1, page_size: 20, total: 2, total_pages: '1' })));
     assert.throws(() => readLedgerPage({ ...page(), data: null }));
   });
 
-  test('rejects malformed containers and rows', () => {
+  it('rejects malformed containers and rows', () => {
     assert.throws(() => readLedgerPage(page({ list: null })));
     assert.throws(() => readLedgerPage(page({ list: {} })));
     assert.throws(() => readLedgerPage(page({ list: [wire({ id: 1 })] })));
   });
 
-  test('rejects the old PHP nested list shape', () => {
+  it('rejects the old PHP nested list shape', () => {
     assert.throws(() => readLedgerPage({ data: { list: [wire()] } }));
     assert.throws(() => readLedgerPage({ list: [wire()], total: 1 }));
   });
@@ -277,7 +281,7 @@ describe('loadCashActivity — mixed event semantics', () => {
     row({ id: '13', eventType: 'unfreeze', changeCents: 1000, createdAt: day17 }),
   ];
 
-  test('counts only positive recharges, invoice payments and real consumption', async () => {
+  it('counts only positive recharges, invoice payments and real consumption', async () => {
     const result = await loadCashActivity(FROM, TO, pager(mixed));
     const expected = {};
     expected[localDay(new Date(day16))] = 12345 + 500;
@@ -288,7 +292,7 @@ describe('loadCashActivity — mixed event semantics', () => {
     assert.deepEqual(result.spendingByDay, expected);
   });
 
-  test('a zero-change row lands in no bucket, and a negative recharge is rejected', async () => {
+  it('a zero-change row lands in no bucket, and a negative recharge is rejected', async () => {
     const result = await loadCashActivity(
       FROM,
       TO,
@@ -303,7 +307,7 @@ describe('loadCashActivity — mixed event semantics', () => {
     await assert.rejects(loadCashActivity(FROM, TO, pager([row({ eventType: 'recharge', changeCents: -5 })])));
   });
 
-  test('a freeze pair leaves every total at zero', async () => {
+  it('a freeze pair leaves every total at zero', async () => {
     const result = await loadCashActivity(
       FROM,
       TO,
@@ -318,7 +322,7 @@ describe('loadCashActivity — mixed event semantics', () => {
 });
 
 describe('loadCashActivity — dates, IDs and bounds', () => {
-  test('buckets by the browser-local civil date, never by the UTC date in the string', async () => {
+  it('buckets by the browser-local civil date, never by the UTC date in the string', async () => {
     // Local midnight + 30 min: in UTC+8 the UTC string still says the previous day,
     // so a `created_at.slice(0, 10)` implementation would bucket it wrongly.
     const localEarly = new Date(2026, 10, 20, 0, 30, 0);
@@ -332,7 +336,7 @@ describe('loadCashActivity — dates, IDs and bounds', () => {
     assert.equal(result.spendingByDay['2026-11-20'], 100);
   });
 
-  test('buckets a late-UTC instant by the local day it actually falls on', async () => {
+  it('buckets a late-UTC instant by the local day it actually falls on', async () => {
     const lateUtc = new Date('2026-11-16T23:30:00Z');
     const result = await loadCashActivity(
       FROM,
@@ -343,14 +347,11 @@ describe('loadCashActivity — dates, IDs and bounds', () => {
     assert.deepEqual(result.spendingByDay, { [localDay(lateUtc)]: 7 });
   });
 
-  test('keeps IDs above JS precision distinct and exact while de-duplicating', async () => {
+  it('keeps IDs above JS precision distinct and exact while de-duplicating', async () => {
     const result = await loadCashActivity(
       FROM,
       TO,
-      pager([
-        row({ id: UNSAFE_ID, changeCents: 10 }),
-        row({ id: '9007199254740992', changeCents: 20 }),
-      ]),
+      pager([row({ id: UNSAFE_ID, changeCents: 10 }), row({ id: '9007199254740992', changeCents: 20 })]),
     );
 
     assert.equal(result.rechargeCents, 30);
@@ -358,15 +359,12 @@ describe('loadCashActivity — dates, IDs and bounds', () => {
       loadCashActivity(
         FROM,
         TO,
-        pager([
-          row({ id: UNSAFE_ID, changeCents: 10 }),
-          row({ id: UNSAFE_ID, changeCents: 20 }),
-        ]),
+        pager([row({ id: UNSAFE_ID, changeCents: 10 }), row({ id: UNSAFE_ID, changeCents: 20 })]),
       ),
     );
   });
 
-  test('passes RFC3339 from/to bounds and a 100-row page size to every fetch', async () => {
+  it('passes RFC3339 from/to bounds and a 100-row page size to every fetch', async () => {
     const calls = [];
     await loadCashActivity(FROM, TO, pager([row()], calls));
 
@@ -374,7 +372,7 @@ describe('loadCashActivity — dates, IDs and bounds', () => {
     assert.equal(calls[0].pageSize, 100);
   });
 
-  test('rejects invalid or reversed bounds before any fetch', async () => {
+  it('rejects invalid or reversed bounds before any fetch', async () => {
     const calls = [];
     const fetchPage = pager([row()], calls);
 
@@ -384,20 +382,20 @@ describe('loadCashActivity — dates, IDs and bounds', () => {
     assert.deepEqual(calls, []);
   });
 
-  test('rejects rows outside the requested window instead of silently dropping them', async () => {
+  it('rejects rows outside the requested window instead of silently dropping them', async () => {
     await assert.rejects(loadCashActivity(FROM, TO, pager([row({ createdAt: '2026-11-21T00:00:00Z' })])));
     await assert.rejects(loadCashActivity(FROM, TO, pager([row({ createdAt: '2026-11-13T23:59:59Z' })])));
   });
 
-  test('rejects non-cash rows leaking into a cash-only read', async () => {
+  it('rejects non-cash rows leaking into a cash-only read', async () => {
     await assert.rejects(loadCashActivity(FROM, TO, pager([row({ accountType: 'referral' })])));
   });
 
-  test('rejects a snake_case row that bypassed the wire reader', async () => {
+  it('rejects a snake_case row that bypassed the wire reader', async () => {
     await assert.rejects(loadCashActivity(FROM, TO, pager([{ ...wire(), changeCents: 1 }])));
   });
 
-  test('rejects totals that leave the safe-integer range', async () => {
+  it('rejects totals that leave the safe-integer range', async () => {
     const oversize = [
       row({ id: '1', eventType: 'recharge', changeCents: Number.MAX_SAFE_INTEGER }),
       row({ id: '2', eventType: 'recharge', changeCents: 1 }),
@@ -411,7 +409,7 @@ describe('loadCashActivity — dates, IDs and bounds', () => {
     await assert.rejects(loadCashActivity(FROM, TO, pager(undersize)));
   });
 
-  test('a genuinely empty collection really is zero', async () => {
+  it('a genuinely empty collection really is zero', async () => {
     const result = await loadCashActivity(FROM, TO, pager([]));
 
     assert.deepEqual(result, { rechargeCents: 0, invoicePaymentCents: 0, spendingByDay: {} });
@@ -421,7 +419,7 @@ describe('loadCashActivity — dates, IDs and bounds', () => {
 describe('loadCashActivity — paging and refusal to publish partial data', () => {
   const rows = Array.from({ length: 150 }, (_, i) => row({ id: String(i + 1), changeCents: 100 }));
 
-  test('walks every page for a multi-page result', async () => {
+  it('walks every page for a multi-page result', async () => {
     const calls = [];
     const result = await loadCashActivity(FROM, TO, pager(rows, calls));
 
@@ -435,7 +433,7 @@ describe('loadCashActivity — paging and refusal to publish partial data', () =
     assert.equal(result.rechargeCents, 15000);
   });
 
-  test('requests a second page only when the first one is full', async () => {
+  it('requests a second page only when the first one is full', async () => {
     const calls = [];
     await loadCashActivity(FROM, TO, pager(rows.slice(0, 100), calls));
 
@@ -445,20 +443,18 @@ describe('loadCashActivity — paging and refusal to publish partial data', () =
     );
   });
 
-  test('rejects a truncated page', async () => {
+  it('rejects a truncated page', async () => {
     await assert.rejects(
       loadCashActivity(FROM, TO, async (page) => ({ page, pageSize: 100, total: 3, items: [row({ id: '1' })] })),
     );
   });
 
-  test('rejects an over-long page', async () => {
+  it('rejects an over-long page', async () => {
     const items = [row({ id: '1' }), row({ id: '2' })];
-    await assert.rejects(
-      loadCashActivity(FROM, TO, async (page) => ({ page, pageSize: 100, total: 1, items })),
-    );
+    await assert.rejects(loadCashActivity(FROM, TO, async (page) => ({ page, pageSize: 100, total: 1, items })));
   });
 
-  test('rejects overlapping pages that repeat an ID', async () => {
+  it('rejects overlapping pages that repeat an ID', async () => {
     const fetchPage = pager(rows);
     await assert.rejects(
       loadCashActivity(FROM, TO, async (page, size, from, to) => {
@@ -469,7 +465,7 @@ describe('loadCashActivity — paging and refusal to publish partial data', () =
     );
   });
 
-  test('rejects a total that changes between pages', async () => {
+  it('rejects a total that changes between pages', async () => {
     const fetchPage = pager(rows);
     await assert.rejects(
       loadCashActivity(FROM, TO, async (page, size, from, to) => {
@@ -479,19 +475,17 @@ describe('loadCashActivity — paging and refusal to publish partial data', () =
     );
   });
 
-  test('rejects a page number that does not match the request', async () => {
+  it('rejects a page number that does not match the request', async () => {
     await assert.rejects(
       loadCashActivity(FROM, TO, async (page) => ({ page: page + 1, pageSize: 100, total: 0, items: [] })),
     );
   });
 
-  test('rejects a page that answers with a different page size', async () => {
-    await assert.rejects(
-      loadCashActivity(FROM, TO, async (page) => ({ page, pageSize: 20, total: 0, items: [] })),
-    );
+  it('rejects a page that answers with a different page size', async () => {
+    await assert.rejects(loadCashActivity(FROM, TO, async (page) => ({ page, pageSize: 20, total: 0, items: [] })));
   });
 
-  test('rejects more than 2000 rows without pretending to have them all', async () => {
+  it('rejects more than 2000 rows without pretending to have them all', async () => {
     let reads = 0;
     await assert.rejects(
       loadCashActivity(FROM, TO, async (page) => {
@@ -502,7 +496,7 @@ describe('loadCashActivity — paging and refusal to publish partial data', () =
     assert.equal(reads, 1);
   });
 
-  test('rejects a sequence whose reported total never arrives', async () => {
+  it('rejects a sequence whose reported total never arrives', async () => {
     let reads = 0;
     await assert.rejects(
       loadCashActivity(FROM, TO, async (page) => {
@@ -515,7 +509,7 @@ describe('loadCashActivity — paging and refusal to publish partial data', () =
     assert.ok(reads <= 20);
   });
 
-  test('propagates a failed page instead of returning the pages read so far', async () => {
+  it('propagates a failed page instead of returning the pages read so far', async () => {
     const fetchPage = pager(rows);
     await assert.rejects(
       loadCashActivity(FROM, TO, async (page, size, from, to) => {
@@ -525,7 +519,7 @@ describe('loadCashActivity — paging and refusal to publish partial data', () =
     );
   });
 
-  test('a stale request publishes nothing and stops fetching', async () => {
+  it('a stale request publishes nothing and stops fetching', async () => {
     let reads = 0;
     let current = true;
     const fetchPage = async (page, size, from, to) => {
@@ -538,7 +532,7 @@ describe('loadCashActivity — paging and refusal to publish partial data', () =
     assert.equal(reads, 1);
   });
 
-  test('a request that goes stale after the first page does not fetch the second', async () => {
+  it('a request that goes stale after the first page does not fetch the second', async () => {
     let reads = 0;
     let current = true;
     const fetchPage = pager(rows);
@@ -558,7 +552,7 @@ describe('loadCashActivity — paging and refusal to publish partial data', () =
     assert.equal(reads, 1);
   });
 
-  test('an already-stale request never fetches a page', async () => {
+  it('an already-stale request never fetches a page', async () => {
     let reads = 0;
     const fetchPage = async (page, size, from, to) => {
       reads += 1;

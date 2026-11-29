@@ -11,15 +11,17 @@ package billing
 //
 // 做：
 //   - 归属校验（支付单必须属于路径里的账单，账单必须属于 claims 用户）；
-//   - 返回**本地**支付记录（含 spec 必填的 `payment_no`）；
-//   - 与 `PaymentService.QueryStatus` 互相独立：那条路径需要
-//     `PaymentGatewayQuerier`，而本仓**尚无任何网关查询实现**
-//     （`adapter.MixGatewayBridge` 的 `Precreator` 也还是 nil）。
+//   - 返回本地支付记录（含 spec 必填的 `payment_no`）；
+//   - **主动查询回补**（C-BIL-015，2026-11-29 接通）：若注入了
+//     `PaymentGatewayQuerier`，对**仍是 pending** 的支付单向网关问一次；
+//     网关确认已付则触发入账，把回调丢失的那笔补上。
 //
 // 不做（不伪造）：
-//   - 不返回网关侧的实时状态。没有 Querier 就编不出 `gateway_payload` / `paid_at`，
-//     编出来会让客户端以为「再查一次就会变 succeeded」。契约偏差已登记在
-//     文件末尾与 `coordinatorTodo`。
+//   - 终态（succeeded/cancelled/refunded）不再问网关：它们不会自己变回去，
+//     多问一次既浪费配额，也可能把已退款单问成旧结果的 succeeded；
+//   - 未验签的查询结果**不触发入账**（M-39）：易支付的查询接口不保证带签名，
+//     这类响应只能展示、不能作为资金依据（`YipayClient.Query` 已把未验签的
+//     succeeded 降级为 pending）。
 //
 // # 归属口径
 //
@@ -30,6 +32,8 @@ package billing
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"time"
 
 	"caiwu/reconstruction/internal/platform/errs"
 )
@@ -51,6 +55,52 @@ type InvoicePaymentReader interface {
 // InvoicePaymentQueryService 是客户端支付查询用例。
 type InvoicePaymentQueryService struct {
 	repo InvoicePaymentReader
+	// gateway 可选：注入后对 pending 支付单做主动查询回补。
+	//
+	// 未注入时行为与以前完全一致（只读本地记录），便于未接网关的部署与测试。
+	gateway PaymentGatewayQuerier
+	// settle 可选：网关确认已付后的入账入口（按账单类型分流的那个）。
+	settle CallbackSettler
+	// auditor 可选：查询落审计（C-BIL-014）。
+	auditor Auditor
+	// canceller 可选：过期 pending 单的作废能力（`PaymentRepository.CancelPending`）。
+	canceller PaymentCanceller
+	// now 可在测试中替换。
+	now func() time.Time
+}
+
+// PaymentCanceller 是作废 pending 支付单的最小能力面。
+type PaymentCanceller interface {
+	CancelPending(ctx context.Context, id uint64) (int64, error)
+}
+
+// PaymentQueryRecoveryDeps 是主动查询回补的可选依赖。
+//
+// 三者必须**同时**提供或同时缺省：只给 querier 而不给 settle 时，
+// 查到「已付」也无处入账，等于每次查询都白跑一次网关往返；
+// 只给 settle 而没有 querier 则无从得知状态。
+type PaymentQueryRecoveryDeps struct {
+	Gateway PaymentGatewayQuerier
+	Settle  CallbackSettler
+	Auditor Auditor
+	// Canceller 可选：提供后，过了支付窗口仍 pending 的单会被作废。
+	//
+	// 不提供也能回补，只是「过期单」会一直挂着并可被复用——
+	// 用户可能拿到一个网关侧早已失效的收银台链接。
+	Canceller PaymentCanceller
+}
+
+// WithRecovery 启用主动查询回补（装配期调用一次）。
+func (s *InvoicePaymentQueryService) WithRecovery(deps PaymentQueryRecoveryDeps) error {
+	if s == nil {
+		return errors.New("billing: 查询服务未初始化")
+	}
+	if deps.Gateway == nil || deps.Settle == nil || deps.Auditor == nil {
+		return errors.New("billing: 查询回补需要 Gateway/Settle/Auditor 三者同时提供")
+	}
+	s.gateway, s.settle, s.auditor = deps.Gateway, deps.Settle, deps.Auditor
+	s.canceller = deps.Canceller
+	return nil
 }
 
 // NewInvoicePaymentQueryService 构造服务。
@@ -58,7 +108,7 @@ func NewInvoicePaymentQueryService(repo InvoicePaymentReader) (*InvoicePaymentQu
 	if repo == nil {
 		return nil, errors.New("billing: InvoicePaymentReader 不能为 nil")
 	}
-	return &InvoicePaymentQueryService{repo: repo}, nil
+	return &InvoicePaymentQueryService{repo: repo, now: time.Now}, nil
 }
 
 // Get 查询账单下的一笔支付记录。
@@ -98,7 +148,104 @@ func (s *InvoicePaymentQueryService) Get(ctx context.Context, invoiceID, payment
 	if p == nil || p.InvoiceID != invoiceID {
 		return nil, ErrPaymentNotFound
 	}
+
+	// 主动查询回补：只在「有网关、且本地仍是 pending」时执行。
+	// 失败**不影响**返回值——查询是第一位的用途，回补是尽力而为；
+	// 但失败原因要进日志，否则「回调丢了、查询也没补上」会静默丢钱。
+	if s.gateway != nil && s.settle != nil && p.Status == PaymentPending {
+		if recovered := s.recoverFromGateway(ctx, p); recovered != nil {
+			p = recovered
+		}
+	}
 	return p, nil
+}
+
+// recoverFromGateway 向网关问一次，已付则直接入账。
+//
+// 返回入账后的支付记录视图（可能仍为 pending：网关未确认或结果未验签）。
+// **任何错误都不上抛**：调用方要的是「查询结果」，而回补是副作用；
+// 把回补失败变成 500 会让客户端连本地状态都看不到。
+func (s *InvoicePaymentQueryService) recoverFromGateway(ctx context.Context, p *Payment) *Payment {
+	if p.GatewayKey == "" {
+		// 历史行可能没有 gateway_key：不知道问哪家网关，跳过而不是乱猜。
+		return nil
+	}
+	res, err := s.gateway.Query(ctx, p)
+	if err != nil {
+		slog.WarnContext(ctx, "主动查询网关失败（本次按本地状态返回）",
+			slog.String("payment_no", p.PaymentNo), slog.String("error", err.Error()))
+		if auditErr := s.auditor.Record(ctx, "payment.query.failed", "payment", p.ID,
+			"网关查询失败: "+err.Error()); auditErr != nil {
+			slog.WarnContext(ctx, "查询失败审计写入失败", slog.String("error", auditErr.Error()))
+		}
+		return nil
+	}
+	if res == nil || res.Status != PaymentSucceeded {
+		// 网关未确认已付：若已过支付窗口，作废这张 pending 单。
+		//
+		// 为什么要作废：不复用一张网关侧早已失效的收银台链接。用户拿旧链接
+		// 付不了款，还会以为「上次的还在」。作废是 CAS（只对 pending 生效），
+		// 与回调并发时由状态机兜住——回调先成功则作废命中 0 行。
+		if s.canceller != nil && p.Expired(s.now()) && res != nil {
+			if rows, cerr := s.canceller.CancelPending(ctx, p.ID); cerr != nil {
+				slog.WarnContext(ctx, "作废过期支付单失败（下次查询重试）",
+					slog.Uint64("payment_id", p.ID), slog.String("error", cerr.Error()))
+			} else if rows > 0 {
+				view := *p
+				view.Status = PaymentCancelled
+				if aerr := s.auditor.Record(ctx, "payment.expired", "payment", p.ID,
+					"支付窗口已过期，待支付单已作废"); aerr != nil {
+					slog.WarnContext(ctx, "过期作废审计写入失败", slog.String("error", aerr.Error()))
+				}
+				return &view
+			}
+		}
+		return nil
+	}
+
+	// 网关说已付：入账。`settle` 内部按账单类型分流（购买/充值）并做幂等，
+	// 因此并发查询或回调同时到达都不会重复加钱。
+	if _, serr := s.settle.Settle(ctx, &CallbackSettlementInput{
+		OutTradeNo:     p.PaymentNo,
+		GatewayTradeNo: res.TradeNo,
+		AmountCents:    p.AmountCents,
+		PaidAt:         valueOrNow(res.PaidAt),
+	}); serr != nil {
+		slog.WarnContext(ctx, "主动查询已确认付但入账失败（等待回调/兜底重试）",
+			slog.String("payment_no", p.PaymentNo), slog.String("error", serr.Error()))
+		if auditErr := s.auditor.Record(ctx, "payment.query.settle_failed", "payment", p.ID,
+			"查询确认已付但入账失败: "+serr.Error()); auditErr != nil {
+			slog.WarnContext(ctx, "入账失败审计写入失败", slog.String("error", auditErr.Error()))
+		}
+		return nil
+	}
+	// 入账已提交：返回值反映最新状态（本地读回一次，避免与实际库不一致）。
+	updated, rerr := s.repo.GetPaymentForRead(ctx, p.ID)
+	if rerr != nil || updated == nil {
+		// 读回失败不影响「已入账」这个事实，返回内存视图即可。
+		view := *p
+		view.Status = PaymentSucceeded
+		if res.TradeNo != "" {
+			view.GatewayTradeNo = res.TradeNo
+		}
+		return &view
+	}
+	if updated.Status == PaymentPending {
+		// 极端情况：入账返回成功但读回仍是 pending（读副本延迟/事务可见性）。
+		// 按网关事实展示，但保留本地事实为权威——下次查询仍会走回补。
+		view := *updated
+		view.Status = PaymentSucceeded
+		return &view
+	}
+	return updated
+}
+
+// valueOrNow 取指针时间，nil 时用当前时间。
+func valueOrNow(t *time.Time) time.Time {
+	if t == nil {
+		return time.Now().UTC()
+	}
+	return *t
 }
 
 // paymentNoFallback 在库内单号缺失时构造一个**可辨识**的占位号。

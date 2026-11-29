@@ -29,7 +29,7 @@ const JSON_HEADERS = { status: 200, contentType: 'application/json' };
  */
 async function mockEmptySettings(page: Page) {
   const body = JSON.stringify(envelope({ list: [] as Record<string, unknown>[] }));
-  await page.route('**/v2/admin/settings*', (route) => route.fulfill({ ...JSON_HEADERS, body }));
+  await page.route('**/api/v1/admin/settings*', (route) => route.fulfill({ ...JSON_HEADERS, body }));
 }
 
 /** 分组切换按钮渲染成 label.arco-radio-button，真实 input 是隐藏的。 */

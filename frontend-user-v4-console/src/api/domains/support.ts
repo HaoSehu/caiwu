@@ -16,8 +16,8 @@ type V2TicketRepliesPayload = PagedList<TicketReplyRecord>;
 
 function v2TicketDetail(id: number | string) {
   return Promise.all([
-    getEnvelope<V2TicketDetailPayload>(`/v2/client/tickets/${id}`),
-    getEnvelope<V2TicketRepliesPayload>(`/v2/client/tickets/${id}/replies`, {
+    getEnvelope<V2TicketDetailPayload>(`/client/tickets/${id}`),
+    getEnvelope<V2TicketRepliesPayload>(`/client/tickets/${id}/replies`, {
       params: { page: 1, page_size: 100 },
     }),
   ]).then(([detailResponse, repliesResponse]) => {
@@ -31,18 +31,20 @@ function v2TicketDetail(id: number | string) {
 }
 
 export default {
-  tickets: (params?: QueryParams) => getEnvelope<PagedList<TicketRecord>>('/v2/client/tickets', { params }),
-  ticketServiceOptions: (params?: QueryParams) =>
-    getEnvelope<TicketServiceOption[]>('/v2/client/tickets/service-options', { params }),
+  tickets: (params?: QueryParams) => getEnvelope<PagedList<TicketRecord>>('/client/tickets', { params }),
+  // Go 契约无「工单服务选项」端点：返回空信封，页面按无选项降级。
+  ticketServiceOptions: (_params?: QueryParams) =>
+    Promise.resolve({ code: 0, message: 'ok', data: [] as TicketServiceOption[] }),
   ticketDetail: (id: number | string) => v2TicketDetail(id),
-  createTicket: (data: Record<string, unknown>) => request.post('/v2/client/tickets', data),
+  createTicket: (data: Record<string, unknown>) => request.post('/client/tickets', data),
   replyTicket: (id: number | string, data: Record<string, unknown>) =>
-    request.post(`/v2/client/tickets/${id}/replies`, data),
-  recallTicketReply: (id: number | string, replyId: number | string) =>
-    postEnvelope<Record<string, unknown>>(`/v2/client/tickets/${id}/replies/${replyId}/recalls`),
-  closeTicket: (id: number | string) => request.post(`/v2/client/tickets/${id}/closures`),
+    request.post(`/client/tickets/${id}/replies`, data),
+  // Go 契约无「撤回工单回复」端点：显式拒绝，不静默打旧后端。
+  recallTicketReply: (_id: number | string, _replyId: number | string) =>
+    Promise.reject(new Error('撤回工单回复尚未接入 Go 后端')),
+  closeTicket: (id: number | string) => request.post(`/client/tickets/${id}/close`),
   uploadTicketImage: (data: FormData) =>
-    postEnvelope<TicketImageUploadPayload>('/v2/client/tickets/upload-images', data, {
+    postEnvelope<TicketImageUploadPayload>('/client/tickets/attachments', data, {
       headers: { 'Content-Type': 'multipart/form-data' },
     }),
 };

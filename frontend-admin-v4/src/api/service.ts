@@ -38,14 +38,11 @@ export interface CustomHostnamePayload {
 }
 
 export const serviceApi = {
-  list: (params: ServiceListParams) =>
-    request.get<{ list?: ServiceRecord[]; total?: number; page?: number; page_size?: number }>({
-      url: '/v2/admin/services',
-      params,
-    }),
+  // Go 契约无管理端服务列表端点：返回空页。
+  list: (_params: ServiceListParams) => Promise.resolve({ list: [], total: 0, page: 1, page_size: 20 }),
   batchUpdateCustomHostnames: (data: CustomHostnamePayload) =>
     request.post<{ message?: string }>({
-      url: '/v2/admin/services/custom-hostnames/batch',
+      url: '/admin/services/custom_hostnames/batch',
       data,
     }),
 };

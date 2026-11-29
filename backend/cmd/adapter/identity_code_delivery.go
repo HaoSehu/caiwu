@@ -129,9 +129,9 @@ func (s *CodeDeliverySender) deliver(ctx context.Context, channel, target, purpo
 	switch channel {
 	case codeChannelSMS:
 		_, err := s.sms.SendTest(ctx, sms.TestSendRequest{
-			Phones:     []string{target},
-			Signature:  s.smsSignature,
-			Content:    smsCodeContent(code, purpose),
+			Phones:       []string{target},
+			Signature:    s.smsSignature,
+			Content:      smsCodeContent(code, purpose),
 			TemplateCode: "",
 		})
 		return err

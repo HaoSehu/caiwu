@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"caiwu/reconstruction/internal/platform/errs"
 )
 
@@ -142,7 +144,7 @@ func testUser(id uint64, account, hash string, status UserStatus) *User {
 
 func testHash(t *testing.T, plain string) string {
 	t.Helper()
-	v, err := NewPasswordVerifier(PasswordCostConfig{TargetCost: 12, MaxCost: defaultMaxCost})
+	v, err := NewPasswordVerifier(PasswordCostConfig{TargetCost: bcrypt.MinCost, MaxCost: defaultMaxCost})
 	if err != nil {
 		t.Fatalf("NewPasswordVerifier: %v", err)
 	}

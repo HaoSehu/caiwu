@@ -45,7 +45,19 @@ CI 门禁：`go vet ./...` → `go build ./...` → `go test -race` → `go run 
 
 ## 当前接入范围
 
-已挂路由：认证、余额、流水（含服务流水）、账单查询与余额付款、工单、管理端多域。
-**无路由**：下单、混合支付、支付回调、滞留预扣重放、手工调账（只有服务层）。
+已挂路由 **423 条**（`wired=true` 全量，spectest 双向核对通过），覆盖认证、余额、流水、
+账单、下单、混付、支付回调、工单、管理端多域、短信、内容、商品、返利、插件等。
 
-详见 [../docs/architecture/api-index.md](../docs/architecture/api-index.md)。
+**真正的缺口不是路由，是实现**（2026-11-28 实测）：
+- 第三方支付：回调验签 + **入账**已接（支付宝 RSA2 / 微信 APIv3 + AES-GCM →
+  支付单 succeeded + 账单 paid；未配置渠道仍 fail-closed 5xx）；履约已装配
+  （余额支付成功 / 回调入账 → 开通/证据链）；下单/查询/充值 `Placer` 仍缺（W1-5）
+- 6 条真空壳（充值、实名回调配置、SMS 回执、日志归档恢复、日志查询等）
+  + 11 条半空壳（桩执行器）
+- 退款在权益回收未接线时 `409 BIL_REFUND_REQUIRES_ENTITLEMENT`（fail-closed）
+
+完整清单与数字见
+[../docs/planning/migration-audit-2026-11-28.md](../docs/planning/migration-audit-2026-11-28.md)。
+
+另：本文件所指的「路由表」只描述依赖链齐备，**不代表 handler 能办事**——
+详情见审计报告 4.0。

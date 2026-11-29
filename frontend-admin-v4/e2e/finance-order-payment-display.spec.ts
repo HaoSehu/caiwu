@@ -49,7 +49,9 @@ const ORDER_DETAIL_RESPONSE = {
 test('订单详情支付记录分格展示插件名称与支付渠道，且不出现拼接串', async ({ page }) => {
   const errors = collectConsoleErrors(page);
   await mockAuthenticatedSession(page);
-  await page.route('**/v2/admin/orders/1*', (route) => route.fulfill(jsonResponse(envelope(ORDER_DETAIL_RESPONSE))));
+  await page.route('**/api/v1/admin/orders/1*', (route) =>
+    route.fulfill(jsonResponse(envelope(ORDER_DETAIL_RESPONSE))),
+  );
 
   await page.goto('/admin/finance/orders/1', { waitUntil: 'domcontentloaded' });
 

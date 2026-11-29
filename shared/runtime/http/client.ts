@@ -12,6 +12,7 @@ import {
   retrySafeRequest,
 } from "./core.ts";
 import { toUserMessage } from "./userMessage.ts";
+import { resolveUserAction, type UserAction } from "./action.ts";
 
 export const DEFAULT_TIMEOUT = 18000;
 export const SAFE_TIMEOUT = 16000;
@@ -42,6 +43,8 @@ export interface RuntimeHandledError extends Error {
   config?: unknown;
   /** Go Problem Details 的业务码，HTTP 状态码保留在 response 上。 */
   code?: string;
+  /** 客户端应执行的动作：401=login、403=forbidden、429=retry，其余 none */
+  action?: UserAction;
   /** 字段级校验错误，保留「字段名 -> 错误列表」，供表单定位到具体输入项 */
   validationErrors?: Record<string, string[]>;
 }
@@ -245,12 +248,20 @@ export function createHttpClient(
             : "请求过于频繁，请稍后重试";
       }
 
+      const resolution = resolveUserAction(
+        status ?? 0,
+        msg,
+        typeof problem?.code === "string" ? problem.code : undefined,
+      );
+      msg = resolution.message;
+
       if (error.response?.status === 401) {
         const requestToken = (error.config || {})?.__requestToken;
         // 401 会把原始 axios 错误直接抛给调用方，这里必须把后端中文文案写回 error.message，
         // 否则调用方拿到的就是 "Request failed with status code 401" 这类英文原文。
-        error.message = msg;
-        if (requestToken) options.onUnauthorized?.(msg, requestToken);
+        error.message = resolution.message;
+        error.action = resolution.action;
+        if (requestToken) options.onUnauthorized?.(resolution.message, requestToken);
         error.code = problem?.code;
         return Promise.reject(error);
       }
@@ -274,6 +285,7 @@ export function createHttpClient(
       err.response = error.response;
       err.config = error.config;
       err.code = problem?.code;
+      err.action = resolution.action;
       if (Object.keys(validationErrorMap).length) err.validationErrors = validationErrorMap;
       return Promise.reject(err);
     },

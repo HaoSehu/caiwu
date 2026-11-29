@@ -67,7 +67,7 @@ export const useSiteBrandingStore = defineStore('site-branding', () => {
 
   let fetchPromise = null
   // 站点配置在页面生命周期内只拉一次；预热成功后 bootstrap 兜底路径的重复触发直接短路，
-  // 避免非首页入口重复请求 /v2/site/config
+  // 避免非首页入口重复请求 /site/config
   let hasLoadedSiteConfig = false
 
   function toggleSidebar() {

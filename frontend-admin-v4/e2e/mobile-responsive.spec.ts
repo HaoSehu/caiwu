@@ -75,7 +75,7 @@ const LIST_ROUTES: Array<{ path: string; name: string }> = [
 
 /** 通用列表接口兜底：命中后返回空列表，避免用例依赖真实后端。 */
 async function mockEmptyListApis(page: Page) {
-  await page.route('**/v2/admin/**', (route) => {
+  await page.route('**/api/v1/admin/**', (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
     if (path.endsWith('/auth/me') || path.endsWith('/dashboard/stats') || path.endsWith('/monthly_revenue')) {
@@ -177,7 +177,7 @@ test.describe('管理端手机端适配', () => {
         contentType: 'application/json',
         body: JSON.stringify(ordersBody),
       });
-    await page.route('**/v2/admin/orders?*', fulfillOrders);
+    await page.route('**/api/v1/admin/orders?*', fulfillOrders);
 
     await page.goto('/admin/finance/orders', { waitUntil: 'domcontentloaded' });
 

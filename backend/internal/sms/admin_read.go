@@ -1972,6 +1972,11 @@ func (h *AdminReadHandler) handleGetTemplate(w http.ResponseWriter, r *http.Requ
 	}
 	rec, err := h.svc.GetAdminTemplate(r.Context(), id)
 	if err != nil {
+		// 领域哨兵不能落到 PLT_INTERNAL：不存在是 404，不是服务故障。
+		if errors.Is(err, ErrTemplateNotFound) {
+			errs.WriteProblem(w, r, errs.New(errs.CodePLTNotFound, "模板不存在").WithCause(err))
+			return
+		}
 		errs.WriteProblem(w, r, err)
 		return
 	}

@@ -3,6 +3,10 @@
 old_backend/.env
 old_backend/.env.local
 old_backend/.env.production
+# Go 后端本地凭据：只经进程环境变量或未跟踪文件注入，不得入库
+backend/.env
+backend/.env.local
+backend/.env.*.local
 old_backend/vendor/
 old_backend/taskkill
 old_backend/node_modules/
@@ -311,3 +315,6 @@ backend/frontend/*/.vite/
 old_backend/boost.json
 # 运行时上传的岁像
 old_backend/public/media/
+
+# Windows 构建临时目录（esbuild 临时文件）
+frontend-admin-v4/.tmp/

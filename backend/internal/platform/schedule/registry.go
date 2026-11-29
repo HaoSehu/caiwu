@@ -31,6 +31,7 @@ package schedule
 //	order-cleanup                       automation(每15分)                       960       是
 //	site-cache-warmup                   everyTicks(1)                            960       是
 //	compensate-recharge-invoices        everyTicks(4)                           1800       是
+//	service-runtime-sync（二期新增）     everyTicks(2)                            600       是
 //
 // `log-archive` 不允许人工触发是**旧系统刻意为之**：归档会读全表并写冷存储，
 // 一次管理端点请求触发小时级 IO 会把 API 进程拖住（旧注释原文）。本包沿用。
@@ -199,6 +200,15 @@ var CoreTasks = []TaskDefinition{
 		Triggers:     []TriggerSpec{{EveryTicks: 4}},
 		LeaseSeconds: 1800, ManualTriggerable: true,
 	},
+	{
+		// 二期新增（旧系统无对应）：开通成功后周期刷新上游运行态快照，
+		// 为 /client/services/{id}/metrics、/connection、/module_status 供数。
+		Key: "service-runtime-sync", Name: "服务运行态同步", Category: "服务生命周期",
+		Description:  "周期刷新已开通服务的上游运行态快照；单服务失败不阻断整批，失败时不覆盖 synced_at。",
+		Source:       SourceCore,
+		Triggers:     []TriggerSpec{{EveryTicks: 2}},
+		LeaseSeconds: 600, ManualTriggerable: true,
+	},
 }
 
 // automationModeDefaults 是四个可配置任务的**默认**周期（旧
@@ -246,7 +256,7 @@ func registryErrf(format string, args ...any) error {
 //
 // 这是注册表的**唯一一道防线**：注册表是常量，写错不会在编译期暴露，
 // 而在运行期表现为「某个任务永远没有下次」或「触发时 404」。
-// 因此 `NewService` 每次构造都跑一遍（19 条，成本可忽略）。
+// 因此 `NewService` 每次构造都跑一遍（20 条，成本可忽略）。
 func validateRegistry(defs []TaskDefinition) error {
 	if len(defs) == 0 {
 		return registryErrf("注册表不能为空")

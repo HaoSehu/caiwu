@@ -1,7 +1,7 @@
 import type { PagedListParams } from '@/api/types';
 import { request, unwrapData } from '@/utils/request';
 
-/** 短信运营面（管理端）。租户自助发送走 /v2/client/sms，不在这里。 */
+/** 短信运营面（管理端）。租户自助发送走 /client/sms，不在这里。 */
 
 export interface SmsAccountRecord {
   user_id: number;
@@ -220,19 +220,19 @@ export interface SmsTemplateRecord {
 export const smsApi = {
   // 租户账户
   accounts: (params?: SmsAccountListParams) =>
-    request.get<{ list: SmsAccountRecord[]; total: number }>({ url: '/v2/admin/sms/accounts', params }),
+    request.get<{ list: SmsAccountRecord[]; total: number }>({ url: '/admin/sms/accounts', params }),
   // 已切 Go：返回 {account, anti_abuse, smart_check, packages, recent_charges} 五键。
   // 需解信封——旧 /v2 直接返回扁平对象，不解包会让五个键全是 undefined。
   account: async (userId: number | string) =>
     unwrapData<Record<string, unknown>>(await request.get({ url: `/admin/sms/accounts/${userId}` })),
   updateAccount: (userId: number | string, data: Record<string, unknown>) =>
-    request.patch({ url: `/v2/admin/sms/accounts/${userId}`, data }),
+    request.patch({ url: `/admin/sms/accounts/${userId}`, data }),
   grantPackage: (userId: number | string, data: Record<string, unknown>) =>
-    request.post({ url: `/v2/admin/sms/accounts/${userId}/package-grants`, data }),
+    request.post({ url: `/admin/sms/accounts/${userId}/package_grants`, data }),
 
   // 签名审核
   signatures: (params?: SmsSignatureListParams) =>
-    request.get<{ list: SmsSignatureRecord[]; total: number }>({ url: '/v2/admin/sms/signatures', params }),
+    request.get<{ list: SmsSignatureRecord[]; total: number }>({ url: '/admin/sms/signatures', params }),
   signatureSummary: () =>
     request.get<{ pending: number; approved: number; rejected: number; offline: number }>({
       url: '/admin/sms/signatures/summary',
@@ -254,10 +254,11 @@ export const smsApi = {
   rejectSignature: (id: number | string, data: Record<string, unknown>) =>
     request.post({ url: `/admin/sms/signatures/${id}/reject`, data }),
   offlineSignature: (id: number | string, data: Record<string, unknown>) =>
-    request.post({ url: `/v2/admin/sms/signatures/${id}/offlinings`, data }),
+    request.post({ url: `/admin/sms/signatures/${id}/offline`, data }),
   // 上游审核状态同步：单条刷新 / 批量同步待审
-  syncSignature: (id: number | string) =>
-    request.post<SmsSignatureRecord>({ url: `/v2/admin/sms/signatures/${id}/upstream-syncs` }),
+  // Go 契约无单条签名同步端点：显式拒绝（仅保留批量同步）。
+  syncSignature: (_id: number | string) =>
+    Promise.reject<SmsSignatureRecord>(new Error('Go 未提供单条短信签名同步端点')),
   syncAllSignatures: () =>
     request.post<{ configured: boolean; checked: number; updated: number }>({
       url: '/admin/sms/signatures/upstream_syncs',
@@ -265,7 +266,7 @@ export const smsApi = {
 
   // 模板管理（scope=tenant 租户模板；scope=platform 平台免审核模板）
   templates: (params?: Record<string, unknown>) =>
-    request.get<{ list: SmsTemplateRecord[]; total: number }>({ url: '/v2/admin/sms/templates', params }),
+    request.get<{ list: SmsTemplateRecord[]; total: number }>({ url: '/admin/sms/templates', params }),
   templateSummary: () =>
     request.get<{ pending: number; approved: number; rejected: number; offline: number }>({
       url: '/admin/sms/templates/summary',
@@ -273,13 +274,13 @@ export const smsApi = {
   // 已切 Go：跨租户详情，形状与列表项一致。
   template: (id: number | string) => request.get({ url: `/admin/sms/templates/${id}` }),
   approveTemplate: (id: number | string, data?: Record<string, unknown>) =>
-    request.post({ url: `/v2/admin/sms/templates/${id}/approvals`, data }),
+    request.post({ url: `/admin/sms/templates/${id}/approve`, data }),
   rejectTemplate: (id: number | string, data: Record<string, unknown>) =>
-    request.post({ url: `/v2/admin/sms/templates/${id}/rejections`, data }),
+    request.post({ url: `/admin/sms/templates/${id}/reject`, data }),
   offlineTemplate: (id: number | string, data: Record<string, unknown>) =>
     request.post({ url: `/admin/sms/templates/${id}/offline`, data }),
-  syncTemplate: (id: number | string) =>
-    request.post<SmsTemplateRecord>({ url: `/v2/admin/sms/templates/${id}/upstream-syncs` }),
+  // Go 契约无单条模板同步端点：显式拒绝（仅保留批量同步）。
+  syncTemplate: (_id: number | string) => Promise.reject<SmsTemplateRecord>(new Error('Go 未提供单条短信模板同步端点')),
   syncAllTemplates: () =>
     request.post<{ configured: boolean; checked: number; updated: number }>({
       url: '/admin/sms/templates/upstream_syncs',
@@ -298,52 +299,45 @@ export const smsApi = {
 
   // 全局监控
   monitorOverview: (params?: Record<string, unknown>) =>
-    request.get<SmsMonitorOverview>({ url: '/v2/admin/sms/monitor/overview', params }),
+    request.get<SmsMonitorOverview>({ url: '/admin/sms/monitor/overview', params }),
   monitorTrends: (params?: Record<string, unknown>) =>
-    request.get<{ granularity: string; list: SmsMonitorTrendRow[] }>({ url: '/v2/admin/sms/monitor/trends', params }),
+    request.get<{ granularity: string; list: SmsMonitorTrendRow[] }>({ url: '/admin/sms/monitor/trends', params }),
   monitorMessages: (params?: Record<string, unknown>) =>
-    request.get<{ list: SmsMonitorMessageRecord[]; total: number }>({ url: '/v2/admin/sms/monitor/messages', params }),
-  monitorMessageDetail: (messageId: string) =>
-    request.get({ url: `/v2/admin/sms/monitor/messages/${encodeURIComponent(messageId)}` }),
+    request.get<{ list: SmsMonitorMessageRecord[]; total: number }>({ url: '/admin/sms/monitor/messages', params }),
+  // Go 契约无单条监控消息详情端点：显式拒绝。
+  monitorMessageDetail: (_messageId: string) =>
+    Promise.reject<Record<string, unknown>>(new Error('Go 未提供短信监控消息详情端点')),
   monitorAnomalies: (params?: Record<string, unknown>) =>
     request.get<{ list: Array<Record<string, unknown>>; total: number }>({
-      url: '/v2/admin/sms/monitor/anomalies',
+      url: '/admin/sms/monitor/events',
       params,
     }),
 
   // 签名黑名单：contains 包含字段型 / exact 精准匹配型
-  signatureBlacklists: (params?: SmsSignatureBlacklistListParams) =>
-    request.get<{ list: SmsSignatureBlacklistRecord[]; total: number }>({
-      url: '/v2/admin/sms/signature-blacklists',
-      params,
-    }),
-  createSignatureBlacklist: (data: Record<string, unknown>) =>
-    request.post<SmsSignatureBlacklistRecord>({ url: '/v2/admin/sms/signature-blacklists', data }),
-  updateSignatureBlacklist: (id: number | string, data: Record<string, unknown>) =>
-    request.put<SmsSignatureBlacklistRecord>({ url: `/v2/admin/sms/signature-blacklists/${id}`, data }),
-  deleteSignatureBlacklist: (id: number | string) =>
-    request.delete({ url: `/v2/admin/sms/signature-blacklists/${id}` }),
+  // Go 契约无签名黑名单端点：空页 / 显式拒绝。
+  signatureBlacklists: (_params?: SmsSignatureBlacklistListParams) => Promise.resolve({ list: [], total: 0 }),
+  // Go 契约无签名黑名单端点：空页 / 显式拒绝。
+  createSignatureBlacklist: (_data: Record<string, unknown>) =>
+    Promise.reject<SmsSignatureBlacklistRecord>(new Error('Go 未提供签名黑名单创建端点')),
+  updateSignatureBlacklist: (_id: number | string, _data: Record<string, unknown>) =>
+    Promise.reject<SmsSignatureBlacklistRecord>(new Error('Go 未提供签名黑名单更新端点')),
+  deleteSignatureBlacklist: (_id: number | string) => Promise.reject<void>(new Error('Go 未提供签名黑名单删除端点')),
 
   // 全局设置：智能检查 / 定价 / 货架
-  smartCheck: () => request.get<SmsSmartCheckSettings>({ url: '/v2/admin/sms/settings/smart-check' }),
-  updateSmartCheck: (data: Record<string, unknown>) =>
-    request.put<SmsSmartCheckSettings>({ url: '/v2/admin/sms/settings/smart-check', data }),
-  anomalyEvents: (params?: Record<string, unknown>) =>
-    request.get<{ list: Array<Record<string, unknown>>; total: number }>({
-      url: '/v2/admin/sms/settings/smart-check/events',
-      params,
-    }),
-  pricing: () => request.get<SmsPricingPayload>({ url: '/v2/admin/sms/pricing' }),
-  updatePricing: (data: Record<string, unknown>) =>
-    request.put<SmsPricingPayload>({ url: '/v2/admin/sms/pricing', data }),
-  packageSkus: () => request.get<{ list: SmsPackageSkuRecord[] }>({ url: '/v2/admin/sms/package-skus' }),
-  // 短信独立售卖：价格由 price_cents 自持，不绑商品
-  createPackageSku: (data: Record<string, unknown>) =>
-    request.post<SmsPackageSkuRecord>({ url: '/v2/admin/sms/package-skus', data }),
-  // 编辑不传 code（官网链接标识不可变），只改名称/条数/有效期/售价/排序/上下架
-  updatePackageSku: (id: number | string, data: Record<string, unknown>) =>
-    request.put<SmsPackageSkuRecord>({ url: `/v2/admin/sms/package-skus/${id}`, data }),
-  // 删除时若已有售出资源包，后端会降级为下架，返回 mode=offline
-  deletePackageSku: (id: number | string) =>
-    request.delete<{ mode: 'deleted' | 'offline'; id: number }>({ url: `/v2/admin/sms/package-skus/${id}` }),
+  // Go 契约无智能检查设置端点：空对象 / 显式拒绝。
+  smartCheck: () => Promise.resolve({} as SmsSmartCheckSettings),
+  updateSmartCheck: (_data: Record<string, unknown>) =>
+    Promise.reject<SmsSmartCheckSettings>(new Error('Go 未提供短信智能检查设置端点')),
+  // Go 契约无智能检查事件端点：空列表。
+  anomalyEvents: (_params?: Record<string, unknown>) => Promise.resolve({ list: [], total: 0 }),
+  pricing: () => request.get<SmsPricingPayload>({ url: '/admin/sms/pricing' }),
+  updatePricing: (data: Record<string, unknown>) => request.put<SmsPricingPayload>({ url: '/admin/sms/pricing', data }),
+  // Go 契约无短信资源包 SKU 端点：空列表 / 显式拒绝。
+  packageSkus: () => Promise.resolve({ list: [] as SmsPackageSkuRecord[] }),
+  createPackageSku: (_data: Record<string, unknown>) =>
+    Promise.reject<SmsPackageSkuRecord>(new Error('Go 未提供短信资源包创建端点')),
+  updatePackageSku: (_id: number | string, _data: Record<string, unknown>) =>
+    Promise.reject<SmsPackageSkuRecord>(new Error('Go 未提供短信资源包更新端点')),
+  deletePackageSku: (_id: number | string) =>
+    Promise.reject<{ mode: 'deleted' | 'offline'; id: number }>(new Error('Go 未提供短信资源包删除端点')),
 };

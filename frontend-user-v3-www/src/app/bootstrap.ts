@@ -83,7 +83,7 @@ export function bootstrapClientApp() {
     });
   };
 
-  // 首页 config 虽内嵌在 /v2/site/home 响应中，但仍需提前并行拉取，
+  // 首页 config 虽内嵌在 /site/home 响应中，但仍需提前并行拉取，
   // 使首屏标题/图标尽快替换硬编码的默认品牌（preloadSiteConfig 对首页立即返回，不阻塞首屏）。
   void preloadSiteConfig(appStore).then((preloaded) => {
     if (preloaded) {

@@ -732,18 +732,18 @@ onMounted(() => {
 .sms-cell__meta {
   color: var(--color-text-3);
   font-size: 12px;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .sms-cell__danger {
   color: rgb(var(--danger-6));
   font-size: 12px;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .sms-content {
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 code {

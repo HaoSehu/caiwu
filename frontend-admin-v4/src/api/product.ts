@@ -317,50 +317,6 @@ function normalizeV2ProductDetail(response: V2ProductDetailResponse): ProductRec
   };
 }
 
-function normalizeV2ProductGroup(
-  item: ProductGroupV2Record,
-  children: ProductCategoryRecord[] = [],
-): ProductCategoryRecord {
-  const level = Number(item.effective_product_group_level || item.level || 0);
-  const productType = String(item.product_type || '');
-  const firstGroupCode = String(item.first_product_group_code || '');
-  const name = String(item.name || item.label || '');
-  const firstGroupId = item.first_product_group_id ?? (level === 1 ? item.id : null);
-  const secondGroupId = item.second_product_group_id ?? (level === 2 ? item.id : null);
-  const thirdGroupId = item.third_product_group_id ?? (level === 3 ? item.id : null);
-
-  return {
-    ...item,
-    id: item.id,
-    name,
-    label: name,
-    product_type: productType,
-    product_type_label: String(item.product_type_label || item.service_type_label || ''),
-    service_type_code: productType,
-    first_product_group_id: firstGroupId,
-    first_product_group_code: firstGroupCode,
-    first_product_group_name: String(item.first_product_group_name || (level === 1 ? name : '')),
-    second_product_group_id: secondGroupId,
-    second_product_group_name: String(item.second_product_group_name || (level === 2 ? name : '')),
-    third_product_group_id: thirdGroupId,
-    third_product_group_name:
-      level === 3 ? String(item.third_product_group_name || name) : item.third_product_group_name,
-    effective_product_group_id: item.effective_product_group_id || item.id,
-    effective_product_group_level: level,
-    parent_id: item.parent_id ?? null,
-    is_visible: item.status ?? item.is_visible ?? 0,
-    status: item.status ?? item.is_visible ?? 0,
-    product_count: item.products_count ?? item.product_count ?? 0,
-    products_count: item.products_count ?? item.product_count ?? 0,
-    children_count: item.children_count ?? children.length,
-    children,
-  };
-}
-
-function normalizeV2GroupParams(params?: ProductGroupV2ListParams): Record<string, unknown> {
-  return { ...(params || {}) };
-}
-
 function compactQueryParams<T extends Record<string, unknown>>(params?: T): T | undefined {
   if (!params) return undefined;
 
@@ -380,23 +336,9 @@ function compactQueryParams<T extends Record<string, unknown>>(params?: T): T | 
   return Object.keys(normalized).length ? (normalized as T) : undefined;
 }
 
-function normalizeV2ProductGroupTree(items: ProductGroupV2Record[]): ProductCategoryRecord[] {
-  return items.map((item) =>
-    normalizeV2ProductGroup(item, normalizeV2ProductGroupTree((item.children || []) as ProductGroupV2Record[])),
-  );
-}
-
-async function fetchV2ProductCategoryTree(params?: ProductGroupV2ListParams) {
-  const response = await request.get<V2ProductGroupTreeResponse>({
-    url: '/v2/admin/product-groups/tree',
-    params: compactQueryParams(normalizeV2GroupParams(params)),
-  });
-  const tree = normalizeV2ProductGroupTree(response.tree);
-
-  return {
-    ...response,
-    tree,
-  };
+async function fetchV2ProductCategoryTree(_params?: ProductGroupV2ListParams) {
+  // Go 契约无商品分组端点：返回空树，页面按无分组降级。
+  return { tree: [] as ProductCategoryRecord[] } as unknown as V2ProductGroupTreeResponse;
 }
 
 export const productApi = {
@@ -426,79 +368,70 @@ export const productApi = {
   },
   detail: (id: number | string) =>
     request
-      .get<V2ProductDetailResponse>({ url: `/v2/admin/products/${id}` })
+      .get<V2ProductDetailResponse>({ url: `/admin/catalog/products/${id}` })
       .then((response) => normalizeV2ProductDetail(response)),
   create: (data: Record<string, unknown>) =>
     request
-      .post<V2ProductDetailResponse>({ url: '/v2/admin/products', data })
+      .post<V2ProductDetailResponse>({ url: '/admin/catalog/products', data })
       .then((response) => normalizeV2ProductDetail(response)),
   update: (id: number | string, data: Record<string, unknown>) =>
     request
-      .put<V2ProductDetailResponse>({ url: `/v2/admin/products/${id}`, data })
+      .patch<V2ProductDetailResponse>({ url: `/admin/catalog/products/${id}`, data })
       .then((response) => normalizeV2ProductDetail(response)),
-  delete: (id: number | string) => request.delete({ url: `/v2/admin/products/${id}` }),
+  delete: (id: number | string) => request.delete({ url: `/admin/catalog/products/${id}` }),
   restore: (id: number | string) =>
     request
-      .post<V2ProductDetailResponse>({ url: `/v2/admin/products/${id}/restorations` })
+      .post<V2ProductDetailResponse>({ url: `/admin/catalog/products/${id}/restore` })
       .then((response) => normalizeV2ProductDetail(response)),
-  forceDelete: (id: number | string) => request.delete({ url: `/v2/admin/products/${id}/force` }),
-  toggleStatus: (id: number | string, enabled: boolean) =>
-    request.patch({ url: `/v2/admin/products/${id}/status`, data: { enabled } }),
-  reorderProduct: (data: Record<string, unknown>) => request.post({ url: '/v2/admin/products/reorders', data }),
-  splitPreview: (data: Record<string, unknown>) => request.post({ url: '/v2/admin/products/split-previews', data }),
-  splitProducts: (data: Record<string, unknown>) => request.post({ url: '/v2/admin/products/splits', data }),
-  batchUpdateCategory: (data: Record<string, unknown>) =>
-    request.post({ url: '/v2/admin/products/category-batches', data }),
-  batchUpdateProvisionHostname: (data: Record<string, unknown>) =>
-    request.post({ url: '/v2/admin/products/provision-hostname-batches', data }),
-  pullTrafficPackages: (data: Record<string, unknown>) =>
-    request.post({ url: '/v2/admin/products/traffic-package-pulls', data }),
-  owners: (id: number | string, params?: Record<string, unknown>) =>
-    request.get({ url: `/v2/admin/products/${id}/owners`, params }),
-  types: () => request.get<ProductTypeRecord[] | { list?: ProductTypeRecord[] }>({ url: '/v2/admin/product-types' }),
-  reorderTypes: (data: Record<string, unknown>) => request.post({ url: '/v2/admin/product-types/reorders', data }),
-  createType: (data: Record<string, unknown>) => request.post({ url: '/v2/admin/product-types', data }),
-  updateType: (value: number | string, data: Record<string, unknown>) =>
-    request.put({ url: `/v2/admin/product-types/${value}`, data }),
-  deleteType: (value: number | string) => request.delete({ url: `/v2/admin/product-types/${value}` }),
-  v2Groups: (params?: ProductGroupV2ListParams) =>
-    request.get<{ list?: ProductGroupV2Record[]; total?: number; page?: number; page_size?: number }>({
-      url: '/v2/admin/product-groups',
-      params: compactQueryParams(normalizeV2GroupParams(params)),
-    }),
-  v2GroupDetail: (id: number | string, level: number | string) =>
-    request.get<{ group?: ProductGroupV2Record }>({
-      url: `/v2/admin/product-groups/${id}`,
-      params: { level },
-    }),
+  // Go 契约无强制删除/排序/拆分/批量/归属查询端点：显式拒绝或空结果。
+  forceDelete: (_id: number | string) => Promise.reject<void>(new Error('Go 未提供商品强制删除端点')),
+  toggleStatus: (_id: number | string, _enabled: boolean) => Promise.reject<void>(new Error('Go 未提供商品上下架端点')),
+  reorderProduct: (_data: Record<string, unknown>) => Promise.reject<void>(new Error('Go 未提供商品排序端点')),
+  splitPreview: (_data: Record<string, unknown>) =>
+    Promise.reject<Record<string, unknown>>(new Error('Go 未提供商品拆分预览端点')),
+  splitProducts: (_data: Record<string, unknown>) =>
+    Promise.reject<Record<string, unknown>>(new Error('Go 未提供商品拆分端点')),
+  batchUpdateCategory: (_data: Record<string, unknown>) =>
+    Promise.reject<Record<string, unknown>>(new Error('Go 未提供商品批量改分类端点')),
+  batchUpdateProvisionHostname: (_data: Record<string, unknown>) =>
+    Promise.reject<void>(new Error('Go 未提供商品批量开通主机名端点')),
+  pullTrafficPackages: (_data: Record<string, unknown>) =>
+    Promise.reject<Record<string, unknown>>(new Error('Go 未提供流量包拉取端点')),
+  owners: (_id: number | string, _params?: Record<string, unknown>) => Promise.resolve({ list: [] }),
+  // Go 契约无商品类型端点：空列表 / 显式拒绝。
+  types: () => Promise.resolve({ list: [] as ProductTypeRecord[] }),
+  reorderTypes: (_data: Record<string, unknown>) => Promise.reject<void>(new Error('Go 未提供商品类型排序端点')),
+  createType: (_data: Record<string, unknown>) =>
+    Promise.reject<ProductTypeRecord>(new Error('Go 未提供商品类型创建端点')),
+  updateType: (_value: number | string, _data: Record<string, unknown>) =>
+    Promise.reject<ProductTypeRecord>(new Error('Go 未提供商品类型更新端点')),
+  deleteType: (_value: number | string) => Promise.reject<void>(new Error('Go 未提供商品类型删除端点')),
+  // Go 契约无商品分组端点：空页 / 显式拒绝。
+  v2Groups: (_params?: ProductGroupV2ListParams) => Promise.resolve({ list: [], total: 0, page: 1, page_size: 20 }),
+  v2GroupDetail: (_id: number | string, _level: number | string) =>
+    Promise.reject<{ group?: ProductGroupV2Record }>(new Error('Go 未提供商品分组详情端点')),
   v2List: (params?: ProductV2ListParams) =>
     request.get<{ list?: ProductV2SummaryRecord[]; total?: number; page?: number; page_size?: number }>({
-      url: '/v2/admin/products',
+      url: '/admin/catalog/products',
       params: compactQueryParams(params),
     }),
   v2Detail: (id: number | string) =>
-    request.get<{ product?: ProductRecord }>({
-      url: `/v2/admin/products/${id}`,
-    }),
+    request.get<ProductRecord>({ url: `/admin/catalog/products/${id}` }).then((product) => ({ product })),
   categories: (params?: ProductGroupV2ListParams) => fetchV2ProductCategoryTree(params),
-  createCategory: (data: Record<string, unknown>) => request.post({ url: '/v2/admin/product-groups', data }),
-  updateCategory: (id: number | string, data: Record<string, unknown>) =>
-    request.put({ url: `/v2/admin/product-groups/${id}`, data }),
-  deleteCategory: (id: number | string, data?: Record<string, unknown>) =>
-    request.delete({ url: `/v2/admin/product-groups/${id}`, data }),
-  reorderCategory: (data: Record<string, unknown>) => request.post({ url: '/v2/admin/product-groups/reorders', data }),
-  // 发布中心与注册表：模板/类型选项来自后端注册表，前端不再写死
-  registryTypes: () =>
-    request.get<{ list?: Array<Record<string, unknown>> }>({ url: '/v2/admin/product-registry/types' }),
-  registryTemplates: (kind: 'purchase' | 'console') =>
-    request.get<{ list?: Array<Record<string, unknown>> }>({
-      url: '/v2/admin/product-registry/templates',
-      params: { kind },
-    }),
-  releases: (id: number | string) =>
-    request.get<{ list?: Array<Record<string, unknown>> }>({ url: `/v2/admin/products/${id}/releases` }),
-  releaseEvents: (id: number | string) =>
-    request.get<{ list?: Array<Record<string, unknown>> }>({ url: `/v2/admin/products/${id}/release-events` }),
-  rollback: (id: number | string, data: Record<string, unknown>) =>
-    request.post({ url: `/v2/admin/products/${id}/release-rollbacks`, data }),
+  // Go 契约无商品分组写端点：显式拒绝。
+  createCategory: (_data: Record<string, unknown>) =>
+    Promise.reject<Record<string, unknown>>(new Error('Go 未提供商品分组创建端点')),
+  updateCategory: (_id: number | string, _data: Record<string, unknown>) =>
+    Promise.reject<void>(new Error('Go 未提供商品分组更新端点')),
+  deleteCategory: (_id: number | string, _data?: Record<string, unknown>) =>
+    Promise.reject<void>(new Error('Go 未提供商品分组删除端点')),
+  reorderCategory: (_data: Record<string, unknown>) => Promise.reject<void>(new Error('Go 未提供商品分组排序端点')),
+  // Go 契约无发布注册表端点：空列表。
+  registryTypes: () => Promise.resolve({ list: [] as Array<Record<string, unknown>> }),
+  registryTemplates: (_kind: 'purchase' | 'console') => Promise.resolve({ list: [] as Array<Record<string, unknown>> }),
+  // Go 契约无发布/回滚端点：空列表 / 显式拒绝。
+  releases: (_id: number | string) => Promise.resolve({ list: [] as Array<Record<string, unknown>> }),
+  releaseEvents: (_id: number | string) => Promise.resolve({ list: [] as Array<Record<string, unknown>> }),
+  rollback: (_id: number | string, _data: Record<string, unknown>) =>
+    Promise.reject<void>(new Error('Go 未提供商品发布回滚端点')),
 };

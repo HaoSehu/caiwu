@@ -4,8 +4,8 @@ import { ref } from 'vue';
  * 未读数计数器：把「模块级单例 + 30 秒 TTL + 静默失败」这套重复逻辑收敛成一处。
  *
  * 站内存在两个语义不同的未读数，不能用同一个数字混用：
- *  - 铃铛未读：公告 + 个性化通知（GET /v2/client/notifications/unread-count）
- *  - 公告未读：只统计公告（GET /v2/client/notices/unread-count），用于公告菜单角标与公告列表
+ *  - 铃铛未读：公告 + 个性化通知（GET /client/notifications/unread_count）
+ *  - 公告未读：只统计公告（GET /client/notifications/unread_count），用于公告菜单角标与公告列表
  * 两个计数器各自持有状态，但共享 TTL、刷新与静默失败策略，避免复制粘贴出第二套实现。
  */
 export function createUnreadCounter(fetcher: () => Promise<number>, ttlMs = 30_000) {

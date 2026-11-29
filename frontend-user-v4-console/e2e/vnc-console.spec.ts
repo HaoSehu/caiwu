@@ -39,11 +39,11 @@ async function mockConsoleBase(page: Page, actions: Record<string, unknown> = {}
       ...actions,
     },
   };
-  await page.route('**/api/v2/client/services/1', (route) => route.fulfill(jsonOk({ service: detail })));
-  await page.route('**/api/v2/client/services/1/runtime', (route) => {
+  await page.route('**/api/v1/client/services/1', (route) => route.fulfill(jsonOk({ service: detail })));
+  await page.route('**/api/v1/client/services/1/runtime', (route) => {
     return route.fulfill(jsonOk({ runtime: { power_state: 'running', power_label: '运行中' } }));
   });
-  await page.route('**/api/v2/client/services/1/connection', (route) => {
+  await page.route('**/api/v1/client/services/1/connection', (route) => {
     return route.fulfill(jsonOk({ connection: { dedicated_ip: '203.0.113.10' } }));
   });
 }
@@ -60,7 +60,7 @@ async function mockVncViewerEndpoints(page: Page) {
       body: '<!DOCTYPE html><html><body></body></html>',
     });
   });
-  await page.route('**/api/v2/client/vnc-tokens/*', (route) => {
+  await page.route('**/api/v1/client/vnc-tokens/*', (route) => {
     return route.fulfill(
       jsonOk({
         token: 'relay-token-e2e',
@@ -72,7 +72,7 @@ async function mockVncViewerEndpoints(page: Page) {
       }),
     );
   });
-  await page.route('**/api/v2/client/services/1/vnc', (route) => {
+  await page.route('**/api/v1/client/services/1/vnc', (route) => {
     return route.fulfill(
       jsonOk({
         message: '获取VNC链接成功',
@@ -194,8 +194,8 @@ test('VNC 控制台：重连失败不影响已建立的会话', async ({ page })
   });
   await expect(page.locator('.vnc-toolbar-status .t-tag').filter({ hasText: '已连接' })).toBeVisible();
 
-  await page.unroute('**/api/v2/client/services/1/vnc');
-  await page.route('**/api/v2/client/services/1/vnc', (route) => {
+  await page.unroute('**/api/v1/client/services/1/vnc');
+  await page.route('**/api/v1/client/services/1/vnc', (route) => {
     return route.fulfill({
       status: 422,
       contentType: 'application/json',
@@ -224,8 +224,8 @@ test('VNC 控制台：actions 刷新为不可用后，标签消失且会话被�
   await expect(page.locator('iframe.vnc-frame')).toHaveCount(1);
 
   // 模拟运行态刷新把 actions.vnc 变为 false：侧栏标签消失，VNC 会话被主动断开
-  await page.unroute('**/api/v2/client/services/1/runtime');
-  await page.route('**/api/v2/client/services/1/runtime', (route) => {
+  await page.unroute('**/api/v1/client/services/1/runtime');
+  await page.route('**/api/v1/client/services/1/runtime', (route) => {
     return route.fulfill(
       jsonOk({
         runtime: { power_state: 'rebooting', power_label: '重启中' },

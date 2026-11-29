@@ -42,7 +42,7 @@ const PRESETS = [
 ];
 
 async function mockApis(page: Page) {
-  await page.route('**/v2/admin/integration-plugins**', async (route) => {
+  await page.route('**/api/v1/admin/integration-plugins**', async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
 
@@ -147,7 +147,7 @@ test('售卖上游不显示发送测试短信，也不出现运营商模板区�
   const errors = collectConsoleErrors(page);
   await mockAuthenticatedSession(page);
 
-  await page.route('**/v2/admin/integration-plugins**', async (route) => {
+  await page.route('**/api/v1/admin/integration-plugins**', async (route) => {
     const path = new URL(route.request().url()).pathname;
 
     if (path.endsWith('/schema')) {

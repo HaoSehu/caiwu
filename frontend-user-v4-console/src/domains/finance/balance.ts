@@ -10,7 +10,7 @@ export function readAvailableCents(payload: unknown): number {
     throw new Error('余额数据无效：币种不是 CNY');
   }
   if (typeof cents !== 'number' || !Number.isSafeInteger(cents)) {
-    throw new Error('余额数据无效：可用余额不是整数分');
+    throw new TypeError('余额数据无效：可用余额不是整数分');
   }
   return cents;
 }

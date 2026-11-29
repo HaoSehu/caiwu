@@ -396,9 +396,11 @@ func TestRegistryIsValid(t *testing.T) {
 	}
 }
 
-// TestRegistryKeysMatchLegacy 注册表的键集合必须与旧系统一致。
+// TestRegistryKeysMatchLegacy 注册表的键集合必须与旧系统一致，
+// 二期新增任务必须在 extra 中显式登记（不能凭空混入旧清单）。
 //
-// 少一条 = 运维在旧系统见过的任务消失了；多一条 = 凭空造出一个没有执行体的任务。
+// 少一条 = 运维在旧系统见过的任务消失了；多一条未登记 = 凭空造出一个
+// 没有执行体的幽灵任务。
 func TestRegistryKeysMatchLegacy(t *testing.T) {
 	want := []string{
 		"service-auto-renew", "referral-release-rewards", "service-lifecycle-maintenance",
@@ -409,12 +411,21 @@ func TestRegistryKeysMatchLegacy(t *testing.T) {
 		"ticket-auto-close", "order-cleanup", "site-cache-warmup",
 		"compensate-recharge-invoices",
 	}
-	if len(CoreTasks) != len(want) {
-		t.Fatalf("注册表有 %d 条，旧系统 %d 条", len(CoreTasks), len(want))
+	// 二期新增（旧系统无对应）：运行态快照同步。必须逐条登记，
+	// 否则「注册表只含旧任务」这条不变量失去意义。
+	extra := []string{"service-runtime-sync"}
+	if len(CoreTasks) != len(want)+len(extra) {
+		t.Fatalf("注册表有 %d 条，期望旧系统 %d 条 + 二期 %d 条", len(CoreTasks), len(want), len(extra))
 	}
 	for i, key := range want {
 		if CoreTasks[i].Key != key {
 			t.Errorf("第 %d 条应是 %q，实际 %q", i, key, CoreTasks[i].Key)
+		}
+	}
+	for i, key := range extra {
+		idx := len(want) + i
+		if CoreTasks[idx].Key != key {
+			t.Errorf("二期第 %d 条应是 %q，实际 %q", i, key, CoreTasks[idx].Key)
 		}
 	}
 }

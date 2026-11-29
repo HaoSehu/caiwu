@@ -30,14 +30,14 @@
   <!-- API 源站预连接：首屏数据请求与 hero 视频均指向该跨域源，提前 DNS + TLS -->
   <link rel="preconnect" href="%VITE_API_BASE_URL%" crossorigin />
 
-  <!-- 首页 LCP 关键路径预热：在 JS 下载前提前发起 /v2/site/home，home 页消费 window.__HOME_FETCH__ 复用响应，砍掉 1 个串行 RTT -->
+  <!-- 首页 LCP 关键路径预热：在 JS 下载前提前发起 /site/home，home 页消费 window.__HOME_FETCH__ 复用响应，砍掉 1 个串行 RTT -->
   <script>
     (function () {
       var base = '%VITE_API_BASE_URL%'
       if (!base || typeof window === 'undefined' || !window.fetch) return
       // 仅根路径（首页）预热；seo 落地页/products 等页面不消费该响应，避免浪费
       if (window.location.pathname !== '/' && window.location.pathname !== '') return
-      var url = base.replace(/\/+$/, '') + '/v2/site/home'
+      var url = base.replace(/\/+$/, '') + '/site/home'
       window.__HOME_FETCH__ = window.fetch(url, { credentials: 'omit' })
         .then(function (res) {
           if (!res.ok) throw new Error('home prefetch: ' + res.status)

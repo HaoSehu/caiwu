@@ -9,7 +9,7 @@ import (
 	"math"
 	"time"
 
-	"caiwu/reconstruction/db/gen"
+	dbgen "caiwu/reconstruction/db/gen"
 	"caiwu/reconstruction/internal/provisioning"
 )
 
@@ -326,6 +326,51 @@ func (r *ProvisioningRepo) UpsertConnectionSnapshot(ctx context.Context, s *prov
 	})
 	if err != nil {
 		return fmt.Errorf("adapter: 写入连接快照失败: %w", err)
+	}
+	return nil
+}
+
+// UpsertRuntimeSnapshot 以 `service_id` 唯一键幂等写入运行态快照。
+//
+// 与连接快照同口径：
+//   - 必须在事务内调用，且**不要**在事务里做上游 HTTP（先取数据、再短事务落库）；
+//   - 除主键外所有列整包替换，调用方必须传当前完整状态（漏传归属列会把
+//     service_upstream_binding_id / plugin_id 抹成 NULL，后续按 plugin 同步就捞不到）；
+//   - 同步失败时不要调用本方法：`synced_at` 语义是「本次同步成功的时间」，
+//     写失败时刻会掩盖真实超期。
+func (r *ProvisioningRepo) UpsertRuntimeSnapshot(ctx context.Context, s *provisioning.RuntimeSnapshot) error {
+	if s == nil {
+		return errors.New("adapter: 运行态快照不能为 nil")
+	}
+	if err := s.Validate(); err != nil {
+		return err
+	}
+	bindingID, err := provUint64PtrToNull(s.ServiceUpstreamBindingID)
+	if err != nil {
+		return err
+	}
+	pluginID, err := provUint64PtrToNull(s.PluginID)
+	if err != nil {
+		return err
+	}
+	q, err := r.queries(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = q.UpsertRuntimeSnapshot(ctx, dbgen.UpsertRuntimeSnapshotParams{
+		ServiceID:                s.ServiceID,
+		ServiceUpstreamBindingID: bindingID,
+		PluginID:                 pluginID,
+		ProviderKey:              provStringPtrToNull(s.ProviderKey),
+		StatusKey:                provStringPtrToNull(s.StatusKey),
+		StatusText:               provStringPtrToNull(s.StatusText),
+		ResourceJson:             jsonToPtr(s.ResourceJSON),
+		MetricsJson:              jsonToPtr(s.MetricsJSON),
+		SnapshotJson:             jsonToPtr(s.SnapshotJSON),
+		SyncedAt:                 provTimePtrToNull(s.SyncedAt),
+	})
+	if err != nil {
+		return fmt.Errorf("adapter: 写入运行态快照失败: %w", err)
 	}
 	return nil
 }

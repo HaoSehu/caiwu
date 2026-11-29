@@ -79,6 +79,8 @@ func jsonCallback(tradeNo string) []byte {
 		"gateway_trade_no": tradeNo,
 		"out_trade_no":     "PAY20261117001",
 		"trade_status":     "TRADE_SUCCESS",
+		"total_amount":     "99.00",
+		"amount":           map[string]any{"total": 9900},
 	})
 	if err != nil {
 		panic(err)
@@ -265,7 +267,7 @@ func TestHandleCallbackMissingTradeNo(t *testing.T) {
 func TestHandleCallbackVerifierSawRawBody(t *testing.T) {
 	ver := &stubVerifier{}
 	s := newCallbackSvc(t, &memCallbacks{}, ver)
-	body := []byte(`{"gateway_trade_no":"T-RAW"}`)
+	body := []byte(`{"gateway_trade_no":"T-RAW","out_trade_no":"PAY-RAW-1","total_amount":"99.00"}`)
 
 	if _, err := s.HandleCallback(context.Background(), ChannelAlipay, http.Header{}, body); err != nil {
 		t.Fatal(err)
@@ -383,5 +385,39 @@ func TestHandleCallbackClonesBody(t *testing.T) {
 	}
 	if !strings.Contains(string(repo.rows[0].RawBody), "T-CLONE") {
 		t.Fatal("审计凭证的报文被调用方改写污染了")
+	}
+}
+
+// TestExtractAmountCentsYipay 易支付回调的金额字段是 `money`（元）。
+//
+// 修复前 extractAmountCents 只认 alipay/wechat，yipay 落到 default 分支
+// 返回「不支持的支付通道」——整条易支付回调链路在解析金额处就断了，
+// 表现为「验签通过但 422」，而钱已经在网关。
+func TestExtractAmountCentsYipay(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want int64
+	}{
+		{"表单 money", "money=99.00&out_trade_no=PY-1&trade_status=TRADE_SUCCESS", 9900},
+		{"表单 整数元", "money=100&out_trade_no=PY-1", 10000},
+		{"表单 一分", "money=0.01&out_trade_no=PY-1", 1},
+		{"JSON money", `{"money":"12.34","out_trade_no":"PY-1"}`, 1234},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := extractAmountCents(ChannelYipay, []byte(c.body))
+			if err != nil {
+				t.Fatalf("解析失败: %v", err)
+			}
+			if got != c.want {
+				t.Fatalf("金额 = %d，期望 %d", got, c.want)
+			}
+		})
+	}
+
+	// 缺字段必须拒绝（不能默认 0 入账）。
+	if _, err := extractAmountCents(ChannelYipay, []byte("out_trade_no=PY-1")); err == nil {
+		t.Fatal("缺 money 必须拒绝")
 	}
 }

@@ -10,6 +10,7 @@ import { E2E_SITE_CONFIG, envelope, expect, seedClientSession, test } from './fi
 
 const SEED_USER = {
   id: 1,
+  account: 'e2e@example.com',
   email: 'e2e@example.com',
   phone: '13800000000',
   cash_balance: '1000.00',
@@ -41,10 +42,10 @@ function jsonResponse(body: unknown) {
 /** 个人资料页首屏会同时拉站点配置、用户信息与消息提醒设置。 */
 async function mockProfilePage(page: Page, user: Record<string, unknown>) {
   await seedClientSession(page);
-  await page.route('**/api/v2/site/config*', (route) => route.fulfill(jsonResponse(envelope(E2E_SITE_CONFIG))));
-  await page.route('**/api/v2/client/auth/info', (route) => route.fulfill(jsonResponse(envelope(user))));
+  await page.route('**/api/v1/site/config*', (route) => route.fulfill(jsonResponse(envelope(E2E_SITE_CONFIG))));
+  await page.route('**/api/v1/client/auth/me', (route) => route.fulfill(jsonResponse(user)));
   const prefs = envelope({ login_notify: 1 });
-  await page.route('**/api/v2/client/auth/notification-preferences', (r) => r.fulfill(jsonResponse(prefs)));
+  await page.route('**/api/v1/client/auth/notification-preferences', (r) => r.fulfill(jsonResponse(prefs)));
 }
 
 test('顶栏展示 display_name：已实名用户显示真实姓名', async ({ page }) => {

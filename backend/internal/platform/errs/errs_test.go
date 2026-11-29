@@ -198,6 +198,7 @@ func allDeclaredCodes() []Code {
 
 		CodeREFStatusInvalid, CodeREFUnsupportedFilter, CodeREFWithdrawalPending,
 		CodeREFInsufficientAvailable, CodeREFWithdrawalBelowMin, CodeREFAlipayNotBound,
+		CodeREFReceiverNameMissing,
 
 		CodePLTRateLimited, CodePLTIdempotencyKeyInvalid, CodePLTValidationFailed,
 		CodePLTInternal, CodePLTNotFound, CodePLTMethodNotAllowed,

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+
+import { it } from 'vitest';
 
 import { loadInvoiceYear } from '../src/domains/finance/invoiceYear.ts';
 
@@ -18,7 +19,7 @@ const getPage = (items) => (page, pageSize) => ({
   items: items.slice((page - 1) * pageSize, page * pageSize),
 });
 
-test('uses paid date and exact cents from all pages, not the invoice creation date or face value', async () => {
+it('uses paid date and exact cents from all pages, not the invoice creation date or face value', async () => {
   const fetch = getPage([
     ...rows,
     record(102, { paidAt: '2025-01-10T12:00:00Z' }),
@@ -35,13 +36,13 @@ test('uses paid date and exact cents from all pages, not the invoice creation da
   assert.equal(result.unpaidCount, 1);
 });
 
-test('a valid empty collection really totals zero', async () => {
+it('a valid empty collection really totals zero', async () => {
   const result = await loadInvoiceYear(2026, getPage([]));
   assert.equal(result.totalCents, 0);
   assert.equal(result.months.length, 12);
 });
 
-test('refuses to display an incomplete, duplicated, changing or oversized result', async () => {
+it('refuses to display an incomplete, duplicated, changing or oversized result', async () => {
   const fetch = getPage(rows);
   for (const changed of [{ total: 102 }, { items: [] }, { items: [record(1)] }, { page: 1 }]) {
     await assert.rejects(loadInvoiceYear(2026, (p, n) => ({ ...fetch(p, n), ...(p === 2 ? changed : {}) })));
@@ -56,7 +57,7 @@ test('refuses to display an incomplete, duplicated, changing or oversized result
   assert.equal(reads, 1);
 });
 
-test('a paid invoice without its payment date or with an unrepresentable total is not zero', async () => {
+it('a paid invoice without its payment date or with an unrepresentable total is not zero', async () => {
   for (const items of [
     [record(1, { paidAt: null })],
     [record(1, { paidAt: 'invalid' })],

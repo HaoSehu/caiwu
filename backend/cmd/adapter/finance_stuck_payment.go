@@ -5,9 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
-	"caiwu/reconstruction/db/gen"
+	dbgen "caiwu/reconstruction/db/gen"
 	"caiwu/reconstruction/internal/finance"
 )
 
@@ -83,39 +82,4 @@ func (r *FinancePendingRestoreRepo) Get(ctx context.Context, id uint64) (*financ
 		Ref:        row.Ref,
 		ReplayedAt: nullTimePtr(row.ReplayedAt),
 	}, nil
-}
-
-// FinanceNewCustomerDailyRepo 实现 finance.NewCustomerDailyRepository。
-//
-// **跨域读 identity_users**：本适配器在 `cmd/adapter`，是唯一允许同时
-// 看到两个域的地方（finance 域本身不 import identity）。
-type FinanceNewCustomerDailyRepo struct {
-	db *sql.DB
-	q  *dbgen.Queries
-}
-
-// NewFinanceNewCustomerDailyRepo 构造。
-func NewFinanceNewCustomerDailyRepo(db *sql.DB) (*FinanceNewCustomerDailyRepo, error) {
-	if db == nil {
-		return nil, errors.New("adapter: *sql.DB 不能为 nil")
-	}
-	return &FinanceNewCustomerDailyRepo{db: db, q: dbgen.New(db)}, nil
-}
-
-var _ finance.NewCustomerDailyRepository = (*FinanceNewCustomerDailyRepo)(nil)
-
-// CountByDay 统计 [from, to) 内按 UTC 自然日分组的新增客户。
-func (r *FinanceNewCustomerDailyRepo) CountByDay(ctx context.Context, from, to time.Time) ([]finance.NewCustomerDay, error) {
-	rows, err := r.q.CountNewCustomersDaily(ctx, dbgen.CountNewCustomersDailyParams{
-		CreatedAt:   from,
-		CreatedAt_2: to,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("adapter: 统计新增客户失败: %w", err)
-	}
-	out := make([]finance.NewCustomerDay, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, finance.NewCustomerDay{Day: row.Day, Total: row.Total})
-	}
-	return out, nil
 }

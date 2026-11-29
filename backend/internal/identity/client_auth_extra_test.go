@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -410,6 +411,7 @@ func (s *stubRefreshCodec) ParseRefreshToken(_ context.Context, _ string,
 
 // memRevocation 是 RefreshRevocationChecker + RefreshRevoker 的替身。
 type memRevocation struct {
+	mu         sync.Mutex
 	revoked    bool
 	checkErr   error
 	revokeErr  error
@@ -417,6 +419,8 @@ type memRevocation struct {
 }
 
 func (m *memRevocation) RevokedRefresh(_ context.Context, _, _ string, _ time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.checkErr != nil {
 		return false, m.checkErr
 	}
@@ -426,6 +430,8 @@ func (m *memRevocation) RevokedRefresh(_ context.Context, _, _ string, _ time.Ti
 // RevokeRefresh 模拟 SETNX 语义：同一 jti 第二次作废返回 first=false。
 // 这让「并发轮换」的测试能真正验证原子消费，而不是只看调用次数。
 func (m *memRevocation) RevokeRefresh(_ context.Context, jti, _ string, _ time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.revokeErr != nil {
 		return false, m.revokeErr
 	}
@@ -1109,6 +1115,58 @@ func TestRefreshRotateSuccess(t *testing.T) {
 	}
 	if len(rev.revokedJTI) != 1 || rev.revokedJTI[0] != "jti-old" {
 		t.Fatalf("旧 jti 必须先作废：%v", rev.revokedJTI)
+	}
+}
+
+// TestRefreshRotateConcurrentSingleConsumer：同一刷新令牌并发轮换只能成功一路。
+func TestRefreshRotateConcurrentSingleConsumer(t *testing.T) {
+	user := testUser(508, "user508", testHash(t, "fixed-pass-1"), UserActive)
+	codec := &stubRefreshCodec{}
+	rev := &memRevocation{}
+	svc, err := NewRefreshTokenService(codec, rev, rev,
+		&stubByID{users: map[uint64]*User{508: user}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const racers = 2
+	type outcome struct {
+		res *RefreshRotation
+		err error
+	}
+	results := make(chan outcome, racers)
+	var wg sync.WaitGroup
+	for i := 0; i < racers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, rerr := svc.Rotate(context.Background(), "old-token")
+			results <- outcome{res: res, err: rerr}
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	success, rejected := 0, 0
+	for got := range results {
+		if got.err == nil {
+			success++
+			continue
+		}
+		e := errs.As(got.err)
+		if e == nil || e.Code != errs.CodeIDNUnauthenticated || e.Detail != detailRefreshRejected {
+			t.Fatalf("失败路必须 401 + 固定文案：%+v", e)
+		}
+		rejected++
+	}
+	if success != 1 || rejected != 1 {
+		t.Fatalf("并发轮换必须恰好成功 1 路，得到 success=%d rejected=%d", success, rejected)
+	}
+	rev.mu.Lock()
+	revoked := append([]string(nil), rev.revokedJTI...)
+	rev.mu.Unlock()
+	if len(revoked) != 1 || revoked[0] != "jti-old" {
+		t.Fatalf("旧 jti 只能被消费一次：%v", revoked)
 	}
 }
 

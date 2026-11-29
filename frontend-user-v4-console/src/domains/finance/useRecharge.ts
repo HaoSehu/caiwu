@@ -434,7 +434,15 @@ export function useRecharge() {
 
     try {
       const response = await financeApi.rechargeGateways();
-      const list = Array.isArray(response.data?.list) ? response.data.list : [];
+      // Go 契约的 `data` 是**裸数组**（`RechargeChannel[]`），旧 /v2 返回的是
+      // `{ list: [...] }`。两种形状都接受：先看自己的 `list`，再看数组本身。
+      // 只认一种会让渠道列表恒为空，页面显示「暂无可用支付方式」却查不到原因。
+      const payload = response.data as unknown;
+      const list = Array.isArray(payload)
+        ? (payload as RechargeGatewayOption[])
+        : Array.isArray((payload as { list?: unknown } | null)?.list)
+          ? (payload as { list: RechargeGatewayOption[] }).list
+          : [];
       paymentGateways.value = list
         .map((item) => normalizePaymentGatewayOption(item))
         .filter((item): item is RechargeGatewayOption => item !== null);

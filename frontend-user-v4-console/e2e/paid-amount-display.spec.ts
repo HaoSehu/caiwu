@@ -147,10 +147,10 @@ function jsonOk(data: unknown) {
 }
 
 async function mockFinancePages(page: Page, orderRow: Record<string, unknown> = ORDER_ROW) {
-  await page.route('**/api/v2/client/orders?*', (route) => route.fulfill(jsonOk(paged([ORDER_ROW]))));
-  await page.route('**/api/v2/client/orders/1', (route) => route.fulfill(jsonOk(envelope(orderRow))));
-  await page.route('**/api/v2/client/invoices?*', (route) => route.fulfill(jsonOk(paged([INVOICE_ROW]))));
-  await page.route('**/api/v2/client/invoices/501', (route) => route.fulfill(jsonOk(invoiceDetailPayload())));
+  await page.route('**/api/v1/client/billing/orders?*', (route) => route.fulfill(jsonOk(paged([ORDER_ROW]))));
+  await page.route('**/api/v1/client/billing/orders/1', (route) => route.fulfill(jsonOk(envelope(orderRow))));
+  await page.route('**/api/v1/client/billing/invoices?*', (route) => route.fulfill(jsonOk(paged([INVOICE_ROW]))));
+  await page.route('**/api/v1/client/billing/invoices/501', (route) => route.fulfill(jsonOk(invoiceDetailPayload())));
 }
 
 /** 金额文本取数：去掉币符、千分位与空白，保留负号 */
@@ -318,7 +318,7 @@ test('账单支付页不出现任何金额拆分：只留实际支付金额与�
       timestamps: { created_at: '2026-10-31 09:59:00', updated_at: '2026-10-31 10:00:00' },
     },
   });
-  await page.route('**/api/v2/client/invoices/501', (route) => route.fulfill(jsonOk(payPagePayload)));
+  await page.route('**/api/v1/client/billing/invoices/501', (route) => route.fulfill(jsonOk(payPagePayload)));
 
   await page.goto('/client/invoices/501/pay', { waitUntil: 'domcontentloaded' });
 
@@ -350,8 +350,8 @@ test('续费账单支付页的续费信息只描述续费对象与账期，不�
     service_id: 9,
     service: { id: 9, name: '云服务器 S1', expires_at: '2026-11-30 00:00:00' },
   };
-  await page.route('**/api/v2/client/orders?*', (route) => route.fulfill(jsonOk(paged([ORDER_ROW]))));
-  await page.route('**/api/v2/client/invoices?*', (route) => route.fulfill(jsonOk(paged([INVOICE_ROW]))));
+  await page.route('**/api/v1/client/billing/orders?*', (route) => route.fulfill(jsonOk(paged([ORDER_ROW]))));
+  await page.route('**/api/v1/client/billing/invoices?*', (route) => route.fulfill(jsonOk(paged([INVOICE_ROW]))));
   // 待支付的续费账单：type=renew 才会渲染「续费信息」卡，且不会被 loadDetail 直接踢回列表
   const renewDetailPayload = envelope({
     invoice: {
@@ -384,7 +384,7 @@ test('续费账单支付页的续费信息只描述续费对象与账期，不�
       timestamps: { created_at: '2026-10-31 09:59:00', updated_at: '2026-10-31 10:00:00' },
     },
   });
-  await page.route('**/api/v2/client/invoices/501', (route) => route.fulfill(jsonOk(renewDetailPayload)));
+  await page.route('**/api/v1/client/billing/invoices/501', (route) => route.fulfill(jsonOk(renewDetailPayload)));
 
   await page.goto('/client/invoices/501/pay', { waitUntil: 'domcontentloaded' });
 

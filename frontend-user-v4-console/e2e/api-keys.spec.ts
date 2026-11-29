@@ -43,7 +43,7 @@ const KEY_DISABLED = {
 const CREATED_SECRET = 'sk_live_'.concat('e2eSecretValueForAssert1234');
 
 function mockList(page: import('@playwright/test').Page, list: unknown[]) {
-  return page.route('**/api/v2/client/api-keys', (route) => route.fulfill(jsonOk({ list })));
+  return page.route('**/api/v1/client/api_keys', (route) => route.fulfill(jsonOk({ list })));
 }
 
 test('密钥列表：只展示掩码与 API ID，不出现明文 Key', async ({ page }) => {
@@ -73,7 +73,7 @@ test('空态：给出创建入口', async ({ page }) => {
 test('创建密钥：成功后的弹窗展示一次性明文，未勾选确认时关闭按钮被拦截', async ({ page }) => {
   await mockAuthenticatedSession(page);
 
-  await page.route('**/api/v2/client/api-keys', (route) => {
+  await page.route('**/api/v1/client/api_keys', (route) => {
     if (route.request().method() === 'POST') {
       return route.fulfill(
         jsonOk({
@@ -112,7 +112,7 @@ test('禁用密钥：取消确认不发请求，确认后才调用禁用接口',
   await mockList(page, [KEY_ACTIVE]);
 
   let disableCalls = 0;
-  await page.route('**/api/v2/client/api-keys/11/disablings', (route) => {
+  await page.route('**/api/v1/client/api_keys/11/disablings', (route) => {
     disableCalls += 1;
     return route.fulfill(jsonOk({ ...KEY_ACTIVE, disabled_at: '2026-11-11 12:00:00' }));
   });
@@ -136,7 +136,7 @@ test('禁用密钥：取消确认不发请求，确认后才调用禁用接口',
 test('一次性密钥弹窗：未勾选时 ESC 与遮罩都不能关闭，勾选后才能关', async ({ page }) => {
   await mockAuthenticatedSession(page);
 
-  await page.route('**/api/v2/client/api-keys', (route) => {
+  await page.route('**/api/v1/client/api_keys', (route) => {
     if (route.request().method() === 'POST') {
       return route.fulfill(
         jsonOk({

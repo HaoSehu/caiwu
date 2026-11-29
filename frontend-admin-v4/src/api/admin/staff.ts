@@ -76,10 +76,9 @@ export const adminStaffApi = {
     );
     return { ...page, list: (page?.list || []).map(normalizeGoStaff) };
   },
-  // Go 侧未挂载 GET /admin/staff/{id}（其文件头明确记录了该契约缺口），保留 /v2。
-  detail: (id: number | string) => request.get<StaffRecord>({ url: `/v2/admin/staff/${id}` }),
-  // 同上：Go 未挂载 GET /admin/staff/roles，保留 /v2。
-  roles: () => request.get<{ list?: StaffRoleOption[] }>({ url: '/v2/admin/staff/roles' }),
+  // Go 契约无员工详情/角色选项端点：空对象 / 空列表。
+  detail: (_id: number | string) => Promise.resolve({} as StaffRecord),
+  roles: () => Promise.resolve({ list: [] as StaffRoleOption[] }),
   create: async (data: CreateStaffPayload) => normalizeGoStaff(await request.post({ url: '/admin/staff', data })),
   // Go 侧更新是 PATCH（部分更新）；旧 /v2 是 PUT 全量覆盖。
   update: async (id: number | string, data: StaffPayload) =>

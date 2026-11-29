@@ -6,7 +6,7 @@ owner: docs-governance
 
 # 数据库规范
 
-MySQL 8.0 · 92 张表 · 19 个迁移文件（`backend/db/migrations/`）
+MySQL 8.0 · 121 张表 · 34 个迁移文件（`backend/db/migrations/`）
 
 ## 分层
 

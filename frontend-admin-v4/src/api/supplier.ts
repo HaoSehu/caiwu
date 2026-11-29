@@ -157,10 +157,6 @@ type V2SupplierRecord = SupplierRecord & {
   };
 };
 
-interface V2SupplierDetailResponse {
-  supplier?: V2SupplierRecord;
-}
-
 interface V2SupplierListResponse {
   list?: V2SupplierRecord[];
   total?: number;
@@ -201,53 +197,52 @@ export const supplierApi = {
   list: (params: SupplierListParams) =>
     request
       .get<V2SupplierListResponse>({
-        url: '/v2/admin/suppliers',
+        url: '/admin/upstream/suppliers',
         params,
       })
       .then((response) => normalizeV2SupplierList(response)),
   summary: () => request.get<SupplierSummary>({ url: '/admin/upstream/suppliers/summary' }),
-  providerTypes: () =>
-    request.get<ProviderTypeRecord[] | Record<string, string>>({ url: '/v2/admin/suppliers/provider-types' }),
+  // Go 契约无供应商类型端点：返回空对象。
+  providerTypes: () => Promise.resolve({} as ProviderTypeRecord[] | Record<string, string>),
   detail: async (id: number | string) => {
-    const response = await request.get<V2SupplierDetailResponse>({ url: `/v2/admin/suppliers/${id}` });
-    return normalizeV2Supplier((response.supplier || {}) as V2SupplierRecord);
+    const response = await request.get<Record<string, unknown>>({ url: `/admin/upstream/suppliers/${id}` });
+    return normalizeV2Supplier((response.supplier || response) as V2SupplierRecord);
   },
-  revealSecret: (id: number | string, key: string) =>
-    request.get<{ key: string; value: unknown }>({
-      url: `/v2/admin/suppliers/${id}/secrets/${encodeURIComponent(key)}`,
-    }),
+  // Go 契约无供应商密钥明查端点：显式拒绝。
+  revealSecret: (_id: number | string, _key: string) =>
+    Promise.reject<{ key: string; value: unknown }>(new Error('Go 未提供供应商密钥明查端点')),
   create: async (data: SupplierUpsertPayload) => {
-    const response = await request.post<V2SupplierDetailResponse>({ url: '/v2/admin/suppliers', data });
-    return normalizeV2Supplier((response.supplier || {}) as V2SupplierRecord);
+    const response = await request.post<Record<string, unknown>>({ url: '/admin/upstream/suppliers', data });
+    return normalizeV2Supplier((response.supplier || response) as V2SupplierRecord);
   },
   update: async (id: number | string, data: SupplierUpsertPayload) => {
-    const response = await request.put<V2SupplierDetailResponse>({ url: `/v2/admin/suppliers/${id}`, data });
-    return normalizeV2Supplier((response.supplier || {}) as V2SupplierRecord);
+    const response = await request.patch<Record<string, unknown>>({
+      url: `/admin/upstream/suppliers/${id}`,
+      data,
+    });
+    return normalizeV2Supplier((response.supplier || response) as V2SupplierRecord);
   },
-  delete: (id: number | string) => request.delete<SupplierActionResult>({ url: `/v2/admin/suppliers/${id}` }),
+  // Go 契约无供应商删除端点：显式拒绝。
+  delete: (_id: number | string) => Promise.reject<SupplierActionResult>(new Error('Go 未提供供应商删除端点')),
   toggleStatus: (id: number | string, enabled: boolean) =>
-    request.patch<SupplierActionResult>({ url: `/v2/admin/suppliers/${id}/status`, data: { enabled } }),
+    request.post<SupplierActionResult>({
+      url: `/admin/upstream/suppliers/${id}/status`,
+      data: { enabled },
+    }),
   balance: (id: number | string, config: Record<string, unknown> = {}) =>
-    request.get<Record<string, unknown>>({ url: `/v2/admin/suppliers/${id}/balance`, ...config }),
+    request.get<Record<string, unknown>>({ url: `/admin/upstream/suppliers/${id}/balance`, ...config }),
   products: (id: number | string, config: Record<string, unknown> = {}) =>
     request.get<{ list?: Record<string, unknown>[]; groups?: Record<string, unknown>[] } | Record<string, unknown>[]>({
-      url: `/v2/admin/suppliers/${id}/products`,
+      url: `/admin/upstream/suppliers/${id}/products`,
       ...config,
     }),
-  executeAction: (id: number | string, action: string, payload: Record<string, unknown> = {}) =>
-    request
-      .post<SupplierActionResult>({
-        url: `/v2/admin/suppliers/${id}/tasks`,
-        data: { type: action, payload },
-      })
-      .then((response) => response.detail?.result || {}),
+  // Go 契约无供应商任务端点：返回空结果。
+  executeAction: (_id: number | string, _action: string, _payload: Record<string, unknown> = {}) =>
+    Promise.resolve({} as Record<string, unknown>),
+  // Go 契约无商品配置模板端点：返回空对象。
   productConfigTemplate: (
-    supplierId: number | string,
-    productId: number | string,
-    config: Record<string, unknown> = {},
-  ) =>
-    request.get<Record<string, unknown>>({
-      url: `/v2/admin/suppliers/${supplierId}/products/${productId}/config-template`,
-      ...config,
-    }),
+    _supplierId: number | string,
+    _productId: number | string,
+    _config: Record<string, unknown> = {},
+  ) => Promise.resolve({} as Record<string, unknown>),
 };

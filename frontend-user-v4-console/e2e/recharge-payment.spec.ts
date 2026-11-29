@@ -16,7 +16,7 @@ test('充值：生成二维码后自动轮询支付状态，成功后停止轮�
   await mockAuthenticatedSession(page);
 
   let statusCalls = 0;
-  await page.route('**/api/v2/client/recharge/gateways', (route) => {
+  await page.route('**/api/v1/client/recharges/gateways', (route) => {
     return route.fulfill(
       jsonOk({
         // 后端已拆分展示名：plugin_name 是插件名（只允许管理端展示），channel_name 才是渠道名（用户端唯一可见）。
@@ -35,7 +35,7 @@ test('充值：生成二维码后自动轮询支付状态，成功后停止轮�
       }),
     );
   });
-  await page.route('**/api/v2/client/recharge', (route) => {
+  await page.route('**/api/v1/client/recharges', (route) => {
     return route.fulfill(
       jsonOk({
         payment_no: PAYMENT_NO,
@@ -46,7 +46,7 @@ test('充值：生成二维码后自动轮询支付状态，成功后停止轮�
       }),
     );
   });
-  await page.route(`**/api/v2/client/recharge/${PAYMENT_NO}/status*`, (route) => {
+  await page.route(`**/api/v1/client/recharges/${PAYMENT_NO}/status*`, (route) => {
     statusCalls += 1;
     // 第 1 次轮询待支付，之后返回已支付（成功后 clearPollingTimer 应停止轮询）
     const paid = statusCalls >= 2;
@@ -110,8 +110,8 @@ test.describe('手机端充值直接拉起支付 App', () => {
   /** 移动端下单所需的公共 mock：支付方式 + 建单 + 状态轮询（一直待支付）。 */
   async function mockMobileRecharge(page: Page, gateway: Record<string, unknown>, qrCode: string) {
     await mockAuthenticatedSession(page);
-    await page.route('**/api/v2/client/recharge/gateways', (route) => route.fulfill(jsonOk({ list: [gateway] })));
-    await page.route('**/api/v2/client/recharge', (route) => {
+    await page.route('**/api/v1/client/recharges/gateways', (route) => route.fulfill(jsonOk({ list: [gateway] })));
+    await page.route('**/api/v1/client/recharges', (route) => {
       const payload = {
         payment_no: PAYMENT_NO,
         qr_code: qrCode,
@@ -121,7 +121,7 @@ test.describe('手机端充值直接拉起支付 App', () => {
       };
       return route.fulfill(jsonOk(payload));
     });
-    await page.route(`**/api/v2/client/recharge/${PAYMENT_NO}/status*`, (route) => {
+    await page.route(`**/api/v1/client/recharges/${PAYMENT_NO}/status*`, (route) => {
       return route.fulfill(jsonOk({ paid: false, message: '等待支付' }));
     });
     await page.goto('/client/recharge', { waitUntil: 'domcontentloaded' });
@@ -231,7 +231,7 @@ test.describe('手机端充值直接拉起支付 App', () => {
       channel_name: '微信支付',
       payment_type: 'wxpay',
     };
-    await page.route('**/api/v2/client/recharge/gateways', (route) => route.fulfill(jsonOk({ list: [gateway] })));
+    await page.route('**/api/v1/client/recharges/gateways', (route) => route.fulfill(jsonOk({ list: [gateway] })));
     const order = {
       payment_no: PAYMENT_NO,
       qr_code: 'https://bbs.example.com/pay/jspay/E2E-WX-INNER/',
@@ -240,13 +240,13 @@ test.describe('手机端充值直接拉起支付 App', () => {
       payment_type: 'wxpay',
       poll_token: POLL_TOKEN,
     };
-    await page.route('**/api/v2/client/recharge', (route) => route.fulfill(jsonOk(order)));
+    await page.route('**/api/v1/client/recharges', (route) => route.fulfill(jsonOk(order)));
     // 收银台域名给一个静态页：真机上这里是网关页面，测试里只需让导航能完成。
     const cashierPage = { status: 200, contentType: 'text/html', body: '<!doctype html><title>收银台</title>' };
     await page.route('https://bbs.example.com/**', (route) => route.fulfill(cashierPage));
     // 从收银台返回后轮询能查到「已支付」，证明恢复后直接进入成功态。
     const paidStatus = { paid: true, balance: '1020.00', message: '支付成功' };
-    await page.route(`**/api/v2/client/recharge/${PAYMENT_NO}/status*`, (route) => route.fulfill(jsonOk(paidStatus)));
+    await page.route(`**/api/v1/client/recharges/${PAYMENT_NO}/status*`, (route) => route.fulfill(jsonOk(paidStatus)));
 
     await page.goto('/client/recharge', { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: '立即充值' }).click();

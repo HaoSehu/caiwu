@@ -3,10 +3,10 @@ import type { Page } from '@playwright/test';
 import { collectConsoleErrors, envelope, expect, mockAuthenticatedSession, test } from './fixtures';
 
 /**
- * 消息配置统一页回归（数据源 /v2/admin/message-scenes）。
+ * 消息配置统一页回归（数据源 /api/v1/admin/message-scenes）。
  *
  * 页面按「受众页签 × 场景行 × 渠道列」渲染；场景详情抽屉额外读
- * /v2/admin/notification-templates（模板正文）与 /v2/admin/settings（分组设置）。
+ * /api/v1/admin/notification-templates（模板正文）与 /api/v1/admin/settings（分组设置）。
  *
  * 只验证：路由可达、场景行与渠道状态渲染、抽屉关键区块无 console error。
  */
@@ -82,10 +82,10 @@ const EMAIL_TEMPLATE = {
 const JSON_HEADERS = { status: 200, contentType: 'application/json' };
 
 // Playwright glob 的 `*` 不跨越 `/`，列表与详情必须分开注册。
-const SCENES_LIST_PATH = '**/v2/admin/message-scenes?*';
-const SCENE_DETAIL_PATH = '**/v2/admin/message-scenes/*';
-const TEMPLATES_PATH = '**/v2/admin/notification-templates*';
-const SETTINGS_PATH = '**/v2/admin/settings*';
+const SCENES_LIST_PATH = '**/api/v1/admin/message-scenes?*';
+const SCENE_DETAIL_PATH = '**/api/v1/admin/message-scenes/*';
+const TEMPLATES_PATH = '**/api/v1/admin/notification-templates*';
+const SETTINGS_PATH = '**/api/v1/admin/settings*';
 
 async function mockApis(page: Page) {
   const listBody = JSON.stringify(envelope(SCENES_RESPONSE));
@@ -116,7 +116,9 @@ test('从插件拉取模板：调用同步接口并展示结果', async ({ page 
   );
   const pullHeaders = { ...JSON_HEADERS, body: pullBody };
 
-  await page.route('**/v2/admin/notification-templates/sms/verify-code-sync', (route) => route.fulfill(pullHeaders));
+  await page.route('**/api/v1/admin/notification-templates/sms/verify-code-sync', (route) =>
+    route.fulfill(pullHeaders),
+  );
 
   await page.goto('/admin/notifications', { waitUntil: 'domcontentloaded' });
   await page.getByRole('button', { name: '从插件拉取模板' }).click();
@@ -178,7 +180,7 @@ test('测试发送：按场景模板打开对话框并提交', async ({ page }) 
   );
   const testSendHeaders = { ...JSON_HEADERS, body: testSendBody };
 
-  await page.route('**/v2/admin/notification-templates/test-send', (route) => route.fulfill(testSendHeaders));
+  await page.route('**/api/v1/admin/notification-templates/test-send', (route) => route.fulfill(testSendHeaders));
 
   await page.goto('/admin/notifications', { waitUntil: 'domcontentloaded' });
   await page.getByRole('button', { name: '测试发送' }).first().click();

@@ -53,24 +53,26 @@ export const settingsApi = {
   },
   notificationTemplates: (params?: { channel?: 'email' | 'sms' }) =>
     request
-      .get<NotificationTemplateListResponse>({ url: '/v2/admin/notification-templates', params })
+      .get<NotificationTemplateListResponse>({ url: '/admin/notification/templates', params })
       .then((response) => ({
         ...response,
         list: Array.isArray(response.list) ? response.list : [],
       })),
-  testNotificationTemplateSend: (data: NotificationTemplateTestSendPayload) =>
-    request.post<NotificationTemplateTestSendResponse>({ url: '/v2/admin/notification-templates/test-send', data }),
+  // Go 契约无通知模板测试发送端点：显式拒绝。
+  testNotificationTemplateSend: (_data: NotificationTemplateTestSendPayload) =>
+    Promise.reject<NotificationTemplateTestSendResponse>(new Error('Go 未提供通知模板测试发送端点')),
   messageScenes: (params: { audience: MessageAudience }) =>
-    request.get<MessageSceneListResponse>({ url: '/v2/admin/message-scenes', params }),
-  messageSceneDetail: (code: string, params: { audience: MessageAudience }) =>
-    request.get<MessageSceneDetail>({ url: `/v2/admin/message-scenes/${encodeURIComponent(code)}`, params }),
-  saveMessageScene: (code: string, data: Record<string, unknown>) =>
-    request.put<MessageSceneDetail>({ url: `/v2/admin/message-scenes/${encodeURIComponent(code)}`, data }),
-  batchMessageScenes: (data: Record<string, unknown>) =>
-    request.post<{ updated: number }>({ url: '/v2/admin/message-scenes/batch', data }),
+    request.get<MessageSceneListResponse>({ url: '/admin/message_scenes', params }),
+  // Go 契约无消息场景详情/保存/批量端点：显式拒绝或空结果。
+  messageSceneDetail: (_code: string, _params: { audience: MessageAudience }) =>
+    Promise.reject<MessageSceneDetail>(new Error('Go 未提供消息场景详情端点')),
+  saveMessageScene: (_code: string, _data: Record<string, unknown>) =>
+    Promise.reject<MessageSceneDetail>(new Error('Go 未提供消息场景保存端点')),
+  batchMessageScenes: (_data: Record<string, unknown>) => Promise.resolve({ updated: 0 }),
   /** 从当前短信插件的号码认证参数配置拉取内置验证码模板，并写回业务模板正文 */
+  // Go 契约无验证码模板同步端点：显式拒绝。
   pullSmsVerifyCodeTemplates: () =>
-    request.post<Record<string, unknown>>({ url: '/v2/admin/notification-templates/sms/verify-code-sync' }),
+    Promise.reject<Record<string, unknown>>(new Error('Go 未提供短信验证码模板同步端点')),
   // Go 侧是 PUT + {group, values}；旧 /v2 是 POST 平铺键值。
   // 页面调用方传的是 `{ group, values }` 形状时直接透传，否则包成单组。
   save: (data: Record<string, unknown>) => {
@@ -88,19 +90,16 @@ export const settingsApi = {
 };
 
 export const schedulesApi = {
-  overview: () => request.get<ScheduleOverview>({ url: '/v2/admin/schedules/overview' }),
+  // Go 契约无调度概览端点：返回空对象。
+  overview: () => Promise.resolve({} as ScheduleOverview),
   queueJobs: (params: { queue: 'pending' | 'failed'; page?: number; page_size?: number }) =>
-    request.get<Record<string, unknown>>({ url: '/v2/admin/schedule-queue-jobs', params }),
-  deleteQueueJob: (queue: 'pending' | 'failed', jobId: number | string) =>
-    request.delete<Record<string, unknown>>({ url: `/v2/admin/schedule-queue-jobs/${queue}/${jobId}` }),
-  clearQueueJobs: (queue: 'pending' | 'failed', confirmText: string) =>
-    request.delete<Record<string, unknown>>({
-      url: `/v2/admin/schedule-queue-jobs/${queue}`,
-      data: { confirm_text: confirmText },
-    }),
-  trigger: (data: { task: string }) =>
-    request.post<Record<string, unknown>>({ url: '/v2/admin/schedule-triggers', data }).then((response) => {
-      const detail = (response as { detail?: { task?: Record<string, unknown> } }).detail;
-      return (detail?.task || response) as Record<string, unknown>;
-    }),
+    request.get<Record<string, unknown>>({ url: '/admin/schedule_queue_jobs', params }),
+  // Go 契约无队列任务删除/清理端点：显式拒绝。
+  deleteQueueJob: (_queue: 'pending' | 'failed', _jobId: number | string) =>
+    Promise.reject<Record<string, unknown>>(new Error('Go 未提供调度队列任务删除端点')),
+  clearQueueJobs: (_queue: 'pending' | 'failed', _confirmText: string) =>
+    Promise.reject<Record<string, unknown>>(new Error('Go 未提供调度队列清理端点')),
+  // Go 触发需要具体 schedule id（POST /admin/schedules/{id}/trigger），旧接口只传 task：无对应。
+  trigger: (_data: { task: string }) =>
+    Promise.reject<Record<string, unknown>>(new Error('Go 未提供按任务名触发的调度端点')),
 };

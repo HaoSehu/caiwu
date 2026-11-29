@@ -11,8 +11,6 @@ import (
 	"errors"
 	"testing"
 	"time"
-
-	"caiwu/reconstruction/internal/platform/errs"
 )
 
 // stubPendingRepo 是 PendingRestoreRepository 的替身。
@@ -125,67 +123,5 @@ func TestStuckPaymentDetailNotFound(t *testing.T) {
 	svc, _ := NewStuckPaymentService(&stubPendingRepo{getErr: ErrPendingRestoreNotFound})
 	if _, err := svc.Detail(context.Background(), 9); !errors.Is(err, ErrPendingRestoreNotFound) {
 		t.Fatalf("应返回 NotFound 哨兵，实际 %v", err)
-	}
-}
-
-// TestNewCustomerServiceNilRepoFailsClosed 构造期拒绝 nil 仓储。
-func TestNewCustomerServiceNilRepoFailsClosed(t *testing.T) {
-	if _, err := NewNewCustomerReportService(nil); err == nil {
-		t.Fatal("nil 仓储必须拒绝构造")
-	}
-}
-
-// stubNewCustomerRepo 是日报仓储替身。
-type stubNewCustomerRepo struct {
-	days           []NewCustomerDay
-	err            error
-	gotFrom, gotTo time.Time
-}
-
-func (s *stubNewCustomerRepo) CountByDay(_ context.Context, from, to time.Time) ([]NewCustomerDay, error) {
-	s.gotFrom, s.gotTo = from, to
-	if s.err != nil {
-		return nil, s.err
-	}
-	return s.days, nil
-}
-
-// TestNewCustomerDailyIsHalfOpenInterval 闭区间入参转成半开区间（to + 1 天）。
-func TestNewCustomerDailyIsHalfOpenInterval(t *testing.T) {
-	repo := &stubNewCustomerRepo{days: []NewCustomerDay{{Day: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), Total: 3}}}
-	svc, _ := NewNewCustomerReportService(repo)
-	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-	to := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
-	if _, err := svc.Daily(context.Background(), from, to); err != nil {
-		t.Fatalf("Daily: %v", err)
-	}
-	wantTo := to.AddDate(0, 0, 1)
-	if !repo.gotTo.Equal(wantTo) {
-		t.Fatalf("to 应加一天（半开区间），实际 %v 期望 %v", repo.gotTo, wantTo)
-	}
-}
-
-// TestNewCustomerDailyRejectsInvertedRange 起始晚于结束必须 422。
-func TestNewCustomerDailyRejectsInvertedRange(t *testing.T) {
-	svc, _ := NewNewCustomerReportService(&stubNewCustomerRepo{})
-	from := time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC)
-	to := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-	_, err := svc.Daily(context.Background(), from, to)
-	if err == nil {
-		t.Fatal("倒置区间应被拒")
-	}
-	if e := errs.As(err); e == nil || e.Code != errs.CodePLTValidationFailed {
-		t.Fatalf("错误码应为校验失败，实际 %v", err)
-	}
-}
-
-// TestNewCustomerDailyPropagatesError 仓储故障冒泡。
-func TestNewCustomerDailyPropagatesError(t *testing.T) {
-	boom := errors.New("db down")
-	svc, _ := NewNewCustomerReportService(&stubNewCustomerRepo{err: boom})
-	from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-	to := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
-	if _, err := svc.Daily(context.Background(), from, to); !errors.Is(err, boom) {
-		t.Fatalf("应返回仓储错误，实际 %v", err)
 	}
 }

@@ -8,12 +8,13 @@ interface PromotionAmbassadorListResponse {
 
 export const promotionAmbassadorsApi = {
   list: async () => {
-    const response = await request.get<PromotionAmbassadorListResponse>({ url: '/v2/admin/promotion-ambassadors' });
+    const response = await request.get<PromotionAmbassadorListResponse>({ url: '/admin/promotion_ambassadors' });
     return response.list || [];
   },
   create: (data: PromotionAmbassadorPayload) =>
-    request.post<PromotionAmbassadorRecord>({ url: '/v2/admin/promotion-ambassadors', data }),
-  update: (id: number | string, data: PromotionAmbassadorPayload) =>
-    request.put<PromotionAmbassadorRecord>({ url: `/v2/admin/promotion-ambassadors/${id}`, data }),
-  delete: (id: number | string) => request.delete({ url: `/v2/admin/promotion-ambassadors/${id}` }),
+    request.post<PromotionAmbassadorRecord>({ url: '/admin/promotion_ambassadors', data }),
+  // Go 契约无推广大使更新/删除端点：显式拒绝。
+  update: (_id: number | string, _data: PromotionAmbassadorPayload) =>
+    Promise.reject<PromotionAmbassadorRecord>(new Error('Go 未提供推广大使更新端点')),
+  delete: (_id: number | string) => Promise.reject<void>(new Error('Go 未提供推广大使删除端点')),
 };

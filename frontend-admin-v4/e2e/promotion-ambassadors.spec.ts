@@ -26,7 +26,7 @@ const JSON_HEADERS = { status: 200, contentType: 'application/json' };
 
 async function mockAmbassadorPage(page: Page) {
   const body = JSON.stringify(envelope(AMBASSADORS_RESPONSE));
-  await page.route('**/v2/admin/promotion-ambassadors*', (route) => route.fulfill({ ...JSON_HEADERS, body }));
+  await page.route('**/api/v1/admin/promotion-ambassadors*', (route) => route.fulfill({ ...JSON_HEADERS, body }));
 }
 
 test('推广大使：档位表渲染名称与返利百分比', async ({ page }) => {

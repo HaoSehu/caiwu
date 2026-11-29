@@ -74,10 +74,10 @@ const InitUserInfo: UserInfo = {
   roles: [], // 前端权限模型使用 如果使用请配置modules/permission-fe.ts使用
 };
 
-// 在途的资料请求：并发调用 ensureUserInfo 时复用它，避免重复打 /v2/admin/auth/info。
+// 在途的资料请求：并发调用 ensureUserInfo 时复用它，避免重复打 /admin/auth/me。
 let pendingUserInfoRequest: Promise<UserInfo> | null = null;
 
-// 刷新时复用本地资料的有效期上限：水合阶段求值一次，超过后本次刷新仍回源一次 /v2/admin/auth/info。
+// 刷新时复用本地资料的有效期上限：水合阶段求值一次，超过后本次刷新仍回源一次 /admin/auth/me。
 // 边界要说清：它只约束「刷新后能否沿用缓存」，不约束长驻标签页——页面不 reload 时 profileHydrated
 // 一直是 true，期间的权限调整由后端 permission: 中间件兜底，前端菜单要等下次刷新或重新登录才更新。
 const PROFILE_HYDRATION_TTL_MS = 5 * 60 * 1000;
@@ -85,7 +85,7 @@ const PROFILE_HYDRATION_TTL_MS = 5 * 60 * 1000;
 export const useUserStore = defineStore('user', {
   state: () => ({
     token: getAdminToken() || '',
-    // 是否已持有可用用户资料（登录响应、/v2/admin/auth/info 或 localStorage 水合三条来源）。
+    // 是否已持有可用用户资料（登录响应、/admin/auth/me 或 localStorage 水合三条来源）。
     // 守卫据此决定刷新时能否直接用缓存权限重建菜单，不必再串行等一次 /auth/info。
     profileHydrated: false,
     // 最近一次拿到完整用户资料（登录响应 / auth/info / localStorage 水合）的时间戳，0 表示未知。
@@ -223,7 +223,7 @@ export const useUserStore = defineStore('user', {
     // 菜单不在 hydration 阶段构建：此时没有权限数据，只会得到空菜单，
     // 交由 permission.ts 守卫在拿到 userInfo 后调用 permissionStore.setupMenus 构建。
     pick: ['userInfo', 'profileSyncedAt'],
-    // 水合完成后显式标记「已持有可用资料」：刷新时守卫据此跳过 /v2/admin/auth/info，
+    // 水合完成后显式标记「已持有可用资料」：刷新时守卫据此跳过 /admin/auth/me，
     // 直接用缓存权限重建菜单。仍以 Cookie 中的 token 为准，无 token 时不得标记为已水合；
     // 超过 PROFILE_HYDRATION_TTL_MS 的旧资料同样视为未水合，保证权限变更能在有限时间内生效。
     afterHydrate: ({ store }) => {

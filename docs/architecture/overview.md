@@ -100,7 +100,7 @@ frontend-user-v3-www/       官网
 
 | 存储 | 用途 |
 | --- | --- |
-| MySQL 8.0 | 主数据（92 张表） |
+| MySQL 8.0 | 主数据（121 张表） |
 | Redis 7.x | 缓存、锁、限流 |
 
 详见 [database-schema.md](database-schema.md) 与 [redis-keys.md](redis-keys.md)。

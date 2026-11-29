@@ -154,6 +154,8 @@ const (
 	CodeREFWithdrawalBelowMin Code = "REF_WITHDRAWAL_BELOW_MIN"
 	// CodeREFAlipayNotBound 未绑定支付宝收款账号。
 	CodeREFAlipayNotBound Code = "REF_ALIPAY_NOT_BOUND"
+	// CodeREFReceiverNameMissing 已绑定账号但收款人姓名缺失（实名姓名也为空）。
+	CodeREFReceiverNameMissing Code = "REF_RECEIVER_NAME_MISSING"
 
 	// ── platform ──
 	CodePLTRateLimited           Code = "PLT_RATE_LIMITED"
@@ -246,6 +248,7 @@ var codeStatus = map[Code]int{
 	CodeREFInsufficientAvailable: http.StatusUnprocessableEntity,
 	CodeREFWithdrawalBelowMin:    http.StatusUnprocessableEntity,
 	CodeREFAlipayNotBound:        http.StatusUnprocessableEntity,
+	CodeREFReceiverNameMissing:   http.StatusUnprocessableEntity,
 
 	CodePLTRateLimited:           http.StatusTooManyRequests,
 	CodePLTIdempotencyKeyInvalid: http.StatusUnprocessableEntity,
@@ -314,6 +317,7 @@ var codeTitle = map[Code]string{
 	CodeREFInsufficientAvailable: "可提现余额不足",
 	CodeREFWithdrawalBelowMin:    "低于起提金额",
 	CodeREFAlipayNotBound:        "未绑定支付宝收款账号",
+	CodeREFReceiverNameMissing:   "收款人姓名缺失",
 
 	CodePLTRateLimited:           "请求过于频繁",
 	CodePLTIdempotencyKeyInvalid: "幂等键缺失或格式非法",

@@ -163,21 +163,12 @@ function normalizeV2ServicePayload(payload: UserServiceV2DetailPayload | Record<
   };
 }
 
-async function v2UserServiceDetail(id: number | string, serviceId: number | string, syncRemote = true) {
-  const [detailPayload, connectionPayload] = await Promise.all([
-    request.get<UserServiceV2DetailPayload>({
-      url: `/v2/admin/users/${id}/services/${serviceId}`,
-      // sync_remote=0 时后端只用本地快照，跳过上游四段串行网络往返；远程状态由页面异步补丁
-      params: syncRemote ? undefined : { sync_remote: 0 },
-    }),
-    request.get<UserServiceV2ConnectionPayload>({ url: `/v2/admin/users/${id}/services/${serviceId}/connection` }),
-  ]);
-  const service = normalizeV2ServicePayload(detailPayload);
-
-  return {
-    ...service,
-    connection: connectionPayload.connection || null,
-  };
+async function v2UserServiceDetail(
+  _id: number | string,
+  _serviceId: number | string,
+  _syncRemote = true,
+): Promise<UserServiceV2DetailPayload & { connection?: UserServiceV2ConnectionPayload['connection'] }> {
+  throw new Error('Go 未提供管理端服务详情/连接端点');
 }
 
 /** Go 会员状态（字符串）→ 前端数字码（0 禁用 / 1 正常）。 */
@@ -252,108 +243,81 @@ export const userApi = {
   // 以下 Go 侧尚无对应端点，保留 /v2：
   // 创建、改资料、删除、调会员等级、调推广大使、补录充值、代登录、手工账单、
   // 服务实例详情/连接/远程状态/电源动作/改密/转移/删除、API Key 管理、各类日志。
-  create: (data: UserCreatePayload) => request.post({ url: '/v2/admin/users', data }),
-  update: (id: number | string, data: UserUpdatePayload) => request.put({ url: `/v2/admin/users/${id}`, data }),
-  delete: (id: number | string) => request.delete({ url: `/v2/admin/users/${id}` }),
+  // Go 契约无用户创建/通用更新/删除端点：显式拒绝（启停走 enable/disable）。
+  create: (_data: UserCreatePayload) => Promise.reject<Record<string, unknown>>(new Error('Go 未提供用户创建端点')),
+  update: (_id: number | string, _data: UserUpdatePayload) => Promise.reject<void>(new Error('Go 未提供用户更新端点')),
+  delete: (_id: number | string) => Promise.reject<void>(new Error('Go 未提供用户删除端点')),
   // Go 侧是 POST /disable 与 /enable（不是 PATCH /status 带 enabled 字段），
   // 且没有独立的「启用中」中间态——直接按布尔分流两条端点。
   toggleStatus: (id: number | string, enabled: boolean) =>
     request.post({ url: `/admin/identity/users/${id}/${enabled ? 'enable' : 'disable'}` }),
-  adjustMemberLevel: (id: number | string, memberLevelId: number | null) =>
-    request.patch({ url: `/v2/admin/users/${id}/member-level`, data: { member_level_id: memberLevelId } }),
-  adjustPromotionAmbassador: (id: number | string, promotionAmbassadorId: number | null) =>
-    request.patch({
-      url: `/v2/admin/users/${id}/promotion-ambassador`,
-      data: { promotion_ambassador_id: promotionAmbassadorId },
-    }),
-  recharge: (id: number | string, data: UserRechargePayload) =>
-    request.post({ url: `/v2/admin/users/${id}/recharges`, data }),
+  // Go 契约无会员等级调整端点：显式拒绝。
+  adjustMemberLevel: (_id: number | string, _memberLevelId: number | null) =>
+    Promise.reject<void>(new Error('Go 未提供会员等级调整端点')),
+  // Go 契约无推广大使调整端点：显式拒绝。
+  adjustPromotionAmbassador: (_id: number | string, _promotionAmbassadorId: number | null) =>
+    Promise.reject<void>(new Error('Go 未提供推广大使调整端点')),
+  // Go 契约无后台补录充值端点：显式拒绝。
+  recharge: (_id: number | string, _data: UserRechargePayload) =>
+    Promise.reject<void>(new Error('Go 未提供后台补录充值端点')),
   loginAs: (id: number | string) =>
-    request.post<{ login_code?: string; target_url?: string }>({ url: `/v2/admin/users/${id}/login-as` }),
+    request.post<{ login_code?: string; target_url?: string }>({ url: `/admin/identity/users/${id}/login_as` }),
   services: (id: number | string, params: PageParams) =>
     request.get<{ list?: Record<string, unknown>[]; total?: number; page?: number; page_size?: number }>({
-      url: `/v2/admin/users/${id}/services`,
+      url: `/admin/identity/users/${id}/services`,
       params,
     }),
-  storeService: (id: number | string, data: UserServicePayload) =>
-    request
-      .post<UserServiceV2DetailPayload>({
-        url: `/v2/admin/users/${id}/services`,
-        data: { source_type: 'manual', ...data },
-      })
-      .then(normalizeV2ServicePayload),
+  // Go 契约无后台手工开通服务端点：显式拒绝。
+  storeService: (_id: number | string, _data: UserServicePayload) =>
+    Promise.reject<UserServiceV2DetailPayload>(new Error('Go 未提供后台手工开通服务端点')),
   invoices: (id: number | string, params: PageParams) =>
     request.get<{ list?: Record<string, unknown>[]; total?: number; page?: number; page_size?: number }>({
-      url: '/v2/admin/invoices',
+      url: '/admin/billing/invoices',
       params: { user_id: id, ...params },
     }),
   orders: (id: number | string, params: PageParams) =>
     request.get<{ list?: Record<string, unknown>[]; total?: number; page?: number; page_size?: number }>({
-      url: `/v2/admin/users/${id}/orders`,
-      params,
+      url: '/admin/billing/orders',
+      params: { user_id: id, ...params },
     }),
-  rechargeRecords: (id: number | string, params: PageParams) =>
-    request.get<{ list?: UserRechargeRecord[]; total?: number; page?: number; page_size?: number }>({
-      url: `/v2/admin/users/${id}/recharge-records`,
-      params,
-    }),
+  // Go 契约无后台充值记录端点：返回空页。
+  rechargeRecords: (_id: number | string, _params: PageParams) =>
+    Promise.resolve({ list: [], total: 0, page: 1, page_size: 20 }),
   storeManualInvoice: (id: number | string, data: UserManualInvoicePayload) =>
-    request.post<{ message?: string }>({ url: `/v2/admin/users/${id}/manual-invoices`, data }),
+    request.post<{ message?: string }>({ url: `/admin/identity/users/${id}/manual_invoices`, data }),
   storeManualOrder: (id: number | string, data: UserManualOrderPayload) =>
-    request.post<{ message?: string }>({ url: `/v2/admin/users/${id}/manual-orders`, data }),
-  tickets: (id: number | string, params: PageParams) =>
-    request.get<{
-      list?: Record<string, unknown>[];
-      total?: number;
-      page?: number;
-      page_size?: number;
-      summary?: unknown;
-    }>({
-      url: `/v2/admin/users/${id}/tickets`,
-      params,
-    }),
-  operationLogs: (id: number | string, params: PageParams) =>
-    request.get<{ list?: Record<string, unknown>[]; total?: number; page?: number; page_size?: number }>({
-      url: `/v2/admin/users/${id}/operation-logs`,
-      params,
-    }),
-  smsLogs: (id: number | string, params: PageParams) =>
-    request.get<{ list?: Record<string, unknown>[]; total?: number; page?: number; page_size?: number }>({
-      url: `/v2/admin/users/${id}/sms-logs`,
-      params,
-    }),
-  emailLogs: (id: number | string, params: PageParams) =>
-    request.get<{ list?: Record<string, unknown>[]; total?: number; page?: number; page_size?: number }>({
-      url: `/v2/admin/users/${id}/email-logs`,
-      params,
-    }),
+    request.post<{ message?: string }>({ url: `/admin/identity/users/${id}/manual_orders`, data }),
+  // Go 管理端工单列表不支持按用户过滤：返回空页，避免越权展示全量工单。
+  tickets: (_id: number | string, _params: PageParams) =>
+    Promise.resolve({ list: [], total: 0, page: 1, page_size: 20 }),
+  // Go 契约无用户级操作/短信/邮件日志端点：返回空页。
+  operationLogs: (_id: number | string, _params: PageParams) =>
+    Promise.resolve({ list: [], total: 0, page: 1, page_size: 20 }),
+  smsLogs: (_id: number | string, _params: PageParams) =>
+    Promise.resolve({ list: [], total: 0, page: 1, page_size: 20 }),
+  emailLogs: (_id: number | string, _params: PageParams) =>
+    Promise.resolve({ list: [], total: 0, page: 1, page_size: 20 }),
   serviceDetail: (id: number | string, serviceId: number | string, syncRemote = true) =>
     v2UserServiceDetail(id, serviceId, syncRemote),
-  serviceRemoteStatus: (id: number | string, serviceId: number | string) =>
-    request
-      .get<UserServiceV2DetailPayload>({ url: `/v2/admin/users/${id}/services/${serviceId}/remote-status` })
-      .then(normalizeV2ServicePayload),
+  // Go 契约无管理端服务远程状态端点：显式拒绝。
+  serviceRemoteStatus: (_id: number | string, _serviceId: number | string) =>
+    Promise.reject<UserServiceV2DetailPayload>(new Error('Go 未提供管理端服务远程状态端点')),
   refreshServiceStatuses: (id: number | string, data: { service_ids: Array<number | string> }) =>
-    request.post({ url: `/v2/admin/users/${id}/services/refresh-statuses`, data }),
-  servicePower: (id: number | string, serviceId: number | string, data: { action: string }) =>
-    request.post<{ detail?: Record<string, unknown>; message?: string }>({
-      url: `/v2/admin/users/${id}/services/${serviceId}/power-actions`,
-      data,
-    }),
+    request.post({ url: `/admin/identity/users/${id}/services/refresh_statuses`, data }),
+  // Go 契约无管理端服务电源动作端点：显式拒绝。
+  servicePower: (_id: number | string, _serviceId: number | string, _data: { action: string }) =>
+    Promise.reject<{ detail?: Record<string, unknown>; message?: string }>(
+      new Error('Go 未提供管理端服务电源动作端点'),
+    ),
+  // Go 契约无管理端服务改密端点：显式拒绝。
   serviceResetPassword: (
-    id: number | string,
-    serviceId: number | string,
-    data: { password: string; password_confirmation?: string },
-  ) =>
-    request.post({
-      url: `/v2/admin/users/${id}/services/${serviceId}/password-resets`,
-      data: {
-        ...data,
-        password_confirmation: data.password_confirmation || data.password,
-      },
-    }),
-  serviceDelete: (id: number | string, serviceId: number | string) =>
-    request.delete({ url: `/v2/admin/users/${id}/services/${serviceId}` }),
+    _id: number | string,
+    _serviceId: number | string,
+    _data: { password: string; password_confirmation?: string },
+  ) => Promise.reject<void>(new Error('Go 未提供管理端服务改密端点')),
+  // Go 契约无管理端服务删除端点：显式拒绝。
+  serviceDelete: (_id: number | string, _serviceId: number | string) =>
+    Promise.reject<void>(new Error('Go 未提供管理端服务删除端点')),
   serviceTransfer: (
     id: number | string,
     serviceId: number | string,
@@ -361,7 +325,7 @@ export const userApi = {
   ) =>
     request
       .post<UserServiceV2DetailPayload>({
-        url: `/v2/admin/users/${id}/services/${serviceId}/transfers`,
+        url: `/admin/identity/users/${id}/services/${serviceId}/transfers`,
         data,
       })
       .then(normalizeV2ServicePayload),
@@ -373,12 +337,12 @@ export const userApi = {
       page_size?: number;
       summary?: Record<string, unknown>;
     }>({
-      url: `/v2/admin/users/${id}/services/${serviceId}/operation-logs`,
+      url: `/admin/identity/users/${id}/services/${serviceId}/operation_logs`,
       params,
     }),
   serviceTrackingRecords: (id: number | string, serviceId: number | string, params: PageParams) =>
     request.get<{ list?: Record<string, unknown>[]; total?: number; page?: number; page_size?: number }>({
-      url: `/v2/admin/users/${id}/services/${serviceId}/tracking-records`,
+      url: `/admin/identity/users/${id}/services/${serviceId}/tracking_records`,
       params,
     }),
   serviceTrackingStore: (
@@ -387,32 +351,27 @@ export const userApi = {
     data: { tracked_at: string; content: string; images?: Array<{ url: string; name?: string }> },
   ) =>
     request.post<{ record?: Record<string, unknown> }>({
-      url: `/v2/admin/users/${id}/services/${serviceId}/tracking-records`,
+      url: `/admin/identity/users/${id}/services/${serviceId}/tracking_records`,
       data,
     }),
-  serviceTrackingDelete: (id: number | string, serviceId: number | string, recordId: number | string) =>
-    request.delete({ url: `/v2/admin/users/${id}/services/${serviceId}/tracking-records/${recordId}` }),
-  serviceTrackingUpload: (id: number | string, serviceId: number | string, data: FormData) =>
-    request.post<{ image?: { id?: number; url?: string; filename?: string } }>({
-      url: `/v2/admin/users/${id}/services/${serviceId}/tracking-images`,
-      data,
-      headers: { 'Content-Type': 'multipart/form-data' },
-    }),
-  updateServiceMeta: (id: number | string, serviceId: number | string, data: ServiceMetaPayload) =>
-    request
-      .put<UserServiceV2DetailPayload>({ url: `/v2/admin/users/${id}/services/${serviceId}/meta`, data })
-      .then(normalizeV2ServicePayload),
-  osOptions: () => request.get<{ groups?: Record<string, unknown>[] }>({ url: '/v2/admin/os-options' }),
-  // 开放 API 密钥：管理端只读检索 + 风控处置，不提供创建（明文只能交付给用户本人）。
-  apiKeys: (id: number | string, params: { page?: number; page_size?: number; keyword?: string; status?: string }) =>
-    request.get<{ list?: Record<string, unknown>[]; total?: number; page?: number; page_size?: number }>({
-      url: `/v2/admin/users/${id}/api-keys`,
-      params,
-    }),
-  disableApiKey: (id: number | string, apiKeyId: number | string) =>
-    request.post({ url: `/v2/admin/users/${id}/api-keys/${apiKeyId}/disablings` }),
-  enableApiKey: (id: number | string, apiKeyId: number | string) =>
-    request.post({ url: `/v2/admin/users/${id}/api-keys/${apiKeyId}/enablings` }),
-  deleteApiKey: (id: number | string, apiKeyId: number | string) =>
-    request.delete({ url: `/v2/admin/users/${id}/api-keys/${apiKeyId}` }),
+  // Go 契约无跟踪记录删除/图片上传/服务元信息更新端点：显式拒绝。
+  serviceTrackingDelete: (_id: number | string, _serviceId: number | string, _recordId: number | string) =>
+    Promise.reject<void>(new Error('Go 未提供跟踪记录删除端点')),
+  serviceTrackingUpload: (_id: number | string, _serviceId: number | string, _data: FormData) =>
+    Promise.reject<{ image?: { id?: number; url?: string; filename?: string } }>(
+      new Error('Go 未提供服务跟踪图片上传端点'),
+    ),
+  updateServiceMeta: (_id: number | string, _serviceId: number | string, _data: ServiceMetaPayload) =>
+    Promise.reject<UserServiceV2DetailPayload>(new Error('Go 未提供服务元信息更新端点')),
+  // Go 契约无 OS 选项端点：返回空分组。
+  osOptions: () => Promise.resolve({ groups: [] as Record<string, unknown>[] }),
+  // Go 契约无用户 API Key 端点：返回空页；风控处置显式拒绝。
+  apiKeys: (_id: number | string, _params: { page?: number; page_size?: number; keyword?: string; status?: string }) =>
+    Promise.resolve({ list: [], total: 0, page: 1, page_size: 20 }),
+  disableApiKey: (_id: number | string, _apiKeyId: number | string) =>
+    Promise.reject<void>(new Error('Go 未提供用户 API Key 禁用端点')),
+  enableApiKey: (_id: number | string, _apiKeyId: number | string) =>
+    Promise.reject<void>(new Error('Go 未提供用户 API Key 启用端点')),
+  deleteApiKey: (_id: number | string, _apiKeyId: number | string) =>
+    Promise.reject<void>(new Error('Go 未提供用户 API Key 删除端点')),
 };

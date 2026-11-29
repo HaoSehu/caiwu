@@ -156,85 +156,53 @@ function normalizeV2PluginRecord(
 
 export const pluginsApi = {
   list: (params?: { domain?: IntegrationPluginDomain | ''; page?: number; page_size?: number }) =>
-    request.get<IntegrationPluginListResponse>({ url: '/v2/admin/integration-plugins', params }),
-  scan: async (params?: { domain?: IntegrationPluginDomain | '' }) => {
-    await request.post<IntegrationPluginActionResult>({
-      url: '/v2/admin/integration-plugin-scans',
-      data: params || {},
-    });
-
-    return request.get<IntegrationPluginListResponse>({ url: '/v2/admin/integration-plugins', params });
-  },
-  install: async (data: { domain: IntegrationPluginDomain; slug: string }) => {
-    const detail = await request.post<V2IntegrationPluginDetailResponse>({
-      url: '/v2/admin/integration-plugins',
-      data,
+    request.get<IntegrationPluginListResponse>({ url: '/admin/integration_plugins', params }),
+  // Go 契约无批量扫描端点：仅刷新列表。
+  scan: async (params?: { domain?: IntegrationPluginDomain | '' }) =>
+    request.get<IntegrationPluginListResponse>({ url: '/admin/integration_plugins', params }),
+  // Go 契约无插件安装端点：显式拒绝。
+  install: async (_data: { domain: IntegrationPluginDomain; slug: string }) =>
+    Promise.reject<ReturnType<typeof normalizeV2PluginRecord>>(new Error('Go 未提供插件安装端点')),
+  // 路由为复数 upgrades（backend/routes/v2-admin.php:374 注册为 {plugin}/upgrade），
+  // 单数 upgrade 未注册会直接 404，切勿改回单数。
+  upgrade: (id: number | string) =>
+    request.post<IntegrationPluginUpgradeResponse>({
+      url: `/admin/integration_plugins/${id}/upgrade`,
+    }),
+  // Go 契约无插件详情/schema 端点：显式拒绝。
+  detail: async (_id: number | string) =>
+    Promise.reject<ReturnType<typeof normalizeV2PluginRecord>>(new Error('Go 未提供插件详情端点')),
+  updateConfig: async (id: number | string, config: Record<string, unknown>) => {
+    // Go 契约有 config PUT，无 schema GET：直接返回配置结果。
+    const detail = await request.put<V2IntegrationPluginDetailResponse>({
+      url: `/admin/integration_plugins/${id}/config`,
+      data: { config },
     });
 
     return normalizeV2PluginRecord(detail.plugin);
   },
-  // 路由为复数 upgrades（backend/routes/v2-admin.php:374 注册为 {plugin}/upgrades），
-  // 单数 upgrade 未注册会直接 404，切勿改回单数。
-  upgrade: (id: number | string) =>
-    request.post<IntegrationPluginUpgradeResponse>({
-      url: `/v2/admin/integration-plugins/${id}/upgrades`,
-    }),
-  detail: async (id: number | string) => {
-    const [detail, schema] = await Promise.all([
-      request.get<V2IntegrationPluginDetailResponse>({ url: `/v2/admin/integration-plugins/${id}` }),
-      request.get<V2IntegrationPluginSchemaResponse>({ url: `/v2/admin/integration-plugins/${id}/schema` }),
-    ]);
-
-    return normalizeV2PluginRecord(detail.plugin, schema);
-  },
-  updateConfig: async (id: number | string, config: Record<string, unknown>) => {
-    const [detail, schema] = await Promise.all([
-      request.put<V2IntegrationPluginDetailResponse>({
-        url: `/v2/admin/integration-plugins/${id}/config`,
-        data: { config },
-      }),
-      request.get<V2IntegrationPluginSchemaResponse>({ url: `/v2/admin/integration-plugins/${id}/schema` }),
-    ]);
-
-    return normalizeV2PluginRecord(detail.plugin, schema);
-  },
-  revealSecret: (id: number | string, key: string) =>
-    request.get<IntegrationPluginSecretValueResponse>({
-      url: `/v2/admin/integration-plugins/${id}/secrets/${encodeURIComponent(key)}`,
-    }),
+  // Go 契约无密钥明查端点：显式拒绝。
+  revealSecret: (_id: number | string, _key: string) =>
+    Promise.reject<IntegrationPluginSecretValueResponse>(new Error('Go 未提供插件密钥明查端点')),
   enable: (id: number | string) =>
-    request.patch<IntegrationPluginActionResult>({
-      url: `/v2/admin/integration-plugins/${id}/status`,
+    request.put<IntegrationPluginActionResult>({
+      url: `/admin/integration_plugins/${id}/status`,
       data: { enabled: true },
     }),
   disable: (id: number | string) =>
-    request.patch<IntegrationPluginActionResult>({
-      url: `/v2/admin/integration-plugins/${id}/status`,
+    request.put<IntegrationPluginActionResult>({
+      url: `/admin/integration_plugins/${id}/status`,
       data: { enabled: false },
     }),
-  remove: (id: number | string, force = false) =>
-    request.delete<IntegrationPluginActionResult>({
-      url: `/v2/admin/integration-plugins/${id}${force ? '?force=1' : ''}`,
-    }),
-  healthCheck: (id: number | string) =>
-    request.post<IntegrationPluginActionResult>({
-      url: `/v2/admin/integration-plugins/${id}/tasks`,
-      data: { type: 'health_check' },
-    }),
-  testEmail: (id: number | string, data: { account_index: number; to: string }) =>
-    request.post<IntegrationPluginActionResult>({
-      url: `/v2/admin/integration-plugins/${id}/tasks`,
-      data: { type: 'test_email', payload: data },
-    }),
-  testSms: (id: number | string, data: { phone: string }) =>
-    request.post<IntegrationPluginActionResult>({
-      url: `/v2/admin/integration-plugins/${id}/tasks`,
-      data: { type: 'test_sms', payload: data },
-    }),
-  /** 读取插件预置短信模板（只读展示，不提交运营商审核） */
-  listSmsTemplatePresets: (id: number | string) =>
-    request.post<IntegrationPluginActionResult>({
-      url: `/v2/admin/integration-plugins/${id}/tasks`,
-      data: { type: 'sms_template_presets' },
-    }),
+  // Go 契约无插件删除/任务端点：显式拒绝。
+  remove: (_id: number | string, _force = false) =>
+    Promise.reject<IntegrationPluginActionResult>(new Error('Go 未提供插件删除端点')),
+  healthCheck: (_id: number | string) =>
+    Promise.reject<IntegrationPluginActionResult>(new Error('Go 未提供插件健康检查端点')),
+  testEmail: (_id: number | string, _data: { account_index: number; to: string }) =>
+    Promise.reject<IntegrationPluginActionResult>(new Error('Go 未提供插件邮件测试端点')),
+  testSms: (_id: number | string, _data: { phone: string }) =>
+    Promise.reject<IntegrationPluginActionResult>(new Error('Go 未提供插件短信测试端点')),
+  listSmsTemplatePresets: (_id: number | string) =>
+    Promise.reject<IntegrationPluginActionResult>(new Error('Go 未提供插件预置短信模板端点')),
 };

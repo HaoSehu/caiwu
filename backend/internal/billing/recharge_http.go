@@ -33,6 +33,7 @@ package billing
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -71,6 +72,11 @@ type RechargeDeps struct {
 	// 装配红线：真实网关（`adapter.Precreator`）未接通前**不得**赋值，
 	// 否则用户会真的付款而本仓没有任何到账链路（到账尚未接线）。
 	Placer MixGateway
+	// Tokens 可选：签发充值轮询凭证（`poll_token`）。
+	//
+	// 为 nil 时创建响应不带 `poll_token`，前端会提示「缺少支付轮询凭证」——
+	// 因此**接入支付网关时必须同时提供**，否则用户无法查询到账状态。
+	Tokens *PollTokenIssuer
 }
 
 // RechargeHandler 是充值域的 HTTP 适配层。
@@ -85,6 +91,9 @@ type RechargeHandler struct {
 	// placer 与 `create.placer` 是同一个值；保存一份是为了在
 	// `Create` 为 nil 时仍能给出 501（而不是无声 503）。
 	placer MixGateway
+	// tokens 签发/校验充值轮询凭证（可为 nil：此时不下发 poll_token，
+	// 前端依赖登录态 + 归属校验轮询，仍可正确工作）。
+	tokens *PollTokenIssuer
 }
 
 // NewRechargeHandler 构造；Base 为 nil 即拒绝（否则无法识别操作人）。
@@ -105,6 +114,7 @@ func NewRechargeHandler(deps RechargeDeps) (*RechargeHandler, error) {
 		}
 	}
 	return &RechargeHandler{
+		tokens:   deps.Tokens,
 		base:     deps.Base,
 		admin:    deps.Admin,
 		client:   deps.Client,
@@ -160,6 +170,15 @@ type createRechargeRequest struct {
 	// 当前接受但不透传：`MixGateway.CreatePendingPayment` 不携带跳回地址。
 	// 拒绝它会让契约里合法的字段变成 422，而丢掉它只少一次跳转。
 	ReturnURL string `json:"return_url"`
+	// PaymentType 是支付方式（`alipay` / `wxpay`）。
+	//
+	// 前端 `useRecharge` 会把它一起提交；易支付用它区分同插件的两个渠道。
+	// 与 `OptionKey` 二选一：两者都传时以 `PaymentType` 为准。
+	PaymentType string `json:"payment_type"`
+	// OptionKey 是渠道稳定键（`yipay:wxpay`），来自渠道列表的 `option_key`。
+	//
+	// 提供它是为了让前端「用列表里拿到的值原样回传」，不必自己拆字符串。
+	OptionKey string `json:"option_key"`
 }
 
 // createRecharge 处理 POST /client/recharges。
@@ -219,9 +238,20 @@ func (h *RechargeHandler) createRecharge(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	channel := strings.ToLower(strings.TrimSpace(body.Channel))
-	if !rechargeChannelEnabled(enabled, channel) {
+	paymentType := strings.ToLower(strings.TrimSpace(body.PaymentType))
+	if paymentType == "" {
+		// 兼容「前端直接回传 option_key」的形式（`yipay:wxpay`）。
+		if opt := strings.ToLower(strings.TrimSpace(body.OptionKey)); strings.Contains(opt, ":") {
+			parts := strings.SplitN(opt, ":", 2)
+			if strings.ToLower(parts[0]) == NormalizeGatewayKey(channel) {
+				paymentType = parts[1]
+			}
+		}
+	}
+	if !rechargeChannelEnabled(enabled, channel, paymentType) {
 		errs.WriteProblem(w, r, errs.Newf(errs.CodeBILPaymentGatewayDisabled,
-			"渠道 %q 当前未启用（可用渠道：%s）", body.Channel, enabledChannelCodes(enabled)).
+			"渠道 %q 当前未启用（可用渠道：%s）",
+			describeRequestedChannel(channel, paymentType), enabledChannelCodes(enabled)).
 			WithCause(ErrRechargeChannelDisabled).
 			WithFields(errs.FieldError{Field: "channel", Message: "该渠道未启用或不受支持"}))
 		return
@@ -233,6 +263,7 @@ func (h *RechargeHandler) createRecharge(w http.ResponseWriter, r *http.Request)
 		Channel:        channel,
 		ReturnURL:      strings.TrimSpace(body.ReturnURL),
 		IdempotencyKey: key,
+		PaymentType:    paymentType,
 	})
 	if err != nil {
 		errs.WriteProblem(w, r, rechargeCreateIf(err))
@@ -244,7 +275,21 @@ func (h *RechargeHandler) createRecharge(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	httpx.Created(w, rechargeLocation(res.PaymentNo), newRechargeCreatedDTO(res))
+	dto := newRechargeCreatedDTO(res)
+	// 轮询凭证：前端拿到 201 后立即写 sessionStorage（微信内支付会整页跳走），
+	// 回来时用同一张票据查询到账。签不出来不算失败——前端有「缺凭证」的提示分支，
+	// 但会在日志里留下原因。
+	if h.tokens != nil {
+		tok, exp, terr := h.tokens.Issue(res.PaymentNo, res.UserID)
+		if terr == nil {
+			expStr := formatTime(exp)
+			dto.PollToken, dto.PollExpires = tok, &expStr
+		} else {
+			slog.WarnContext(r.Context(), "签发充值轮询凭证失败",
+				slog.String("payment_no", res.PaymentNo), slog.String("error", terr.Error()))
+		}
+	}
+	httpx.Created(w, rechargeLocation(res.PaymentNo), dto)
 }
 
 // rechargeLocation 返回充值单的可回查地址（201 的 Location 头）。
@@ -256,12 +301,23 @@ func rechargeLocation(paymentNo string) string {
 }
 
 // rechargeChannelEnabled 报告 channel 是否在已启用渠道清单内。
-func rechargeChannelEnabled(enabled []RechargeChannel, channel string) bool {
+// rechargeChannelEnabled 判断「网关 + 支付方式」这一组合是否在已启用清单内。
+//
+// 必须按组合匹配而不是只看 `code`：易支付的 `alipay` 与 `wxpay` 是
+// 同一插件下的两个渠道，只验网关会让「插件只开了 alipay、用户提交 wxpay」
+// 通过校验，然后在网关侧失败——那是把配置错误推迟到用户付款后才发现。
+//
+// `paymentType` 为空时只验网关：单渠道网关（直连支付宝/微信）没有这一维。
+func rechargeChannelEnabled(enabled []RechargeChannel, channel, paymentType string) bool {
 	if channel == "" {
 		return false
 	}
+	normalized := NormalizeGatewayKey(channel)
 	for _, ch := range enabled {
-		if ch.Code == channel {
+		if ch.Code != normalized {
+			continue
+		}
+		if paymentType == "" || ch.PaymentType == "" || ch.PaymentType == paymentType {
 			return true
 		}
 	}
@@ -269,15 +325,26 @@ func rechargeChannelEnabled(enabled []RechargeChannel, channel string) bool {
 }
 
 // enabledChannelCodes 把渠道清单拼成可读字符串（用于错误提示）。
+//
+// 用 `option_key`（`yipay:alipay` / `yipay:wxpay`）而不是裸网关名：
+// 让用户一眼看出该传哪个值，而不是被告知「yipay 不可用」却不知道缺哪一维。
 func enabledChannelCodes(enabled []RechargeChannel) string {
 	if len(enabled) == 0 {
 		return "无"
 	}
 	codes := make([]string, 0, len(enabled))
 	for _, ch := range enabled {
-		codes = append(codes, ch.Code)
+		codes = append(codes, ch.OptionKey())
 	}
 	return strings.Join(codes, "/")
+}
+
+// describeRequestedChannel 把请求里的「网关[+支付方式]」拼成可读文本。
+func describeRequestedChannel(channel, paymentType string) string {
+	if paymentType == "" {
+		return channel
+	}
+	return channel + ":" + paymentType
 }
 
 // rechargeCreateIf 把服务层哨兵映射成准确的 HTTP 语义。
@@ -318,10 +385,26 @@ func (h *RechargeHandler) listRechargeChannels(w http.ResponseWriter, r *http.Re
 	}
 	items := make([]rechargeChannelDTO, len(channels))
 	for i := range channels {
+		ch := channels[i]
+		pluginName := ch.PluginName
+		if pluginName == "" {
+			pluginName = ch.Name
+		}
+		channelName := ch.ChannelName
+		if channelName == "" {
+			channelName = ch.Name
+		}
 		items[i] = rechargeChannelDTO{
-			Code:    channels[i].Code,
-			Name:    channels[i].Name,
-			Enabled: channels[i].Enabled,
+			Code:    ch.Code,
+			Name:    ch.Name,
+			Enabled: ch.Enabled,
+			// `key` 与 `code` 同值：前端既有代码按 `key` 读，契约按 `code` 声明。
+			Key:         ch.Code,
+			OptionKey:   ch.OptionKey(),
+			PluginName:  pluginName,
+			ChannelName: channelName,
+			Label:       channelName,
+			PaymentType: ch.PaymentType,
 		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, items)
@@ -336,6 +419,23 @@ func (h *RechargeHandler) getRecharge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	paymentNo := strings.TrimSpace(chi.URLParam(r, "payment_no"))
+
+	// 轮询凭证校验（可选）。
+	//
+	// 本端点已要求登录态 + 归属校验（`h.client.Get` 按 userID 过滤），
+	// 票据是**额外**一层：一旦将来有人把查询改成匿名入口，票据能立刻
+	// 承担鉴权职责。现在传了票据就校验，不传仍按登录态放行——
+	// 强制作废会让「前端还没发版、后端先上线」时用户查不到状态。
+	if token := strings.TrimSpace(r.URL.Query().Get("poll_token")); token != "" && h.tokens != nil {
+		if verr := h.tokens.Verify(token, paymentNo, userID); verr != nil {
+			errs.WriteProblem(w, r, errs.New(errs.CodePLTValidationFailed,
+				"支付轮询凭证无效或已过期，请重新发起充值").
+				WithCause(verr).
+				WithFields(errs.FieldError{Field: "poll_token", Message: "无效或已过期"}))
+			return
+		}
+	}
+
 	rec, err := h.client.Get(ctx, userID, paymentNo)
 	if err != nil {
 		errs.WriteProblem(w, r, rechargeNotFoundIf(err))
@@ -487,6 +587,14 @@ type rechargeCreatedDTO struct {
 	GatewayPayload map[string]any `json:"gateway_payload"`
 	CreatedAt      string         `json:"created_at"`
 	PaidAt         *string        `json:"paid_at"`
+	// 以下三个字段是前端 `useRecharge` 直接读取的收银台交付三件套
+	// （2026-11-29 补齐）。此前它们只存在于 `gateway_payload` 里，
+	// 而前端读的是顶层字段——表现为「二维码生成成功但页面仍是空态」。
+	QRCode      string  `json:"qr_code"`
+	PollToken   string  `json:"poll_token"`
+	PollExpires *string `json:"poll_expires_at"`
+	Gateway     string  `json:"gateway"`
+	PaymentType string  `json:"payment_type,omitempty"`
 }
 
 // newRechargeCreatedDTO 组装发起充值的响应。
@@ -502,6 +610,10 @@ func newRechargeCreatedDTO(res *RechargeCreateResult) rechargeCreatedDTO {
 	if res.PayURL != "" {
 		payload["pay_url"] = res.PayURL
 	}
+	// `qr_code` 与 `gateway_payload.pay_url` 同源：易支付返回的收银台/二维码地址。
+	// 前端读的是顶层 `qr_code`（`normalizePaymentUrl` 优先用它），
+	// 只放 payload 里会让页面停在「还没生成二维码」的空态。
+	qrCode := res.PayURL
 	return rechargeCreatedDTO{
 		PaymentNo:      res.PaymentNo,
 		AmountCents:    res.AmountCents,
@@ -512,6 +624,9 @@ func newRechargeCreatedDTO(res *RechargeCreateResult) rechargeCreatedDTO {
 		GatewayPayload: payload,
 		CreatedAt:      formatTime(res.CreatedAt),
 		PaidAt:         nil,
+		QRCode:         qrCode,
+		Gateway:        res.Channel,
+		PaymentType:    res.PaymentType,
 	}
 }
 
@@ -541,4 +656,12 @@ type rechargeChannelDTO struct {
 	Code    string `json:"code"`
 	Name    string `json:"name"`
 	Enabled bool   `json:"enabled"`
+	// 五维模型（2026-11-29 补齐，见契约 RechargeChannel 的 description）：
+	// 一个插件可开多个支付方式，用户端只读 `channel_name`。
+	Key         string `json:"key"`
+	OptionKey   string `json:"option_key"`
+	PluginName  string `json:"plugin_name"`
+	ChannelName string `json:"channel_name"`
+	Label       string `json:"label"`
+	PaymentType string `json:"payment_type,omitempty"`
 }

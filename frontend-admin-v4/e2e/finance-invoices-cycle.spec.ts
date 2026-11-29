@@ -32,7 +32,7 @@ const INVOICES_RESPONSE = {
 
 test('账单列表：展示计费周期，不再展示优惠/优惠券列', async ({ page }) => {
   await mockAuthenticatedSession(page);
-  await page.route('**/v2/admin/invoices*', (route) => {
+  await page.route('**/api/v1/admin/invoices*', (route) => {
     return route.fulfill({
       status: 200,
       contentType: 'application/json',

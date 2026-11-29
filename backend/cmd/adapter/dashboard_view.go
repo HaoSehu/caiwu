@@ -351,10 +351,10 @@ func (r *DashboardViewRepo) revenueByProduct(
 	var otherCount uint64
 	for rows.Next() {
 		var (
-			label   string
-			cents   string
-			count   int64
-			item    dashboardview.ProductRevenue
+			label    string
+			cents    string
+			count    int64
+			item     dashboardview.ProductRevenue
 			parseErr error
 		)
 		if err := rows.Scan(&label, &cents, &count); err != nil {

@@ -28,8 +28,8 @@ const OVERVIEW_RESPONSE = {
   ],
 };
 
-const OVERVIEW_PATH = '**/v2/admin/referral/overview*';
-const LIST_PATHS = ['**/v2/admin/referral/rewards*', '**/v2/admin/referral-withdrawals*'];
+const OVERVIEW_PATH = '**/api/v1/admin/referral/overview*';
+const LIST_PATHS = ['**/api/v1/admin/referral/rewards*', '**/api/v1/admin/referral-withdrawals*'];
 // 空列表响应：list 必须显式标注类型，否则 tsconfig 的 noImplicitAny 会把 [] 推断成 any[]（TS7018）
 const EMPTY_LIST = { list: [] as Record<string, unknown>[], total: 0, page: 1, page_size: 20 };
 const JSON_HEADERS = { status: 200, contentType: 'application/json' };
@@ -90,11 +90,13 @@ test('提现打款失败：APPROVED 行可标记失败并提交原因', async ({
   const overviewBody = JSON.stringify(envelope(OVERVIEW_RESPONSE));
   await page.route(OVERVIEW_PATH, (route) => route.fulfill({ ...JSON_HEADERS, body: overviewBody }));
   const rewardsBody = JSON.stringify(envelope(EMPTY_LIST));
-  await page.route('**/v2/admin/referral/rewards*', (route) => route.fulfill({ ...JSON_HEADERS, body: rewardsBody }));
+  await page.route('**/api/v1/admin/referral/rewards*', (route) =>
+    route.fulfill({ ...JSON_HEADERS, body: rewardsBody }),
+  );
 
   let failurePayload: Record<string, unknown> | null = null;
   // 用 ** 跨路径段：列表是 /referral-withdrawals?page=…，动作是 /referral-withdrawals/7/payment-failures
-  await page.route('**/v2/admin/referral-withdrawals**', (route) => {
+  await page.route('**/api/v1/admin/referral-withdrawals**', (route) => {
     if (route.request().method() === 'GET') {
       const list = { list: [APPROVED_WITHDRAWAL], total: 1, page: 1, page_size: 20 };
       return route.fulfill({ ...JSON_HEADERS, body: JSON.stringify(envelope(list)) });

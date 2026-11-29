@@ -123,6 +123,10 @@ func (s *Service) CreateWithdrawal(ctx context.Context, userID uint64, req Withd
 		return nil, errs.New(errs.CodePLTValidationFailed, "请先绑定支付宝账户后再申请提现").
 			WithCause(errs.New(errs.CodePLTValidationFailed, ""))
 	}
+	if strings.TrimSpace(accountName) == "" {
+		return nil, errs.New(errs.CodeREFReceiverNameMissing,
+			"请先完成实名认证或补全收款人姓名后再申请提现")
+	}
 
 	var created *Withdrawal
 	txErr := s.memberWrite.InTx(ctx, func(txCtx context.Context) error {

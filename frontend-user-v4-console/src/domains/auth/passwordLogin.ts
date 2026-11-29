@@ -2,8 +2,7 @@ import type { ClientMePayload, ClientUserInfo } from '@/types/client';
 
 /** Reads the top-level access_token of the login response; anything missing/blank/non-string is a protocol violation. */
 export function readAccessToken(payload: unknown): string {
-  const token =
-    payload && typeof payload === 'object' ? (payload as Record<string, unknown>).access_token : undefined;
+  const token = payload && typeof payload === 'object' ? (payload as Record<string, unknown>).access_token : undefined;
   if (typeof token !== 'string' || !token.trim()) {
     throw new Error('login response missing access_token');
   }
@@ -19,7 +18,7 @@ export function readClientProfile(p: ClientMePayload): ClientUserInfo {
   }
   const displayName = typeof p.display_name === 'string' ? p.display_name : '';
 
-  return {
+  const profile = {
     id,
     account,
     name: displayName || account,
@@ -35,6 +34,13 @@ export function readClientProfile(p: ClientMePayload): ClientUserInfo {
     verification_status: p.verification_status,
     customer_type: p.customer_type,
   };
+  // account_policy 随 /auth/me 下发，必须透传给 store hydrate；
+  // 否则账户策略弹窗永远拿不到策略，未绑手机/未实名的强制引导会静默失效。
+  const accountPolicy = (p as unknown as Record<string, unknown>).account_policy;
+  if (accountPolicy !== undefined) {
+    (profile as unknown as Record<string, unknown>).account_policy = accountPolicy;
+  }
+  return profile as ClientUserInfo;
 }
 
 /** Only HTTP 401 counts as an unauthorized failure. */

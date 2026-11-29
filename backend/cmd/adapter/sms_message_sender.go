@@ -133,7 +133,7 @@ func (r *SmsMessageSender) PlanBilling(ctx context.Context, userID uint64, count
 	}
 	if errors.Is(perr, sql.ErrNoRows) {
 		unit, perr = r.q.GetGlobalSmsUnitPriceCents(ctx, dbgen.GetGlobalSmsUnitPriceCentsParams{
-			MinCount: uint32(count),
+			MinCount:      uint32(count),
 			EffectiveFrom: sql.NullTime{Time: now, Valid: true}, EffectiveTo: sql.NullTime{Time: now, Valid: true},
 		})
 		if perr != nil && !errors.Is(perr, sql.ErrNoRows) {

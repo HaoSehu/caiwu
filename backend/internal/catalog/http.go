@@ -170,12 +170,14 @@ func NewHandler(deps Deps) (*Handler, error) {
 		return nil, errs.New(errs.CodePLTInternal, "catalog: Deps.ClaimsFrom 不能为 nil（handler 装配缺失）")
 	}
 	return &Handler{
-		products:      deps.Products,
-		groups:        deps.Groups,
-		services:      deps.Services,
-		adminProducts: deps.AdminProducts,
-		runtime:       deps.Runtime,
-		claimsFrom:    deps.ClaimsFrom,
+		products:            deps.Products,
+		groups:              deps.Groups,
+		services:            deps.Services,
+		adminProducts:       deps.AdminProducts,
+		adminProductDisplay: deps.AdminProductDisplay,
+		adminProductSummary: deps.AdminProductSummary,
+		runtime:             deps.Runtime,
+		claimsFrom:          deps.ClaimsFrom,
 	}, nil
 }
 

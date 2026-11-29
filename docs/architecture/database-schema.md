@@ -1,14 +1,17 @@
 ---
 status: current
-updated: 2026-11-22
+updated: 2026-11-28
 owner: backend-platform
 ---
 
 # 数据库表结构
 
-**真源**：[`backend/db/README.md`](../../backend/db/README.md)（迁移文件在 `backend/db/migrations/`，共 29 个 up 迁移、版本号到 44）
+**真源**：[`backend/db/README.md`](../../backend/db/README.md)（迁移文件在 `backend/db/migrations/`，
+共 **34 个 up 迁移**）
 
-MySQL 8.0 · **92 张表**
+MySQL 8.0 · **121 张表**（旧库 111 张；按后缀匹配后仅
+`finance_ledger_account_type_normalizations` 一张留证表未建，见
+[审计快照](../planning/migration-audit-2026-11-28.md)）
 
 ## 按域分组
 

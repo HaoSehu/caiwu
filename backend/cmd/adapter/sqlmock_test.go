@@ -34,7 +34,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/go-sql-driver/mysql"
 
-	"caiwu/reconstruction/db/gen"
+	dbgen "caiwu/reconstruction/db/gen"
 	"caiwu/reconstruction/internal/billing"
 	"caiwu/reconstruction/internal/finance"
 	"caiwu/reconstruction/internal/platform/errs"
@@ -670,9 +670,10 @@ func TestSQLBillingPaymentInsertArgs(t *testing.T) {
 	db, mock := newMockDB(t)
 	repo := newBillingPaymentRepoMust(t, db)
 
-	mock.ExpectExec("INSERT INTO billing_payments (payment_no, user_id, invoice_id, gateway_key, payment_type, amount_cents, currency, status, gateway_trade_no, paid_at) VALUES").
+	mock.ExpectExec("INSERT INTO billing_payments (payment_no, out_trade_no, user_id, invoice_id, gateway_key, payment_type, amount_cents, currency, status, gateway_trade_no, paid_at) VALUES").
 		WithArgs(
 			sqlmock.AnyArg(), // payment_no 由适配器生成（不可预测）
+			sqlmock.AnyArg(), // out_trade_no 与 payment_no 同值（回调反查键）
 			uint64(508),      // user_id
 			uint64(5),        // invoice_id
 			"alipay",         // gateway_key（空时退回通道）

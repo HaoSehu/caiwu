@@ -1,10 +1,10 @@
 import type { Page, Route } from '@playwright/test';
 
-import { E2E_SITE_CONFIG, E2E_USER_INFO, envelope, expect, seedClientSession, test } from './fixtures';
+import { E2E_CLIENT_ME, E2E_SITE_CONFIG, envelope, expect, seedClientSession, test } from './fixtures';
 
 // 控制台首屏（/client/dashboard）回归：此前该页没有任何 e2e 覆盖，两项首屏优化都没有回归网。
 // - 重复请求：路由守卫完成 userInfo 水合后，页面必须复用同一份结果，
-//   整页加载只应命中一次 /v2/client/auth/info（改前守卫 + 页面各拉一次，共 2 次）。
+//   整页加载只应命中一次 /api/v1/client/auth/info（改前守卫 + 页面各拉一次，共 2 次）。
 // - 首屏渲染：整页 loading 遮罩已拆为分区骨架，壳层与各数据区独立就绪，
 //   慢接口未返回时页面壳层与骨架必须已经可见，而不是整页空白。
 // 接口全部 mock，不依赖本地后端。
@@ -60,9 +60,9 @@ function jsonHandler(data: unknown, options: { shouldFail?: () => boolean; delay
 interface DashboardMockOptions {
   /** 首屏五个核心接口是否整体失败；返回 false 即恢复成功响应（供错误态重试用例翻转）。 */
   failFirstScreen?: () => boolean;
-  /** 每次命中 /v2/client/auth/info 时回调，用于断言重复请求。 */
+  /** 每次命中 /api/v1/client/auth/info 时回调，用于断言重复请求。 */
   onAuthInfo?: () => void;
-  /** 每次命中 /v2/client/referral/overview 时回调，用于断言首屏不再打这个接口。 */
+  /** 每次命中 /api/v1/client/referral/overview 时回调，用于断言首屏不再打这个接口。 */
   onReferralOverview?: () => void;
   /** 产品概览接口的延迟毫秒数，用于观察产品区骨架。 */
   slowGroupedOverviewMs?: number;
@@ -72,20 +72,20 @@ interface DashboardMockOptions {
 
 /** 页面挂载时首屏五接口 + 次屏四接口全量 mock，避免未匹配请求污染 console 与断言。 */
 async function mockDashboard(page: Page, options: DashboardMockOptions = {}) {
-  const authHandler = jsonHandler(E2E_USER_INFO);
-  await page.route('**/api/v2/client/auth/info', async (route) => {
+  const authHandler = jsonHandler(E2E_CLIENT_ME);
+  await page.route('**/api/v1/client/auth/me', async (route) => {
     options.onAuthInfo?.();
     await authHandler(route);
   });
-  await page.route('**/api/v2/site/config*', jsonHandler(E2E_SITE_CONFIG));
+  await page.route('**/api/v1/site/config*', jsonHandler(E2E_SITE_CONFIG));
 
   await page.route(
-    /\/api\/v2\/client\/notices(\?|$)/,
+    /\/api\/v1\/client\/notices(\?|$)/,
     jsonHandler(NOTICES_RESPONSE, { shouldFail: options.failFirstScreen }),
   );
-  await page.route(/\/api\/v2\/client\/notices\/unread-count/, jsonHandler(UNREAD_COUNT_RESPONSE));
+  await page.route(/\/api\/v1\/client\/notices\/unread-count/, jsonHandler(UNREAD_COUNT_RESPONSE));
   await page.route(
-    /\/api\/v2\/client\/tickets(\?|$)/,
+    /\/api\/v1\/client\/tickets(\?|$)/,
     jsonHandler(
       // list 故意留空、只给 total：D-11 之后待办计数只认 total，
       // 若实现退回「拉前 N 条本地数」，这两条用例会立刻变红。
@@ -94,31 +94,31 @@ async function mockDashboard(page: Page, options: DashboardMockOptions = {}) {
     ),
   );
   await page.route(
-    /\/api\/v2\/client\/ledger(\?|$)/,
+    /\/api\/v1\/client\/ledger(\?|$)/,
     jsonHandler(LEDGER_RESPONSE, { shouldFail: options.failFirstScreen }),
   );
   await page.route(
-    /\/api\/v2\/client\/coupons\/summary(\?|$)/,
+    /\/api\/v1\/client\/coupons\/summary(\?|$)/,
     jsonHandler(COUPON_SUMMARY_RESPONSE, { shouldFail: options.failFirstScreen }),
   );
   await page.route(
-    /\/api\/v2\/client\/services\/grouped-overview(\?|$)/,
+    /\/api\/v1\/client\/services\/grouped-overview(\?|$)/,
     jsonHandler(SERVICE_OVERVIEW_RESPONSE, {
       shouldFail: options.failFirstScreen,
       delayMs: options.slowGroupedOverviewMs,
     }),
   );
-  await page.route(/\/api\/v2\/client\/referral\/overview(\?|$)/, async (route) => {
+  await page.route(/\/api\/v1\/client\/referral\/overview(\?|$)/, async (route) => {
     options.onReferralOverview?.();
     await jsonHandler(REFERRAL_OVERVIEW_RESPONSE)(route);
   });
 
-  await page.route(/\/api\/v2\/client\/help-articles(\?|$)/, jsonHandler(EMPTY_LIST));
-  await page.route(/\/api\/v2\/client\/balance-logs(\?|$)/, jsonHandler(EMPTY_LIST));
-  await page.route(/\/api\/v2\/client\/invoices(\?|$)/, jsonHandler(EMPTY_LIST));
+  await page.route(/\/api\/v1\/client\/help-articles(\?|$)/, jsonHandler(EMPTY_LIST));
+  await page.route(/\/api\/v1\/client\/balance-logs(\?|$)/, jsonHandler(EMPTY_LIST));
+  await page.route(/\/api\/v1\/client\/invoices(\?|$)/, jsonHandler(EMPTY_LIST));
 }
 
-test('控制台首屏：整页加载只请求一次 /v2/client/auth/info', async ({ page }) => {
+test('控制台首屏：整页加载只请求一次 /api/v1/client/auth/info', async ({ page }) => {
   let authInfoHits = 0;
   await seedClientSession(page);
   await mockDashboard(page, {

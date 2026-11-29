@@ -40,15 +40,41 @@ export interface SendAccountCodePayload {
   captcha?: unknown;
 }
 
+function newIdempotencyKey() {
+  return (
+    globalThis.crypto?.randomUUID?.().replace(/-/g, '') ?? `${Date.now()}${Math.random()}`.padEnd(32, '0').slice(0, 32)
+  );
+}
+
+/**
+ * 把 Go 实名会话（`created/redirecting/pending/approved/rejected/expired/closed`）
+ * 映射成页面消费的旧载荷：1=成功，4=处理中，2=失败/可重启。
+ */
+function mapVerificationSession(raw: unknown): ClientVerificationPayload {
+  const session = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const status = String(session.status || '');
+  const mappedStatus =
+    status === 'approved' ? 1 : status === 'created' || status === 'redirecting' || status === 'pending' ? 4 : 2;
+  const redirectUrl = String(session.redirect_url || '');
+  return {
+    ...session,
+    certify_id: String(session.id || ''),
+    status: mappedStatus,
+    message: String(session.reject_reason || ''),
+    url: redirectUrl,
+    qr_code_url: redirectUrl,
+    can_restart: status === 'rejected' || status === 'expired' || status === 'closed',
+  };
+}
+
 export const clientAuthApi = {
   login: ({ account, password }: { account: string; password: string }) =>
     request.post<ClientTokenPayload>('/client/auth/login', { account, password }, SILENT_ERROR_CONFIG),
   loginByCode: (data: Record<string, unknown>) =>
     postEnvelope<ClientAuthSessionPayload>('/client/auth/login/code', data),
   register: (data: Record<string, unknown>) => postEnvelope<ClientAuthSessionPayload>('/client/auth/register', data),
-  // Go 侧无「代登录码兑换」端点，保留 /v2。
   exchangeLoginAsCode: (data: Record<string, unknown>) =>
-    postEnvelope<ClientAuthSessionPayload>('/v2/client/auth/login-as/exchange', data),
+    postEnvelope<ClientAuthSessionPayload>('/admin/auth/login_as/exchange', { exchange_code: data.code }),
   captchaConfig: () => request.get('/client/auth/captcha/config'),
   info: () => request.get<ClientMePayload>('/client/auth/me', SILENT_ERROR_CONFIG),
   // Go 侧资料更新是 PATCH（部分更新）；旧 /v2 是 PUT。
@@ -68,18 +94,34 @@ export const clientAuthApi = {
       '/client/auth/me/alipay_account',
       data,
     ),
-  // 实名验证：Go 是**会话模型**（POST /client/verification/sessions），
-  // 旧的 init/qrcode/close/status/restart 五条语义不同，暂保留 /v2。
+  // 实名验证：Go 是会话模型，请求/响应在 mapVerificationSession 中归一。
   initVerification: (data: Record<string, unknown>) =>
-    postEnvelope<ClientVerificationPayload>('/v2/client/verification/init', data, SILENT_ERROR_CONFIG),
+    postEnvelope<Record<string, unknown>>(
+      '/client/verification/sessions',
+      {
+        customer_type: 'personal',
+        real_name: data.realname ?? data.real_name,
+        id_number: data.idcard ?? data.id_number,
+      },
+      { ...SILENT_ERROR_CONFIG, headers: { 'Idempotency-Key': newIdempotencyKey() } },
+    ).then((response) => ({ ...response, data: mapVerificationSession(response.data) })),
   verificationQrcode: (data: Record<string, unknown>) =>
-    postEnvelope<ClientVerificationPayload>('/v2/client/verification/qrcode', data, SILENT_ERROR_CONFIG),
+    getEnvelope<Record<string, unknown>>(`/client/verification/sessions/${data.certify_id}`, SILENT_ERROR_CONFIG).then(
+      (response) => ({ ...response, data: mapVerificationSession(response.data) }),
+    ),
   closeVerificationSession: (data: Record<string, unknown>) =>
-    postEnvelope<ClientVerificationPayload>('/v2/client/verification/close', data, SILENT_ERROR_CONFIG),
+    postEnvelope<Record<string, unknown>>(`/client/verification/sessions/${data.certify_id}/close`, {}),
   verificationStatus: (params?: Record<string, unknown>) =>
-    getEnvelope<ClientVerificationPayload>('/v2/client/verification/status', { params, ...SILENT_ERROR_CONFIG }),
-  restartVerification: () =>
-    postEnvelope<ClientVerificationPayload>('/v2/client/verification/restart', undefined, SILENT_ERROR_CONFIG),
+    getEnvelope<Record<string, unknown>>(`/client/verification/sessions/${params?.certify_id}`, {
+      ...SILENT_ERROR_CONFIG,
+      params,
+    }).then((response) => ({ ...response, data: mapVerificationSession(response.data) })),
+  restartVerification: (certifyId?: string) =>
+    certifyId
+      ? postEnvelope<Record<string, unknown>>(`/client/verification/sessions/${certifyId}/restart`, {}).then(
+          (response) => ({ ...response, data: mapVerificationSession(response.data) }),
+        )
+      : Promise.reject(new Error('缺少认证会话')),
   verificationFeeConfig: () => request.get('/client/verification/fee_config'),
   notificationPreferences: () => getEnvelope<ClientNotificationPreferences>('/client/auth/me/notification_preferences'),
   // Go 侧通知偏好同样是 PATCH。
@@ -93,11 +135,12 @@ export const clientAuthApi = {
     request.post('/client/auth/codes/sms', data, config),
   sendEmailCode: (data: SendAccountCodePayload, config?: RequestConfig) =>
     request.post('/client/auth/codes/email', data, config),
-  // 改绑前的「验证当前绑定」两步在 Go 侧没有独立端点（改绑走 PATCH /me/phone 的验证码流程），保留 /v2。
-  verifyBoundPhoneCode: (data: Record<string, unknown>) =>
-    request.post('/v2/client/auth/phone/verify-bound-code', data),
-  verifyBoundEmailCode: (data: Record<string, unknown>) =>
-    request.post('/v2/client/auth/email/verify-bound-code', data),
+  // Go 改绑流程改为 PATCH /client/auth/me/phone|email（新号验证码 + 当前口令），
+  // 旧的「验证当前绑定」两步没有独立端点；页面流程待 B3a 改造。
+  verifyBoundPhoneCode: (_data: Record<string, unknown>) =>
+    Promise.reject(new Error('Go 改绑流程已改为 PATCH /client/auth/me/phone，旧验证步骤已移除')),
+  verifyBoundEmailCode: (_data: Record<string, unknown>) =>
+    Promise.reject(new Error('Go 改绑流程已改为 PATCH /client/auth/me/email，旧验证步骤已移除')),
   resetPassword: (data: Record<string, unknown>) => request.post('/client/auth/password/reset', data),
   logout: () => request.post('/client/auth/logout'),
 };

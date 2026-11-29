@@ -101,6 +101,12 @@ type InvoicePaymentService struct {
 	// 也会因凭据不活跃而拒绝）。`LockManager` 只负责同账单互斥，**不开事务**——
 	// 把锁当事务用会让每次余额支付都以 PLT_INTERNAL 500 收场。
 	tx TxRunner
+	// afterPaid 是支付提交后的履约触发（可选，装配一次）。
+	//
+	// 只传 invoiceID：实现方（cmd/api）负责用 ActivateService 完成
+	// 「重读账单 → 开通 → 清标记」。本层**不 import** provisioning，
+	// 也不把开通失败当成支付失败——钱已经落账，开通失败走人工/兜底。
+	afterPaid func(ctx context.Context, invoiceID uint64)
 	// now 可在测试中替换，用于断言写入的支付时间；生产由构造函数设为 time.Now。
 	now func() time.Time
 }
@@ -325,6 +331,12 @@ func (s *InvoicePaymentService) PayWithBalance(
 		fmt.Sprintf("余额支付 %d 分，余额流水 %s", amt, ref)); err != nil {
 		return nil, fmt.Errorf("billing: 账单 %d 已落账但审计写入失败，需补记: %w", invoiceID, err)
 	}
+
+	// 履约触发：支付已提交，开通失败不能回滚支付。
+	// 用 WithoutCancel：客户端断开不能阻止「钱已收、服务未开」的补救。
+	if s.afterPaid != nil {
+		s.afterPaid(context.WithoutCancel(ctx), invoiceID)
+	}
 	return paid, nil
 }
 
@@ -371,4 +383,22 @@ func (s *InvoicePaymentService) PartiallyPaid(ctx context.Context, invoiceID uin
 		return false, err
 	}
 	return inv.PartiallyPaid(), nil
+}
+
+// SetAfterPaid 在构造后补装支付成功后的履约触发。
+//
+// 只允许装配一次：重复写入会让同一笔支付被两个开通用例处理（虽然
+// Provisioner 幂等，但重复跑 Activate 会制造无意义的锁竞争与审计噪声）。
+func (s *InvoicePaymentService) SetAfterPaid(fn func(ctx context.Context, invoiceID uint64)) error {
+	if s == nil {
+		return errors.New("billing: InvoicePaymentService 为 nil")
+	}
+	if fn == nil {
+		return errors.New("billing: AfterPaid 不能为 nil")
+	}
+	if s.afterPaid != nil {
+		return errors.New("billing: AfterPaid 已装配，不允许重复改写")
+	}
+	s.afterPaid = fn
+	return nil
 }

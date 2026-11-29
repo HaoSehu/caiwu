@@ -483,7 +483,7 @@ export interface paths {
         head?: never;
         /**
          * 更新支付宝收款账号
-         * @description 提现打款目标；修改需二次验证并写安全审计。
+         * @description 提现打款目标；修改需当前口令校验并写安全审计。
          */
         patch: operations["clientUpdateAlipayAccount"];
         trace?: never;
@@ -500,6 +500,8 @@ export interface paths {
         /**
          * 发短信验证码
          * @description 按手机号 + 用途限流；验证码一次性有效（默认 5 分钟）。
+         *     能力受限：投递通道未接入时返回 **422**（`PLT_VALIDATION_FAILED`，detail 含「投递」），
+         *     不是 501——参数与校验链路可用，补齐通道后即可重试。
          */
         post: operations["clientSendSmsCode"];
         delete?: never;
@@ -517,7 +519,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 发邮件验证码 */
+        /**
+         * 发邮件验证码
+         * @description 发送邮件验证码；投递通道未接入时返回 **422**（`PLT_VALIDATION_FAILED`，detail 含「投递」）。
+         */
         post: operations["clientSendEmailCode"];
         delete?: never;
         options?: never;
@@ -726,12 +731,12 @@ export interface paths {
          *     - `amount_cents` ∈ [100, 5000000]（1 元 .. 50000 元），越界 422；
          *     - `channel` 必须在**当前已启用且本部署支持**的渠道内（alipay / wechat），
          *       否则 409 `BIL_PAYMENT_GATEWAY_DISABLED`；
-         *     - 网关预下单能力未接入时返回 **501**（能力缺失，不是参数错误）；
+         *     - 网关预下单能力未接入时返回 **501** / `PLT_NOT_IMPLEMENTED`（能力缺失，不是参数错误）；
          *     - 同键同内容重放首次结果，同键异内容 409 `FIN_IDEMPOTENCY_CONFLICT`。
          *
          *     `return_url` **接受但不透传**：当前网关契约不携带跳回地址，丢弃它只少一次跳转。
          *
-         *     **到账链路尚未接线**：本端点只创建待支付单并给出支付链接，不会加余额。
+         *     **到账链路未接入**：本端点只创建待支付单并给出支付链接，不会加余额。
          */
         post: operations["clientCreateRecharge"];
         delete?: never;
@@ -1707,6 +1712,8 @@ export interface paths {
          * 在线测试发送
          * @description 服务端硬限 10 个号码（对应能力 C-SMS-002 的 `CONSOLE_TEST_MAX_PHONES`），
          *     超出返回 422；测试发送同样经过防刷与计费链路。
+         *     能力受限：测试发送通道未接入时返回 **501** / `PLT_NOT_IMPLEMENTED`
+         *     （detail 含「测试发送」）。
          */
         post: operations["clientCreateSmsTestSend"];
         delete?: never;
@@ -2535,6 +2542,7 @@ export interface paths {
         /**
          * 实名认证回调
          * @description 未认证入口；限流在验签之前，验签失败统一 401。
+         *     能力受限：验签适配器未接入时返回 **501** / `PLT_NOT_IMPLEMENTED`（detail 含「回调」）。
          */
         post: operations["clientVerificationWebhook"];
         delete?: never;
@@ -2750,6 +2758,7 @@ export interface paths {
         /**
          * 重放滞留回补
          * @description 重放预扣余额回补；同幂等键重复重放返回首次结果。
+         *     能力受限：重放适配器未接入时返回 **501** / `PLT_NOT_IMPLEMENTED`（detail 含「重放」）。
          */
         post: operations["adminReplayStuckPayment"];
         delete?: never;
@@ -2818,6 +2827,8 @@ export interface paths {
          * 手工调增/调减余额
          * @description **高风险操作**：必须留操作人、原因与审计；走账本 + 批次 + 余额同事务，
          *     退款与手工冲抵共用唯一入账通道。
+         *     能力受限：参数非法返回 **422**（`PLT_VALIDATION_FAILED`）；手工调账能力未接入时
+         *     返回 **501** / `PLT_NOT_IMPLEMENTED`，不得用 500 或静默成功代替。
          */
         post: operations["adminAdjustFinanceAccount"];
         delete?: never;
@@ -4336,6 +4347,7 @@ export interface paths {
         /**
          * 上传媒体
          * @description `multipart/form-data`；单文件 ≤ 20 MB。
+         *     能力受限：对象存储未接入时返回 **501** / `PLT_NOT_IMPLEMENTED`（detail 含「存储」）。
          */
         post: operations["adminUploadMediaFile"];
         delete?: never;
@@ -5326,7 +5338,7 @@ export interface paths {
         put?: never;
         /**
          * 归档恢复只读校验
-         * @description 按 manifest 只读校验归档物可恢复性，不导入数据（对应 C-OPS-004c）。
+         * @description 按 manifest 只读校验归档物可恢复性，不导入数据（对应 C-OPS-004c）；适配器未接入时返回 **501** / `PLT_NOT_IMPLEMENTED`。
          */
         post: operations["adminCheckLogArchiveRestore"];
         delete?: never;
@@ -5384,7 +5396,7 @@ export interface paths {
         put?: never;
         /**
          * 发起全量备份
-         * @description 异步执行；完成后必须有 sha256 与大小，否则不得视为 completed。
+         * @description 异步执行；完成后必须有 sha256 与大小，否则不得视为 completed。数据库运维适配器未接入时返回 **501** / `PLT_NOT_IMPLEMENTED`。
          */
         post: operations["adminCreateDatabaseBackup"];
         delete?: never;
@@ -5407,7 +5419,7 @@ export interface paths {
         put?: never;
         /**
          * 校验备份完整性
-         * @description 重算 sha256 与记录比对；不一致即标记失败并告警。
+         * @description 重算 sha256 与记录比对；不一致即标记失败并告警。数据库运维适配器未接入时返回 **501** / `PLT_NOT_IMPLEMENTED`。
          */
         post: operations["adminVerifyDatabaseBackup"];
         delete?: never;
@@ -5434,6 +5446,7 @@ export interface paths {
          *     **旧系统没有任何恢复验证**（只有 `markCompleted(filename, size)`），
          *     因此「备份文件存在」从不等于「可恢复」。本演练是门禁要求的唯一证据来源。
          *     演练本身只读生产库、只写一次性临时库，不触碰生产数据。
+         *     能力受限：数据库运维适配器未接入时返回 **501** / `PLT_NOT_IMPLEMENTED`。
          */
         post: operations["adminRestoreDrillDatabaseBackup"];
         delete?: never;
@@ -5799,6 +5812,7 @@ export interface paths {
          * @description 上传端点（`POST /admin/media_files`）返回的 `url` 在未配置
          *     `MEDIA_BASE_URL` 时是站内相对路径（`/<group>/<date>/<name>`），
          *     由本路由提供内容。
+         *     能力受限：对象存储未接入时返回 **501** / `PLT_NOT_IMPLEMENTED`（detail 含「存储」）。
          *
          *     约束：
          *     - 只读（GET / HEAD）；目录不列表（直接 404）；
@@ -7008,6 +7022,8 @@ export interface paths {
          * 请求恢复归档到临时库
          * @description 异步任务：把归档物恢复到指定临时库，用于数据找回或恢复演练。
          *     **不影响在线库**。需要 `database.manage` 权限 + 二次确认。
+         *     能力受限：归档恢复适配器未接入时返回 **501** / `PLT_NOT_IMPLEMENTED`
+         *     （detail 含「归档恢复」）。
          */
         post: operations["adminRequestArchiveRestore"];
         delete?: never;
@@ -7081,9 +7097,10 @@ export interface paths {
         put?: never;
         /**
          * 余额支付账单
-         * @description 用账户余额付清整张账单（当前已实现的唯一支付方式；网关支付与混合支付
-         *     尚未接线，契约中的 `POST /client/billing/invoices/{id}/payments` 已标
-         *     `x-implemented: false`）。
+         * @description 用账户余额付清整张账单（余额支付的便捷入口）。统一的支付端点
+         *     `POST /client/billing/invoices/{id}/payments` 已实现（`x-implemented: true`）：
+         *     `channel=balance` 走余额支付，`channel=alipay/wechat` 且携带 `mix` 走混合支付；
+         *     纯网关支付（无 `mix`）因部署未接入网关返回 409 `BIL_PAYMENT_GATEWAY_DISABLED`。
          *
          *     **必须携带 `Idempotency-Key`**：缺键返回 422 `PLT_IDEMPOTENCY_KEY_INVALID`，
          *     绝不按账单 ID 自动生成（那会把两次合法支付判成重复）。
@@ -7252,8 +7269,9 @@ export interface paths {
          *     公告与帮助是两套独立导航，服务端不猜默认类型——静默选一个会让
          *     客户端拼错参数时页面悄悄变成另一个栏目。
          *
-         *     契约中的 `/site/notices`、`/site/help_articles` 是旧 PHP 系统的拆分写法，
-         *     新实现合并为本文档并标 `x-implemented: false`（保留供迁移对照）。
+         *     契约中的 `/site/notices`、`/site/help_articles` 是旧 PHP 系统的拆分读端，
+         *     当前均已实现（`x-implemented: true`）。新前端统一走本文档的 `?kind=`
+         *     合并读端；拆分端点仅供迁移对照，两者不可混用。
          */
         get: operations["siteListArticles"];
         put?: never;
@@ -7586,15 +7604,15 @@ export interface components {
             token?: string;
         } | null;
         /**
-         * @description **当前实现只签发 access token**：刷新链路（`/client/auth/token/refresh`）
-         *     尚未接线，`identity.http.tokenResponse` 明确不返回 `refresh_token`
-         *     （给一个无法使用的 refresh_token 只会让客户端误以为能自动续期）。
-         *     刷新实现后把 `refresh_token` 加回 required 即可——只增字段是兼容变更
-         *     （API-DESIGN.md §1.9）。
+         * @description 登录成功后返回的令牌对。刷新链路已接线并可用
+         *     （`POST /client/auth/token/refresh`，原子消费）；口令登录与验证码登录
+         *     响应字段一致。本部署未注入刷新签发能力时不返回 `refresh_token`
+         *     （字段带 `omitempty`），并在启动日志明示；注入后签发失败不会降级。
+         *     只增字段是兼容变更（API-DESIGN.md §1.9）。
          */
         TokenPair: {
             access_token: string;
-            /** @description 刷新链路未实现前不返回 */
+            /** @description 刷新令牌；仅在签发能力已注入时返回 */
             refresh_token?: string;
             /** @constant */
             token_type: "Bearer";
@@ -7697,6 +7715,15 @@ export interface components {
              * @description 支付完成后跳回地址（仅网关支付）
              */
             return_url?: string;
+            /**
+             * @description 网关内部的支付方式（仅易支付这类聚合网关需要）。
+             *
+             *     易支付用一个插件承载支付宝与微信两个渠道，`channel=yipay` 时必须
+             *     靠它区分走哪一家；缺省时按网关默认渠道（易支付为 `alipay`）。
+             *     直连支付宝/微信的部署忽略本字段。
+             * @enum {string}
+             */
+            payment_type?: "alipay" | "wxpay";
         };
         Payment: {
             id: string;
@@ -7818,9 +7845,9 @@ export interface components {
         /**
          * @description 修改支付宝收款账号。
          *
-         *     **必须同时提交口令或短信验证码**：这是资金打款目标，一旦被改，
-         *     后续退款会打到别人账上。旧系统要求 password + code 双因子；
-         *     新契约至少要求其一（`code` 必填，`current_password` 可选叠加）。
+         *     资金打款目标，一旦被改后续退款会打到别人账上。已裁决不引入
+         *     短信/邮件验证码因子：修改由已认证会话 + 当前口令校验 + 安全审计
+         *     `security.alipay.update` 保证。
          *
          *     `real_name_masked` / `verified` / `updated_at` 会被接受但**忽略**——
          *     客户端可能把 GET 响应原样回传，把 `real_name_masked` 写回姓名列
@@ -7828,10 +7855,8 @@ export interface components {
          */
         AlipayAccountUpdate: {
             account: string;
-            /** @description 短信/邮件验证码（`purpose=bind_alipay`） */
-            code: string;
-            /** @description 当前登录口令（可选，与 code 叠加时更强） */
-            current_password?: string;
+            /** @description 当前登录口令（服务端强制校验） */
+            current_password: string;
             real_name_masked?: string;
             verified?: boolean;
             updated_at?: string | null;
@@ -7887,15 +7912,57 @@ export interface components {
             /** @enum {string} */
             customer_type?: "personal" | "enterprise" | "channel";
         };
+        /**
+         * @description 可用充值渠道。
+         *
+         *     **五维模型（2026-11-29 补齐）**：一个插件可承载多个支付方式
+         *     （易支付同时开 `alipay` 与 `wxpay`），因此「网关」与「支付方式」
+         *     是两个独立维度，不能用单一拼接串表达：
+         *
+         *     - `key`：插件/网关标识（`yipay`），与 `code` 同值，供前端既有代码读取；
+         *     - `option_key`：用户选择的稳定键（`yipay:wxpay`），作为充值请求的
+         *       `channel` 或 `option_key` 回传；
+         *     - `plugin_name`：插件名（如「易支付」），**仅管理端展示**，
+         *       用户端不得渲染；
+         *     - `channel_name`：支付方式展示名（如「微信支付」），用户端只读这一个；
+         *     - `payment_type`：易支付内部的渠道参数（`alipay` / `wxpay`），
+         *       下单时必须原样回传。
+         *
+         *     `name` 与 `label` 是历史同义别名：`name` 恒等于 `plugin_name`、
+         *     `label` 恒等于 `channel_name`。
+         */
         RechargeChannel: {
             code: components["schemas"]["PaymentGatewayCode"];
+            /** @description 历史别名，等于 `plugin_name` */
             name: string;
             enabled: boolean;
             min_cents?: components["schemas"]["Money"];
             max_cents?: components["schemas"]["Money"];
             /** @description 手续费万分比（0 = 免手续费），禁止 float */
             fee_bp?: number;
+            /** @description 插件/网关标识，与 `code` 同值 */
+            key?: string;
+            /** @description 用户选择的稳定键（`<网关>:<支付方式>`） */
+            option_key?: string;
+            /** @description 插件名（管理端维度，用户端不得渲染） */
+            plugin_name?: string;
+            /** @description 支付方式展示名（用户端唯一可读的展示名） */
+            channel_name?: string;
+            /** @description 历史别名，等于 `channel_name` */
+            label?: string;
+            /**
+             * @description 易支付内部的渠道参数（alipay / wxpay）
+             * @enum {string}
+             */
+            payment_type?: "alipay" | "wxpay";
         };
+        /**
+         * @description 充值单。
+         *
+         *     `qr_code` / `poll_token` / `poll_expires_at` 是收银台交付与轮询所需
+         *     的三件套（2026-11-29 补齐）：前端 `useRecharge` 已按这些字段工作，
+         *     此前契约未声明，字段虽在响应里却不可枚举。
+         */
         Recharge: {
             payment_no: string;
             amount_cents: components["schemas"]["Money"];
@@ -7904,6 +7971,15 @@ export interface components {
             status: "pending" | "succeeded" | "failed" | "cancelled";
             invoice_id?: string | null;
             payment_id?: string | null;
+            /** @description 网关返回的收银台/二维码地址（可能为空：扫码通道由前端生成二维码） */
+            qr_code?: string;
+            /** @description 轮询凭证；查询充值状态时作为 `poll_token` 参数回传 */
+            poll_token?: string;
+            poll_expires_at?: components["schemas"]["Timestamp"];
+            /** @description 网关标识（与 `channel` 同值，供前端既有代码读取） */
+            gateway?: string;
+            /** @description 支付方式（alipay / wxpay） */
+            payment_type?: string;
             gateway_payload?: {
                 [key: string]: unknown;
             } | null;

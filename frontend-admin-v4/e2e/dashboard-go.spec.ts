@@ -5,7 +5,7 @@ import { collectConsoleErrors, expect, mockDashboard, test } from './fixtures';
  *
  * 这个用例存在的理由：本次迁移改了两件**看起来对、错了却不报错**的事——
  *
- *   1. 接口路径从 `/v2/admin/dashboard/*` 换成 `/admin/dashboard/*`
+ *   1. 接口路径从 `/api/v1/admin/dashboard/*` 换成 `/admin/dashboard/*`
  *      （共享客户端对非 /client|/site|/admin 前缀硬拦截，路径漏改会得到
  *      「该功能尚未接入 Go API」，页面静默退回空态）；
  *   2. 金额单位从「元」换成「整数分」（`income_cents`）。单位错会让金额
@@ -68,5 +68,5 @@ test('仪表盘请求命中 Go 路径而非 /v2', async ({ page }) => {
 
   expect(dashboardRequests.some((p) => p.endsWith('/admin/dashboard/stats'))).toBe(true);
   expect(dashboardRequests.some((p) => p.endsWith('/admin/dashboard/monthly_revenue'))).toBe(true);
-  expect(dashboardRequests.some((p) => p.startsWith('/v2/'))).toBe(false);
+  expect(dashboardRequests.some((p) => /^\/v2\//.test(p))).toBe(false);
 });

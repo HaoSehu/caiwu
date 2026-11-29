@@ -24,7 +24,7 @@ test('新客户日报：慢的旧响应不覆盖新日期数据', async ({ page 
   let callIndex = 0;
   const releases: Array<() => void> = [];
 
-  await page.route('**/v2/admin/finance/new-customer-daily-summary*', async (route: Route) => {
+  await page.route('**/api/v1/admin/finance/new-customer-daily-summary*', async (route: Route) => {
     const current = callIndex;
     callIndex += 1;
     // 第一次请求挂起，直到用例显式放行

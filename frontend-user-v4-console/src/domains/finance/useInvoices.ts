@@ -7,7 +7,8 @@ import { useUserStore } from '@/store/modules/user';
 import { getErrorMessage } from '@/utils/error';
 
 import { formatBalanceText } from './balance';
-import { amountDueCents, type Invoice } from './invoice';
+import type { Invoice } from './invoice';
+import { amountDueCents } from './invoice';
 
 export function useInvoiceList() {
   const user = useUserStore();

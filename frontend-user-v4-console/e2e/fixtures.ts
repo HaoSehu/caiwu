@@ -41,7 +41,7 @@ export const E2E_USER_INFO = {
 /**
  * `GET /api/v1/client/auth/me` 的 **Go 平铺契约**（无 `code/data` 信封）。
  *
- * 与 `E2E_USER_INFO` 是两种形状：后者是旧 PHP `/v2/client/auth/info` 的信封内
+ * 与 `E2E_USER_INFO` 是两种形状：后者是旧 PHP `/api/v1/client/auth/info` 的信封内
  * 字段，保留给尚未迁移的用例；新页面（含路由守卫）读的是这里。
  * `readClientProfile` 要求 `id` 与 `account` 非空，缺任一项会直接抛错。
  */
@@ -101,17 +101,15 @@ export async function seedClientSession(page: Page, token = E2E_CLIENT_TOKEN) {
 
 /** 站点配置：每个路由切换都会拉取，登录页也需要，必须 mock。 */
 export async function mockSiteConfig(page: Page, data: Record<string, unknown> = E2E_SITE_CONFIG) {
-  await page.route('**/api/v2/site/config*', (route) => route.fulfill(jsonResponse(envelope(data))));
+  await page.route('**/api/v1/site/config*', (route) => route.fulfill(jsonResponse(envelope(data))));
 }
 
 /** 当前登录用户信息：requireAuth 路由在 profileHydrated 为空时会调用。 */
 export async function mockAuthInfo(page: Page, data: Record<string, unknown> = E2E_CLIENT_ME) {
   // 认证已切到 Go：`clientAuthApi.info()` 现在打 `GET /api/v1/client/auth/me`，
-  // 响应是**裸对象**（无 `code/data` 信封）。只 mock 旧的 `/api/v2/client/auth/info`
+  // 响应是**裸对象**（无 `code/data` 信封）。只 mock 旧的 `/api/v1/client/auth/me`
   // 会让路由守卫拿到 500，导航被静默吞掉——所有「已登录」页面都会卡在首屏。
   await page.route('**/api/v1/client/auth/me*', (route) => route.fulfill(jsonResponse(data)));
-  // 旧 PHP 入口保留兼容（尚未迁移的页面仍可能调用），响应带信封。
-  await page.route('**/api/v2/client/auth/info*', (route) => route.fulfill(jsonResponse(envelope(E2E_USER_INFO))));
 }
 
 /** Go 余额接口：`getUserInfo` 与 `refreshBalance` 会并发调用它。 */

@@ -43,14 +43,14 @@ func TestIssueChallengeWritesDigestNotPlaintext(t *testing.T) {
 	// 参数顺序：challenge_id, purpose, method, target_hash, binding_hash, code_hash, expires, created
 	mock.ExpectExec("INSERT INTO identity_verification_challenges").
 		WithArgs(
-			sqlmock.AnyArg(),             // challenge_id
-			"register",                   // purpose
-			"sms",                        // method
-			sqlmock.AnyArg(),             // target_hash
-			sqlmock.AnyArg(),             // binding_hash
-			sqlmock.AnyArg(),             // code_hash
-			sqlmock.AnyArg(),             // expires_at
-			sqlmock.AnyArg(),             // created_at
+			sqlmock.AnyArg(), // challenge_id
+			"register",       // purpose
+			"sms",            // method
+			sqlmock.AnyArg(), // target_hash
+			sqlmock.AnyArg(), // binding_hash
+			sqlmock.AnyArg(), // code_hash
+			sqlmock.AnyArg(), // expires_at
+			sqlmock.AnyArg(), // created_at
 		).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 

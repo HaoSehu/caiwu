@@ -181,7 +181,7 @@ func TestCallbackHTTPGatewayCaseAndSpaceInsensitive(t *testing.T) {
 func TestCallbackHTTPFormBody(t *testing.T) {
 	f := newCallbackHTTPFake(t, nil)
 	rec := f.serve(http.MethodPost, callbackWebhookPath("alipay"),
-		"out_trade_no=PAY20261117001&trade_no=ALI-FORM-1&trade_status=TRADE_SUCCESS", nil)
+		"out_trade_no=PAY20261117001&trade_no=ALI-FORM-1&trade_status=TRADE_SUCCESS&total_amount=99.00", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("表单报文应返回 200，实际 %d（body=%s）", rec.Code, rec.Body.String())
 	}
@@ -321,10 +321,14 @@ func TestCallbackHTTPBadSignatureThenRealCallbackNotDuplicate(t *testing.T) {
 
 // TestCallbackHTTPUnknownGatewayIs404 非第三方网关编码直接 404，
 // 且**不读报文、不验签、不写审计**（C-BIL-013）。
+//
+// `yipay` 2026-11-29 起已在白名单内（生产唯一实际网关），
+// 不再属于本清单；它进入验签链路的行为由
+// `TestCallbackHTTPYipayEntersVerification` 覆盖。
 func TestCallbackHTTPUnknownGatewayIs404(t *testing.T) {
 	// balance/free/manual 都是「非第三方资金流入」，ali_pay 是旧库别名，
-	// 都不在可用网关白名单里。
-	for _, gw := range []string{"balance", "free", "manual", "ali_pay", "yipay", "stripe", "nope"} {
+	// stripe 无 Go 验签适配器，都不在可用网关白名单里。
+	for _, gw := range []string{"balance", "free", "manual", "ali_pay", "stripe", "nope"} {
 		f := newCallbackHTTPFake(t, nil)
 		rec := f.serve(http.MethodPost, callbackWebhookPath(gw), string(jsonCallback("T-X")), nil)
 
@@ -335,6 +339,18 @@ func TestCallbackHTTPUnknownGatewayIs404(t *testing.T) {
 		if f.repo.inserts != 0 {
 			t.Errorf("网关 %q 不得写审计，实际写 %d 行", gw, f.repo.inserts)
 		}
+	}
+}
+
+// TestCallbackHTTPYipayEntersVerification 钉死阶段 0 的裁决：yipay 会进验签。
+//
+// 断言「验签被调用」而不是「返回 200」：本用例的验签器替身按通道是否匹配
+// 决定放行，yipay 只有在白名单里才会走到它。
+func TestCallbackHTTPYipayEntersVerification(t *testing.T) {
+	f := newCallbackHTTPFake(t, nil)
+	f.serve(http.MethodPost, callbackWebhookPath("yipay"), string(jsonCallback("T-YIPAY")), nil)
+	if f.ver.calls == 0 {
+		t.Fatal("yipay 在白名单内，必须进入验签链路（C-BIL-013 只拦未登记编码）")
 	}
 }
 
@@ -509,5 +525,122 @@ func TestCallbackNilLimiterFallsBack(t *testing.T) {
 	}
 	if h.limiter == nil {
 		t.Fatal("nil Limiter 必须退回进程内兜底，而不是不限流")
+	}
+}
+
+// TestCallbackHTTPUnavailableVerifierReturns5xx：验签能力未配置必须是 5xx。
+//
+// 回 401 会让网关误判为「报文被篡改」而停止重试/告警；5xx 才能让网关在
+// 运维补齐密钥后继续投递。审计仍必须留一条 verified=false 的记录。
+func TestCallbackHTTPUnavailableVerifierReturns5xx(t *testing.T) {
+	f := newCallbackHTTPFake(t, ErrCallbackUnavailable)
+	rec := f.serve(http.MethodPost, callbackWebhookPath("alipay"), string(jsonCallback("T-UNAVAILABLE")), nil)
+
+	callbackWantProblem(t, rec, http.StatusInternalServerError, errs.CodePLTInternal)
+	if f.ver.calls != 1 {
+		t.Fatalf("验签应被调用 1 次，实际 %d", f.ver.calls)
+	}
+	if len(f.repo.rows) != 1 || f.repo.rows[0].Verified {
+		t.Fatalf("未配置也必须留一条 verified=false 的审计：%+v", f.repo.rows)
+	}
+	if strings.Contains(rec.Body.String(), "缺网关公钥") {
+		t.Fatal("错误体不得回显验签器内部原因")
+	}
+}
+
+// ── 成功应答（ACK）──────────────────────────────────────────────────────
+
+// TestCallbackAckIsGatewayRecognized 200 必须回网关认识的文本，
+// 否则网关会无限重投（旧库 buildNotifyResponse 同样是 success）。
+func TestCallbackAckIsGatewayRecognized(t *testing.T) {
+	cases := []struct {
+		gw       string
+		wantBody string
+		wantCT   string
+	}{
+		{"alipay", "success", "text/plain; charset=utf-8"},
+		{"yipay", "success", "text/plain; charset=utf-8"},
+		{"wechat", `{"code":"SUCCESS","message":"成功"}`, "application/json; charset=utf-8"},
+	}
+	for _, c := range cases {
+		t.Run(c.gw, func(t *testing.T) {
+			f := newCallbackHTTPFake(t, nil)
+			// 易支付的金额字段是 `money`（元），与支付宝的 `total_amount` 不同；
+			// 用错字段会让 extractAmountCents 走「缺少金额」分支（422）。
+			body := string(jsonCallback("T-ACK"))
+			if c.gw == "yipay" {
+				body = `{"out_trade_no":"PAY20261117001","trade_no":"T-ACK","money":"99.00","status":"1"}`
+			}
+			rec := f.serve(http.MethodPost, callbackWebhookPath(c.gw), body, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("应 200，实际 %d", rec.Code)
+			}
+			if got := rec.Body.String(); got != c.wantBody {
+				t.Fatalf("ACK 体 = %q，期望 %q", got, c.wantBody)
+			}
+			if got := rec.Header().Get("Content-Type"); got != c.wantCT {
+				t.Fatalf("Content-Type = %q，期望 %q", got, c.wantCT)
+			}
+		})
+	}
+}
+
+// ── 重复投递的入账补做 ────────────────────────────────────────────────
+
+// retrySettler 记录 Settle 调用次数，可编程失败。
+type retrySettler struct {
+	calls int
+	errs  []error // 按索引返回；用尽后返回 nil
+}
+
+func (s *retrySettler) Settle(context.Context, *CallbackSettlementInput) (uint64, error) {
+	s.calls++
+	if s.calls-1 < len(s.errs) {
+		return 0, s.errs[s.calls-1]
+	}
+	return 1, nil
+}
+
+// TestCallbackDuplicateRetriesSettlement **核心回归**：
+// 首次投递占位成功但入账失败 → 网关重投时必须补做入账。
+//
+// 修复前 `if !Duplicate` 会让重投跳过 Settle，那笔钱永久不入账。
+func TestCallbackDuplicateRetriesSettlement(t *testing.T) {
+	repo := &memCallbacks{}
+	ver := &stubVerifier{}
+	svc := newCallbackSvc(t, repo, ver)
+	settler := &retrySettler{errs: []error{errors.New("行锁等待超时")}}
+	h, err := NewCallbackHandler(CallbackDeps{Callbacks: svc, Settlement: settler})
+	if err != nil {
+		t.Fatalf("NewCallbackHandler: %v", err)
+	}
+
+	var rec *httptest.ResponseRecorder
+	serve := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost,
+			callbackWebhookPath("alipay"), strings.NewReader(string(jsonCallback("T-RETRY"))))
+		r := chi.NewRouter()
+		h.MountWebhook(r)
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+		return rr
+	}
+
+	// 第一次：占位成功，入账失败 → 5xx（让网关重投）。
+	rec = serve()
+	if rec.Code < 500 {
+		t.Fatalf("入账失败应回 5xx，实际 %d", rec.Code)
+	}
+	if settler.calls != 1 {
+		t.Fatalf("第一次应调用入账 1 次，实际 %d", settler.calls)
+	}
+
+	// 第二次（网关重投）：占位命中重复，但**必须再尝试入账**。
+	rec = serve()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("重投应 200，实际 %d（%s）", rec.Code, rec.Body.String())
+	}
+	if settler.calls != 2 {
+		t.Fatalf("重投必须补做入账（修复前会被 Duplicate 跳过），实际调用 %d 次", settler.calls)
 	}
 }

@@ -5,9 +5,7 @@
         <t-button :loading="financeState.loading" @click="loadFinanceLogs">刷新</t-button>
       </template>
 
-      <t-alert v-if="financeState.error" theme="warning" class="console-inline-alert">{{
-        financeState.error
-      }}</t-alert>
+      <t-alert v-if="financeState.error" theme="warning" class="console-inline-alert">{{ financeState.error }}</t-alert>
 
       <!-- 汇总来自服务端：整个服务口径（不是本页合计），未加载/失败时显示 -- 而不是 ¥0.00 -->
       <div class="log-summary finance-summary">

@@ -8,7 +8,7 @@ import request from '@/utils/request';
  *
  * PB-02：原先这些助手与全部 22 个域的接口定义挤在 `api/client.ts` 一个模块里，
  * 结果任何页面 import 它都会把整份端点表与 normalize 逻辑带进首屏入口
- * （实测入口含 75 条 /v2/client/* 端点）。抽到独立模块后，各域子模块只引这里。
+ * （入口集中转发 /client/* 端点）。抽到独立模块后，各域子模块只引这里。
  */
 
 export type QueryParams = Record<string, unknown> | undefined;

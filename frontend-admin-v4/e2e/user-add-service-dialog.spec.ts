@@ -60,20 +60,20 @@ const EMPTY_OPTIONS = envelope({ list: [] as Record<string, unknown>[] });
 
 async function mockPage(page: Page) {
   await mockAuthenticatedSession(page);
-  await page.route('**/v2/admin/users/1**', (route) => {
+  await page.route('**/api/v1/admin/users/1**', (route) => {
     if (/\/services/.test(route.request().url())) {
       return route.fulfill(jsonResponse(envelope({ list: [], total: 0, page: 1, page_size: 10 })));
     }
     return route.fulfill(jsonResponse(envelope(USER_DETAIL_RESPONSE)));
   });
-  await page.route('**/v2/admin/member-levels*', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
-  await page.route('**/v2/admin/promotion-ambassadors*', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
+  await page.route('**/api/v1/admin/member-levels*', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
+  await page.route('**/api/v1/admin/promotion-ambassadors*', (route) => route.fulfill(jsonResponse(EMPTY_OPTIONS)));
   const treeBody = jsonResponse(envelope(PRODUCT_TREE_RESPONSE));
   const osBody = jsonResponse(
     envelope({ groups: [{ label: 'Linux', children: [{ value: 'centos9', label: 'CentOS 9' }] }] }),
   );
-  await page.route('**/v2/admin/coupon-product-groups**', (route) => route.fulfill(treeBody));
-  await page.route('**/v2/admin/os-options*', (route) => route.fulfill(osBody));
+  await page.route('**/api/v1/admin/coupon-product-groups**', (route) => route.fulfill(treeBody));
+  await page.route('**/api/v1/admin/os-options*', (route) => route.fulfill(osBody));
 }
 
 test('新建实例：弹层能打开、表单仍是两列网格、缺商品时被校验拦下', async ({ page }) => {

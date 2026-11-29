@@ -38,9 +38,9 @@ const ARTICLES_RESPONSE = {
 const JSON_HEADERS = { status: 200, contentType: 'application/json' };
 
 /** 内容分类请求路径 */
-const CATEGORIES_PATH = '**/v2/admin/content/categories*';
+const CATEGORIES_PATH = '**/api/v1/admin/content/categories*';
 /** 内容文章列表请求路径 */
-const ARTICLES_PATH = '**/v2/admin/content/articles*';
+const ARTICLES_PATH = '**/api/v1/admin/content/articles*';
 
 async function mockContentPage(page: Page) {
   const categoriesBody = JSON.stringify(envelope(CATEGORIES_RESPONSE));

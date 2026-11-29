@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
 import type { ClientMePayload } from '../src/types/client';
 import { E2E_CLIENT_TOKEN, seedClientSession } from './fixtures';
@@ -114,7 +115,7 @@ test('partial payment, ambiguous rejection, then explicit retry after reload wit
   await expect(page.locator('dt').filter({ hasText: '可用余额' }).locator('+ dd')).toHaveText('¥0.00');
   expect(posts).toHaveLength(2);
   const key = posts[0].headers['idempotency-key'];
-  expect(key).toMatch(/^[A-Za-z0-9_-]{16,128}$/);
+  expect(key).toMatch(/^[\w-]{16,128}$/);
   for (const post of posts) {
     expect(post.path).toBe(payPath);
     expect(post.body ?? '').toBe('');
@@ -122,7 +123,7 @@ test('partial payment, ambiguous rejection, then explicit retry after reload wit
     expect(post.headers['idempotency-key']).toBe(key);
     expect(post.headers['x-idempotency-key']).toBeUndefined();
   }
-  expect(events.some((event) => event.includes('/v2/client/invoices'))).toBe(false);
+  expect(events.some((event) => event.includes('/api/api/v1/'))).toBe(false);
 });
 
 test('a lost response after commit is resolved by GET without a second payment', async ({ page }) => {

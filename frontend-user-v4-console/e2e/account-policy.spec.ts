@@ -13,6 +13,7 @@ import { E2E_SITE_CONFIG, envelope, expect, seedClientSession, test } from './fi
 
 const BASE_USER = {
   id: 1,
+  account: 'policy@example.com',
   nickname: '策略测试用户',
   display_name: '策略测试用户',
   email: 'policy@example.com',
@@ -44,15 +45,15 @@ function jsonResponse(body: unknown) {
 
 async function mockConsole(page: Page, user: Record<string, unknown>, policy: Record<string, unknown>) {
   await seedClientSession(page);
-  await page.route('**/api/v2/site/config*', (route) => route.fulfill(jsonResponse(envelope(E2E_SITE_CONFIG))));
-  await page.route('**/api/v2/client/auth/info', (route) => {
-    return route.fulfill(jsonResponse(envelope({ ...user, account_policy: policy })));
+  await page.route('**/api/v1/site/config*', (route) => route.fulfill(jsonResponse(envelope(E2E_SITE_CONFIG))));
+  await page.route('**/api/v1/client/auth/me', (route) => {
+    return route.fulfill(jsonResponse({ ...user, account_policy: policy }));
   });
   // 首页与账单页的只读请求，统一返回空列表，避免未 mock 的 404 被记成 console error
-  await page.route('**/api/v2/client/invoices**', (route) => {
+  await page.route('**/api/v1/client/billing/invoices**', (route) => {
     return route.fulfill(jsonResponse(envelope({ list: [], total: 0, page: 1, page_size: 15 })));
   });
-  await page.route('**/api/v2/client/invoices/summary**', (route) => route.fulfill(jsonResponse(envelope({}))));
+  await page.route('**/api/v1/client/billing/invoices/summary**', (route) => route.fulfill(jsonResponse(envelope({}))));
 }
 
 test('开关开启且未绑手机：控制台弹出不可关闭弹窗', async ({ page }) => {
@@ -79,7 +80,7 @@ test('开关开启且未绑手机：控制台弹出不可关闭弹窗', async ({
 
 test('点「去完成」跳到个人资料页并自动打开手机绑定弹窗', async ({ page }) => {
   await mockConsole(page, { ...BASE_USER, phone: '' }, POLICY_ON);
-  await page.route('**/api/v2/client/auth/notification-preferences', (route) => {
+  await page.route('**/api/v1/client/auth/notification-preferences', (route) => {
     return route.fulfill(jsonResponse(envelope({ login_notify: 1 })));
   });
 
@@ -93,12 +94,12 @@ test('点「去完成」跳到个人资料页并自动打开手机绑定弹窗',
 
 test('未绑手机用户填写新号码后校验通过并提交', async ({ page }) => {
   await mockConsole(page, { ...BASE_USER, phone: '' }, POLICY_OFF);
-  await page.route('**/api/v2/client/auth/notification-preferences', (route) => {
+  await page.route('**/api/v1/client/auth/notification-preferences', (route) => {
     return route.fulfill(jsonResponse(envelope({ login_notify: 1 })));
   });
 
   let submitted: Record<string, unknown> | null = null;
-  await page.route('**/api/v2/client/auth/phone', async (route) => {
+  await page.route('**/api/v1/client/auth/phone', async (route) => {
     submitted = route.request().postDataJSON() as Record<string, unknown>;
     return route.fulfill(jsonResponse(envelope({ phone: submitted.phone })));
   });
@@ -120,12 +121,12 @@ test('未绑手机用户填写新号码后校验通过并提交', async ({ page 
 
 test('未绑邮箱用户填写新邮箱后校验通过并提交', async ({ page }) => {
   await mockConsole(page, { ...BASE_USER, email: '' }, POLICY_OFF);
-  await page.route('**/api/v2/client/auth/notification-preferences', (route) => {
+  await page.route('**/api/v1/client/auth/notification-preferences', (route) => {
     return route.fulfill(jsonResponse(envelope({ login_notify: 0 })));
   });
 
   let submitted: Record<string, unknown> | null = null;
-  await page.route('**/api/v2/client/auth/email', async (route) => {
+  await page.route('**/api/v1/client/auth/email', async (route) => {
     submitted = route.request().postDataJSON() as Record<string, unknown>;
     return route.fulfill(jsonResponse(envelope({ email: submitted.email })));
   });
@@ -178,7 +179,7 @@ test('未实名用户被要求完成实名，且实名落地页不弹窗', async
     { ...BASE_USER, is_verified: 0, verification_status: 0 },
     { require_verification: true, require_phone: false, require_email: false, missing_items: ['verification'] },
   );
-  await page.route('**/api/v2/client/verification/**', (route) => route.fulfill(jsonResponse(envelope({}))));
+  await page.route('**/api/v1/client/verification/**', (route) => route.fulfill(jsonResponse(envelope({}))));
 
   await page.goto('/client/dashboard', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.account-policy-dialog .t-dialog').getByText('完成实名认证')).toBeVisible();

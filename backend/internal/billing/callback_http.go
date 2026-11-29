@@ -20,6 +20,7 @@
 package billing
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -51,17 +52,30 @@ const (
 //
 // 为什么是白名单而不是直接 `PaymentChannel(gateway)`：
 //
-//  1. 契约 `PaymentGatewayCode` 枚举里的 `yipay` / `stripe` / `alipay_f2f`
-//     目前**没有**对应的 Go 验签适配器（`IsRealGateway` 只认 alipay/wechat）。
-//     放进来会让一个永远验签失败的通道暴露在未认证链路上。
+//  1. 契约 `PaymentGatewayCode` 枚举里的 `stripe` / `alipay_f2f` 目前
+//     **没有**对应的 Go 验签适配器。放进来会让一个永远验签失败的通道
+//     暴露在未认证链路上。
 //  2. 未登记的编码必须在**验签之前**就消失（C-BIL-013）。服务层也会再拦一次
 //     （`IsRealGateway`），这里是更早的一道：连报文都不读。
+//
+// `yipay` 在列：它是生产唯一实际网关（旧库无微信支付插件，微信走它的
+// wxpay 通道）。它的验签器由装配层经 `RegisterChannelVerifier` 注入；
+// 未注入时仍 fail-closed 为 5xx，不会变成「接受伪造回调」。
 //
 // 新增网关时必须**同时**实现 CallbackVerifier 并在此登记；只登记不实现等于
 // 开了一个永远 401 的公开入口，只会给日志制造噪声。
 var callbackChannels = map[string]PaymentChannel{
 	"alipay": ChannelAlipay,
 	"wechat": ChannelWechat,
+	"yipay":  ChannelYipay,
+}
+
+// CallbackSettler 是「把已验签回调落成资金事实」的能力面。
+//
+// 由 `*CallbackSettlementService`（购买）与装配层的分派器（按账单类型
+// 分流到购买/充值）共同满足。
+type CallbackSettler interface {
+	Settle(ctx context.Context, in *CallbackSettlementInput) (uint64, error)
 }
 
 // CallbackDeps 是回调 Handler 的依赖。
@@ -70,6 +84,16 @@ var callbackChannels = map[string]PaymentChannel{
 // 验签与留痕都已在服务层内完成，这里多注入一样就多一个绕过服务层的口子。
 type CallbackDeps struct {
 	Callbacks *CallbackService
+	// Settlement 把已验签回调落成「支付单 succeeded + 账单 paid」。
+	//
+	// 允许 nil 仅为兼容未接线/测试路径：**生产必须注入**，否则回调只留审计
+	// 不入账（钱到网关、账不落库）。装配层在 routes.go 注入并接履约触发。
+	//
+	// 类型从具体 `*CallbackSettlementService` 收窄为接口：购买账单与充值账单
+	// 的后半段不同（前者开通服务、后者加余额），装配层用一个按
+	// `invoice.type` 分流的组合实现同时满足两种。用具体类型会让充值
+	// **无法**复用这条已验签的入账入口，只能在别处再写一条（等于两份验签路径）。
+	Settlement CallbackSettler
 	// Limiter 是 IP 级限流（AllowChecker：内存或分布式）。**可为 nil**：
 	// nil 时以 WARN 记录并仍限流（用进程内兜底），绝不让「未装配」变成
 	// 「完全不限流」——这是公开入口，网关与伪造者共用同一条路径。
@@ -80,8 +104,9 @@ type CallbackDeps struct {
 //
 // 无内部可变状态，可并发共享。
 type CallbackHandler struct {
-	callbacks *CallbackService
-	limiter   ratelimit.AllowChecker
+	callbacks  *CallbackService
+	settlement CallbackSettler
+	limiter    ratelimit.AllowChecker
 }
 
 // NewCallbackHandler 构造回调处理器；依赖为 nil 即拒绝（fail-closed）。
@@ -97,7 +122,11 @@ func NewCallbackHandler(deps CallbackDeps) (*CallbackHandler, error) {
 		slog.Warn("billing: 回调限流器未装配，使用进程内兜底限流（多实例下限额放大）")
 		limiter = ratelimit.NewMemoryChecker(ratelimit.NewLimiter(time.Now))
 	}
-	return &CallbackHandler{callbacks: deps.Callbacks, limiter: limiter}, nil
+	return &CallbackHandler{
+		callbacks:  deps.Callbacks,
+		settlement: deps.Settlement,
+		limiter:    limiter,
+	}, nil
 }
 
 // MountWebhook 注册回调路由（路径相对 `/api/v1`）。
@@ -198,12 +227,70 @@ func (h *CallbackHandler) handlePaymentWebhook(w http.ResponseWriter, r *http.Re
 	// 服务层已经把「重复」翻译成 nil error，正是为了让网关收到 2xx 而不是
 	// 按退避策略一直重投同一笔。
 	//
-	// 刻意**不写响应体**：契约对 200 没有声明 content，而真实网关对成功应答的
-	// 文本各有要求（支付宝要字面量 `success`）。逐网关的 ACK 文本属于网关
-	// 适配器的职责，目前尚未实现；这里给空体是唯一不撒谎、也不把某一家网关的
-	// 约定固化成通用行为的写法。若将来某网关必须回特定文本，应在 CallbackVerifier
-	// 同层新增 AckBuilder，而不是在本层 if/else 网关名。
+	// 入账必须在 200 之前完成：验签通过但金额/支付单对不上时回 5xx，
+	// 让网关保留重试；不能先 200 再异步入账（网关停止重试后失败即永久丢失）。
+	// 履约的开通部分则在入账提交后触发（Settlement 的 afterPaid），
+	// 失败不回滚支付，由兜底重试处理。
+	// **重复投递也要尝试入账**（幂等）。
+	//
+	// 早先这里是 `if !outcome.Duplicate { Settle(...) }`，把「审计占位已存在」
+	// 当成「业务已入账」。两者不在同一事务里：首次投递可能占位成功、
+	// 随后 Settle 因行锁等待超时/DB 抖动失败。那一刻 handler 回 5xx，
+	// 网关重投 —— 而重投因占位已存在被判 Duplicate，**永远不再入账**：
+	// 钱到了网关，本地既不 succeeded 也不加余额，且没有任何自动恢复路径。
+	//
+	// `Settle` 自身是幂等的（支付单已 succeeded / 账单已 paid 都直接返回成功），
+	// 因此重复调用是安全的；只有真正未入账时才会推进状态。
+	//
+	// 余额/重复加钱的风险由两层挡住：`MarkSucceeded`/`MarkPaid` 的 CAS
+	// 与充值凭证的唯一键。
+	if h.settlement != nil {
+		if _, serr := h.settlement.Settle(r.Context(), &CallbackSettlementInput{
+			Channel:        outcome.Channel,
+			OutTradeNo:     outcome.OutTradeNo,
+			GatewayTradeNo: outcome.GatewayTradeNo,
+			AmountCents:    outcome.AmountCents,
+		}); serr != nil {
+			errs.WriteProblem(w, r, serr)
+			return
+		}
+	}
+	// 成功应答**必须**回网关认识的文本：
+	//
+	//   - 支付宝 / 易支付（插件网关）：`text/plain` 的 `success`；
+	//   - 微信 APIv3：JSON `{"code":"SUCCESS","message":"成功"}`。
+	//
+	// 旧库 `buildNotifyResponse()` 就是这么做的（插件网关统一 `success`）。
+	// 早先这里给空体，等于告诉网关「没处理成功」——它们会**无限重投**
+	// 同一笔通知，而本地已经入账，于是每次重投都走幂等分支空转。
+	writeCallbackAck(r.Context(), w, channel)
+}
+
+// writeCallbackAck 按通道写成功应答。
+//
+// 放在 HTTP 层而不是适配器：这段文本是**协议级约定**（网关据此停投），
+// 不涉及密钥与业务判断。适配器已经通过 `CallbackVerifier` 表达了「这是哪家网关」，
+// 这里只做映射。
+func writeCallbackAck(ctx context.Context, w http.ResponseWriter, channel PaymentChannel) {
+	var body string
+	var contentType string
+	switch channel {
+	case ChannelWechat:
+		contentType = "application/json; charset=utf-8"
+		body = `{"code":"SUCCESS","message":"成功"}`
+	default:
+		// 支付宝与易支付都认字面量 `success`（旧库插件网关同一实现）。
+		contentType = "text/plain; charset=utf-8"
+		body = "success"
+	}
+	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(http.StatusOK)
+	// 写失败的后果有限：状态码与 Content-Type 已发出，网关按 2xx 停投。
+	// 但仍记日志——若响应体写不出去（连接已断），是「网关没收到 ACK」的信号。
+	if _, err := w.Write([]byte(body)); err != nil {
+		slog.WarnContext(ctx, "写回调 ACK 失败",
+			slog.String("channel", string(channel)), slog.String("error", err.Error()))
+	}
 }
 
 // callbackChannelFromPath 解析并归一化路径里的网关编码。
@@ -243,6 +330,7 @@ func readCallbackBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 //
 // 映射表（api/openapi.yaml `paymentWebhook`）：
 //
+//	ErrCallbackUnavailable             → 5xx（验签器未配置，网关应重试）
 //	ErrCallbackUnauthorized            → 401（验签失败；真实原因只进日志）
 //	BIL_PAYMENT_GATEWAY_DISABLED       → 404（非第三方网关；不暴露存在性）
 //	其余（含审计写入失败）              → 交由 errs.From 归一（多为 500）
@@ -250,6 +338,11 @@ func readCallbackBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 // 「其余」必须保持 fail-closed 地向上冒泡：验签通过但审计/占位写不进去时，
 // 回 2xx 会让网关停止重试，这笔回调就彻底无痕了。
 func callbackProblem(err error) error {
+	if errors.Is(err, ErrCallbackUnavailable) {
+		// 5xx：验签器未配置是**我方部署问题**，网关应按退避策略重试。
+		// 回 401 会让网关误判为「报文被篡改」，把排查方向引到签名算法上。
+		return errs.New(errs.CodePLTInternal, "支付回调验签能力未配置").WithCause(err)
+	}
 	if errors.Is(err, ErrCallbackUnauthorized) {
 		// 用 IDN_SIGNATURE_INVALID（401）而不是自造状态码：错误码表是集中的，
 		// 本批不改 platform/errs。detail 是固定文案，绝不回显验签器的原始错误

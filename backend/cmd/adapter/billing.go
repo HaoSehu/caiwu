@@ -397,6 +397,88 @@ func (r *BillingInvoiceRepo) ListByOrder(ctx context.Context, orderID uint64) ([
 	return r.queryInvoices(ctx, listBillingInvoicesByOrderSQL, arg)
 }
 
+// 履约状态的写路径（`billing.FulfillmentRepository`）。
+//
+// 全部是单条 UPDATE（行锁由 InnoDB 隐式持有）：契约要求「不得先 SELECT 再 UPDATE」，
+// 两步之间状态可能被并发改写。
+const (
+	markBillingFulfillmentPendingSQL = `
+UPDATE billing_invoices
+SET fulfillment_pending = 1,
+    fulfillment_pending_at = UTC_TIMESTAMP(3),
+    fulfillment_cleared_at = NULL,
+    updated_at = UTC_TIMESTAMP(3)
+WHERE id = ?`
+
+	clearBillingFulfillmentPendingSQL = `
+UPDATE billing_invoices
+SET fulfillment_pending = 0,
+    fulfillment_cleared_at = UTC_TIMESTAMP(3),
+    updated_at = UTC_TIMESTAMP(3)
+WHERE id = ?`
+
+	flagBillingRequiresRefundSQL = `
+UPDATE billing_invoices
+SET requires_refund = 1,
+    requires_refund_state = 'flagged',
+    requires_refund_at = COALESCE(requires_refund_at, UTC_TIMESTAMP(3)),
+    requires_refund_note = ?,
+    updated_at = UTC_TIMESTAMP(3)
+WHERE id = ?`
+
+	clearBillingRequiresRefundSQL = `
+UPDATE billing_invoices
+SET requires_refund_state = 'cleared',
+    requires_refund_cleared_at = UTC_TIMESTAMP(3),
+    requires_refund_note = ?,
+    updated_at = UTC_TIMESTAMP(3)
+WHERE id = ? AND requires_refund_state IN ('flagged', 'in_progress')`
+)
+
+// MarkPending 置 `fulfillment_pending=1`。
+func (r *BillingInvoiceRepo) MarkPending(ctx context.Context, invoiceID uint64) error {
+	if r == nil || r.db == nil {
+		return errBillingAdapterNotReady
+	}
+	if _, err := billingConn(ctx, r.db).ExecContext(ctx, markBillingFulfillmentPendingSQL, invoiceID); err != nil {
+		return fmt.Errorf("adapter: 标记账单 %d 履约待办失败: %w", invoiceID, err)
+	}
+	return nil
+}
+
+// ClearPending 置 `fulfillment_pending=0`。
+func (r *BillingInvoiceRepo) ClearPending(ctx context.Context, invoiceID uint64) error {
+	if r == nil || r.db == nil {
+		return errBillingAdapterNotReady
+	}
+	if _, err := billingConn(ctx, r.db).ExecContext(ctx, clearBillingFulfillmentPendingSQL, invoiceID); err != nil {
+		return fmt.Errorf("adapter: 清除账单 %d 履约待办失败: %w", invoiceID, err)
+	}
+	return nil
+}
+
+// FlagRequiresRefund 置 flag=1 + state='flagged'；幂等，flag 永不复位。
+func (r *BillingInvoiceRepo) FlagRequiresRefund(ctx context.Context, invoiceID uint64, note string) error {
+	if r == nil || r.db == nil {
+		return errBillingAdapterNotReady
+	}
+	if _, err := billingConn(ctx, r.db).ExecContext(ctx, flagBillingRequiresRefundSQL, note, invoiceID); err != nil {
+		return fmt.Errorf("adapter: 账单 %d 打退款标记失败: %w", invoiceID, err)
+	}
+	return nil
+}
+
+// ClearRequiresRefund 置 state='cleared'（flag 保持 1）；已 cleared/resolved 时幂等。
+func (r *BillingInvoiceRepo) ClearRequiresRefund(ctx context.Context, invoiceID uint64, note string) error {
+	if r == nil || r.db == nil {
+		return errBillingAdapterNotReady
+	}
+	if _, err := billingConn(ctx, r.db).ExecContext(ctx, clearBillingRequiresRefundSQL, note, invoiceID); err != nil {
+		return fmt.Errorf("adapter: 账单 %d 清除退款标记失败: %w", invoiceID, err)
+	}
+	return nil
+}
+
 // ListRequiringRefund 返回 `requires_refund_state = 'flagged'` 的账单。
 //
 // 筛选条件写死在 SQL 里：域契约要求按 **state** 而非 flag 筛，
@@ -747,6 +829,7 @@ func (r *BillingPaymentRepo) Insert(ctx context.Context, p *billing.Payment) (ui
 	}
 	res, err := billingConn(ctx, r.db).ExecContext(ctx, insertBillingPaymentSQL,
 		paymentNo,
+		paymentNo, // out_trade_no：给网关的我方单号，与 payment_no 同值（回调据此反查）
 		p.UserID,
 		invoiceArg,
 		gatewayKey,
@@ -791,6 +874,52 @@ func (r *BillingPaymentRepo) GetByID(ctx context.Context, id uint64) (*billing.P
 		return nil, fmt.Errorf("adapter: 读取支付记录 %d 失败: %w", id, err)
 	}
 	return toBillingPayment(&row)
+}
+
+// GetByOutTradeNoForUpdate 按 out_trade_no 行锁读支付单（回调入账用）。
+//
+// 必须在事务内调用：与账单的行锁读、MarkSucceeded、MarkPaid 构成同一原子单元。
+func (r *BillingPaymentRepo) GetByOutTradeNoForUpdate(ctx context.Context, outTradeNo string) (*billing.Payment, error) {
+	if r == nil || r.db == nil {
+		return nil, errBillingAdapterNotReady
+	}
+	if scopeFrom(ctx) == nil {
+		return nil, errors.New("adapter: GetByOutTradeNoForUpdate 必须在事务内调用")
+	}
+	var row billingPaymentRow
+	err := row.scan(billingConn(ctx, r.db).QueryRowContext(ctx,
+		`SELECT `+billingPaymentColumns+` FROM billing_payments WHERE out_trade_no = ? FOR UPDATE`,
+		outTradeNo))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("adapter: 按 out_trade_no 读取支付单 %q 失败: %w", outTradeNo, err)
+	}
+	return toBillingPayment(&row)
+}
+
+// MarkSucceeded 把 pending 支付单推进为 succeeded（CAS）。
+func (r *BillingPaymentRepo) MarkSucceeded(ctx context.Context, id uint64, gatewayTradeNo string, paidAt time.Time) error {
+	if r == nil || r.db == nil {
+		return errBillingAdapterNotReady
+	}
+	res, err := billingConn(ctx, r.db).ExecContext(ctx, `
+UPDATE billing_payments
+SET status = 'succeeded', gateway_trade_no = ?, paid_at = ?, updated_at = UTC_TIMESTAMP(3)
+WHERE id = ? AND status = 'pending'`,
+		nullStringArg(billingOptionalString(gatewayTradeNo)), paidAt, id)
+	if err != nil {
+		return fmt.Errorf("adapter: 支付单 %d 置为成功失败: %w", id, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("adapter: 读取支付单 %d 更新行数失败: %w", id, err)
+	}
+	if affected == 0 {
+		return fmt.Errorf("adapter: 支付单 %d 不在 pending 状态（已被并发推进），拒绝重复入账", id)
+	}
+	return nil
 }
 
 // ListByInvoice 返回某账单的全部支付记录（主键升序：按发起顺序）。
@@ -1099,11 +1228,13 @@ WHERE invoice_id = ? AND status = 'succeeded'`
 const cancelBillingPaymentSQL = `
 UPDATE billing_payments SET status = 'cancelled' WHERE id = ? AND status = 'pending'`
 
-// insertBillingPaymentSQL 不写 out_trade_no / created_at：
-// 前者域模型没有对应字段（唯一键允许 NULL），created_at 由 DB 时钟决定
-// （审计时间的唯一真源，不信任应用进程时钟）。
+// insertBillingPaymentSQL 不写 created_at（DB 时钟决定）。
+//
+// out_trade_no 与 payment_no 同值：回调只能从网关拿回我们下单时给的
+// out_trade_no，不落这一列等于把「回调 → 本地支付单」的索引键丢掉
+// （唯一键 uk_out_trade_no 允许 NULL，但入账路径必须有值）。
 const insertBillingPaymentSQL = `
 INSERT INTO billing_payments (
-  payment_no, user_id, invoice_id, gateway_key, payment_type,
+  payment_no, out_trade_no, user_id, invoice_id, gateway_key, payment_type,
   amount_cents, currency, status, gateway_trade_no, paid_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`

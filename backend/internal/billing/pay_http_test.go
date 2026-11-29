@@ -86,6 +86,29 @@ func (r *payRepo) CancelPending(_ context.Context, _ uint64) (int64, error) {
 	return 1, nil
 }
 
+func (r *payRepo) GetByOutTradeNoForUpdate(_ context.Context, outTradeNo string) (*Payment, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	for _, p := range r.items {
+		if p.PaymentNo == outTradeNo {
+			return p, nil
+		}
+	}
+	return nil, nil
+}
+
+func (r *payRepo) MarkSucceeded(_ context.Context, id uint64, tradeNo string, paidAt time.Time) error {
+	p, ok := r.items[id]
+	if !ok || p.Status != PaymentPending {
+		return errs.New(errs.CodeBILInvoiceStatusInvalid, "支付单不可推进")
+	}
+	p.Status = PaymentSucceeded
+	p.GatewayTradeNo = tradeNo
+	p.PaidAt = &paidAt
+	return nil
+}
+
 // payHTTPFixture 是一次统一支付 HTTP 测试的服务图。
 type payHTTPFixture struct {
 	h       *PayHandler
@@ -422,3 +445,100 @@ func (errNotReadable) Error() string { return "store unavailable" }
 
 // ptrTime 返回时间指针。
 func ptrTime(t time.Time) *time.Time { return &t }
+
+// payGatewayStub 是 `GatewayPayer` 的替身。
+type payGatewayStub struct {
+	payment *Payment
+	err     error
+	got     *CreatePaymentInput
+}
+
+func (g *payGatewayStub) CreatePayment(_ context.Context, in *CreatePaymentInput) (*Payment, error) {
+	g.got = in
+	if g.err != nil {
+		return nil, g.err
+	}
+	return g.payment, nil
+}
+
+func (g *payGatewayStub) QueryStatus(context.Context, uint64) (*Payment, error) {
+	return g.payment, nil
+}
+
+// TestPayHTTPPureGatewayCreatesPayment 注入 Gateway 后纯网关应 201 + pay_url。
+//
+// 这是阶段 2 的正路径验收：此前该分支无条件 409（缺 PaymentGatewayQuerier
+// 生产实现），现在必须能真的建单并返回收银台地址。
+func TestPayHTTPPureGatewayCreatesPayment(t *testing.T) {
+	invoices := payInvoices()
+	base := payHTTPBase(t, invoices)
+	gw := &payGatewayStub{payment: &Payment{
+		ID: 9100, PaymentNo: "PY-GW", InvoiceID: 1, UserID: 508,
+		Channel: ChannelYipay, Status: PaymentPending, AmountCents: 10000,
+		Currency: "CNY", PayURL: "https://pay.example/qr",
+	}}
+	repo := &payRepo{items: map[uint64]*Payment{9100: gw.payment}}
+	h, err := NewPayHandler(PayDeps{Base: base, Gateway: gw, Payments: repo})
+	if err != nil {
+		t.Fatalf("NewPayHandler: %v", err)
+	}
+
+	rec := payServe(h, `{"channel":"yipay"}`, httpClientClaims("508"), payHeaders())
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("纯网关应 201，实际 %d（%s）", rec.Code, rec.Body.String())
+	}
+	data := httpDecodeData[map[string]any](t, rec)
+	if data["payment_no"] != "PY-GW" {
+		t.Fatalf("payment_no = %v", data["payment_no"])
+	}
+	if data["channel"] != "yipay" {
+		t.Fatalf("channel = %v", data["channel"])
+	}
+	if data["amount_cents"] != float64(10000) {
+		t.Fatalf("amount_cents = %v", data["amount_cents"])
+	}
+	payload, ok := data["gateway_payload"].(map[string]any)
+	if !ok || payload["pay_url"] != "https://pay.example/qr" {
+		t.Fatalf("gateway_payload 应带 pay_url: %v", data["gateway_payload"])
+	}
+	if gw.got == nil || gw.got.InvoiceID != 1 || gw.got.Channel != ChannelYipay {
+		t.Fatalf("服务收到的入参不对: %+v", gw.got)
+	}
+}
+
+// TestPayHTTPPureGatewayRejectsMixFields 纯网关不得夹带余额部分。
+func TestPayHTTPPureGatewayRejectsMixFields(t *testing.T) {
+	invoices := payInvoices()
+	base := payHTTPBase(t, invoices)
+	gw := &payGatewayStub{payment: &Payment{ID: 1}}
+	h, err := NewPayHandler(PayDeps{Base: base, Gateway: gw})
+	if err != nil {
+		t.Fatalf("NewPayHandler: %v", err)
+	}
+	rec := payServe(h, `{"channel":"yipay","amount_cents":3000}`, httpClientClaims("508"), payHeaders())
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("带 amount_cents 的纯网关应 422，实际 %d（%s）", rec.Code, rec.Body.String())
+	}
+	if gw.got != nil {
+		t.Fatal("校验失败不得调用网关")
+	}
+}
+
+// TestPayHTTPUnsupportedGatewayChannelIs409IsRealGateway 未实现的通道即使
+// 注入了 Gateway 也必须 409（不能靠「有网关客户端」把 stripe 也放行）。
+func TestPayHTTPUnsupportedGatewayChannelIs409IsRealGateway(t *testing.T) {
+	invoices := payInvoices()
+	base := payHTTPBase(t, invoices)
+	gw := &payGatewayStub{payment: &Payment{ID: 1}}
+	h, err := NewPayHandler(PayDeps{Base: base, Gateway: gw})
+	if err != nil {
+		t.Fatalf("NewPayHandler: %v", err)
+	}
+	rec := payServe(h, `{"channel":"stripe"}`, httpClientClaims("508"), payHeaders())
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("stripe 应 409，实际 %d（%s）", rec.Code, rec.Body.String())
+	}
+	if gw.got != nil {
+		t.Fatal("未实现的通道不得调用网关")
+	}
+}

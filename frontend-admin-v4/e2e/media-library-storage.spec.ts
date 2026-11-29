@@ -131,9 +131,9 @@ const BATCH_SKIPPED = {
 
 async function mockMediaLibrary(page: Page) {
   const fulfill = (body: unknown) => ({ ...JSON_HEADERS, body: JSON.stringify(envelope(body)) });
-  await page.route('**/v2/admin/media-storage-drivers*', (route) => route.fulfill(fulfill(DRIVERS)));
-  await page.route('**/v2/admin/media-files?*', (route) => route.fulfill(fulfill(mediaList())));
-  await page.route('**/v2/admin/media-files', (route) => route.fulfill(fulfill(mediaList())));
+  await page.route('**/api/v1/admin/media-storage-drivers*', (route) => route.fulfill(fulfill(DRIVERS)));
+  await page.route('**/api/v1/admin/media-files?*', (route) => route.fulfill(fulfill(mediaList())));
+  await page.route('**/api/v1/admin/media-files', (route) => route.fulfill(fulfill(mediaList())));
   // 远程存储假域名图片（ftp.example.com / kodo.example.com）与本地 /media 路径
   await page.route('**/media/**', serveTrackingImage);
   await page.route('**://**.example.com/**', serveTrackingImage);
@@ -166,7 +166,7 @@ test('上传请求携带 driver 参数', async ({ page }) => {
   await mockMediaLibrary(page);
 
   const uploads: Array<{ driver: string | null; group: string | null }> = [];
-  await page.route('**/v2/admin/media-files', async (route) => {
+  await page.route('**/api/v1/admin/media-files', async (route) => {
     if (route.request().method() === 'POST') {
       const body = route.request().postData();
       uploads.push({
@@ -224,7 +224,7 @@ test('单个转存：目标选择 → 提交 → 轮询 → 结果反馈', async
   // 迁移创建返回 running，首次轮询后 completed
   let pollCount = 0;
   const created: Array<Record<string, unknown>> = [];
-  await page.route('**/v2/admin/media-migrations', async (route) => {
+  await page.route('**/api/v1/admin/media-migrations', async (route) => {
     if (route.request().method() === 'POST') {
       created.push(route.request().postDataJSON());
       await route.fulfill({
@@ -248,7 +248,7 @@ test('单个转存：目标选择 → 提交 → 轮询 → 结果反馈', async
     }
     await route.fulfill({ ...JSON_HEADERS, body: JSON.stringify(envelope({})) });
   });
-  await page.route('**/v2/admin/media-migrations/*', (route) => {
+  await page.route('**/api/v1/admin/media-migrations/*', (route) => {
     pollCount += 1;
     return route.fulfill({
       ...JSON_HEADERS,
@@ -321,8 +321,8 @@ test('批量转存：多选 + 批量条入口 + 部分失败明细', async ({ pa
   await mockAuthenticatedSession(page);
   await mockMediaLibrary(page);
 
-  await page.route('**/v2/admin/media-migrations', migrationRoute(BATCH_FAILURES));
-  await page.route('**/v2/admin/media-migrations/*', migrationRoute(BATCH_FAILURES));
+  await page.route('**/api/v1/admin/media-migrations', migrationRoute(BATCH_FAILURES));
+  await page.route('**/api/v1/admin/media-migrations/*', migrationRoute(BATCH_FAILURES));
 
   await page.goto('/admin/content/media-library', { waitUntil: 'domcontentloaded' });
 
@@ -367,8 +367,8 @@ test('同目标转存：skipped 明确展示「已在目标存储区」', async 
   await mockMediaLibrary(page);
 
   // ftp 文件再转存到 ftp → 后端返回 skipped=1
-  await page.route('**/v2/admin/media-migrations', migrationRoute(BATCH_SKIPPED));
-  await page.route('**/v2/admin/media-migrations/*', migrationRoute(BATCH_SKIPPED));
+  await page.route('**/api/v1/admin/media-migrations', migrationRoute(BATCH_SKIPPED));
+  await page.route('**/api/v1/admin/media-migrations/*', migrationRoute(BATCH_SKIPPED));
 
   await page.goto('/admin/content/media-library', { waitUntil: 'domcontentloaded' });
 
@@ -430,7 +430,7 @@ test('批量上传部分失败：整体计数 + 每文件终态 + 失败明细 +
   // 第 2 个文件失败、其余成功（按上传顺序计数）
   const uploads: Array<{ driver: string | null; name: string | null }> = [];
   let attempt = 0;
-  await page.route('**/v2/admin/media-files', async (route) => {
+  await page.route('**/api/v1/admin/media-files', async (route) => {
     if (route.request().method() !== 'POST') {
       await route.fulfill({ ...JSON_HEADERS, body: JSON.stringify(envelope(mediaList())) });
       return;
@@ -503,7 +503,7 @@ test('上传中对话框不可关闭：关闭按钮与取消均被拦截', async
   const pending = new Promise<void>((resolve) => {
     releaseUpload = resolve;
   });
-  await page.route('**/v2/admin/media-files', async (route) => {
+  await page.route('**/api/v1/admin/media-files', async (route) => {
     if (route.request().method() !== 'POST') {
       await route.fulfill({ ...JSON_HEADERS, body: JSON.stringify(envelope(mediaList())) });
       return;

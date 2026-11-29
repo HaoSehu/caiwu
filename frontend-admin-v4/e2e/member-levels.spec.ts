@@ -23,7 +23,7 @@ const JSON_HEADERS = { status: 200, contentType: 'application/json' };
 
 async function mockMemberLevelPage(page: Page) {
   const body = JSON.stringify(envelope(LEVELS_RESPONSE));
-  await page.route('**/v2/admin/member-levels*', (route) => route.fulfill({ ...JSON_HEADERS, body }));
+  await page.route('**/api/v1/admin/member-levels*', (route) => route.fulfill({ ...JSON_HEADERS, body }));
 }
 
 test('会员等级：档位表渲染名称、状态与备注', async ({ page }) => {

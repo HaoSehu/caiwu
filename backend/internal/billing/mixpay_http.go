@@ -215,6 +215,11 @@ type createPaymentRequest struct {
 	Mix *mixPartRequest `json:"mix"`
 	// ReturnURL 是支付完成后跳回地址。
 	ReturnURL string `json:"return_url"`
+	// PaymentType 是网关内部的支付方式（易支付的 `alipay` / `wxpay`）。
+	//
+	// 易支付用一个插件承载两个渠道，缺这一维就分不清「走微信还是支付宝」，
+	// 客户端选微信会拿到支付宝收银台。
+	PaymentType string `json:"payment_type"`
 }
 
 // mixPartRequest 是 spec 的 `CreatePaymentRequest.mix`。
@@ -278,6 +283,7 @@ func (b *createPaymentRequest) toMixPayRequest(invoiceID, userID uint64, key str
 		UserID:         userID,
 		BalanceCents:   balance,
 		Gateway:        PaymentChannel(gateway),
+		PaymentType:    strings.TrimSpace(b.PaymentType),
 		IdempotencyKey: key,
 	}, nil
 }

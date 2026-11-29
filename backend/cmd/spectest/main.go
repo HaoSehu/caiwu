@@ -303,6 +303,29 @@ func check(routes []route, inv specInventory) []string {
 	return problems
 }
 
+// checkRechargeDescription 防「充值未接入」描述被顺手删掉的回归。
+func checkRechargeDescription(desc string) []string {
+	var problems []string
+	for _, want := range []string{"501", "PLT_NOT_IMPLEMENTED"} {
+		if !strings.Contains(desc, want) {
+			problems = append(problems, fmt.Sprintf(
+				"clientCreateRecharge 描述缺少 %q（充值未接入必须显式声明状态码与稳定错误码）",
+				want))
+		}
+	}
+	return problems
+}
+
+// verifySemantics 校验无法由路由表覆盖的契约语义。
+func verifySemantics(doc *openapi3.T) []string {
+	const rechargePath = "/api/v1/client/recharges"
+	item := doc.Paths.Map()[rechargePath]
+	if item == nil || item.Post == nil {
+		return []string{"spec 缺少 POST /api/v1/client/recharges（充值端点不得删除）"}
+	}
+	return checkRechargeDescription(item.Post.Description)
+}
+
 func run() error {
 	root, err := repoRoot()
 	if err != nil {
@@ -317,7 +340,9 @@ func run() error {
 		return err
 	}
 	inv := scanSpec(doc)
-	if problems := check(routes, inv); len(problems) > 0 {
+	problems := check(routes, inv)
+	problems = append(problems, verifySemantics(doc)...)
+	if len(problems) > 0 {
 		var b strings.Builder
 		fmt.Fprintf(&b, "契约与路由表不一致（%d 处）：\n", len(problems))
 		for _, p := range problems {

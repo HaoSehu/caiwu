@@ -10,8 +10,9 @@
 // The summary is a whole-service total, so it must be read from the payload itself and
 // never recomputed from (or defaulted to) the rows on the current page.
 
-import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+
+import { describe, it } from 'vitest';
 
 import {
   readServiceLedgerEntry,
@@ -61,7 +62,7 @@ function page(overrides = {}) {
 }
 
 describe('readServiceLedgerEntry', () => {
-  test('maps snake_case onto camelCase and keeps the ID string exact', () => {
+  it('maps snake_case onto camelCase and keeps the ID string exact', () => {
     const entry = readServiceLedgerEntry(wire({ id: UNSAFE_ID }));
 
     assert.deepEqual(entry, {
@@ -77,7 +78,7 @@ describe('readServiceLedgerEntry', () => {
     assert.notEqual(entry.id, String(Number(UNSAFE_ID)));
   });
 
-  test('keeps a null remark distinct from a present one', () => {
+  it('keeps a null remark distinct from a present one', () => {
     assert.equal(readServiceLedgerEntry(wire({ remark: null })).remark, null);
     assert.equal(readServiceLedgerEntry(wire({ remark: '续费抵扣' })).remark, '续费抵扣');
     // 备注是自由文本：空串是合法值，缺失或非字符串才是协议错误。
@@ -86,14 +87,14 @@ describe('readServiceLedgerEntry', () => {
     assert.throws(() => readServiceLedgerEntry(wire({ remark: undefined })));
   });
 
-  test('accepts an empty invoice number but rejects a missing or non-string one', () => {
+  it('accepts an empty invoice number but rejects a missing or non-string one', () => {
     assert.equal(readServiceLedgerEntry(wire({ invoice_no: '' })).invoiceNo, '');
     assert.throws(() => readServiceLedgerEntry(wire({ invoice_no: null })));
     assert.throws(() => readServiceLedgerEntry(wire({ invoice_no: 12 })));
     assert.throws(() => readServiceLedgerEntry(wire({ invoice_no: undefined })));
   });
 
-  test('accepts any non-empty event type, including ones the status map does not know yet', () => {
+  it('accepts any non-empty event type, including ones the status map does not know yet', () => {
     for (const event_type of ['consumption', 'recharge', 'sms_payg', 'brand_new_event']) {
       assert.equal(readServiceLedgerEntry(wire({ event_type })).eventType, event_type);
     }
@@ -102,19 +103,20 @@ describe('readServiceLedgerEntry', () => {
     }
   });
 
-  test('rejects numeric, zero and malformed IDs', () => {
+  it('rejects numeric, zero and malformed IDs', () => {
+    // eslint-disable-next-line no-loss-of-precision -- 故意用超出安全整数的数字字面量，验证「数字 ID 一律拒绝」。
     for (const id of [9007199254740993, 123, '0', '', '-1', '12a4', '007', null, undefined]) {
       assert.throws(() => readServiceLedgerEntry(wire({ id })));
     }
   });
 
-  test('requires a non-empty entry number', () => {
+  it('requires a non-empty entry number', () => {
     for (const entry_no of ['', '  ', null, undefined, 9]) {
       assert.throws(() => readServiceLedgerEntry(wire({ entry_no })));
     }
   });
 
-  test('keeps both signed safe-integer extremes intact', () => {
+  it('keeps both signed safe-integer extremes intact', () => {
     assert.equal(
       readServiceLedgerEntry(wire({ change_cents: Number.MAX_SAFE_INTEGER })).changeCents,
       Number.MAX_SAFE_INTEGER,
@@ -126,26 +128,26 @@ describe('readServiceLedgerEntry', () => {
     assert.equal(readServiceLedgerEntry(wire({ change_cents: 0 })).changeCents, 0);
   });
 
-  test('rejects string, fractional, unsafe and missing amounts', () => {
+  it('rejects string, fractional, unsafe and missing amounts', () => {
     for (const change_cents of ['10000', 100.5, Number.MAX_SAFE_INTEGER + 1, Number.MIN_SAFE_INTEGER - 1, null]) {
       assert.throws(() => readServiceLedgerEntry(wire({ change_cents })));
     }
   });
 
-  test('rejects timestamps that are not RFC 3339 with an offset', () => {
+  it('rejects timestamps that are not RFC 3339 with an offset', () => {
     for (const created_at of ['2026-11-20', '2026-11-20 06:30:00', '2026-02-30T06:30:00Z', '', null]) {
       assert.throws(() => readServiceLedgerEntry(wire({ created_at })));
     }
   });
 
-  test('rejects the old PHP nested detail shape', () => {
+  it('rejects the old PHP nested detail shape', () => {
     assert.throws(() => readServiceLedgerEntry({ data: wire() }));
     assert.throws(() => readServiceLedgerEntry({ meta: {}, ...wire() }));
   });
 });
 
 describe('readServiceLedgerSummary', () => {
-  test('reads the whole-service nonnegative totals', () => {
+  it('reads the whole-service nonnegative totals', () => {
     assert.deepEqual(readServiceLedgerSummary(summary()), {
       incomeCents: 50000,
       expenseCents: 12345,
@@ -153,7 +155,7 @@ describe('readServiceLedgerSummary', () => {
     });
   });
 
-  test('rejects missing, negative, fractional or unsafe totals', () => {
+  it('rejects missing, negative, fractional or unsafe totals', () => {
     assert.throws(() => readServiceLedgerSummary(null));
     assert.throws(() => readServiceLedgerSummary({}));
     assert.throws(() => readServiceLedgerSummary(summary({ income_cents: undefined })));
@@ -165,7 +167,7 @@ describe('readServiceLedgerSummary', () => {
 });
 
 describe('readServiceLedgerPage', () => {
-  test('reads data, meta and summary while ignoring links', () => {
+  it('reads data, meta and summary while ignoring links', () => {
     const parsed = readServiceLedgerPage(page());
 
     assert.equal(parsed.items.length, 1);
@@ -174,7 +176,7 @@ describe('readServiceLedgerPage', () => {
     assert.deepEqual(parsed.summary, { incomeCents: 50000, expenseCents: 12345, refundCents: 0 });
   });
 
-  test('keeps the server summary even when it disagrees with the page rows', () => {
+  it('keeps the server summary even when it disagrees with the page rows', () => {
     // Page 2 of 3 shows one -100 row, but the totals cover the whole service.
     const parsed = readServiceLedgerPage(
       page({
@@ -190,7 +192,7 @@ describe('readServiceLedgerPage', () => {
     assert.deepEqual(parsed.summary, { incomeCents: 999999, expenseCents: 888888, refundCents: 77 });
   });
 
-  test('accepts a genuinely empty page with zero totals', () => {
+  it('accepts a genuinely empty page with zero totals', () => {
     const parsed = readServiceLedgerPage(
       page({
         list: [],
@@ -207,24 +209,30 @@ describe('readServiceLedgerPage', () => {
     assert.deepEqual(parsed.summary, { incomeCents: 0, expenseCents: 0, refundCents: 0 });
   });
 
-  test('rejects inconsistent or missing pagination metadata', () => {
+  it('rejects inconsistent or missing pagination metadata', () => {
     assert.throws(() => readServiceLedgerPage(page({ page: 0, page_size: 10, total: 1, total_pages: 1 })));
     assert.throws(() => readServiceLedgerPage(page({ page: 1, page_size: 0, total: 1, total_pages: 1 })));
     assert.throws(() => readServiceLedgerPage(page({ page: 1, page_size: 10, total: -1, total_pages: -1 })));
     assert.throws(() => readServiceLedgerPage(page({ page: 1, page_size: 10, total: 1, total_pages: 2 })));
     // 缺 total_pages：直接构造 data（page() 默认值里仍有该字段）
-    assert.throws(() => readServiceLedgerPage({ code: 0, message: 'ok', data: { list: [wire()], page: 1, page_size: 10, total: 1, summary: summary() } }));
+    assert.throws(() =>
+      readServiceLedgerPage({
+        code: 0,
+        message: 'ok',
+        data: { list: [wire()], page: 1, page_size: 10, total: 1, summary: summary() },
+      }),
+    );
     assert.throws(() => readServiceLedgerPage(page({ page: 1, page_size: 10, total: 1, total_pages: '1' })));
   });
 
-  test('rejects a payload without the summary instead of inventing zeroes', () => {
+  it('rejects a payload without the summary instead of inventing zeroes', () => {
     const without = page();
     delete without.data.summary;
     assert.throws(() => readServiceLedgerPage(without));
     assert.throws(() => readServiceLedgerPage(page({ summary: null })));
   });
 
-  test('rejects malformed containers and rows', () => {
+  it('rejects malformed containers and rows', () => {
     assert.throws(() => readServiceLedgerPage(page({ list: null })));
     assert.throws(() => readServiceLedgerPage(page({ list: {} })));
     assert.throws(() => readServiceLedgerPage(page({ list: [wire({ id: 1 })] })));
@@ -232,7 +240,7 @@ describe('readServiceLedgerPage', () => {
     assert.throws(() => readServiceLedgerPage([]));
   });
 
-  test('rejects the old PHP nested list shape', () => {
+  it('rejects the old PHP nested list shape', () => {
     assert.throws(() => readServiceLedgerPage({ data: { list: [wire()] }, summary: summary() }));
     assert.throws(() => readServiceLedgerPage({ list: [wire()], total: 1 }));
   });

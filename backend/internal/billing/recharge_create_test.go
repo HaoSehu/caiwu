@@ -278,9 +278,31 @@ func TestRechargeCreateAmountBounds(t *testing.T) {
 	}
 }
 
-// TestRechargeCreateRejectsUnsupportedChannel 契约枚举内但本域不支持的通道 → 409。
+// TestRechargeCreateYipayIsAccepted 钉死阶段 0 裁决：yipay 可发起充值。
+//
+// 与 `TestRechargeCreateRejectsUnsupportedChannel` 互斥。移出白名单会让
+// 这条变红，从而必须显式确认口径变更。
+func TestRechargeCreateYipayIsAccepted(t *testing.T) {
+	f := newRechargeCreateFixture(t)
+	req := validRechargeRequest()
+	req.Channel = "yipay"
+	if _, err := f.svc.Create(context.Background(), req); err != nil {
+		t.Fatalf("yipay 充值应被受理，实际 %v", err)
+	}
+	if f.placer.calls != 1 {
+		t.Fatalf("应调用网关 1 次，实际 %d", f.placer.calls)
+	}
+	if f.placer.lastPay == nil || f.placer.lastPay.Channel != ChannelYipay {
+		t.Fatalf("网关收到的通道应为 yipay，实际 %+v", f.placer.lastPay)
+	}
+}
+
+// TestRechargeCreateRejectsUnsupportedChannel 契约枚举内但本域未实现的通道 → 409。
+//
+// `yipay` 2026-11-29 起已移入 `IsRealGateway()`（生产唯一实际网关），
+// 不再属于本清单；它的正路径由 `TestRechargeCreateYipayIsAccepted` 覆盖。
 func TestRechargeCreateRejectsUnsupportedChannel(t *testing.T) {
-	for _, ch := range []string{"yipay", "stripe", "alipay_f2f"} {
+	for _, ch := range []string{"stripe", "alipay_f2f"} {
 		t.Run(ch, func(t *testing.T) {
 			f := newRechargeCreateFixture(t)
 			req := validRechargeRequest()

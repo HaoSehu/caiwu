@@ -41,9 +41,15 @@ func newGuarded(t *testing.T, cfg PasswordCostConfig) *guardedVerifier {
 	return g
 }
 
+// realVerifier 返回一个**会真调 bcrypt** 的校验器。
+//
+// cost 用 `MinCost` 而不是生产默认的 12：`-race` 会让 bcrypt 慢一个数量级，
+// cost=12 时本包的若干用例叠加起来会超过 `go test` 的包级超时（实测 4 分钟
+// 仍不结束）。测试关心的是**行为**（比对成功/失败、rehash 判定），
+// 不是哈希强度，因此用最低 cost 即可，断言一条不变。
 func realVerifier(t *testing.T) *PasswordVerifier {
 	t.Helper()
-	v, err := NewPasswordVerifier(DefaultPasswordCostConfig())
+	v, err := NewPasswordVerifier(PasswordCostConfig{TargetCost: bcrypt.MinCost, MaxCost: defaultMaxCost})
 	if err != nil {
 		t.Fatalf("NewPasswordVerifier: %v", err)
 	}
@@ -87,8 +93,16 @@ func TestDetect(t *testing.T) {
 }
 
 // TestVerifyBcryptVectors 覆盖 PH §6.1 的 bcrypt 固定向量。
+//
+// **本用例必须用生产默认 cost（12）**：它断言的是「低于目标 cost 标记 rehash」
+// 这条语义（V-B1 cost10 / V-B6 cost04），把目标降到 MinCost 会让这两条
+// 恰好变成「不低于目标」，断言失真。其余用例走 `realVerifier`（MinCost，
+// 只为在 -race 下跑得动）。
 func TestVerifyBcryptVectors(t *testing.T) {
-	v := realVerifier(t)
+	v, verr := NewPasswordVerifier(PasswordCostConfig{TargetCost: 12, MaxCost: defaultMaxCost})
+	if verr != nil {
+		t.Fatalf("NewPasswordVerifier: %v", verr)
+	}
 	tests := []struct {
 		name       string
 		stored     string

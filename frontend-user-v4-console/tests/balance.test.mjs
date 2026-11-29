@@ -5,13 +5,11 @@
 // Legacy nested payloads, numeric strings, fractional / unsafe numbers and
 // non-CNY currencies must be rejected rather than silently coerced.
 
-import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import {
-  readAvailableCents,
-  formatBalanceText,
-} from '../src/domains/finance/balance.ts';
+import { describe, it } from 'vitest';
+
+import { formatBalanceText, readAvailableCents } from '../src/domains/finance/balance.ts';
 
 // U+00A5 YEN SIGN
 const YEN = '¥';
@@ -23,7 +21,7 @@ const payload = (availableCents, currency = 'CNY') => ({
 
 describe('readAvailableCents', () => {
   for (const cents of [0, -1, 12345, Number.MAX_SAFE_INTEGER]) {
-    test(`preserves CNY integer cents: ${cents}`, () => {
+    it(`preserves CNY integer cents: ${cents}`, () => {
       assert.equal(readAvailableCents(payload(cents)), cents);
     });
   }
@@ -42,41 +40,38 @@ describe('readAvailableCents', () => {
   ];
 
   for (const [label, value] of rejected) {
-    test(`throws for ${label}`, () => {
+    it(`throws for ${label}`, () => {
       assert.throws(() => readAvailableCents(value));
     });
   }
 });
 
 describe('formatBalanceText', () => {
-  test('renders null as --', () => {
+  it('renders null as --', () => {
     assert.equal(formatBalanceText(null), '--');
   });
 
-  test('renders non-safe numbers as --', () => {
+  it('renders non-safe numbers as --', () => {
     assert.equal(formatBalanceText(Number.MAX_SAFE_INTEGER + 1), '--');
   });
 
-  test('renders fractional cents as --', () => {
+  it('renders fractional cents as --', () => {
     assert.equal(formatBalanceText(1.5), '--');
   });
 
-  test('renders 0 as ¥0.00', () => {
+  it('renders 0 as ¥0.00', () => {
     assert.equal(formatBalanceText(0), `${YEN}0.00`);
   });
 
-  test('renders -1 as ¥-0.01', () => {
+  it('renders -1 as ¥-0.01', () => {
     assert.equal(formatBalanceText(-1), `${YEN}-0.01`);
   });
 
-  test('renders 12345 as ¥123.45', () => {
+  it('renders 12345 as ¥123.45', () => {
     assert.equal(formatBalanceText(12345), `${YEN}123.45`);
   });
 
-  test('renders MAX_SAFE_INTEGER as ¥90071992547409.91', () => {
-    assert.equal(
-      formatBalanceText(Number.MAX_SAFE_INTEGER),
-      `${YEN}90071992547409.91`,
-    );
+  it('renders MAX_SAFE_INTEGER as ¥90071992547409.91', () => {
+    assert.equal(formatBalanceText(Number.MAX_SAFE_INTEGER), `${YEN}90071992547409.91`);
   });
 });

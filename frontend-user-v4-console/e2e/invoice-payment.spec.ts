@@ -51,7 +51,7 @@ test('账单余额支付成功：仅保留一条成功提示并跳回账单列�
   await mockAuthenticatedSession(page);
 
   let payCompleted = false;
-  await page.route('**/api/v2/client/invoices/1/pay/balance', (route) => {
+  await page.route('**/api/v1/client/billing/invoices/1/pay/balance', (route) => {
     payCompleted = true;
     return route.fulfill(
       jsonOk(
@@ -69,10 +69,10 @@ test('账单余额支付成功：仅保留一条成功提示并跳回账单列�
       ),
     );
   });
-  await page.route('**/api/v2/client/invoices?*', (route) => {
+  await page.route('**/api/v1/client/billing/invoices?*', (route) => {
     route.fulfill(jsonOk(envelope({ list: [], total: 0, page: 1, page_size: 15 })));
   });
-  await page.route('**/api/v2/client/invoices/1', (route) => {
+  await page.route('**/api/v1/client/billing/invoices/1', (route) => {
     route.fulfill(
       jsonOk(
         payCompleted
@@ -112,7 +112,7 @@ test('账单支付宝扫码成功：轮询到已支付后仅保留一条成功�
 
   let payCompleted = false;
   let statusCalls = 0;
-  await page.route('**/api/v2/client/invoices/1/pay/alipay/status*', (route) => {
+  await page.route('**/api/v1/client/billing/invoices/1/pay/alipay/status*', (route) => {
     statusCalls += 1;
     const paid = statusCalls >= 2;
     if (paid) payCompleted = true;
@@ -120,7 +120,7 @@ test('账单支付宝扫码成功：轮询到已支付后仅保留一条成功�
       jsonOk(envelope(paid ? { paid: true, invoice: { id: 1, status: 1 } } : { paid: false, message: '等待支付' })),
     );
   });
-  await page.route('**/api/v2/client/invoices/1/pay/alipay', (route) => {
+  await page.route('**/api/v1/client/billing/invoices/1/pay/alipay', (route) => {
     route.fulfill(
       jsonOk(
         envelope({
@@ -133,10 +133,10 @@ test('账单支付宝扫码成功：轮询到已支付后仅保留一条成功�
       ),
     );
   });
-  await page.route('**/api/v2/client/invoices?*', (route) => {
+  await page.route('**/api/v1/client/billing/invoices?*', (route) => {
     route.fulfill(jsonOk(envelope({ list: [], total: 0, page: 1, page_size: 15 })));
   });
-  await page.route('**/api/v2/client/invoices/1', (route) => {
+  await page.route('**/api/v1/client/billing/invoices/1', (route) => {
     route.fulfill(
       jsonOk(
         payCompleted
@@ -208,10 +208,10 @@ function zeroAmountInvoiceDetailPayload() {
 
 test('零元账单：只给余额支付且按钮可点，确认文案说明不扣款', async ({ page }) => {
   await mockAuthenticatedSession(page);
-  await page.route('**/api/v2/client/invoices?*', (route) => {
+  await page.route('**/api/v1/client/billing/invoices?*', (route) => {
     route.fulfill(jsonOk(envelope({ list: [], total: 0, page: 1, page_size: 15 })));
   });
-  await page.route('**/api/v2/client/invoices/31', (route) => {
+  await page.route('**/api/v1/client/billing/invoices/31', (route) => {
     route.fulfill(jsonOk(zeroAmountInvoiceDetailPayload()));
   });
 

@@ -232,7 +232,7 @@ async function resumeCheckout() {
   try {
     const response = await financeApi.createInvoice(orderPayload.value, {
       headers: pendingCheckout.value?.idempotencyKey
-        ? { 'X-Idempotency-Key': pendingCheckout.value.idempotencyKey }
+        ? { 'Idempotency-Key': pendingCheckout.value.idempotencyKey }
         : undefined,
     });
     const invoiceId = Number(response.data?.id || response.data?.invoice?.id || 0);

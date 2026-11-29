@@ -39,7 +39,7 @@ const ORDERS_RESPONSE = {
 test('已登录可进入订单列表并渲染表格与千分位金额', async ({ page }) => {
   const errors = collectConsoleErrors(page);
   await mockAuthenticatedSession(page);
-  await page.route('**/v2/admin/orders*', (route) => {
+  await page.route('**/api/v1/admin/orders*', (route) => {
     return route.fulfill({
       status: 200,
       contentType: 'application/json',

@@ -517,6 +517,6 @@ onMounted(() => {
   color: var(--color-text-1);
   line-height: 22px;
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 </style>

@@ -59,9 +59,8 @@
 //   - refresh token 无法当 access 用（authz 拒绝未知 typ，且密钥不同）；
 //   - 吊销复用 authz 的既有列表（主体水位 + jti），不需要新存储。
 //
-// 已知限制：轮换的「查撤销」与「作废旧 jti」是两次存储往返，极端并发下同一
-// 刷新令牌可能换出两组新令牌。原子化需要存储侧的消费语义（Redis SETNX），
-// 见文件末尾 TODO REFRESH-ATOMIC。
+// 并发消费：作废旧 jti 使用存储侧 SETNX 语义，并检查 first；
+// 同一刷新令牌并发轮换只有一路成功，其余返回 401。
 package identity
 
 import (
@@ -1361,9 +1360,8 @@ func (s *ClientAuthService) loadForContactChange(ctx context.Context, userID uin
 // 旧系统要求 password + code 双因子；只凭一个有效的 access token 就能改，
 // 等于把「偷到会话」升级成「偷走退款」。
 //
-// 当前实现校验 `current_password`（不依赖发码链路，立即可用）。
-// 验证码因子待 `purpose=bind_alipay` 的发码能力落地后叠加——
-// 契约 `AlipayAccountUpdate` 已把 `code` 标为必填，两者的取舍见该 schema 注释。
+// 当前实现校验 `current_password`；已裁决不引入短信/邮件验证码因子，
+// 契约 `AlipayAccountUpdate` 也不要求 `code`。
 //
 // 用户不存在时返回与「口令错」同形的错误：本方法是已认证操作，
 // 但用户可能在会话有效期内被删除，此时不该泄露「账号已不存在」。
@@ -2469,14 +2467,11 @@ type clientUpdateAlipayAccountRequest struct {
 
 // handleUpdateAlipayAccount 处理 PATCH /client/auth/me/alipay_account。
 //
-// # 必须二次验证（第 1 道审查 B-5）
+// # 必须当前口令校验（第 1 道审查 B-5）
 //
 // 支付宝账号是**资金打款目标**：改掉它，后续退款就打到别人账上。
 // 只凭一个有效 access token 就能改，等于把「偷到会话」升级成「偷走退款」。
-// 契约 `AlipayAccountUpdate` 已把二次验证因子加入请求体，此处强制校验。
-//
-// 当前校验 `current_password`（不依赖发码链路）。验证码因子待
-// `purpose=bind_alipay` 的发码能力落地后叠加。
+// 已裁决不引入短信/邮件验证码因子：要求当前口令 + 安全审计。
 func (h *AuthExtraHandler) handleUpdateAlipayAccount(w http.ResponseWriter, r *http.Request) {
 	userID, err := h.base.clientUserID(r.Context())
 	if err != nil {
@@ -2488,7 +2483,7 @@ func (h *AuthExtraHandler) handleUpdateAlipayAccount(w http.ResponseWriter, r *h
 		h.base.writeError(w, r, derr)
 		return
 	}
-	// **先校验二次验证因子，再校验账号格式**：
+	// **先校验当前口令，再校验账号格式**：
 	// 反过来的话，攻击者能拿「格式错误 vs 通过校验」的差异探测出
 	// 「这个 session 已经通过了口令校验」——虽然信息量很小，
 	// 但没有理由把顺序做成先验证目标值。
@@ -2580,31 +2575,10 @@ func (h *AuthExtraHandler) writeStoreFailure(w http.ResponseWriter, r *http.Requ
 // location 非空时按 201 + Location 输出（注册）；否则按 200 输出（登录）。
 func (h *AuthExtraHandler) writeLoginTokens(w http.ResponseWriter, r *http.Request,
 	user *User, status int, location string) {
-	token, err := h.base.issueToken(user.ID, authz.TypClient, nil)
-	if err != nil {
-		h.base.writeError(w, r, err)
-		return
-	}
-	var refresh *RefreshToken
-	if h.refreshTokens != nil {
-		rt, rerr := h.refreshTokens.IssueRefreshToken(r.Context(),
-			idString(user.ID), h.clock())
-		if rerr != nil {
-			// 刷新令牌签不出来时**不降级**为「只有 access token」：
-			// 客户端会把「有 refresh 字段的契约」当成可靠续期渠道，
-			// 静默缺字段只会在 15 分钟后变成一次莫名其妙的 401。
-			h.base.writeError(w, r,
-				errs.New(errs.CodePLTInternal, "签发刷新令牌失败").WithCause(rerr))
-			return
-		}
-		refresh = rt
-	}
-	dto := newTokenPairDTO(token, refresh)
-	if location != "" {
-		httpx.Created(w, location, dto)
-		return
-	}
-	httpx.WriteJSON(w, status, dto)
+	// 与口令登录共用同一条写出路径：字段集合必须始终一致。
+	writeTokenPair(w, r,
+		func() (*authz.IssuedToken, error) { return h.base.issueToken(user.ID, authz.TypClient, nil) },
+		h.refreshTokens, h.clock, user.ID, status, location, h.base.writeError)
 }
 
 // tokenPairDTO 对齐 openapi `TokenPair`。
@@ -2674,19 +2648,6 @@ func derefString(v *string) string {
 // 编译期断言：HMACRefreshTokenCodec 满足本文件声明的编解码契约。
 var _ RefreshTokenCodec = (*HMACRefreshTokenCodec)(nil)
 
-// TODO REFRESH-ATOMIC：轮换的「查撤销 + 作废旧 jti」是两次存储往返，
-// 极端并发下同一刷新令牌可能换出两组新令牌。原子化需要在 RefreshRevoker
-// 的存储实现里提供 SETNX 语义（「首次作废成功才算数」），届时 Rotate 改为
-// 「先作废、后签发」，并在作废失败（已被他人作废）时返回 401。
-//
-// TODO ALIPAY-REAUTH：openapi `clientUpdateAlipayAccount` 的请求体是
-// `AlipayAccount`，**没有验证因子字段**，但契约描述要求「修改需二次验证」。
-// 当前实现只写审计不校验因子；补齐需要契约增加 password / code 字段。
-//
 // TODO ALIPAY-REAL-NAME：`identity_users.alipay_real_name` 是提现打款的收款人
 // 姓名，新契约没有明文姓名字段，因此会员端无法写入它。提现链路必须容忍该列
 // 为空（或由实名流程回填），否则「填了账号却打不了款」会在提现时才暴露。
-//
-// TODO REFRESH-LOGIN：口令登录（http.go 的 handleClientLogin）只签发 access
-// token，其 TokenPair 不含 refresh_token。验证码登录与注册已带刷新令牌；
-// 口令登录需要在 http.go 里补一次 RefreshTokenCodec 调用（本批次该文件只读）。

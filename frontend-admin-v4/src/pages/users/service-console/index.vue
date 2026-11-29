@@ -439,7 +439,7 @@ const nameRules: Record<string, FieldRule[]> = {
 };
 
 /**
- * 转移归属是写操作，入口与 /v2/admin/users/{user}/services/{service}/transfers 的权限码保持一致。
+ * 转移归属是写操作，入口与 /admin/identity/users/{user}/services/{service}/transfers 的权限码保持一致。
  * 只按权限判断、不按实例状态判断：运行中 / 暂停 / 已删除 / 异常都可转移，
  * 与后端 assertServiceTransferable 只在账单维度拦截的口径一致。
  */

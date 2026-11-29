@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv } from "vite";
 
 import { goApi } from "../shared/vite/goApi.mjs";
+import { createApiConnectSrcPlugin } from "../shared/vite/apiConnectSrcPlugin.mjs";
 import vue from "@vitejs/plugin-vue";
 import AutoImport from "unplugin-auto-import/vite";
 import Components from "unplugin-vue-components/vite";
@@ -135,6 +136,7 @@ export default defineConfig(({ mode }) => {
       }),
       createPrecompressedAssetsPlugin(),
       goApi(env),
+      createApiConnectSrcPlugin(env),
       {
         name: "client-first-screen-hints",
         apply: "build",
